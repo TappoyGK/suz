@@ -2,7 +2,7 @@ use super::{
     Outcome, Result, Source,
     cases::valid_id,
     extract,
-    markdown::{number, skip_blank, table_cells, table_separator, unique},
+    markdown::{fence, heading, number, table_cells, table_separator, unique},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -48,7 +48,8 @@ pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) ->
     }
     validate_count_table(
         markdown,
-        "## 目次と件数",
+        2,
+        "目次と件数",
         &["分野", "ID接頭辞", "対応する仕様", "件数"],
         |row| {
             row[1]
@@ -89,36 +90,91 @@ pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) ->
     Ok(())
 }
 
-pub fn retired_ids(markdown: &str) -> Result<BTreeSet<String>> {
-    if markdown
-        .lines()
-        .filter(|line| *line == "## 欠番一覧")
-        .count()
-        > 1
-    {
-        return Err("duplicate retired IDs section".into());
+/// コードブロック外のATX見出しから対象節を一意に特定し、その節内の唯一の表の行を取り出す。
+/// 同じ見出しの重複や、表の後に置かれた追加の表行はエラーとする。
+fn section_table<'a>(
+    markdown: &'a str,
+    target_level: usize,
+    target_title: &str,
+    header: &[&str],
+    label: &str,
+) -> Result<Vec<Vec<&'a str>>> {
+    let mut open_fence: Option<(u8, usize)> = None;
+    let mut found_section: Option<Vec<&'a str>> = None;
+    let mut in_target = false;
+    for line in markdown.lines() {
+        if let Some((marker, length)) = open_fence {
+            if let Some((closing_marker, closing_length, tail)) = fence(line)
+                && closing_marker == marker
+                && closing_length >= length
+                && tail.trim().is_empty()
+            {
+                open_fence = None;
+            }
+            continue;
+        }
+        if let Some((marker, length, _)) = fence(line) {
+            open_fence = Some((marker, length));
+            continue;
+        }
+        if let Some((level, title)) = heading(line) {
+            in_target = false;
+            if level == target_level && title == target_title {
+                if found_section.is_some() {
+                    return Err(format!("duplicate {label} section"));
+                }
+                found_section = Some(Vec::new());
+                in_target = true;
+            }
+            continue;
+        }
+        if in_target {
+            found_section.as_mut().unwrap().push(line);
+        }
     }
-    let mut lines = markdown.lines().skip_while(|line| *line != "## 欠番一覧");
-    lines.next().ok_or("missing retired IDs section")?;
-    let lines: Vec<_> = lines.take_while(|line| !line.starts_with('#')).collect();
+    if open_fence.is_some() {
+        return Err("unclosed fence".into());
+    }
+    let lines = found_section.ok_or_else(|| format!("missing {label} section"))?;
     let mut i = 0;
-    while i < lines.len() && !lines[i].starts_with('|') {
+    while i < lines.len() && !lines[i].trim_start().starts_with('|') {
         i += 1;
     }
-    let header = ["欠番ID", "移管先テスト"];
     if table_cells(
-        lines.get(i).ok_or("missing retired IDs table")?,
+        lines
+            .get(i)
+            .ok_or_else(|| format!("missing {label} table"))?,
         header.len(),
     )? != header
     {
-        return Err("invalid retired IDs header".into());
+        return Err(format!("invalid {label} header"));
     }
     i += 1;
     table_separator(&lines, &mut i, header.len())?;
-    let mut retired = BTreeSet::new();
+    let mut rows = Vec::new();
     while i < lines.len() && lines[i].starts_with('|') {
-        let row = table_cells(lines[i], header.len())?;
+        rows.push(table_cells(lines[i], header.len())?);
         i += 1;
+    }
+    if lines[i..]
+        .iter()
+        .any(|line| line.trim_start().starts_with('|'))
+    {
+        return Err(format!("unexpected table row after {label} table"));
+    }
+    Ok(rows)
+}
+
+pub fn retired_ids(markdown: &str) -> Result<BTreeSet<String>> {
+    let rows = section_table(
+        markdown,
+        2,
+        "欠番一覧",
+        &["欠番ID", "移管先テスト"],
+        "retired IDs",
+    )?;
+    let mut retired = BTreeSet::new();
+    for row in rows {
         if row[1].is_empty() {
             return Err("empty retired ID destination".into());
         }
@@ -144,12 +200,6 @@ pub fn retired_ids(markdown: &str) -> Result<BTreeSet<String>> {
                 }
             }
         }
-    }
-    if lines[i..]
-        .iter()
-        .any(|line| line.trim_start().starts_with('|'))
-    {
-        return Err("unexpected table row after retired IDs table".into());
     }
     Ok(retired)
 }
@@ -211,28 +261,22 @@ pub fn next_ids(docs: &Path, target_prefix: Option<&str>) -> Result<Vec<String>>
 
 fn validate_count_table<'a>(
     markdown: &'a str,
-    heading: &str,
+    level: usize,
+    title: &str,
     header: &[&str],
     key: impl Fn(&[&'a str]) -> Result<&'a str>,
     actual: &BTreeMap<&str, usize>,
 ) -> Result<()> {
-    let mut lines = markdown.lines().skip_while(|line| *line != heading);
-    lines.next().ok_or("missing inventory")?;
-    let lines: Vec<_> = lines.take_while(|line| !line.starts_with('#')).collect();
-    let mut i = 0;
-    skip_blank(&lines, &mut i);
-    if table_cells(lines.get(i).ok_or("missing inventory table")?, header.len())? != header {
-        return Err("invalid inventory header".into());
-    }
-    i += 1;
-    table_separator(&lines, &mut i, header.len())?;
+    let rows = section_table(markdown, level, title, header, "inventory")?;
     let mut declared = BTreeMap::new();
     let mut total = None;
-    while i < lines.len() && lines[i].starts_with('|') {
-        let row = table_cells(lines[i], header.len())?;
-        i += 1;
+    let row_count = rows.len();
+    for (idx, row) in rows.into_iter().enumerate() {
         let count = number::<usize>(row[header.len() - 1])?;
         if row[0] == "合計" {
+            if idx + 1 != row_count {
+                return Err("inventory total must be the last row".into());
+            }
             if row[1..row.len() - 1].iter().any(|cell| !cell.is_empty()) {
                 return Err("invalid inventory total".into());
             }
@@ -249,26 +293,17 @@ fn validate_count_table<'a>(
 
 fn validate_outcome_table(markdown: &str, actual: &BTreeMap<&str, (usize, usize)>) -> Result<()> {
     let header = ["結果", "件数", "設定分"];
-    let mut lines = markdown
-        .lines()
-        .skip_while(|line| *line != "### 結果別件数");
-    lines.next().ok_or("missing inventory")?;
-    let lines: Vec<_> = lines.take_while(|line| !line.starts_with('#')).collect();
-    let mut i = 0;
-    skip_blank(&lines, &mut i);
-    if table_cells(lines.get(i).ok_or("missing inventory table")?, header.len())? != header {
-        return Err("invalid inventory header".into());
-    }
-    i += 1;
-    table_separator(&lines, &mut i, header.len())?;
+    let rows = section_table(markdown, 3, "結果別件数", &header, "inventory")?;
     let mut declared = BTreeMap::new();
     let mut total = None;
-    while i < lines.len() && lines[i].starts_with('|') {
-        let row = table_cells(lines[i], header.len())?;
-        i += 1;
+    let row_count = rows.len();
+    for (idx, row) in rows.into_iter().enumerate() {
         let cases = number::<usize>(row[1])?;
         let runs = number::<usize>(row[2])?;
         if row[0] == "合計" {
+            if idx + 1 != row_count {
+                return Err("inventory total must be the last row".into());
+            }
             unique(&mut total, (cases, runs), "inventory total")?;
         } else if declared.insert(row[0], (cases, runs)).is_some() {
             return Err("duplicate inventory category".into());

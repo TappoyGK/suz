@@ -327,6 +327,104 @@ fn inventory_is_checked_against_the_parsed_cases() {
 }
 
 #[test]
+fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
+    let cases = extract(SMALL).unwrap();
+
+    // 1. 結果別件数：節より前のコードブロック内の見出し・表を無視し、本物の表の誤りを検出する。
+    let outcome_fenced_before = format!(
+        "```markdown\n### 結果別件数\n\n| 結果 | 件数 | 設定分 |\n|---|---:|---:|\n| 受理 | 1 | 1 |\n| コンパイルエラー | 0 | 0 |\n| 実行時パニック | 0 | 0 |\n| 診断設定の比較 | 0 | 0 |\n| 合計 | 1 | 1 |\n```\n\n{}",
+        ONE_CASE_INVENTORY.replace("| 受理 | 1 | 1 |", "| 受理 | 999 | 999 |")
+    );
+    assert!(
+        validate_inventory(&outcome_fenced_before, &cases)
+            .unwrap_err()
+            .contains("inventory and cases disagree")
+    );
+
+    // 2. 結果別件数：同じ見出しの節が後ろにもう1つあると拒否する。
+    let outcome_duplicate_section = format!(
+        "{ONE_CASE_INVENTORY}\n### 結果別件数\n\n| 結果 | 件数 | 設定分 |\n|---|---:|---:|\n| 受理 | 999 | 999 |\n| 合計 | 999 | 999 |\n"
+    );
+    assert!(
+        validate_inventory(&outcome_duplicate_section, &cases)
+            .unwrap_err()
+            .contains("duplicate inventory section")
+    );
+
+    // 3. 結果別件数：表の後に空行を挟んで置かれた表行を拒否する。
+    let outcome_trailing_row = ONE_CASE_INVENTORY.replace(
+        "| 合計 | 1 | 1 |\n",
+        "| 合計 | 1 | 1 |\n\n| 謎の結果 | 5 | 5 |\n",
+    );
+    assert!(
+        validate_inventory(&outcome_trailing_row, &cases)
+            .unwrap_err()
+            .contains("unexpected table row after inventory table")
+    );
+
+    // 4. 結果別件数：合計行が表の最終行でない（先頭にある）と拒否する。
+    let outcome_total_first = ONE_CASE_INVENTORY
+        .replace("| 合計 | 1 | 1 |\n", "")
+        .replace("| 受理 | 1 | 1 |\n", "| 合計 | 1 | 1 |\n| 受理 | 1 | 1 |\n");
+    assert!(
+        validate_inventory(&outcome_total_first, &cases)
+            .unwrap_err()
+            .contains("inventory total must be the last row")
+    );
+
+    // 5. 目次と件数：節より前のコードブロック内の見出し・表を無視し、本物の表の誤りを検出する。
+    let index_fenced_before = format!(
+        "```markdown\n## 目次と件数\n\n| 分野 | ID接頭辞 | 対応する仕様 | 件数 |\n|---|---|---|---:|\n| 例 | `lex` | 任意 | 1 |\n| 合計 | | | 1 |\n```\n\n{}",
+        ONE_CASE_INVENTORY.replace("| 例 | `lex` | 任意 | 1 |", "| 例 | `lex` | 任意 | 999 |")
+    );
+    assert!(
+        validate_inventory(&index_fenced_before, &cases)
+            .unwrap_err()
+            .contains("inventory and cases disagree")
+    );
+
+    // 6. 目次と件数：同じ見出しの節が後ろにもう1つあると拒否する。
+    let index_duplicate_section = format!(
+        "{ONE_CASE_INVENTORY}\n## 目次と件数\n\n| 分野 | ID接頭辞 | 対応する仕様 | 件数 |\n|---|---|---|---:|\n| 例 | `lex` | 任意 | 999 |\n| 合計 | | | 999 |\n"
+    );
+    assert!(
+        validate_inventory(&index_duplicate_section, &cases)
+            .unwrap_err()
+            .contains("duplicate inventory section")
+    );
+
+    // 7. 目次と件数：表の後に空行を挟んで置かれた表行を拒否する。
+    let index_trailing_row = ONE_CASE_INVENTORY.replace(
+        "| 合計 | | | 1 |\n",
+        "| 合計 | | | 1 |\n\n| 謎 | `zzz` | 第99章 | 5 |\n",
+    );
+    assert!(
+        validate_inventory(&index_trailing_row, &cases)
+            .unwrap_err()
+            .contains("unexpected table row after inventory table")
+    );
+
+    // 8. 目次と件数：合計行が表の最終行でない（先頭にある）と拒否する。
+    let index_total_first = ONE_CASE_INVENTORY
+        .replace("| 合計 | | | 1 |\n", "")
+        .replace(
+            "| 例 | `lex` | 任意 | 1 |\n",
+            "| 合計 | | | 1 |\n| 例 | `lex` | 任意 | 1 |\n",
+        );
+    assert!(
+        validate_inventory(&index_total_first, &cases)
+            .unwrap_err()
+            .contains("inventory total must be the last row")
+    );
+
+    // 9. 欠番一覧：コードブロック内に同じ見出しと表の例が書かれていても正常に受理する。
+    let retired_fenced_example = format!(
+        "```markdown\n## 欠番一覧\n\n| 欠番ID | 移管先テスト |\n|---|---|\n```\n\n{ONE_CASE_INVENTORY}"
+    );
+    validate_inventory(&retired_fenced_example, &cases).unwrap();
+}
+
+#[test]
 fn next_ids_accounts_for_active_and_retired_cases() {
     use crate::{support::catalog, test_util::TemporaryDirectory};
     use std::fs;
