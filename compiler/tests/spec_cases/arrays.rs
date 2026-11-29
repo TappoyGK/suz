@@ -2178,3 +2178,189 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn masked_bulk_write_uses_branchless_select_only_for_pure_infallible_forms() {
+    // 失敗も副作用もない形（f32・f64・i32ラップ・飽和・ビット演算・失敗しないas・SoA列）は
+    // 条件選択（suz_bulk_old / suz_bulk_new / ? :）で出力し、重なりのある経路でも正しい結果を保つ。
+    let pure_source = r#"
+struct Vec2 { x: f32, y: f32 }
+struct Particle { pos: Vec2, vel: Vec2, life: f32 }
+
+fn step_f32(d: #[f32; n], v: .[f32; n], life: .[f32; n], dt: f32) -> void {
+    d#[life > 0.0] += v * dt
+}
+
+fn step_f64(d: #[f64; n], v: .[f64; n], life: .[f64; n], dt: f64) -> void {
+    d#[life > 0.0] += v * dt
+}
+
+fn step_i32_wrap(d: #[i32; n], v: .[i32; n], k: .[i32; n]) -> void {
+    d#[k > 0] = d +% v
+}
+
+fn step_i32_sat_and_cast(out: #[f64; n], a: .[i32; n], b: .[i32; n], k: .[i32; n]) -> void {
+    out#[k > 0] = ((a +| b) & 255) as f64
+}
+
+fn step_soa(particles: soa #[Particle; n], dt: f32) -> void {
+    particles.pos.x#[particles.life > 0.0] += particles.vel.x * dt
+}
+
+fn main() -> u8 {
+    fix d32: #[f32] = new #[1.0, 2.0, 3.0, 4.0]
+    fix v32: .[f32] = .[10.0, 20.0, 30.0, 40.0]
+    fix l32: .[f32] = .[1.0, 0.0, 1.0, -1.0]
+    step_f32(d32, v32, l32, 0.5)
+    if d32.[0] != 6.0 || d32.[1] != 2.0 || d32.[2] != 18.0 || d32.[3] != 4.0 { return 1 }
+
+    fix d64: #[f64] = new #[1.0, 2.0, 3.0, 4.0]
+    fix v64: .[f64] = .[10.0, 20.0, 30.0, 40.0]
+    fix l64: .[f64] = .[1.0, 0.0, 1.0, -1.0]
+    step_f64(d64, v64, l64, 0.5)
+    if d64.[0] != 6.0 || d64.[1] != 2.0 || d64.[2] != 18.0 || d64.[3] != 4.0 { return 2 }
+
+    fix di: #[i32] = new #[2147483647, 2, 3, 4]
+    fix vi: .[i32] = .[1, 20, 30, 40]
+    fix ki: .[i32] = .[1, 0, 2, -1]
+    step_i32_wrap(di, vi, ki)
+    if di.[0] != -2147483648 || di.[1] != 2 || di.[2] != 33 || di.[3] != 4 { return 3 }
+
+    fix out64: #[f64] = new #[99.0, 99.0, 99.0, 99.0]
+    step_i32_sat_and_cast(out64, di, vi, ki)
+    if out64.[0] != 1.0 || out64.[1] != 99.0 || out64.[2] != 63.0 || out64.[3] != 99.0 { return 4 }
+
+    fix ps: soa #[Particle] = new soa #[
+        Particle { pos: Vec2 { x: 1.0, y: 0.0 }, vel: Vec2 { x: 2.0, y: 0.0 }, life: 1.0 },
+        Particle { pos: Vec2 { x: 5.0, y: 0.0 }, vel: Vec2 { x: 4.0, y: 0.0 }, life: 0.0 },
+    ]
+    step_soa(ps, 0.5)
+    if ps.pos.x.[0] != 2.0 || ps.pos.x.[1] != 5.0 { return 5 }
+
+    // 重なりのある切り出し経路でも、偽の位置に現在値を書き戻すため後続の読み取りは変わらない。
+    fix aliased: #[f32] = new #[10.0, 20.0, 30.0, 40.0]
+    fix mask: .[f32] = .[1.0, 0.0, 1.0]
+    fix dst = aliased.[1:4]
+    fix src = aliased.[0:3]
+    dst#[mask > 0.0] = src
+    if aliased.[0] != 10.0 || aliased.[1] != 10.0 || aliased.[2] != 30.0 || aliased.[3] != 30.0 { return 6 }
+
+    return 0
+}
+"#;
+    let pure_c = suz::compile(pure_source.as_bytes()).expect("pure masked bulk writes compile");
+    assert!(
+        pure_c.contains("suz_bulk_old_"),
+        "expected branchless select local in generated C:\n{pure_c}"
+    );
+    assert!(
+        pure_c.contains("? suz_bulk_new_"),
+        "expected branchless ternary select in generated C:\n{pure_c}"
+    );
+    // すべてのマスク付き一括書き込みループ本体に条件分岐 if が残っていないことを確認する。
+    for block in pure_c.split("for (size_t suz_bulk_i_").skip(1) {
+        let body = block.split('}').next().unwrap_or("");
+        assert!(
+            !body.contains("if ("),
+            "pure masked bulk loop should not contain conditional store:\n{body}"
+        );
+    }
+    let pure_out = compile_and_run_c23(pure_source, "masked_bulk_branchless_pure.suz");
+    assert_eq!(
+        pure_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&pure_out.stderr)
+    );
+
+    // 失敗しうる演算・or・失敗しうるas・演算子メソッド・失敗しうるマスクは条件付き書き込みを維持する。
+    for (name, source) in [
+        (
+            "checked_add",
+            r#"
+fn main() -> u8 {
+    fix d: #[i32] = new #[2147483647, 1]
+    fix v: .[i32] = .[1, 2]
+    fix m: .[i32] = .[0, 1]
+    d#[m > 0] = d + v
+    if d.[0] != 2147483647 || d.[1] != 3 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "int_div",
+            r#"
+fn main() -> u8 {
+    fix out: #[i32] = new #[9, 9]
+    fix a: .[i32] = .[10, 20]
+    fix b: .[i32] = .[0, 4]
+    out#[b != 0] = a / b
+    if out.[0] != 9 || out.[1] != 5 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "fallible_cast_or",
+            r#"
+fn bump(c: mut i64) -> i32 {
+    #c = .c + 1
+    return -1
+}
+fn main() -> u8 {
+    fix calls = new 0
+    fix out: #[i32] = new #[7, 7]
+    fix x: .[f64] = .[1.0e20, 3.0]
+    fix m: .[i32] = .[0, 1]
+    out#[m > 0] = x as i32 or bump(calls)
+    if out.[0] != 7 || out.[1] != 3 || .calls != 0 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "operator_method",
+            r#"
+struct Boxed { v: i32 }
+fn Boxed.+(other: Boxed) -> Boxed {
+    return Boxed { v: self.v + other.v }
+}
+fn main() -> u8 {
+    fix a = new #[Boxed { v: 2147483647 }, Boxed { v: 1 }]
+    fix b = new #[Boxed { v: 1 }, Boxed { v: 2 }]
+    fix m: .[i32] = .[0, 1]
+    a#[m > 0] = a + b
+    if a.[0].v != 2147483647 || a.[1].v != 3 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "fallible_mask",
+            r#"
+fn main() -> u8 {
+    fix a: .[i32] = .[0, 5]
+    fix b: .[i32] = .[0, 2]
+    fix dst: #[i32] = new #[9, 9]
+    dst#[0 < a < (10 / b)] = 1
+    if dst.[0] != 9 || dst.[1] != 9 { return 1 }
+    return 0
+}
+"#,
+        ),
+    ] {
+        let c = suz::compile(source.as_bytes()).expect(name);
+        assert!(
+            !c.contains("suz_bulk_old_"),
+            "{name} must keep conditional masked write instead of branchless select:\n{c}"
+        );
+        let out = compile_and_run_c23(source, &format!("masked_bulk_conditional_{name}.suz"));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{name} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
