@@ -372,23 +372,66 @@ fn main() -> u8 {
         );
     }
 
-    // ゼロ除算検査を省いても INT_MIN / -1 の桁あふれ検査は残る。
-    let overflow_src = r#"
+    // ゼロ除算検査を省いても INT_MIN / -1 の桁あふれ検査は残る（i8・i32・i64）。
+    for (name, ty, min_lit) in [
+        ("i8", "i8", "-128"),
+        ("i32", "i32", "-2147483648"),
+        ("i64", "i64", "-9223372036854775808"),
+    ] {
+        let overflow_src = format!(
+            r#"
 @expects(n != 0)
-fn dv(x: i32, n: i32) -> i32 {
+fn dv(x: {ty}, n: {ty}) -> {ty} {{
     return x / n
-}
-fn main() -> u8 {
-    fix lo: i32 = -2147483648
+}}
+fn main() -> u8 {{
+    fix lo: {ty} = {min_lit}
     fix r = dv(lo, -1)
     return r as u8 or 0
+}}
+"#
+        );
+        let out = crate::test_util::compile_and_run_c23(
+            &overflow_src,
+            &format!("div-proven-overflow-{name}.suz"),
+        );
+        assert_eq!(out.status.code(), Some(101), "{name}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("[rt.int-overflow]"),
+            "expected int-overflow panic for {name} INT_MIN / -1, got: {stderr}"
+        );
+    }
+
+    // ゼロ除算検査を省いた % で、INT_MIN % -1 が 0 を返す（i8・i32・i64）。
+    let rem_min_src = r#"
+fn rem_i8(x: i8, n: i8) -> i8 {
+    if n != 0 { return x % n }
+    return 1
+}
+fn rem_i32(x: i32, n: i32) -> i32 {
+    if n != 0 { return x % n }
+    return 1
+}
+fn rem_i64(x: i64, n: i64) -> i64 {
+    if n != 0 { return x % n }
+    return 1
+}
+fn main() -> u8 {
+    fix lo8: i8 = -128
+    fix lo32: i32 = -2147483648
+    fix lo64: i64 = -9223372036854775808
+    if rem_i8(lo8, -1) != 0 { return 1 }
+    if rem_i32(lo32, -1) != 0 { return 2 }
+    if rem_i64(lo64, -1) != 0 { return 3 }
+    return 0
 }
 "#;
-    let out = crate::test_util::compile_and_run_c23(overflow_src, "div-proven-overflow.suz");
-    assert_eq!(out.status.code(), Some(101), "{out:?}");
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let c_rem = suz::compile(rem_min_src.as_bytes()).unwrap();
     assert!(
-        stderr.contains("[rt.int-overflow]"),
-        "expected int-overflow panic for INT32_MIN / -1, got: {stderr}"
+        !c_rem.contains("suz_cmp_1.magnitude == 0"),
+        "expected no zero-divisor branch for guarded rem:\n{c_rem}"
     );
+    let out_rem = crate::test_util::compile_and_run_c23(rem_min_src, "rem-proven-int-min.suz");
+    assert_eq!(out_rem.status.code(), Some(0), "{out_rem:?}");
 }

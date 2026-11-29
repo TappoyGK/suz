@@ -265,22 +265,22 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
 
     fn from_sorted(entries: Vec<(K, V)>) -> Self {
         fn build<K: Ord + Clone, V: Clone>(
-            slice: &mut [Option<(K, V)>],
+            iter: &mut std::vec::IntoIter<(K, V)>,
+            len: usize,
         ) -> Option<Rc<PMapNode<K, V>>> {
-            if slice.is_empty() {
+            if len == 0 {
                 return None;
             }
-            let mid = slice.len() / 2;
-            let (left_slice, rest) = slice.split_at_mut(mid);
-            let (mid_slot, right_slice) = rest.split_first_mut().unwrap();
-            let (key, val) = mid_slot.take().unwrap();
-            let left = build(left_slice);
-            let right = build(right_slice);
+            let left_len = len / 2;
+            let left = build(iter, left_len);
+            let (key, val) = iter.next().unwrap();
+            let right = build(iter, len - left_len - 1);
             Some(PMap::make_node(key, val, left, right))
         }
-        let mut slots: Vec<Option<(K, V)>> = entries.into_iter().map(Some).collect();
+        let len = entries.len();
+        let mut iter = entries.into_iter();
         Self {
-            root: build(&mut slots),
+            root: build(&mut iter, len),
         }
     }
 
@@ -1398,5 +1398,97 @@ impl Facts {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_balanced_bst<K: Ord, V>(node: Option<&Rc<PMapNode<K, V>>>) -> i32 {
+        let Some(n) = node else {
+            return 0;
+        };
+        if let Some(l) = n.left.as_ref() {
+            assert!(l.key < n.key, "left child must be smaller than parent");
+        }
+        if let Some(r) = n.right.as_ref() {
+            assert!(n.key < r.key, "right child must be larger than parent");
+        }
+        let lh = assert_balanced_bst(n.left.as_ref());
+        let rh = assert_balanced_bst(n.right.as_ref());
+        assert!(
+            (lh - rh).abs() <= 1,
+            "AVL balance violated: left={lh}, right={rh}"
+        );
+        let expected_h = 1 + lh.max(rh);
+        assert_eq!(i32::from(n.height), expected_h);
+        expected_h
+    }
+
+    #[test]
+    fn pmap_from_sorted_builds_balanced_avl_tree() {
+        for n in 0..=64usize {
+            let entries: Vec<(usize, usize)> = (0..n).map(|i| (i * 2, i * 10)).collect();
+            let map = PMap::from_sorted(entries);
+            assert_balanced_bst(map.root.as_ref());
+            let mut visited = Vec::new();
+            map.for_each(&mut |k, v| visited.push((*k, *v)));
+            assert_eq!(visited.len(), n);
+            for (i, &entry) in visited.iter().enumerate() {
+                assert_eq!(map.get(&(i * 2)), Some(&(i * 10)));
+                assert_eq!(entry, (i * 2, i * 10));
+            }
+            assert_eq!(map.get(&(n * 2 + 1)), None);
+        }
+    }
+
+    #[test]
+    fn shared_pending_join_isolates_added_predicates_and_shares_base() {
+        let loc1 = Location { line: 1, column: 1 };
+        let loc2 = Location { line: 2, column: 1 };
+        let loc3 = Location { line: 3, column: 1 };
+        let p_common = PredExpr::compare(
+            ComparisonOperator::NotEqual,
+            PredExpr::Local(1),
+            PredExpr::Int(0),
+            true,
+        );
+        let p_only_a = PredExpr::compare(
+            ComparisonOperator::NotEqual,
+            PredExpr::Local(2),
+            PredExpr::Int(0),
+            true,
+        );
+
+        let mut left = Facts::default();
+        left.add_predicate(p_common.clone(), loc1);
+        left.add_diff(Term::Zero, Term::Local(1), -5, Origins::One(loc1));
+
+        let mut right = Facts::default();
+        right.add_predicate(p_common.clone(), loc2);
+        right.add_diff(Term::Zero, Term::Local(1), -3, Origins::One(loc2));
+
+        let mut joined_a = Facts::join_all(&[left, right]);
+        let joined_b = joined_a.clone();
+        // 両者とも未解決のまま共有している。
+        let base_a = joined_a.pending_join.as_ref().unwrap().base.clone();
+        let base_b = joined_b.pending_join.as_ref().unwrap().base.clone();
+        assert!(Rc::ptr_eq(&base_a, &base_b));
+        assert!(base_a.resolved.get().is_none());
+
+        // 片方だけへ述語を追加しても、もう片方には波及しない。
+        joined_a.add_predicate(p_only_a.clone(), loc3);
+        assert!(Rc::ptr_eq(
+            &joined_a.pending_join.as_ref().unwrap().base,
+            &base_b
+        ));
+        assert_eq!(joined_a.has_predicate(&p_only_a), Some(loc3));
+        assert_eq!(joined_b.has_predicate(&p_only_a), None);
+        // 共通の条件・辺は双方で導け、共有された LazyJoin は実体化済み。
+        assert_eq!(joined_a.has_predicate(&p_common), Some(loc1));
+        assert_eq!(joined_b.has_predicate(&p_common), Some(loc1));
+        assert!(base_a.resolved.get().is_some());
+        assert_eq!(joined_b.proven_bounds(&Term::Local(1)).0, Some(3));
     }
 }

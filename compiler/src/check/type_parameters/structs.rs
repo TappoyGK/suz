@@ -76,7 +76,7 @@ impl Structs {
                 #[cfg(test)]
                 self.property_cache_misses
                     .set(self.property_cache_misses.get() + 1);
-                let declaration = self.get(id);
+                let declaration = self.declarations.borrow()[id].clone();
                 let result = declaration
                     .fields
                     .iter()
@@ -140,7 +140,7 @@ impl Structs {
                 #[cfg(test)]
                 self.property_cache_misses
                     .set(self.property_cache_misses.get() + 1);
-                let declaration = self.get(id);
+                let declaration = self.declarations.borrow()[id].clone();
                 let total: u64 = declaration
                     .fields
                     .iter()
