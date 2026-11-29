@@ -1,11 +1,14 @@
 //! 外部関数の名前、C固有型の変換、バイト列取得の型とtrusted境界を検査する。
 use super::scope::Signature;
 use crate::{Diagnostic, ErrorKind, ast::Program};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 pub(super) fn signatures(
     program: &Program,
-    signatures: &mut BTreeMap<String, Signature>,
+    signatures: &mut BTreeMap<String, Rc<Signature>>,
 ) -> Result<(), Diagnostic> {
     let mut c_names = BTreeSet::new();
     for (index, function) in program.externs.iter().enumerate() {
@@ -31,7 +34,7 @@ pub(super) fn signatures(
         }
         signatures.insert(
             function.name.clone(),
-            Signature {
+            Rc::new(Signature {
                 type_parameters: 0,
                 type_parameter_names: None,
                 needs: Vec::new(),
@@ -44,7 +47,7 @@ pub(super) fn signatures(
                 parameters: function.parameters.iter().map(|p| p.ty).collect(),
                 result: function.result,
                 errors: Vec::new(),
-            },
+            }),
         );
     }
     for function in &program.externs {
