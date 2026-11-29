@@ -4,8 +4,6 @@
 mod pmap;
 mod predicates;
 mod terms;
-#[cfg(test)]
-mod tests;
 
 pub(in crate::check) use predicates::PredExpr;
 pub(in crate::check) use terms::{Affine, Origins, Term};
@@ -943,3 +941,6 @@ impl Facts {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;
