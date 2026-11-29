@@ -90,6 +90,11 @@ pub(in crate::codegen) fn emit_bulk_write(
     } else {
         None
     };
+    let target_soa_leaf = if !bulk.slice {
+        immutable_soa_leaf(&bulk.target, context)
+    } else {
+        None
+    };
     enum BulkArraySource {
         SameAsDst,
         Shared(usize),
@@ -99,6 +104,7 @@ pub(in crate::codegen) fn emit_bulk_write(
             soa: bool,
             length_proven: bool,
             location: Location,
+            disjoint_from_dst: bool,
         },
     }
     let mut seen_immutable_inputs: std::collections::BTreeMap<(usize, Type, bool), usize> =
@@ -116,6 +122,11 @@ pub(in crate::codegen) fn emit_bulk_write(
                 let in_array = context.arrays.get(expr.ty.array_id().unwrap());
                 let elem_ty = in_array.element;
                 let in_soa = in_array.soa;
+                let disjoint_from_dst = target_soa_leaf.is_some_and(|(dst_root, dst_leaf)| {
+                    immutable_soa_leaf(expr, context).is_some_and(|(in_root, in_leaf)| {
+                        in_root == dst_root && in_leaf != dst_leaf
+                    })
+                });
                 let source = if immutable_target_local.is_some_and(|target_id| {
                     matches!(expr.value, Value::Local(in_id) if in_id == target_id)
                         && elem_ty == out_elem_ty
@@ -142,6 +153,7 @@ pub(in crate::codegen) fn emit_bulk_write(
                             soa: in_soa,
                             length_proven: *length_proven,
                             location: *location,
+                            disjoint_from_dst,
                         }
                     }
                 } else {
@@ -158,6 +170,7 @@ pub(in crate::codegen) fn emit_bulk_write(
                         soa: in_soa,
                         length_proven: *length_proven,
                         location: *location,
+                        disjoint_from_dst,
                     }
                 };
                 array_inputs.push((*elem_id, source));
@@ -506,13 +519,21 @@ pub(in crate::codegen) fn emit_bulk_write(
 
     let has_side_effect_call =
         bulk_has_call(&bulk.element_value) || bulk.mask.as_ref().is_some_and(mask_has_call);
-    let distinct_inputs: Vec<(usize, Type)> = array_inputs
+    let distinct_inputs: Vec<(usize, Type, bool)> = array_inputs
         .iter()
         .enumerate()
         .filter_map(|(j, (_, source))| match source {
-            BulkArraySource::Own { elem_ty, .. } => Some((j, *elem_ty)),
+            BulkArraySource::Own {
+                elem_ty,
+                disjoint_from_dst,
+                ..
+            } => Some((j, *elem_ty, *disjoint_from_dst)),
             BulkArraySource::SameAsDst | BulkArraySource::Shared(_) => None,
         })
+        .collect();
+    let unchecked_inputs: Vec<(usize, Type)> = distinct_inputs
+        .iter()
+        .filter_map(|&(j, elem_ty, disjoint)| (!disjoint).then_some((j, elem_ty)))
         .collect();
 
     let resolve_names = |dst_name: &str, prefix: &str| -> Vec<String> {
@@ -532,15 +553,23 @@ pub(in crate::codegen) fn emit_bulk_write(
         let dst_name = format!("suz_bulk_dst_raw_{bid}");
         let in_names = resolve_names(&dst_name, "suz_bulk_in_raw");
         emit_loop(c, &inner, &dst_name, &in_names, context);
-    } else if distinct_inputs.is_empty() {
+    } else if unchecked_inputs.is_empty() {
         let dst_name = format!("suz_bulk_dst_{bid}");
         writeln!(
             c,
             "{inner}{dst_c_ty} *restrict {dst_name} = suz_bulk_dst_raw_{bid};"
         )
         .unwrap();
-        let in_names = vec![dst_name.clone(); array_inputs.len()];
-        emit_loop(c, &inner, &dst_name, &in_names, context);
+        for &(j, elem_ty, _) in &distinct_inputs {
+            let in_c_ty = elem_ty.c_name();
+            writeln!(
+                c,
+                "{inner}const {in_c_ty} *restrict suz_bulk_in_{bid}_{j} = suz_bulk_in_raw_{bid}_{j};"
+            )
+            .unwrap();
+        }
+        let restrict_ins = resolve_names(&dst_name, "suz_bulk_in");
+        emit_loop(c, &inner, &dst_name, &restrict_ins, context);
     } else {
         writeln!(
             c,
@@ -552,7 +581,7 @@ pub(in crate::codegen) fn emit_bulk_write(
             "{inner}const uintptr_t suz_bulk_dst_hi_{bid} = suz_bulk_dst_lo_{bid} + suz_bulk_n_{bid} * sizeof({dst_c_ty});"
         )
         .unwrap();
-        let disjoint_cond = distinct_inputs
+        let disjoint_cond = unchecked_inputs
             .iter()
             .map(|&(j, elem_ty)| {
                 let in_c_ty = elem_ty.c_name();
@@ -572,7 +601,7 @@ pub(in crate::codegen) fn emit_bulk_write(
             "{branch_indent}{dst_c_ty} *restrict {dst_name} = suz_bulk_dst_raw_{bid};"
         )
         .unwrap();
-        for &(j, elem_ty) in &distinct_inputs {
+        for &(j, elem_ty, _) in &distinct_inputs {
             let in_c_ty = elem_ty.c_name();
             writeln!(
                 c,
@@ -593,6 +622,40 @@ pub(in crate::codegen) fn emit_bulk_write(
     }
 
     writeln!(c, "{indent}}}").unwrap();
+}
+
+/// 不変ローカルの SoA 参照から直接取り出した葉の列であれば `(root_local_id, leaf_offset)` を返す。
+fn immutable_soa_leaf(
+    expr: &CheckedExpression,
+    context: &ExpressionContext,
+) -> Option<(usize, usize)> {
+    let mut offset = 0usize;
+    let mut current = expr;
+    let mut saw_column = false;
+    while let Value::SoaColumn {
+        target,
+        leaf_offset,
+        leaf_count,
+        ..
+    } = &current.value
+    {
+        if !saw_column && *leaf_count != 1 {
+            return None;
+        }
+        saw_column = true;
+        offset += *leaf_offset;
+        current = target;
+    }
+    if !saw_column {
+        return None;
+    }
+    if let Value::Local(id) = current.value
+        && context.immutable_locals.contains(&id)
+    {
+        Some((id, offset))
+    } else {
+        None
+    }
 }
 
 fn emit_bulk_mask(mask: &crate::check::ir::CheckedMask, context: &mut ExpressionContext) -> String {

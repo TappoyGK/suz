@@ -350,3 +350,48 @@ fn main() -> u8 {
     return lookup(c)
 }
 ```
+
+### array-119 論理積の連鎖の否定側で全経路から導ける添字範囲を保証する
+- 主根拠：`[array.bounds-proof]`
+- 結果：正常終了
+
+`m <= len a && k <= len a` のもとで `if x >= m && x >= k && x >= len a` の偽の側へ進む 3 経路はいずれも `x < len a` を導けるため、`else` 側では `or` なしで `a.[x]` を読み出せる。
+
+```suz
+fn f(a: .[i64], x: len_t, m: len_t, k: len_t) -> i64 {
+    if m <= len a && k <= len a {
+        if x >= m && x >= k && x >= len a { return 0 } else { return a.[x] }
+    }
+    return 0
+}
+fn main() -> u8 {
+    fix a = new #[1, 2, 3]
+    if f(a, 1, 2, 3) == 2 {
+        return 0
+    }
+    return 1
+}
+```
+
+### array-120 論理積の連鎖の否定側で保証された添字へのorは警告になる
+- 主根拠：`[array.redundant-handler]`
+- 補助根拠：`[array.bounds-proof]`・`[array.access-handler]`
+- 結果：正常終了 / 警告：`[array.redundant-handler]` 3:76
+
+`array-119` と同じ条件で `a.[x]` の範囲内が保証されているため、不要な `or` は `[array.redundant-handler]` の警告となる。
+
+```suz
+fn f(a: .[i64], x: len_t, m: len_t, k: len_t) -> i64 {
+    if m <= len a && k <= len a {
+        if x >= m && x >= k && x >= len a { return 0 } else { return a.[x] or 0 }
+    }
+    return 0
+}
+fn main() -> u8 {
+    fix a = new #[1, 2, 3]
+    if f(a, 1, 2, 3) == 2 {
+        return 0
+    }
+    return 1
+}
+```

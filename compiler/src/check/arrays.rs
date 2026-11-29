@@ -788,22 +788,7 @@ pub(super) fn write_target(
 
 /// Cのパディングやポインタ幅によらず必要な最小バイト数。環境依存の配置は生成Cで追加検査する。
 fn minimum_size(ty: Type, scope: &Scope) -> u64 {
-    match ty {
-        Type::Integer(t) => u64::from(t.bits().div_ceil(8)),
-        Type::Range(t) => u64::from(t.base.bits().div_ceil(8)),
-        Type::Enum(t) => u64::from(t.base.bits().div_ceil(8)),
-        Type::Float(crate::ast::FloatType::F64) => 8,
-        Type::Float(crate::ast::FloatType::F32) | Type::Char => 4,
-        Type::Text => 17,
-        Type::Struct(id) => scope
-            .structs
-            .get(id)
-            .fields
-            .iter()
-            .map(|f| minimum_size(f.ty, scope))
-            .sum(),
-        _ => 1,
-    }
+    scope.structs.minimum_size(ty)
 }
 
 /// 定数配列の要素と寸法はコンパイル時に確定させる。newの初期値はこの制限を受けない。
@@ -873,16 +858,5 @@ fn constant_element_type(
 
 /// 配列への参照を含む値にも比較を認めない。フィールドを通した比較も同じ規則で診断する。
 pub(super) fn contains_reference(ty: Type, scope: &Scope) -> bool {
-    if ty.array_id().is_some() {
-        return true;
-    }
-    match ty {
-        Type::Struct(id) => scope
-            .structs
-            .get(id)
-            .fields
-            .iter()
-            .any(|f| contains_reference(f.ty, scope)),
-        _ => false,
-    }
+    scope.structs.contains_array_reference(ty)
 }

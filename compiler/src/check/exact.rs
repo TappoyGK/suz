@@ -24,6 +24,7 @@ pub(crate) struct Exact {
     pub range: Option<Range>,
     pub domains: Option<Box<SubstitutionRanges>>,
     pub location: Location,
+    pub proven_nonzero: bool,
 }
 #[derive(Clone)]
 pub(crate) enum ExactKind {
@@ -228,6 +229,10 @@ fn build<const DECLARED_OPERATIONS: bool>(
         }
         range
     };
+    let proven_nonzero = range.is_some_and(|r| r.min > Int::ZERO || r.max < Int::ZERO)
+        || (domains.is_none()
+            && exact_affine(&kind, bindings)
+                .is_some_and(|a| bindings.array_bounds.facts.borrow().proves_nonzero(&a)));
     Ok(Exact {
         arithmetic: is_operator(expr)
             || matches!(expr.kind, ExpressionKind::Integer { negative: true, .. }),
@@ -235,7 +240,31 @@ fn build<const DECLARED_OPERATIONS: bool>(
         range,
         domains,
         location,
+        proven_nonzero,
     })
+}
+
+fn exact_affine(kind: &ExactKind, bindings: &Scope) -> Option<super::arrays::facts::Affine> {
+    match kind {
+        ExactKind::Literal(n) => n.to_i128().map(super::arrays::facts::Affine::constant),
+        ExactKind::Leaf(value) => super::arrays::bounds::affine(value, bindings),
+        ExactKind::Binary(BinaryOperator::Add, a, b) => {
+            if let ExactKind::Literal(k) = &b.kind {
+                return exact_affine(&a.kind, bindings)?.shifted(k.to_i128()?);
+            }
+            if let ExactKind::Literal(k) = &a.kind {
+                return exact_affine(&b.kind, bindings)?.shifted(k.to_i128()?);
+            }
+            None
+        }
+        ExactKind::Binary(BinaryOperator::Subtract, a, b) => {
+            if let ExactKind::Literal(k) = &b.kind {
+                return exact_affine(&a.kind, bindings)?.shifted(k.to_i128()?.checked_neg()?);
+            }
+            None
+        }
+        _ => None,
+    }
 }
 pub(super) fn check(
     expr: &Expression,

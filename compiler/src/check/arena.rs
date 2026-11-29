@@ -18,15 +18,7 @@ pub(super) fn contains(ty: Type, scope: &Scope) -> bool {
 }
 
 fn contains_in(ty: Type, structs: &super::type_parameters::structs::Structs) -> bool {
-    match ty {
-        Type::Pointer { .. } | Type::ArrayRef { mutable: true, .. } => true,
-        Type::Struct(id) => structs
-            .get(id)
-            .fields
-            .iter()
-            .any(|f| contains_in(f.ty, structs)),
-        _ => false,
-    }
+    structs.contains_arena_mutable_or_pointer(ty)
 }
 
 // textとCのバイト列は、Suzから読み書きできる参照先の型を持たない。
@@ -40,14 +32,7 @@ fn reference_target(ty: Type) -> Option<Type> {
 }
 
 fn contains_references(ty: Type, structs: &super::type_parameters::structs::Structs) -> bool {
-    match ty {
-        Type::Struct(id) => structs
-            .get(id)
-            .fields
-            .iter()
-            .any(|field| contains_references(field.ty, structs)),
-        _ => reference_target(ty).is_some(),
-    }
+    structs.contains_arena_references(ty)
 }
 
 // ポインタの寿命と、関数候補の流れに必要な解析を別々に記録する。

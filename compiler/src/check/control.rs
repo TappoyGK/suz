@@ -446,6 +446,7 @@ pub(super) fn lower_return_handler(
             })),
             range: left.range,
             location: left.location,
+            proven_nonzero: left.proven_nonzero,
         };
         let old = std::mem::replace(left, Box::new(replacement));
         statements.push(CheckedStatement::Binding {

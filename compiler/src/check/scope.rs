@@ -181,16 +181,7 @@ pub(super) struct Scope {
 }
 impl Scope {
     pub fn contains_function(&self, ty: Type) -> bool {
-        match ty {
-            Type::StaticFunction(_) | Type::Function(_) => true,
-            Type::Struct(id) => self
-                .structs
-                .get(id)
-                .fields
-                .iter()
-                .any(|f| self.contains_function(f.ty)),
-            _ => false,
-        }
+        self.structs.contains_function(ty)
     }
     pub fn intern_function(&self, signature: crate::ast::FunctionType) -> Type {
         Type::StaticFunction(self.structs.shapes.intern(signature))

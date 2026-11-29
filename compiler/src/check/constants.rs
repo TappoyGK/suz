@@ -958,6 +958,7 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
                 kind: super::exact::ExactKind::Literal(n),
                 range: Some(crate::numeric::Range::point(n)),
                 location: e.location,
+                proven_nonzero: n != crate::numeric::Int::ZERO,
             }))
         }
         Type::Void => return None,

@@ -34,14 +34,17 @@ pub(in crate::codegen) fn allocate(
     let elem_c = array.element.c_name();
     let all_leaves = leaves(struct_id, context);
     let mut c = String::from("({ ");
+    let mut asserted = std::collections::BTreeSet::new();
     for count in &metadata.constant_counts {
         for leaf in &all_leaves {
             let l_ty = leaf.ty.c_name();
-            write!(
-                c,
-                r#"_Static_assert(UINT64_C({count}) <= SIZE_MAX / sizeof({l_ty}), "array byte size overflows size_t [array.layout]"); "#
-            )
-            .unwrap();
+            if asserted.insert((*count, l_ty.clone())) {
+                write!(
+                    c,
+                    r#"_Static_assert(UINT64_C({count}) <= SIZE_MAX / sizeof({l_ty}), "array byte size overflows size_t [array.layout]"); "#
+                )
+                .unwrap();
+            }
         }
     }
     for (i, val) in values.iter().enumerate() {
@@ -232,15 +235,18 @@ pub(in crate::codegen) fn constant(
         let id = context.constant_arrays.len();
         context.constant_arrays.insert(key, id);
         let size = count.max(1);
+        let mut asserted = std::collections::BTreeSet::new();
         for (col_idx, (leaf, initial)) in all_leaves.iter().zip(&col_initials).enumerate() {
             let l_ty = leaf.ty.c_name();
             let name = format!("suz_constant_array_{id}_col_{col_idx}");
             for c_cnt in &metadata.constant_counts {
-                writeln!(
-                    context.constant_array_data,
-                    r#"_Static_assert(UINT64_C({c_cnt}) <= SIZE_MAX / sizeof({l_ty}), "array byte size overflows size_t [array.layout]");"#
-                )
-                .unwrap();
+                if asserted.insert((*c_cnt, l_ty.clone())) {
+                    writeln!(
+                        context.constant_array_data,
+                        r#"_Static_assert(UINT64_C({c_cnt}) <= SIZE_MAX / sizeof({l_ty}), "array byte size overflows size_t [array.layout]");"#
+                    )
+                    .unwrap();
+                }
             }
             let static_initial = initial.iter().all(|(_, lit)| *lit);
             if static_initial {

@@ -279,6 +279,15 @@ pub(super) fn emit_block(
                                 format!("suz_cursor_{id} -= suz_more_{id}")
                             };
                             writeln!(c, "{indent}    for (; suz_more_{id}; suz_more_{id} = suz_cursor_{id} > suz_start_{id}, {step}) {{").unwrap();
+                        } else if !inclusive && !character {
+                            // 半開区間では cursor < end のとき cursor + 1 <= end のため、加算で桁あふれしない。
+                            writeln!(c, "{indent}    {ty} suz_cursor_{id} = suz_start_{id};")
+                                .unwrap();
+                            writeln!(
+                                c,
+                                "{indent}    for (; suz_cursor_{id} < suz_end_{id}; ++suz_cursor_{id}) {{"
+                            )
+                            .unwrap();
                         } else {
                             writeln!(c, "{indent}    {ty} suz_cursor_{id} = suz_start_{id};")
                                 .unwrap();

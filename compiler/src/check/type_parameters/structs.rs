@@ -26,6 +26,15 @@ pub(in crate::check) struct Structs {
     original_count: usize,
     enums: Vec<crate::ast::EnumDeclaration>,
     ranges: Vec<crate::ast::RangeDeclaration>,
+    contains_array_ref_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_pointer_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_arena_ref_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_function_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_arena_mutable_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_c_type_cache: RefCell<BTreeMap<usize, bool>>,
+    minimum_size_cache: RefCell<BTreeMap<usize, u64>>,
+    #[cfg(test)]
+    pub(in crate::check) property_cache_misses: std::cell::Cell<usize>,
 }
 impl From<Vec<StructDeclaration>> for Structs {
     fn from(declarations: Vec<StructDeclaration>) -> Self {
@@ -51,6 +60,96 @@ impl Structs {
     }
     pub fn get(&self, id: usize) -> Rc<StructDeclaration> {
         self.declarations.borrow()[self.canonical_id(id)].clone()
+    }
+    fn type_contains(
+        &self,
+        ty: Type,
+        cache: &RefCell<BTreeMap<usize, bool>>,
+        leaf: fn(Type) -> bool,
+    ) -> bool {
+        match ty {
+            Type::Struct(id) => {
+                let id = self.canonical_id(id);
+                if let Some(&cached) = cache.borrow().get(&id) {
+                    return cached;
+                }
+                #[cfg(test)]
+                self.property_cache_misses
+                    .set(self.property_cache_misses.get() + 1);
+                let declaration = self.declarations.borrow()[id].clone();
+                let result = declaration
+                    .fields
+                    .iter()
+                    .any(|field| self.type_contains(field.ty, cache, leaf));
+                cache.borrow_mut().insert(id, result);
+                result
+            }
+            other => leaf(other),
+        }
+    }
+    pub fn contains_array_reference(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_array_ref_cache, |t| {
+            t.array_id().is_some()
+        })
+    }
+    pub fn contains_pointer(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_pointer_cache, |t| {
+            matches!(
+                t,
+                Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer
+            )
+        })
+    }
+    pub fn contains_arena_references(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_arena_ref_cache, |t| {
+            matches!(t, Type::ArrayRef { .. } | Type::Text | Type::CPointer)
+                || t.pointee().is_some()
+        })
+    }
+    pub fn contains_function(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_function_cache, |t| {
+            matches!(t, Type::StaticFunction(_) | Type::Function(_))
+        })
+    }
+    pub fn contains_arena_mutable_or_pointer(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_arena_mutable_cache, |t| {
+            matches!(
+                t,
+                Type::Pointer { .. } | Type::ArrayRef { mutable: true, .. }
+            )
+        })
+    }
+    pub fn contains_c_type(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_c_type_cache, |t| {
+            matches!(t, Type::CPointer | Type::CInteger(_))
+        })
+    }
+    pub fn minimum_size(&self, ty: Type) -> u64 {
+        match ty {
+            Type::Integer(t) => u64::from(t.bits().div_ceil(8)),
+            Type::Range(t) => u64::from(t.base.bits().div_ceil(8)),
+            Type::Enum(t) => u64::from(t.base.bits().div_ceil(8)),
+            Type::Float(crate::ast::FloatType::F64) => 8,
+            Type::Float(crate::ast::FloatType::F32) | Type::Char => 4,
+            Type::Text => 17,
+            Type::Struct(id) => {
+                let id = self.canonical_id(id);
+                if let Some(&cached) = self.minimum_size_cache.borrow().get(&id) {
+                    return cached;
+                }
+                #[cfg(test)]
+                self.property_cache_misses
+                    .set(self.property_cache_misses.get() + 1);
+                let declaration = self.declarations.borrow()[id].clone();
+                let total: u64 = declaration
+                    .fields
+                    .iter()
+                    .fold(0u64, |acc, f| acc.saturating_add(self.minimum_size(f.ty)));
+                self.minimum_size_cache.borrow_mut().insert(id, total);
+                total
+            }
+            _ => 1,
+        }
     }
     fn canonical_id(&self, mut id: usize) -> usize {
         while let Some(&next) = self.aliases.borrow().get(&id) {
@@ -105,6 +204,13 @@ impl Structs {
             let before = self.shapes.alias_count() + self.aliases.borrow().len();
             let mut instances = self.instances.borrow_mut();
             instances.clear();
+            self.contains_array_ref_cache.borrow_mut().clear();
+            self.contains_pointer_cache.borrow_mut().clear();
+            self.contains_arena_ref_cache.borrow_mut().clear();
+            self.contains_function_cache.borrow_mut().clear();
+            self.contains_arena_mutable_cache.borrow_mut().clear();
+            self.contains_c_type_cache.borrow_mut().clear();
+            self.minimum_size_cache.borrow_mut().clear();
             let count = self.declarations.borrow().len();
             for id in 0..count {
                 if self.aliases.borrow().contains_key(&id) {
@@ -875,3 +981,6 @@ impl Structs {
         Ok(Type::Struct(id))
     }
 }
+
+#[cfg(test)]
+mod tests;

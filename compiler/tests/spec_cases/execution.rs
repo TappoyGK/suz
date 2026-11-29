@@ -344,3 +344,86 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn half_open_integer_for_loop_omits_suz_more_flag_and_handles_boundaries() {
+    let half_open = r#"
+fn copy_all(src: .[i32; n], out: #[i32; n]) -> void {
+    for i in 0..<len src {
+        fix x = src.[i]
+        out#[i] = x
+    }
+}
+fn main() -> u8 {
+    fix src: .[i32] = .[1, 2, 3]
+    fix out: #[i32] = new #[0; 3]
+    copy_all(src, out)
+    return 0
+}
+"#;
+    let c = suz::compile(half_open.as_bytes()).unwrap();
+    assert!(
+        !c.contains("suz_more_"),
+        "expected no suz_more flag for half-open integer for loop:\n{c}"
+    );
+    assert!(
+        c.contains("++suz_cursor_"),
+        "expected simple increment for half-open integer for loop:\n{c}"
+    );
+
+    let boundary_source = r#"
+fn main() -> u8 {
+    var count_u8: i32 = 0
+    fix lo: u8 = 0
+    fix hi: u8 = 255
+    for i in lo..<hi {
+        count_u8 += 1
+    }
+    if count_u8 != 255 { return 1 }
+
+    var empty_top: i32 = 0
+    for i in hi..<hi {
+        empty_top += 1
+    }
+    if empty_top != 0 { return 2 }
+
+    var empty_rev: i32 = 0
+    fix ten: i32 = 10
+    fix five: i32 = 5
+    for i in ten..<five {
+        empty_rev += 1
+    }
+    if empty_rev != 0 { return 3 }
+
+    var near_max: i32 = 0
+    fix max64: i64 = 9223372036854775807
+    for i in (max64 - 3)..<max64 {
+        near_max += 1
+    }
+    if near_max != 3 { return 4 }
+
+    var inc_u8: i32 = 0
+    for i in lo..=hi {
+        inc_u8 += 1
+    }
+    if inc_u8 != 256 { return 5 }
+
+    var rev_sum: i32 = 0
+    rev j in 0..<10 {
+        rev_sum += j
+    }
+    if rev_sum != 45 { return 6 }
+    return 0
+}
+"#;
+    let c_bounds = suz::compile(boundary_source.as_bytes()).unwrap();
+    // 閉区間と rev の 2 ループだけに suz_more が残る。
+    assert_eq!(
+        c_bounds.matches("_Bool suz_more_").count(),
+        2,
+        "expected suz_more only on inclusive and rev loops:\n{c_bounds}"
+    );
+    let out =
+        crate::test_util::compile_and_run_c23(boundary_source, "for-half-open-boundaries.suz");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
