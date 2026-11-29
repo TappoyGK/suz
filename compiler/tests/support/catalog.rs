@@ -40,7 +40,7 @@ pub fn load(docs: &Path) -> Result<BTreeMap<String, Source>> {
     Ok(sources)
 }
 
-// 二つの目録は同じ表の形式を使い、見出しと行のキーだけが異なる。
+// 目次表（件数）と結果別件数表（件数・設定分）、および欠番一覧を実際の例と照合する。
 pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) -> Result<()> {
     let mut groups = BTreeMap::<&str, usize>::new();
     for id in sources.keys() {
