@@ -419,19 +419,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-022 トップレベルの定数配列もtextbufに埋め込まない
-- 主根拠：`[symbol.interpolation]`
-- 補助根拠：`[array.readonly]`
-- 結果：コンパイルエラー `[symbol.interpolation]` 3:32
-
-```suz
-fix A: .[i32] = .[1]
-fn main() -> u8 {
-    fix message = textbuf "v=${A}"
-    return 0
-}
-```
-
 ### array-023 配列参照へのポインタで内側の権限を変換しない
 - 主根拠：`[array.readonly-conversion]`
 - 補助根拠：`[type.expected]`・`[array.type]`

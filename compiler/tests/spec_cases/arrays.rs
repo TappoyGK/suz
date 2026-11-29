@@ -2214,3 +2214,17 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn migrated_array_interpolation_error_derivatives() {
+    let source = r##"fix A: .[i32] = .[1]
+fn main() -> u8 {
+    fix message = textbuf "v=${A}"
+    return 0
+}
+"##
+    .as_bytes();
+    let error = suz::compile(source).unwrap_err();
+    assert_eq!(error.rule(), "symbol.interpolation", "array-022: {error}");
+    assert_eq!((error.line, error.column), (3, 32), "array-022: {error}");
+}

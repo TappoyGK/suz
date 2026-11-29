@@ -340,25 +340,6 @@ struct Point {
 fn main() -> u8 { return 0 }
 ```
 
-### lex-020 最後の実引数と別の行で閉じる多行リストのカンマ漏れ
-- 主根拠：`[src.trailing-comma]`
-- 結果：コンパイルエラー `[src.trailing-comma]` 9:5
-
-閉じる丸括弧が最後の実引数と別の行にあるので、2の後に末尾カンマが必要。
-
-```suz
-fn sum(left: u8, right: u8) -> u8 {
-    return left + right
-}
-
-fn main() -> u8 {
-    return sum(
-        1,
-        2
-    )
-}
-```
-
 ### lex-021 最後の実引数と同じ行で閉じる多行リスト
 - 主根拠：`[src.trailing-comma]`
 - 結果：正常終了 3
@@ -612,35 +593,6 @@ fn main() -> u8 {
     fix ch = \ab
     return 0
 }
-```
-
-### lex-044 バックスラッシュ直後の空白は文字リテラルとして拒否する
-- 主根拠：`[char.literal]`
-- 結果：コンパイルエラー `[char.literal]` 2:15
-
-```suz
-fn main() -> u8 {
-    fix ch = (\ )
-    return 0
-}
-```
-
-### lex-046 入力の末尾のバックスラッシュは文字リテラルとして拒否する
-- 主根拠：`[char.literal]`
-- 結果：コンパイルエラー `[char.literal]` 2:14
-
-**入力図：**
-
-```text
-fn main() -> u8 {<LF>
-    fix ch = \<EOF>
-```
-
-**保存用のバイト列（16進数）：**
-
-```text
-66 6e 20 6d 61 69 6e 28 29 20 2d 3e 20 75 38 20 7b 0a
-20 20 20 20 66 69 78 20 63 68 20 3d 20 5c
 ```
 
 ### lex-036 整数リテラルの正確な表現と明示的な丸め

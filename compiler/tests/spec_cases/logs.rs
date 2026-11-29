@@ -287,3 +287,37 @@ fn c_string_trigraph_sequences_preserve_output_bytes() {
         "ignore trigraph.suz:4: {text}\ninfo trigraph.suz:6: {text}\ninfo trigraph.suz:7: {text}\npanic trigraph.suz:8:1: {text}\n"
     ).as_bytes());
 }
+
+#[test]
+fn migrated_log_escape_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "log-015",
+            r##"fn main() -> u8 {
+    log info "invalid: \`"
+    return 0
+}
+"##
+            .as_bytes(),
+            "symbol.escape",
+            2,
+            24,
+        ),
+        (
+            "log-017",
+            r##"fn main() -> u8 {
+    log info "invalid: \'"
+    return 0
+}
+"##
+            .as_bytes(),
+            "symbol.escape",
+            2,
+            24,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

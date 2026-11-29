@@ -424,3 +424,41 @@ return 0 }
     .unwrap_err();
     assert!(error.message().contains("void"), "{error:?}");
 }
+
+#[test]
+fn migrated_ffi_type_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "ffi-009",
+            r##"struct Value { n: i32 }
+extern "example.h" { fn consume(value: len_t) -> void }
+fn main() -> u8 {
+
+    return 0
+}
+"##
+            .as_bytes(),
+            "ffi.type",
+            2,
+            25,
+        ),
+        (
+            "ffi-010",
+            r##"struct Value { n: i32 }
+extern "example.h" { fn consume(value: Value) -> void }
+fn main() -> u8 {
+
+    return 0
+}
+"##
+            .as_bytes(),
+            "ffi.type",
+            2,
+            25,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

@@ -147,3 +147,55 @@ fn constant_and_dynamic_float_templates_agree_for_generated_values() {
         .collect();
     float_templates(values);
 }
+
+#[test]
+fn migrated_symbol_template_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "text-042",
+            r##"fn main() -> u8 {
+    fix n: u8 = 1
+    fix s: symbol = "name"
+    fix t = "${n}" as symbol
+    return 0
+}
+"##
+            .as_bytes(),
+            "symbol.template",
+            4,
+            13,
+        ),
+        (
+            "text-043",
+            r##"fn main() -> u8 {
+    fix n: u8 = 1
+    fix s: symbol = "name"
+    fix t = ifexpr true { "${n}" } else { s }
+    return 0
+}
+"##
+            .as_bytes(),
+            "symbol.template",
+            4,
+            27,
+        ),
+        (
+            "text-044",
+            r##"fn main() -> u8 {
+    fix n: u8 = 1
+    fix s: symbol = "name"
+    fix t = s == "${n}"
+    return 0
+}
+"##
+            .as_bytes(),
+            "symbol.template",
+            4,
+            18,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

@@ -159,19 +159,6 @@ fn main() -> u8 {
 }
 ```
 
-### prog-012 自分自身を初期値で参照する
-- 主根拠：`[decl.local-scope]`
-- 結果：コンパイルエラー `[decl.local-scope]` 2:21
-
-valueは自分自身の初期値の式では参照できない。
-
-```suz
-fn main() -> u8 {
-    fix value: u8 = value
-    return value
-}
-```
-
 ### prog-013 ブロック終了後にローカル変数を参照する
 - 主根拠：`[decl.local-scope]`
 - 結果：コンパイルエラー `[decl.local-scope]` 5:12

@@ -170,17 +170,6 @@ info log-008.suz:2: literal: ${value} // text
 next
 ```
 
-### log-015 バッククォートのエスケープは未定義として拒否する
-- 主根拠：`[symbol.escape]`
-- 結果：コンパイルエラー `[symbol.escape]` 2:24
-
-```suz
-fn main() -> u8 {
-    log info "invalid: \`"
-    return 0
-}
-```
-
 ### log-016 テンプレートのUnicodeエスケープ
 - 主根拠：`[symbol.escape]`
 - 結果：正常終了
@@ -189,17 +178,6 @@ fn main() -> u8 {
 fn main() -> u8 {
     fix s = "\u{41}\u{200B}\u{1F600}"
     if s != "A${\u{200B}}😀" { return 1 }
-    return 0
-}
-```
-
-### log-017 シングルクォートのエスケープはテンプレートで拒否する
-- 主根拠：`[symbol.escape]`
-- 結果：コンパイルエラー `[symbol.escape]` 2:24
-
-```suz
-fn main() -> u8 {
-    log info "invalid: \'"
     return 0
 }
 ```

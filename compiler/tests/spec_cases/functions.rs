@@ -231,3 +231,15 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn migrated_void_type_error_derivatives() {
+    let source = r##"struct Item { value: void }
+
+fn main() -> u8 { return 0 }
+"##
+    .as_bytes();
+    let error = suz::compile(source).unwrap_err();
+    assert_eq!(error.rule(), "type.void", "type-005: {error}");
+    assert_eq!((error.line, error.column), (1, 15), "type-005: {error}");
+}

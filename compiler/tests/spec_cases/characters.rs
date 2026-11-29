@@ -332,3 +332,32 @@ fn migrated_char_literal_error_derivatives() {
         );
     }
 }
+
+#[test]
+fn migrated_char_literal_error_derivatives_extra() {
+    for (id, source, rule, line, column) in [
+        (
+            "lex-044",
+            r##"fn main() -> u8 {
+    fix ch = (\ )
+    return 0
+}
+"##
+            .as_bytes(),
+            "char.literal",
+            2,
+            15,
+        ),
+        (
+            "lex-046",
+            b"fn main() -> u8 {\x0a    fix ch = \x5c",
+            "char.literal",
+            2,
+            14,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

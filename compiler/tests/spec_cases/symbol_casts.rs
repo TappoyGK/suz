@@ -143,3 +143,37 @@ fn main() -> u8 {
 }"#,
     );
 }
+
+#[test]
+fn migrated_symbol_cast_handler_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "text-010",
+            r##"fn main() -> u8 {
+    fix value = "256" as% u8
+    return value
+}
+"##
+            .as_bytes(),
+            "symbol.cast-handler",
+            2,
+            23,
+        ),
+        (
+            "text-068",
+            r##"fn main() -> u8 {
+    fix a: u8 = "10" as| u8
+    return a
+}
+"##
+            .as_bytes(),
+            "symbol.cast-handler",
+            2,
+            22,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}
