@@ -173,6 +173,8 @@ pub(super) struct Scope {
     pub structs: Rc<super::type_parameters::structs::Structs>,
     pub functions: Rc<BTreeMap<String, Rc<Signature>>>,
     pub functions_by_id: Rc<Vec<Option<Rc<Signature>>>>,
+    /// 構造体宣言IDごとの二項演算子メソッド署名一覧（`validate_instantiation` の全関数走査を避ける）。
+    pub operator_methods_by_owner: Rc<BTreeMap<usize, Vec<Rc<Signature>>>>,
     pub result: Type,
     pub errors: Rc<Vec<crate::ast::ErrorVariant>>,
     pub current_ensures: Rc<Vec<crate::ast::Contract>>,
@@ -433,6 +435,7 @@ impl Default for Scope {
             structs,
             functions: Rc::default(),
             functions_by_id: Rc::default(),
+            operator_methods_by_owner: Rc::default(),
             result: Type::Integer(IntegerType::U8),
             errors: Rc::default(),
             current_ensures: Rc::default(),
