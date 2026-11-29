@@ -407,6 +407,7 @@ pub(in crate::codegen) fn emit_bulk_write(
     }
 
     let branchless_mask = bulk.mask.is_some()
+        && is_branchless_scalar_elem(out_elem_ty)
         && bulk_is_pure_infallible(&bulk.element_value)
         && bulk.mask.as_ref().is_some_and(mask_is_pure_infallible);
 
@@ -418,32 +419,37 @@ pub(in crate::codegen) fn emit_bulk_write(
         let idx_var = format!("suz_bulk_i_{bid}");
         let old_var = format!("suz_bulk_old_{bid}");
         let new_var = format!("suz_bulk_new_{bid}");
-        let mut saved = Vec::new();
-        if let Some(out_id) = bulk.out_elem_id {
-            let binding = if branchless_mask {
-                old_var.clone()
-            } else {
-                format!("{dst_name}[{idx_var}]")
-            };
-            saved.push((out_id, context.bulk_bindings.insert(out_id, binding)));
-        }
-        for (j, &(elem_id, ref source)) in array_inputs.iter().enumerate() {
-            let binding = if branchless_mask && matches!(source, BulkArraySource::SameAsDst) {
-                old_var.clone()
-            } else {
-                format!("{}[{idx_var}]", in_names[j])
-            };
-            saved.push((elem_id, context.bulk_bindings.insert(elem_id, binding)));
-        }
-        let mask_c = bulk.mask.as_ref().map(|mask| emit_bulk_mask(mask, context));
-        let rhs_c = expression(&bulk.element_value, context);
-        for (id, prev) in saved.into_iter().rev() {
-            if let Some(prev) = prev {
-                context.bulk_bindings.insert(id, prev);
-            } else {
-                context.bulk_bindings.remove(&id);
+        let emit_parts = |use_old_var: bool, context: &mut ExpressionContext| {
+            let mut saved = Vec::new();
+            if let Some(out_id) = bulk.out_elem_id {
+                let binding = if use_old_var {
+                    old_var.clone()
+                } else {
+                    format!("{dst_name}[{idx_var}]")
+                };
+                saved.push((out_id, context.bulk_bindings.insert(out_id, binding)));
             }
-        }
+            for (j, &(elem_id, ref source)) in array_inputs.iter().enumerate() {
+                let binding = if use_old_var && matches!(source, BulkArraySource::SameAsDst) {
+                    old_var.clone()
+                } else {
+                    format!("{}[{idx_var}]", in_names[j])
+                };
+                saved.push((elem_id, context.bulk_bindings.insert(elem_id, binding)));
+            }
+            let mask_c = bulk.mask.as_ref().map(|mask| emit_bulk_mask(mask, context));
+            let rhs_c = expression(&bulk.element_value, context);
+            for (id, prev) in saved.into_iter().rev() {
+                if let Some(prev) = prev {
+                    context.bulk_bindings.insert(id, prev);
+                } else {
+                    context.bulk_bindings.remove(&id);
+                }
+            }
+            (mask_c, rhs_c)
+        };
+        let temp_start = context.temporaries.len();
+        let (mask_c, rhs_c) = emit_parts(false, context);
         writeln!(
             c,
             "{loop_indent}for (size_t {idx_var} = 0; {idx_var} < suz_bulk_n_{bid}; ++{idx_var}) {{"
@@ -451,18 +457,32 @@ pub(in crate::codegen) fn emit_bulk_write(
         .unwrap();
         if let Some(mask_c) = mask_c {
             if branchless_mask {
-                // 要素式とマスクに失敗も副作用もないため、現在値を読んで条件選択で常に書き戻し自動ベクトル化を可能にする。
+                // #if と #else は排他にコンパイルされるため、同じ一時変数番号を再利用して未使用警告を防ぐ。
+                context.temporaries.truncate(temp_start);
+                let (mask_opt, rhs_opt) = emit_parts(true, context);
+                let mask_opt = mask_opt.unwrap();
+                // 最適化ビルドでは条件選択で自動ベクトル化を可能にし、-O0では偽の位置の計算と書き戻しを避ける（[runtime.array-bulk]）。
+                writeln!(c, "#if defined(__OPTIMIZE__)").unwrap();
                 writeln!(
                     c,
                     "{loop_indent}    const {dst_c_ty} {old_var} = {dst_name}[{idx_var}];"
                 )
                 .unwrap();
-                writeln!(c, "{loop_indent}    const {dst_c_ty} {new_var} = {rhs_c};").unwrap();
                 writeln!(
                     c,
-                    "{loop_indent}    {dst_name}[{idx_var}] = ({mask_c}) ? {new_var} : {old_var};"
+                    "{loop_indent}    const {dst_c_ty} {new_var} = {rhs_opt};"
                 )
                 .unwrap();
+                writeln!(
+                    c,
+                    "{loop_indent}    {dst_name}[{idx_var}] = ({mask_opt}) ? {new_var} : {old_var};"
+                )
+                .unwrap();
+                writeln!(c, "#else").unwrap();
+                writeln!(c, "{loop_indent}    if ({mask_c}) {{").unwrap();
+                writeln!(c, "{loop_indent}        {dst_name}[{idx_var}] = {rhs_c};").unwrap();
+                writeln!(c, "{loop_indent}    }}").unwrap();
+                writeln!(c, "#endif").unwrap();
             } else {
                 writeln!(c, "{loop_indent}    if ({mask_c}) {{").unwrap();
                 writeln!(c, "{loop_indent}        {dst_name}[{idx_var}] = {rhs_c};").unwrap();
@@ -586,6 +606,21 @@ fn emit_bulk_mask(mask: &crate::check::ir::CheckedMask, context: &mut Expression
         ),
         CheckedMask::Not(inner) => format!("(!(_Bool)({}))", emit_bulk_mask(inner, context)),
     }
+}
+
+/// 条件選択による自動ベクトル化の対象とするスカラー要素型か判定する。
+/// 構造体などの非スカラー要素はベクトル化の利益がなく、偽の位置での書き戻しコストが増えるため除外する。
+fn is_branchless_scalar_elem(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Integer(_)
+            | Type::Range(_)
+            | Type::Float(_)
+            | Type::Bool
+            | Type::Char
+            | Type::Enum(_)
+            | Type::CInteger(_)
+    )
 }
 
 fn mask_is_pure_infallible(mask: &crate::check::ir::CheckedMask) -> bool {

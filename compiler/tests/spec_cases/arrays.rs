@@ -2181,8 +2181,8 @@ fn main() -> u8 {
 
 #[test]
 fn masked_bulk_write_uses_branchless_select_only_for_pure_infallible_forms() {
-    // 失敗も副作用もない形（f32・f64・i32ラップ・飽和・ビット演算・失敗しないas・SoA列）は
-    // 条件選択（suz_bulk_old / suz_bulk_new / ? :）で出力し、重なりのある経路でも正しい結果を保つ。
+    // 失敗も副作用もないスカラー要素の形（f32・f64・i32ラップ・飽和・ビット演算・失敗しないas・SoA列）は
+    // 最適化ビルド向け（__OPTIMIZE__）に条件分岐のない選択書き込みを、-O0向けに条件付き書き込みを出力する。
     let pure_source = r#"
 struct Vec2 { x: f32, y: f32 }
 struct Particle { pos: Vec2, vel: Vec2, life: f32 }
@@ -2245,24 +2245,63 @@ fn main() -> u8 {
     dst#[mask > 0.0] = src
     if aliased.[0] != 10.0 || aliased.[1] != 10.0 || aliased.[2] != 30.0 || aliased.[3] != 30.0 { return 6 }
 
+    // 偽の位置に幅以上のシフト量・0除算/剰余・NaNからのas|があっても未定義動作や値の破壊が起きない。
+    fix sh_out: #[i32] = new #[10, 20]
+    fix sh_a: .[i32] = .[1, 3]
+    fix sh_b: .[i32] = .[40, 2]
+    fix sh_m: .[i32] = .[0, 1]
+    sh_out#[sh_m > 0] = sh_a <<% sh_b
+    if sh_out.[0] != 10 || sh_out.[1] != 12 { return 7 }
+
+    fix f_out: #[f64] = new #[-0.0, 0.0 / 0.0, 5.0]
+    fix f_num: .[f64] = .[1.0, 2.0, 6.0]
+    fix f_den: .[f64] = .[0.0, 0.0, 2.0]
+    fix f_m: .[i32] = .[0, 0, 1]
+    f_out#[f_m > 0] = (f_num / f_den) + (f_num % f_den)
+    if (1.0 / f_out.[0]) >= 0.0 || f_out.[1] == f_out.[1] || f_out.[2] != 3.0 { return 8 }
+
+    fix sat_out: #[i32] = new #[42, 42]
+    fix sat_in: .[f64] = .[0.0 / 0.0, 12.0]
+    sat_out#[sh_m > 0] = sat_in as| i32
+    if sat_out.[0] != 42 || sat_out.[1] != 12 { return 9 }
+
+    // マスクが書き込み先を読む形とマスク論理演算の組み合わせ。
+    fix self_d: #[f32] = new #[-1.0, 2.0, 10.0]
+    self_d#[(self_d > 0.0) & ~(self_d > 5.0)] += 1.0
+    if self_d.[0] != -1.0 || self_d.[1] != 3.0 || self_d.[2] != 10.0 { return 10 }
+
     return 0
 }
 "#;
     let pure_c = suz::compile(pure_source.as_bytes()).expect("pure masked bulk writes compile");
+    let loop_count = pure_c.matches("for (size_t suz_bulk_i_").count();
     assert!(
-        pure_c.contains("suz_bulk_old_"),
-        "expected branchless select local in generated C:\n{pure_c}"
+        loop_count > 0,
+        "expected bulk loops in generated C:\n{pure_c}"
     );
-    assert!(
-        pure_c.contains("? suz_bulk_new_"),
-        "expected branchless ternary select in generated C:\n{pure_c}"
-    );
-    // すべてのマスク付き一括書き込みループ本体に条件分岐 if が残っていないことを確認する。
+    // すべてのマスク付き一括書き込みループで、__OPTIMIZE__側は分岐なし三項選択で1回書き込み、
+    // #else側は条件付き書き込みになることを、一時変数名に頼らず構造で確認する。
     for block in pure_c.split("for (size_t suz_bulk_i_").skip(1) {
-        let body = block.split('}').next().unwrap_or("");
+        let Some(opt_rest) = block.split("#if defined(__OPTIMIZE__)").nth(1) else {
+            panic!("expected #if defined(__OPTIMIZE__) branch in pure masked bulk loop:\n{block}");
+        };
+        let Some((opt_body, after_else)) = opt_rest.split_once("#else") else {
+            panic!("expected #else branch in pure masked bulk loop:\n{block}");
+        };
+        let Some((unopt_body, _)) = after_else.split_once("#endif") else {
+            panic!("expected #endif in pure masked bulk loop:\n{block}");
+        };
         assert!(
-            !body.contains("if ("),
-            "pure masked bulk loop should not contain conditional store:\n{body}"
+            !opt_body.contains("if ("),
+            "optimized masked bulk loop must not contain conditional store:\n{opt_body}"
+        );
+        assert!(
+            opt_body.contains(" ? ") && opt_body.contains("] = "),
+            "optimized masked bulk loop must assign via ternary select:\n{opt_body}"
+        );
+        assert!(
+            unopt_body.contains("if (") && unopt_body.contains("] = "),
+            "unoptimized masked bulk loop must keep conditional store:\n{unopt_body}"
         );
     }
     let pure_out = compile_and_run_c23(pure_source, "masked_bulk_branchless_pure.suz");
@@ -2273,7 +2312,8 @@ fn main() -> u8 {
         String::from_utf8_lossy(&pure_out.stderr)
     );
 
-    // 失敗しうる演算・or・失敗しうるas・演算子メソッド・失敗しうるマスクは条件付き書き込みを維持する。
+    // 失敗しうる演算・or・失敗しうるas・演算子メソッド・失敗しうるマスク・非スカラー要素（構造体）は
+    // 常に条件付き書き込み（if の中での書き込み）を維持する。
     for (name, source) in [
         (
             "checked_add",
@@ -2349,12 +2389,41 @@ fn main() -> u8 {
 }
 "#,
         ),
+        (
+            "struct_element",
+            r#"
+struct Pt { x: f32, y: f32 }
+fn main() -> u8 {
+    fix out = new #[Pt { x: 1.0, y: 2.0 }, Pt { x: 3.0, y: 4.0 }]
+    fix src: .[Pt] = .[Pt { x: 10.0, y: 20.0 }, Pt { x: 30.0, y: 40.0 }]
+    fix m: .[i32] = .[0, 1]
+    out#[m > 0] = src
+    if out.[0].x != 1.0 || out.[1].x != 30.0 || out.[1].y != 40.0 { return 1 }
+    return 0
+}
+"#,
+        ),
     ] {
         let c = suz::compile(source.as_bytes()).expect(name);
-        assert!(
-            !c.contains("suz_bulk_old_"),
-            "{name} must keep conditional masked write instead of branchless select:\n{c}"
-        );
+        let loops: Vec<&str> = c.split("for (size_t suz_bulk_i_").skip(1).collect();
+        assert!(!loops.is_empty(), "{name}: expected bulk loop:\n{c}");
+        for loop_tail in loops {
+            let body = loop_tail
+                .split("\n            }")
+                .next()
+                .unwrap_or(loop_tail);
+            assert!(
+                !body.contains("#if defined(__OPTIMIZE__)"),
+                "{name} must not emit branchless __OPTIMIZE__ path:\n{body}"
+            );
+            let Some((_, inside_if)) = body.split_once("if (") else {
+                panic!("{name} must keep conditional if store inside bulk loop:\n{body}");
+            };
+            assert!(
+                inside_if.contains("] = "),
+                "{name} must perform the element store inside if:\n{body}"
+            );
+        }
         let out = compile_and_run_c23(source, &format!("masked_bulk_conditional_{name}.suz"));
         assert_eq!(
             out.status.code(),
