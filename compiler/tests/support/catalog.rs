@@ -293,23 +293,23 @@ fn validate_count_table<'a>(
 ) -> Result<()> {
     let rows = section_table(markdown, level, title, header, "inventory")?;
     let mut declared = BTreeMap::new();
-    let mut total = None;
+    let mut total: Option<(usize, usize)> = None;
     let row_count = rows.len();
     for (idx, row) in rows.into_iter().enumerate() {
         let count = number::<usize>(row[header.len() - 1])?;
         if row[0] == "合計" {
-            if idx + 1 != row_count {
-                return Err("inventory total must be the last row".into());
-            }
             if row[1..row.len() - 1].iter().any(|cell| !cell.is_empty()) {
                 return Err("invalid inventory total".into());
             }
-            unique(&mut total, count, "inventory total")?;
+            unique(&mut total, (count, idx), "inventory total")?;
         } else if declared.insert(key(&row)?, count).is_some() {
             return Err("duplicate inventory category".into());
         }
     }
-    let total = total.ok_or("missing inventory total row")?;
+    let (total, total_idx) = total.ok_or("missing inventory total row")?;
+    if total_idx + 1 != row_count {
+        return Err("inventory total must be the last row".into());
+    }
     if &declared != actual || total != actual.values().sum() {
         return Err("inventory and cases disagree".into());
     }
@@ -320,16 +320,13 @@ fn validate_outcome_table(markdown: &str, actual: &BTreeMap<&str, (usize, usize)
     let header = ["結果", "件数", "設定分"];
     let rows = section_table(markdown, 3, "結果別件数", &header, "inventory")?;
     let mut declared = BTreeMap::new();
-    let mut total = None;
+    let mut total: Option<((usize, usize), usize)> = None;
     let row_count = rows.len();
     for (idx, row) in rows.into_iter().enumerate() {
         let cases = number::<usize>(row[1])?;
         let runs = number::<usize>(row[2])?;
         if row[0] == "合計" {
-            if idx + 1 != row_count {
-                return Err("inventory total must be the last row".into());
-            }
-            unique(&mut total, (cases, runs), "inventory total")?;
+            unique(&mut total, ((cases, runs), idx), "inventory total")?;
         } else {
             if !actual.contains_key(row[0]) {
                 return Err(format!("unknown outcome category: {}", row[0]));
@@ -339,7 +336,10 @@ fn validate_outcome_table(markdown: &str, actual: &BTreeMap<&str, (usize, usize)
             }
         }
     }
-    let total = total.ok_or("missing inventory total row")?;
+    let (total, total_idx) = total.ok_or("missing inventory total row")?;
+    if total_idx + 1 != row_count {
+        return Err("inventory total must be the last row".into());
+    }
     let expected_cases: usize = actual.values().map(|(cases, _)| *cases).sum();
     let expected_runs: usize = actual.values().map(|(_, runs)| *runs).sum();
     if &declared != actual || total != (expected_cases, expected_runs) {

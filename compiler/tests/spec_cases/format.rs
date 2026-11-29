@@ -529,6 +529,46 @@ fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
             .unwrap_err()
             .contains("unknown outcome category: 謎の結果")
     );
+
+    // 15. 合計行が2つ以上ある表は、位置に関わらず合計行の重複エラーで報告する。
+    for dup_total in [
+        ONE_CASE_INVENTORY.replace("| 合計 | 1 | 1 |", "| 合計 | 1 | 1 |\n| 合計 | 1 | 1 |"),
+        ONE_CASE_INVENTORY.replace("| 受理 | 1 | 1 |", "| 合計 | 1 | 1 |\n| 受理 | 1 | 1 |"),
+        ONE_CASE_INVENTORY.replace("| 合計 | | | 1 |", "| 合計 | | | 1 |\n| 合計 | | | 1 |"),
+        ONE_CASE_INVENTORY.replace(
+            "| 例 | `lex` | 任意 | 1 |",
+            "| 合計 | | | 1 |\n| 例 | `lex` | 任意 | 1 |",
+        ),
+    ] {
+        let err = validate_inventory(&dup_total, &cases).unwrap_err();
+        assert!(
+            err.contains("duplicate inventory total"),
+            "expected duplicate inventory total error, got: {err}"
+        );
+    }
+
+    // 16. 表の見出し行の直後が表の行でない（空行・コードブロック・説明文）ときは、
+    //     3節とも区切り行の欠落エラーで報告する。
+    for (header, sep) in [
+        (
+            "| 分野 | ID接頭辞 | 対応する仕様 | 件数 |",
+            "|---|---|---|---:|",
+        ),
+        ("| 結果 | 件数 | 設定分 |", "|---|---:|---:|"),
+        ("| 欠番ID | 移管先テスト |", "|---|---|"),
+    ] {
+        for between in ["\n\n", "\n```\nx\n```\n", "\n説明文。\n"] {
+            let doc_missing_sep = ONE_CASE_INVENTORY.replace(
+                &format!("{header}\n{sep}"),
+                &format!("{header}{between}{sep}"),
+            );
+            let err = validate_inventory(&doc_missing_sep, &cases).unwrap_err();
+            assert!(
+                err.contains("missing table separator"),
+                "expected missing table separator for {header:?} + {between:?}, got: {err}"
+            );
+        }
+    }
 }
 
 #[test]

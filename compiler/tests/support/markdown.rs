@@ -61,7 +61,11 @@ pub(super) fn number<T: std::str::FromStr>(text: &str) -> Result<T> {
 }
 
 pub(super) fn table_separator(lines: &[&str], i: &mut usize, columns: usize) -> Result<()> {
-    let separator = table_cells(lines.get(*i).ok_or("missing table separator")?, columns)?;
+    let line = lines.get(*i).ok_or("missing table separator")?;
+    if !line.trim_start().starts_with('|') {
+        return Err("missing table separator".into());
+    }
+    let separator = table_cells(line, columns)?;
     if separator.iter().any(|c| {
         let dashes = c.trim_matches(':');
         dashes.len() < 3 || !dashes.bytes().all(|b| b == b'-')
