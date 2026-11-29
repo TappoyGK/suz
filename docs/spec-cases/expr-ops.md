@@ -31,25 +31,6 @@ fn main() -> u8 {
 }
 ```
 
-### expr-005 matchexprの全腕がvoidになる
-- 主根拠：`[branch.expression]`
-- 補助根拠：`[match.value]`
-- 結果：コンパイルエラー `[branch.expression]` 4:5
-
-全値を網羅し、全腕の型が一致していても、matchexprの結果はvoidにできない。
-
-```suz
-fn action() -> void {}
-
-fn main() -> u8 {
-    matchexpr true {
-        true => action()
-        false => action()
-    }
-    return 0
-}
-```
-
 ### expr-007 ifexpr内部のreturn
 - 主根拠：`[expr.jump-prohibited]`
 - 結果：コンパイルエラー `[expr.jump-prohibited]` 3:9
@@ -302,19 +283,6 @@ fn main() -> u8 {
 }
 ```
 
-### expr-087 len_t の飽和算術は拒否する
-- 主根拠：`[expr.operator-types]`
-- 補助根拠：`[len.type-operations]`
-- 結果：コンパイルエラー `[expr.operator-types]` 3:22
-
-```suz
-fn main() -> u8 {
-    fix a: len_t = 1
-    fix b: len_t = a +| a
-    return 0
-}
-```
-
 ### expr-024 not・論理積・論理和の優先順位
 - 主根拠：`[expr.precedence]`
 - 結果：正常終了 7
@@ -468,32 +436,6 @@ fn main() -> u8 {
 fn main() -> u8 {
     fix ordered = 1 < 2 != 3
     return ifexpr ordered { 0 } else { 1 }
-}
-```
-
-### expr-034 等値比較を挟んでも不等号の向きは変えられない
-- 主根拠：`[expr.comparison-chain]`
-- 結果：コンパイルエラー `[expr.comparison-chain]` 2:30
-
-==を挟んだ前後で、不等号の向きが変わっている。
-
-```suz
-fn main() -> u8 {
-    fix ordered = 1 < 2 == 2 > 1
-    return ifexpr ordered { 0 } else { 1 }
-}
-```
-
-### expr-035 !=だけの比較も連鎖できない
-- 主根拠：`[expr.comparison-chain]`
-- 結果：コンパイルエラー `[expr.comparison-chain]` 2:28
-
-!=は2つのオペランドの単独の比較で使う。
-
-```suz
-fn main() -> u8 {
-    fix different = 1 != 2 != 1
-    return ifexpr different { 0 } else { 1 }
 }
 ```
 

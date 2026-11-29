@@ -180,3 +180,54 @@ fn functions_reject_invalid_parameters_void_values_and_returns() {
         );
     }
 }
+
+#[test]
+fn migrated_function_and_contract_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "flow-059",
+            r##"fn main() -> u8 {
+    rev i in 0..<1 { return 3 }
+}
+"##
+            .as_bytes(),
+            "fn.fallthrough",
+            3,
+            1,
+        ),
+        (
+            "flow-126",
+            r##"@expects(true)
+fnshape Callback(i32) -> i32
+
+fn main() -> u8 {
+    return 0
+}
+"##
+            .as_bytes(),
+            "contract.decl",
+            2,
+            1,
+        ),
+        (
+            "flow-127",
+            r##"@expects(true)
+extern "stdlib.h" {
+    fn abs(x: _int) -> _int
+}
+
+fn main() -> u8 {
+    return 0
+}
+"##
+            .as_bytes(),
+            "contract.decl",
+            2,
+            1,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

@@ -569,20 +569,6 @@ fn main() -> u8 {
 }
 ```
 
-### text-023 symbolのmatchに最後のワイルドカードを要求する
-- 主根拠：`[match.exhaustive]`
-- 結果：コンパイルエラー `[match.exhaustive]` 3:5
-
-```suz
-fix STATE: symbol = "ready"
-fn main() -> u8 {
-    match STATE {
-        "ready" => { return 0 }
-    }
-    return 1
-}
-```
-
 ### text-021 symbolをmatchとmatchexprで分岐する
 - 主根拠：`[match.target]`
 - 結果：正常終了

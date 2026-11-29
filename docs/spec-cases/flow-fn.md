@@ -186,16 +186,6 @@ fn choose(flag: bool) -> u8 {
 fn main() -> u8 { return 0 }
 ```
 
-### flow-059 revの内部だけでreturnして関数末尾に到達する
-- 主根拠：`[fn.fallthrough]`
-- 結果：コンパイルエラー `[fn.fallthrough]` 3:1
-
-```suz
-fn main() -> u8 {
-    rev i in 0..<1 { return 3 }
-}
-```
-
 ### flow-012 if trueでもelseがなければ末尾へ進みうる
 - 主根拠：`[fn.fallthrough]`
 - 結果：コンパイルエラー `[fn.fallthrough]` 3:1
