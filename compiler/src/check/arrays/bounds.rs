@@ -330,8 +330,31 @@ fn target_dimension(target: &CheckedExpression, axis: usize, scope: &Scope) -> O
     }
 }
 
+/// 配列参照 `target` の `axis` 番目の次元の既知長と仕様 1.1 の項を 1 回の参照で取得する。
+pub(in crate::check) fn target_dim_info(
+    target: &CheckedExpression,
+    axis: usize,
+    scope: &Scope,
+) -> (Option<i128>, Option<Affine>) {
+    if let Some(dim) = target_dimension(target, axis, scope) {
+        return (dim.known(), Some(dim_to_affine(dim)));
+    }
+    let aff = array_value_path(target)
+        .map(|(root, fields)| Affine::term(Term::PathDim(root, fields, axis)));
+    (None, aff)
+}
+
+/// 配列参照 `target` の `axis` 番目の次元の長さが静的に既知の定数ならその値を返す。
+pub(in crate::check) fn known_length(
+    target: &CheckedExpression,
+    axis: usize,
+    scope: &Scope,
+) -> Option<i128> {
+    target_dimension(target, axis, scope).and_then(Dimension::known)
+}
+
 /// 配列参照 `target` の `axis` 番目の次元の長さを、仕様 1.1 の項として抽出する。
-pub(super) fn target_dim_affine(
+pub(in crate::check) fn target_dim_affine(
     target: &CheckedExpression,
     axis: usize,
     scope: &Scope,

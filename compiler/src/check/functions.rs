@@ -92,6 +92,18 @@ fn build_signatures(
                 needs: function.needs.clone(),
                 parameter_names: (!function.contracts.is_empty())
                     .then(|| Rc::new(function.parameters.iter().map(|p| p.name.clone()).collect())),
+                dimension_names: (!function.contracts.is_empty()).then(|| {
+                    let mut dims = Vec::new();
+                    let mut seen = std::collections::BTreeSet::new();
+                    for (param_index, parameter) in function.parameters.iter().enumerate() {
+                        for dim in &parameter.dimensions {
+                            if seen.insert(dim.name.as_str()) {
+                                dims.push((dim.name.clone(), param_index, dim.index));
+                            }
+                        }
+                    }
+                    Rc::new(dims)
+                }),
                 contracts: function.contracts.clone(),
                 method,
                 external: false,

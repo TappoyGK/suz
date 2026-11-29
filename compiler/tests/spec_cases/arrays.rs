@@ -1950,3 +1950,120 @@ fn main() -> u8 {
         String::from_utf8_lossy(&out_dedup.stderr)
     );
 }
+
+#[test]
+fn contract_dimension_names_resolve_to_callee_arguments_not_caller_locals() {
+    let accepted = r#"
+@expects(i < n)
+fn at(a: .[i32; n], i: len_t) -> i32 {
+    return a.[i]
+}
+
+@expects(i < len a)
+fn at_len(a: .[i32], i: len_t) -> i32 {
+    return a.[i]
+}
+
+@expects(len s <= len d)
+fn copy_prefix_len(s: .[i32], d: #[i32]) -> void {
+    for i in 0..<len s {
+        d#[i] = s.[i]
+    }
+}
+
+@expects(n > 0)
+fn head(a: .[i32; n]) -> i32 {
+    return a.[0]
+}
+
+@expects(n <= m)
+fn copy_prefix(src: .[i32; n], dst: #[i32; m]) -> void {
+    for i in 0..<n {
+        dst#[i] = src.[i]
+    }
+}
+
+@expects(y < h)
+@expects(x < w)
+fn cell(a: .[i32; h, w], y: len_t, x: len_t) -> i32 {
+    return a.[y].[x]
+}
+
+@ensures(return <= n)
+fn size(a: .[i32; n]) -> len_t {
+    return n
+}
+
+fn guarded(t: .[i32], i: len_t) -> i32 {
+    if i < len t {
+        return at(t, i)
+    }
+    return -1
+}
+
+fn last_of(t: .[i32]) -> i32 {
+    fix k = size(t)
+    if k > 0 {
+        return t.[k - 1]
+    }
+    return -1
+}
+
+fn main() -> u8 {
+    fix t: .[i32] = .[10, 20]
+    if at(t, 1) != 20 { return 1 }
+    if guarded(t, 0) != 10 || guarded(t, 5) != -1 { return 2 }
+    if head(t) != 10 { return 3 }
+
+    fix dst: #[i32] = new #[0; 4]
+    copy_prefix(t, dst)
+    if dst.[0] != 10 || dst.[1] != 20 { return 4 }
+
+    // 既知長の作業領域配列に対する len 契約の証明
+    fix buf = new #[5 as i32; 4]
+    if at_len(buf, 3) != 5 { return 7 }
+    copy_prefix_len(t, buf)
+    if buf.[0] != 10 || buf.[1] != 20 { return 8 }
+
+    fix g: .[i32; _, _] = .[[1, 2, 3], [4, 5, 6]]
+    if cell(g, 1, 2) != 6 { return 5 }
+
+    if last_of(t) != 20 { return 6 }
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(accepted, "contract-dim-names.suz");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // 呼び出し元のローカル変数・仮引数・別配列の寸法名との取り違えや範囲外呼び出しを拒否する。
+    for (code, rule) in [
+        (
+            "@expects(i < n)\nfn at(a: .[i32; n], i: len_t) -> i32 { return a.[i] }\nfn pick(t: .[i32], i: len_t) -> i32 {\n    fix n: len_t = 100000\n    if i < n { return at(t, i) }\n    return -1\n}\nfn main() -> u8 { return 0 }",
+            "contract.expects",
+        ),
+        (
+            "@expects(i < n)\nfn at(a: .[i32; n], i: len_t) -> i32 { return a.[i] }\nfn pick(t: .[i32], i: len_t, n: len_t) -> i32 {\n    if i < n { return at(t, i) }\n    return -1\n}\nfn main() -> u8 { return 0 }",
+            "contract.expects",
+        ),
+        (
+            "@expects(i < n)\nfn at(a: .[i32; n], i: len_t) -> i32 { return a.[i] }\nfn outer(big: .[i32; n], small: .[i32], i: len_t) -> i32 {\n    if i < n { return at(small, i) }\n    return -1\n}\nfn main() -> u8 { return 0 }",
+            "contract.expects",
+        ),
+        (
+            "@ensures(return <= n)\nfn size(a: .[i32; n]) -> len_t { return n }\nfn last_of(short: .[i32; n], long: .[i32]) -> i32 {\n    fix k = size(long)\n    if k > 0 { return short.[k - 1] }\n    return -1\n}\nfn main() -> u8 { return 0 }",
+            "array.access-handler",
+        ),
+        (
+            "@expects(y < h)\n@expects(x < w)\nfn cell(a: .[i32; h, w], y: len_t, x: len_t) -> i32 { return a.[y].[x] }\nfn main() -> u8 {\n    fix g: .[i32; _, _] = .[[1, 2, 3], [4, 5, 6]]\n    fix w = cell(g, 2, 0)\n    return 0\n}",
+            "contract.expects",
+        ),
+    ] {
+        let err = suz::compile(code.as_bytes()).unwrap_err();
+        assert_eq!(err.rule(), rule, "{code}\n{err}");
+    }
+}

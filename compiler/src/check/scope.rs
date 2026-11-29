@@ -13,6 +13,8 @@ pub(super) struct Signature {
     pub type_parameter_names: Option<Rc<Vec<String>>>,
     pub needs: Vec<crate::ast::generics::Need>,
     pub parameter_names: Option<Rc<Vec<String>>>,
+    /// 契約を持つ関数の仮引数寸法名（最初の出現のみ）: `(寸法名, 仮引数位置, 次元位置)`。
+    pub dimension_names: Option<Rc<Vec<(String, usize, usize)>>>,
     pub contracts: Vec<crate::ast::Contract>,
     pub method: Option<crate::ast::Method>,
     pub external: bool,

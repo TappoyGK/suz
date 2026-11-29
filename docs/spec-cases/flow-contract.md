@@ -313,6 +313,66 @@ fn main() -> u8 {
 }
 ```
 
+### flow-161 契約式の寸法名を実引数の対応する次元の長さとして証明・引き継ぎする
+- 主根拠：`[contract.expects]`
+- 補助根拠：`[contract.expr]`、`[contract.ensures-propagate]`、`[array.dimension-bind]`
+- 結果：正常終了
+
+仮引数が束縛する寸法名を `@expects`・`@ensures` に書くと、呼び出し位置では実引数の対応する次元の長さとして証明・引き継ぎされる。
+
+```suz
+@expects(y < h)
+@expects(x < w)
+fn cell(a: .[i32; h, w], y: len_t, x: len_t) -> i32 {
+    return a.[y].[x]
+}
+
+@ensures(return <= n)
+fn bound_len(a: .[i32; n]) -> len_t {
+    return n
+}
+
+fn main() -> u8 {
+    fix g: .[i32; _, _] = .[[1, 2, 3], [4, 5, 6]]
+    if cell(g, 1, 2) != 6 { return 1 }
+
+    fix t: .[i32] = .[10, 20]
+    fix k = bound_len(t)
+    if k > 0 && t.[k - 1] == 20 {
+        return 0
+    }
+    return 2
+}
+```
+
+### flow-162 契約式の寸法名は呼び出し元の同名のローカル変数として解決しない
+- 主根拠：`[contract.expects]`
+- 補助根拠：`[array.dimension-bind]`
+- 結果：コンパイルエラー `[contract.expects]` 9:16
+
+呼び出し元に寸法名と同名のローカル変数 `n` があっても、`@expects(i < n)` は実引数の配列長で判定するため証明できず拒否する。
+
+```suz
+@expects(i < n)
+fn at(a: .[i32; n], i: len_t) -> i32 {
+    return a.[i]
+}
+
+fn pick(t: .[i32], i: len_t) -> i32 {
+    fix n: len_t = 100000
+    if i < n {
+        return at(t, i)
+    }
+    return -1
+}
+
+fn main() -> u8 {
+    fix small = new #[1 as i32; 2]
+    fix x = pick(small, 1)
+    return 0
+}
+```
+
 ### flow-137 return前のifガードと代替値で@ensuresを満たす
 - 主根拠：`[contract.ensures]`
 - 結果：正常終了
