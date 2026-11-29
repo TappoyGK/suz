@@ -20,6 +20,8 @@ mod arithmetic_handlers;
 mod array_bounds;
 #[path = "spec_cases/array_fuzz.rs"]
 mod array_fuzz;
+#[path = "spec_cases/array_soa.rs"]
+mod array_soa;
 #[path = "spec_cases/arrays.rs"]
 mod arrays;
 #[path = "spec_cases/batch.rs"]
