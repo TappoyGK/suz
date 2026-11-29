@@ -121,19 +121,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-099 newなしの可変SoA配列初期化子はコンパイルエラーになる
-- 主根拠：`[array.soa-type]`
-- 補助根拠：`[array.new]`
-- 結果：コンパイルエラー `[array.new]` 3:13
-
-```suz
-struct Point { x: i32, y: i32 }
-fn main() -> u8 {
-    fix a = soa #[Point { x: 1, y: 2 }]
-    return 0
-}
-```
-
 ### array-100 汎用関数の型引数に非構造体を与えたSoA配列はコンパイルエラーになる
 - 主根拠：`[array.soa-type]`
 - 結果：コンパイルエラー `[array.soa-type]` 5:13

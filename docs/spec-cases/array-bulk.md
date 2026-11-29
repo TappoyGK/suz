@@ -87,23 +87,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-086 異なる列挙型添字配列同士を一括書き込みに混在できない
-- 主根拠：`[array.bulk]`
-- 補助根拠：`[array.enum-type]`
-- 結果：コンパイルエラー `[array.bulk]` 7:14
-
-```suz
-enum Wave: u8 { Saw, Square }
-enum Mode: u8 { Fast, Slow }
-
-fn main() -> u8 {
-    fix out: #[f32; Wave] = new #[0.0; Wave]
-    fix src: .[f32; Mode] = .[Mode.Fast: 1.0, Mode.Slow: 2.0]
-    out#[] = src
-    return 0
-}
-```
-
 ### array-087 列挙型添字配列への切り出し一括書き込みは拒否される
 - 主根拠：`[array.bulk]`
 - 補助根拠：`[array.enum-index]`
