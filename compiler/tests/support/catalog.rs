@@ -115,6 +115,10 @@ fn section_table<'a>(
         }
         if let Some((marker, length, _)) = fence(line) {
             open_fence = Some((marker, length));
+            if in_target {
+                // 節内でコードブロックが始まったら表が切れた扱いとし、後続の表行を別表として検出する。
+                found_section.as_mut().unwrap().push("");
+            }
             continue;
         }
         if let Some((level, title)) = heading(line) {

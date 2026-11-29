@@ -422,6 +422,46 @@ fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
         "```markdown\n## 欠番一覧\n\n| 欠番ID | 移管先テスト |\n|---|---|\n```\n\n{ONE_CASE_INVENTORY}"
     );
     validate_inventory(&retired_fenced_example, &cases).unwrap();
+
+    // 10. 表の行の間にコードブロックがあると、後続の表行は別の表として拒否する（3表すべて）。
+    let fence_block = "```\nx\n```\n";
+    let index_split_by_fence = ONE_CASE_INVENTORY.replace(
+        "| 合計 | | | 1 |\n",
+        &format!("{fence_block}| 合計 | | | 1 |\n"),
+    );
+    assert!(
+        validate_inventory(&index_split_by_fence, &cases)
+            .unwrap_err()
+            .contains("unexpected table row after inventory table")
+    );
+    let outcome_split_by_fence = ONE_CASE_INVENTORY.replace(
+        "| 合計 | 1 | 1 |\n",
+        &format!("{fence_block}| 合計 | 1 | 1 |\n"),
+    );
+    assert!(
+        validate_inventory(&outcome_split_by_fence, &cases)
+            .unwrap_err()
+            .contains("unexpected table row after inventory table")
+    );
+    let retired_split_by_fence = ONE_CASE_INVENTORY.replace(
+        "| 欠番ID | 移管先テスト |\n|---|---|\n",
+        &format!(
+            "| 欠番ID | 移管先テスト |\n|---|---|\n| `lex-002` | test |\n{fence_block}| `lex-003` | test |\n"
+        ),
+    );
+    assert!(
+        validate_inventory(&retired_split_by_fence, &cases)
+            .unwrap_err()
+            .contains("unexpected table row after retired IDs table")
+    );
+
+    // 11. 閉じていないコードブロックを含む文書は拒否する。
+    let unclosed_fence_doc = format!("{ONE_CASE_INVENTORY}\n```text\nunclosed\n");
+    assert!(
+        validate_inventory(&unclosed_fence_doc, &cases)
+            .unwrap_err()
+            .contains("unclosed fence")
+    );
 }
 
 #[test]
