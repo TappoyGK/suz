@@ -144,20 +144,26 @@ fn section_table<'a>(
     while i < lines.len() && !lines[i].trim_start().starts_with('|') {
         i += 1;
     }
-    if table_cells(
-        lines
-            .get(i)
-            .ok_or_else(|| format!("missing {label} table"))?,
-        header.len(),
-    )? != header
-    {
+    let header_line = lines
+        .get(i)
+        .ok_or_else(|| format!("missing {label} table"))?;
+    reject_indented_table_row(header_line, label)?;
+    if table_cells(header_line, header.len())? != header {
         return Err(format!("invalid {label} header"));
     }
     i += 1;
+    if let Some(sep_line) = lines.get(i) {
+        reject_indented_table_row(sep_line, label)?;
+    }
     table_separator(&lines, &mut i, header.len())?;
     let mut rows = Vec::new();
-    while i < lines.len() && lines[i].starts_with('|') {
-        rows.push(table_cells(lines[i], header.len())?);
+    while i < lines.len() && lines[i].trim_start().starts_with('|') {
+        reject_indented_table_row(lines[i], label)?;
+        let cells = table_cells(lines[i], header.len())?;
+        if is_separator_cells(&cells) {
+            return Err(format!("duplicate table separator in {label} table"));
+        }
+        rows.push(cells);
         i += 1;
     }
     if lines[i..]
@@ -167,6 +173,20 @@ fn section_table<'a>(
         return Err(format!("unexpected table row after {label} table"));
     }
     Ok(rows)
+}
+
+fn reject_indented_table_row(line: &str, label: &str) -> Result<()> {
+    if !line.starts_with('|') && line.trim_start().starts_with('|') {
+        return Err(format!("indented table row in {label} table"));
+    }
+    Ok(())
+}
+
+fn is_separator_cells(cells: &[&str]) -> bool {
+    cells.iter().all(|c| {
+        let dashes = c.trim_matches(':');
+        dashes.len() >= 3 && dashes.bytes().all(|b| b == b'-')
+    })
 }
 
 pub fn retired_ids(markdown: &str) -> Result<BTreeSet<String>> {
@@ -289,7 +309,8 @@ fn validate_count_table<'a>(
             return Err("duplicate inventory category".into());
         }
     }
-    if &declared != actual || total != Some(actual.values().sum()) {
+    let total = total.ok_or("missing inventory total row")?;
+    if &declared != actual || total != actual.values().sum() {
         return Err("inventory and cases disagree".into());
     }
     Ok(())
@@ -309,13 +330,19 @@ fn validate_outcome_table(markdown: &str, actual: &BTreeMap<&str, (usize, usize)
                 return Err("inventory total must be the last row".into());
             }
             unique(&mut total, (cases, runs), "inventory total")?;
-        } else if declared.insert(row[0], (cases, runs)).is_some() {
-            return Err("duplicate inventory category".into());
+        } else {
+            if !actual.contains_key(row[0]) {
+                return Err(format!("unknown outcome category: {}", row[0]));
+            }
+            if declared.insert(row[0], (cases, runs)).is_some() {
+                return Err("duplicate inventory category".into());
+            }
         }
     }
+    let total = total.ok_or("missing inventory total row")?;
     let expected_cases: usize = actual.values().map(|(cases, _)| *cases).sum();
     let expected_runs: usize = actual.values().map(|(_, runs)| *runs).sum();
-    if &declared != actual || total != Some((expected_cases, expected_runs)) {
+    if &declared != actual || total != (expected_cases, expected_runs) {
         return Err("inventory and cases disagree".into());
     }
     Ok(())

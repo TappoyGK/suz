@@ -462,6 +462,73 @@ fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
             .unwrap_err()
             .contains("unclosed fence")
     );
+
+    // 12. (a) 字下げした表の行は、見出し・区切り・データ行のいずれでも字下げエラーで報告する。
+    for indented in [
+        ONE_CASE_INVENTORY.replace(
+            "| 分野 | ID接頭辞 | 対応する仕様 | 件数 |",
+            "  | 分野 | ID接頭辞 | 対応する仕様 | 件数 |",
+        ),
+        ONE_CASE_INVENTORY.replace("|---|---|---|---:|", "  |---|---|---|---:|"),
+        ONE_CASE_INVENTORY.replace(
+            "| コンパイルエラー | 0 | 0 |",
+            "  | コンパイルエラー | 0 | 0 |",
+        ),
+        ONE_CASE_INVENTORY.replace("| 欠番ID | 移管先テスト |", "  | 欠番ID | 移管先テスト |"),
+    ] {
+        let err = validate_inventory(&indented, &cases).unwrap_err();
+        assert!(
+            err.contains("indented table row"),
+            "expected indented table row error, got: {err}"
+        );
+    }
+
+    // 13. (b) 区切り行が2つある表は、区切り行の重複エラーで報告する（3表すべて）。
+    for dup_sep in [
+        ONE_CASE_INVENTORY.replace(
+            "|---|---|---|---:|",
+            "|---|---|---|---:|\n|---|---|---|---:|",
+        ),
+        ONE_CASE_INVENTORY.replace("|---|---:|---:|", "|---|---:|---:|\n|---|---:|---:|"),
+        ONE_CASE_INVENTORY.replace("|---|---|\n", "|---|---|\n|---|---|\n"),
+    ] {
+        let err = validate_inventory(&dup_sep, &cases).unwrap_err();
+        assert!(
+            err.contains("duplicate table separator"),
+            "expected duplicate table separator error, got: {err}"
+        );
+    }
+
+    // 14. (c) 合計行の欠落と、結果別件数の未知の結果名（**合計** を含む）をそれぞれ専用の文で報告する。
+    assert!(
+        validate_inventory(
+            &ONE_CASE_INVENTORY.replace("| 合計 | | | 1 |\n", ""),
+            &cases
+        )
+        .unwrap_err()
+        .contains("missing inventory total row")
+    );
+    assert!(
+        validate_inventory(
+            &ONE_CASE_INVENTORY.replace("| 合計 | 1 | 1 |\n", ""),
+            &cases
+        )
+        .unwrap_err()
+        .contains("missing inventory total row")
+    );
+    let bold_total = ONE_CASE_INVENTORY.replace("| 合計 | 1 | 1 |", "| **合計** | 1 | 1 |");
+    assert!(
+        validate_inventory(&bold_total, &cases)
+            .unwrap_err()
+            .contains("unknown outcome category: **合計**")
+    );
+    let unknown_outcome =
+        ONE_CASE_INVENTORY.replace("| 合計 | 1 | 1 |", "| 謎の結果 | 0 | 0 |\n| 合計 | 1 | 1 |");
+    assert!(
+        validate_inventory(&unknown_outcome, &cases)
+            .unwrap_err()
+            .contains("unknown outcome category: 謎の結果")
+    );
 }
 
 #[test]
