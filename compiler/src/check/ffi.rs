@@ -76,16 +76,7 @@ use crate::ast::{Expression, ExpressionKind, FailureHandler, Location, Type};
 
 /// C固有型は文字列パーサーのスキーマに含めない。構造体内でも同じ制約を適用する。
 pub(super) fn contains_c_type(ty: Type, scope: &Scope) -> bool {
-    match ty {
-        Type::CPointer | Type::CInteger(_) => true,
-        Type::Struct(id) => scope
-            .structs
-            .get(id)
-            .fields
-            .iter()
-            .any(|f| contains_c_type(f.ty, scope)),
-        _ => false,
-    }
+    scope.structs.contains_c_type(ty)
 }
 
 /// 整数リテラルだけを期待されるC型へ渡す。式の演算をC型で行う入口にはしない。
@@ -256,16 +247,7 @@ pub(super) fn cast(
 
 /// ポインタを含む値にも比較を認めず、アドレス同一性を言語の値の等値性にしない。
 pub(super) fn contains_pointer(ty: Type, scope: &Scope) -> bool {
-    match ty {
-        Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer => true,
-        Type::Struct(id) => scope
-            .structs
-            .get(id)
-            .fields
-            .iter()
-            .any(|f| contains_pointer(f.ty, scope)),
-        _ => false,
-    }
+    scope.structs.contains_pointer(ty)
 }
 
 /// バイト列取得のtrusted境界と対象型を検査する。長さだけの取得にはtrustedを要求しない。
