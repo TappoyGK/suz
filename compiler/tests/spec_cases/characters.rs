@@ -316,17 +316,6 @@ fn migrated_char_literal_error_derivatives() {
             14,
         ),
         (
-            "lex-044",
-            r##"fn main() -> u8 {
-    fix ch = (\ )
-    return 0
-}
-"##
-            .as_bytes(),
-            2,
-            15,
-        ),
-        (
             "lex-045",
             "fn main() -> u8 {\n    fix ch = (\\\u{3000})\n    return 0\n}\n".as_bytes(),
             2,

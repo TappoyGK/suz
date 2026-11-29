@@ -193,6 +193,21 @@ fn main() -> u8 {
 }
 ```
 
+### bind-015 fixの入れ子のフィールドを変更する
+- 主根拠：`[var.fix-assign]`
+- 結果：コンパイルエラー `[var.fix-assign]` 6:5
+
+```suz
+struct Point { x: i32 }
+struct Box { point: Point }
+
+fn main() -> u8 {
+    fix value = Box { point: Point { x: 1 } }
+    value.point#x = 9
+    return 0
+}
+```
+
 ### bind-016 実行されない分岐の代入もvarの再代入として数える
 - 主根拠：`[var.never-reassigned]`
 - 結果：正常終了 3

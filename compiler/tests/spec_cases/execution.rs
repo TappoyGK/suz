@@ -302,22 +302,6 @@ fn compound_assignments_check_mutability_types_and_statement_position() {
 fn migrated_binding_and_assignment_error_derivatives() {
     for (id, source, rule, line, column) in [
         (
-            "bind-015",
-            r##"struct Point { x: i32 }
-struct Box { point: Point }
-
-fn main() -> u8 {
-    fix value = Box { point: Point { x: 1 } }
-    value.point#x = 9
-    return 0
-}
-"##
-            .as_bytes(),
-            "var.fix-assign",
-            6,
-            5,
-        ),
-        (
             "bind-025",
             r##"fn main() -> u8 {
     var count: u8 = 10

@@ -614,6 +614,17 @@ fn main() -> u8 {
 }
 ```
 
+### lex-044 バックスラッシュ直後の空白は文字リテラルとして拒否する
+- 主根拠：`[char.literal]`
+- 結果：コンパイルエラー `[char.literal]` 2:15
+
+```suz
+fn main() -> u8 {
+    fix ch = (\ )
+    return 0
+}
+```
+
 ### lex-036 整数リテラルの正確な表現と明示的な丸め
 - 主根拠：`[lit.integer-as-float]`
 - 補助根拠：`[arith.cast]`、`[arith.compare]`
