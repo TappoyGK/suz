@@ -340,7 +340,7 @@ pub(in crate::check) fn known_length(
 }
 
 /// 配列参照 `target` の `axis` 番目の次元の長さを、仕様 1.1 の項として抽出する。
-pub(super) fn target_dim_affine(
+pub(in crate::check) fn target_dim_affine(
     target: &CheckedExpression,
     axis: usize,
     scope: &Scope,

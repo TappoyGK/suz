@@ -2100,7 +2100,7 @@ fn main() -> u8 {
 
 **[contract.decl]** 関数・メソッドの直前に `@expects(条件式)`（事前条件）および `@ensures(条件式)`（事後条件）を 1 行 1 条件で複数並べられる。`@needs` と混在でき、行の隣接規則（コメント行の許可・空行の禁止）は [generic.needs-adjacent] に従う。`expects` と `ensures` の字句の扱いは [src.longest-match] に従い、`@` の直後でのみ契約の語として解釈する。`main`・構造体・`fnshape`・`extern` には付けられない。
 
-**[contract.expr]** 契約式は `bool` 型とし、副作用がなく失敗しない組み込み操作に限定する。リテラル、定数、仮引数・`self`・仮引数が束縛する寸法名（[array.dimension-bind]）・`@ensures` 内の `return`（[contract.return]）、フィールド読み取り、組み込み配列の `len`、組み込みの比較・比較連鎖・論理演算（`&&`・`||`・`not`）、正確な整数算術（除算・剰余は除数が静的に非零と保証される場合に限る）、失敗しない `or` なしの `as`、範囲が静的に保証される配列添字を許可する。通常の関数・メソッド・演算子メソッド呼び出し、浮動小数点算術、代入、`new`、`log`、失敗しうる演算（未保証の除算・添字、`or` 付き `as`、nil 参照解除等）はコンパイルエラーとする。
+**[contract.expr]** 契約式は `bool` 型とし、副作用がなく失敗しない組み込み操作に限定する。リテラル、定数、仮引数・`self`・その関数・メソッドの仮引数が束縛する寸法名（[array.dimension-bind]）・`@ensures` 内の `return`（[contract.return]）、フィールド読み取り、組み込み配列の `len`、組み込みの比較・比較連鎖・論理演算（`&&`・`||`・`not`）、正確な整数算術（除算・剰余は除数が静的に非零と保証される場合に限る）、失敗しない `or` なしの `as`、範囲が静的に保証される配列添字を許可する。通常の関数・メソッド・演算子メソッド呼び出し、浮動小数点算術、代入、`new`、`log`、失敗しうる演算（未保証の除算・添字、`or` 付き `as`、nil 参照解除等）はコンパイルエラーとする。
 
 **[contract.return]** `@ensures` 内では予約語 `return` で戻り値を参照できる。`@expects` 内、および `void` を返す関数の `@ensures` では `return` を参照できない。
 
@@ -2110,7 +2110,7 @@ fn main() -> u8 {
 
 **[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。
 
-**[contract.ensures-propagate]** 直接呼び出し（および失敗時に脱出する `or return`・`or fail`）の結果を束縛したとき、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（寸法名は [contract.expects] と同じく実引数の対応する次元の長さとして置き換える、[array.bounds-proof]）。共有参照先・配列要素に依存する条件、および `or 代替値` の合流後は持ち越さない。
+**[contract.ensures-propagate]** 直接呼び出し（および失敗時に脱出する `or return`・`or fail`）の結果を束縛したとき、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[array.bounds-proof]）。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件、および `or 代替値` の合流後は持ち越さない。
 
 **[contract.proof]** 契約の静的証明は、[array.bounds-proof] と同じく最適化設定や実装固有の追加推論に依らない次の固定規則で判定する。条件の記憶と無効化は [array.bounds-proof] に従う。
 

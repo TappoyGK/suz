@@ -1959,6 +1959,18 @@ fn at(a: .[i32; n], i: len_t) -> i32 {
     return a.[i]
 }
 
+@expects(i < len a)
+fn at_len(a: .[i32], i: len_t) -> i32 {
+    return a.[i]
+}
+
+@expects(len s <= len d)
+fn copy_prefix_len(s: .[i32], d: #[i32]) -> void {
+    for i in 0..<len s {
+        d#[i] = s.[i]
+    }
+}
+
 @expects(n > 0)
 fn head(a: .[i32; n]) -> i32 {
     return a.[0]
@@ -2006,6 +2018,12 @@ fn main() -> u8 {
     fix dst: #[i32] = new #[0; 4]
     copy_prefix(t, dst)
     if dst.[0] != 10 || dst.[1] != 20 { return 4 }
+
+    // 既知長の作業領域配列に対する len 契約の証明
+    fix buf = new #[5 as i32; 4]
+    if at_len(buf, 3) != 5 { return 7 }
+    copy_prefix_len(t, buf)
+    if buf.[0] != 10 || buf.[1] != 20 { return 8 }
 
     fix g: .[i32; _, _] = .[[1, 2, 3], [4, 5, 6]]
     if cell(g, 1, 2) != 6 { return 5 }

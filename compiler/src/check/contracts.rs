@@ -428,7 +428,7 @@ fn subst_affine(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<
                 return affine(bound, scope);
             }
             if let Some(&(arg, axis)) = env.dimensions.get(name.as_str()) {
-                return affine(&dim_checked_expr(arg, axis), scope);
+                return super::arrays::bounds::target_dim_affine(arg, axis, scope);
             }
             if let Some(binding) = env.lookup_scope(name, scope) {
                 if let Some(constant) = &binding.constant
@@ -682,7 +682,26 @@ fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<R
                 return checked_int_range(bound, scope);
             }
             if let Some(&(arg, axis)) = env.dimensions.get(name.as_str()) {
-                return checked_int_range(&dim_checked_expr(arg, axis), scope);
+                if let Some(n) = super::arrays::bounds::known_length(arg, axis, scope) {
+                    return Some(Range::point(Int::from_i128(n)));
+                }
+                let mut range = Range::bounds(0, i32::MAX as i128);
+                if let Some(a) = super::arrays::bounds::target_dim_affine(arg, axis, scope) {
+                    let (lo, hi) = scope.array_bounds.facts.borrow().proven_bounds(&a.term);
+                    if let Some(l) = lo.and_then(|v| v.checked_add(a.offset)) {
+                        let l_int = Int::from_i128(l);
+                        if l_int > range.min {
+                            range.min = l_int;
+                        }
+                    }
+                    if let Some(h) = hi.and_then(|v| v.checked_add(a.offset)) {
+                        let h_int = Int::from_i128(h);
+                        if h_int < range.max {
+                            range.max = h_int;
+                        }
+                    }
+                }
+                return (range.min <= range.max).then_some(range);
             }
             let binding = env.lookup_scope(name, scope)?;
             if let Some(c) = &binding.constant {
@@ -779,7 +798,7 @@ fn subst_pred(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<Pr
                 if let Some(target_pred) = pred_expr_from_checked(arg) {
                     return Some(PredExpr::Len(Box::new(target_pred), axis));
                 }
-                if let Some(a) = affine(&dim_checked_expr(arg, axis), scope)
+                if let Some(a) = super::arrays::bounds::target_dim_affine(arg, axis, scope)
                     && a.term == Term::Zero
                 {
                     return Some(PredExpr::Int(a.offset));
