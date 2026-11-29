@@ -411,6 +411,7 @@ pub(super) fn satisfy(
     let mut context = Scope {
         functions: scope.functions.clone(),
         functions_by_id: scope.functions_by_id.clone(),
+        operator_methods_by_owner: scope.operator_methods_by_owner.clone(),
         structs: scope.structs.clone(),
         enums: scope.enums.clone(),
         function_types: scope.function_types.clone(),

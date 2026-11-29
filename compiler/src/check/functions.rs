@@ -19,6 +19,7 @@ use std::{collections::BTreeMap, rc::Rc};
 type SignatureTables = (
     Rc<BTreeMap<String, Rc<Signature>>>,
     Rc<Vec<Option<Rc<Signature>>>>,
+    Rc<BTreeMap<usize, Vec<Rc<Signature>>>>,
 );
 
 fn build_signatures(
@@ -137,17 +138,38 @@ fn build_signatures(
     }
     super::ffi::signatures(program, &mut signatures)?;
     let mut by_id = vec![None; program.functions.len() + program.externs.len()];
+    let mut operator_methods_by_owner: BTreeMap<usize, Vec<Rc<Signature>>> = BTreeMap::new();
     for signature in signatures.values() {
         by_id[signature.id] = Some(Rc::clone(signature));
+        if signature.parameters.len() == 2
+            && let Some(method) = signature.method
+            && method.operator.is_some()
+            && let Type::Struct(owner_id) = method.owner
+        {
+            let decl_id = structs
+                .get(owner_id)
+                .application
+                .as_ref()
+                .map_or(owner_id, |app| app.declaration);
+            operator_methods_by_owner
+                .entry(decl_id)
+                .or_default()
+                .push(Rc::clone(signature));
+        }
     }
-    Ok((Rc::new(signatures), Rc::new(by_id)))
+    Ok((
+        Rc::new(signatures),
+        Rc::new(by_id),
+        Rc::new(operator_methods_by_owner),
+    ))
 }
 
 pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     super::generic::validate(program)?;
     let structs = Rc::new(super::type_parameters::structs::Structs::new(program));
     structs.prepare()?;
-    let (signatures, functions_by_id) = build_signatures(program, &structs)?;
+    let (signatures, functions_by_id, operator_methods_by_owner) =
+        build_signatures(program, &structs)?;
     let main_id = signatures["main"].id;
     let scope = Scope {
         function_types: structs.shapes.types.clone(),
@@ -158,6 +180,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
             .any(|f| f.method.is_some_and(|m| m.operator.is_some())),
         functions: signatures,
         functions_by_id,
+        operator_methods_by_owner,
         instances: Rc::new(std::cell::RefCell::new(super::generic::Instances::new(
             program.functions.len() + program.externs.len(),
         ))),
@@ -171,11 +194,18 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         cloned.patch_ranges(&resolved_ranges);
         let structs = Rc::new(super::type_parameters::structs::Structs::new(&cloned));
         structs.prepare()?;
-        let (signatures, functions_by_id) = build_signatures(&cloned, &structs)?;
+        let (signatures, functions_by_id, operator_methods_by_owner) =
+            build_signatures(&cloned, &structs)?;
         globals.function_types = structs.shapes.types.clone();
         globals.structs = structs;
         globals.functions = signatures;
         globals.functions_by_id = functions_by_id;
+        globals.operator_methods_by_owner = operator_methods_by_owner;
+        globals
+            .instances
+            .borrow_mut()
+            .validated_operator_instantiations
+            .clear();
         globals.ranges = Rc::new(resolved_ranges.clone());
         patched_program = cloned;
         &patched_program

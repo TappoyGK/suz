@@ -116,6 +116,8 @@ pub(super) struct Instances {
     pub named: Vec<super::type_parameters::Instance>,
     pub named_ids: BTreeMap<(usize, Vec<Type>), usize>,
     pub named_requirements: BTreeSet<(usize, Vec<Type>)>,
+    /// 演算子メソッドの重複検査を通過済みの具体化構造体ID。
+    pub validated_operator_instantiations: BTreeSet<usize>,
     pub named_cursor: usize,
     pub checked_instances: BTreeSet<usize>,
     pub analyzed_functions: BTreeMap<usize, std::rc::Rc<Analysis>>,

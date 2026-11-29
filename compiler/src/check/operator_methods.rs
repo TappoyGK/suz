@@ -89,21 +89,35 @@ pub(super) fn validate_instantiation(
     scope: &Scope,
     location: crate::ast::Location,
 ) -> Result<(), Diagnostic> {
-    let arguments = scope.method_arguments(owner);
-    if arguments.is_empty() || !scope.has_operator_methods {
+    let Type::Struct(struct_id) = owner.pointee().unwrap_or(owner) else {
+        return Ok(());
+    };
+    if scope.operator_methods_by_owner.is_empty() {
         return Ok(());
     }
-    let owner_name = scope.method_owner_name(owner);
+    let declaration = scope.structs.get(struct_id);
+    let Some(app) = &declaration.application else {
+        return Ok(());
+    };
+    let Some(methods) = scope.operator_methods_by_owner.get(&app.declaration) else {
+        return Ok(());
+    };
+    if !declaration.symbolic
+        && scope
+            .instances
+            .borrow()
+            .validated_operator_instantiations
+            .contains(&struct_id)
+    {
+        return Ok(());
+    }
     let mut signatures = Vec::new();
-    for signature in scope.functions.values() {
-        let Some(method) = signature.method else {
-            continue;
-        };
-        let Some(op) = method.operator else { continue };
-        if signature.parameters.len() != 2 || scope.method_owner_name(method.owner) != owner_name {
-            continue;
-        }
-        let rhs = scope.substitute(signature.parameters[1], &arguments, location)?;
+    for signature in methods {
+        let op = signature
+            .method
+            .and_then(|method| method.operator)
+            .expect("indexed operator method");
+        let rhs = scope.substitute(signature.parameters[1], &app.arguments, location)?;
         if signatures.iter().any(|&(other_op, other): &(&str, Type)| {
             op == other_op
                 && (rhs == other
@@ -119,6 +133,13 @@ pub(super) fn validate_instantiation(
             ));
         }
         signatures.push((op, rhs));
+    }
+    if !declaration.symbolic {
+        scope
+            .instances
+            .borrow_mut()
+            .validated_operator_instantiations
+            .insert(struct_id);
     }
     Ok(())
 }
