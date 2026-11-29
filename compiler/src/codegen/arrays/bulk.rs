@@ -484,7 +484,7 @@ pub(in crate::codegen) fn emit_bulk_write(
                 } else {
                     (mask_c.as_str(), rhs_c.as_str())
                 };
-                // 最適化ビルドでは条件選択で自動ベクトル化を可能にし、-O0では偽の位置の計算と書き戻しを避ける（[runtime.array-bulk]）。
+                // 最適化ビルドでは条件選択で自動ベクトル化を可能にし、-O0では偽の位置の計算と書き戻しを避ける（[runtime.array-bulk-mask]）。
                 writeln!(c, "#if defined(__OPTIMIZE__)").unwrap();
                 writeln!(
                     c,
