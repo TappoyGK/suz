@@ -3,7 +3,7 @@ mod cases;
 pub mod catalog;
 mod expectations;
 pub mod float_runtime;
-mod markdown;
+pub mod markdown;
 pub mod runner;
 pub mod runtime_link;
 mod timing;

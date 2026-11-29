@@ -82,7 +82,7 @@ pub(super) fn table_separator(lines: &[&str], i: &mut usize, columns: usize) -> 
 }
 
 // 節の区切りはATX形式の見出しだけ。コードフェンス内は常にデータとして扱う。
-pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
+pub fn heading(line: &str) -> Option<(usize, &str)> {
     let text = line.trim_start_matches(' ');
     if line.len() - text.len() > 3 {
         return None;
@@ -106,7 +106,7 @@ pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum FenceStep {
+pub enum FenceStep {
     Outside,
     Opened,
     Inside,
@@ -114,7 +114,7 @@ pub(super) enum FenceStep {
 }
 
 /// コードブロックの開閉を追跡する。`` ``` `` と `~~~` のフェンスのみをコードブロックとして扱う。
-pub(super) fn step_fence(open_fence: &mut Option<(u8, usize)>, line: &str) -> FenceStep {
+pub fn step_fence(open_fence: &mut Option<(u8, usize)>, line: &str) -> FenceStep {
     if let Some((marker, length)) = *open_fence {
         if let Some((closing_marker, closing_length, tail)) = fence(line)
             && closing_marker == marker
