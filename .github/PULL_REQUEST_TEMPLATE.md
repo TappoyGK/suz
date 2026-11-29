@@ -1,3 +1,4 @@
+<!-- 正本: https://github.com/TappoyGK/suzrin/blob/main/.github/PULL_REQUEST_TEMPLATE.md -->
 <!-- 記入内容と規則は docs/pr.md に従う。リリース固有の内容は docs/releasing.md に従う。 -->
 
 ## 対応イシュー

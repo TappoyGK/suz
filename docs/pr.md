@@ -1,3 +1,6 @@
+<!-- 正本: https://github.com/TappoyGK/suzrin/blob/main/docs/pr.md -->
+<!-- 変更は TappoyGK/suzrin で行い、scripts/sync.py で各リポジトリへ反映する。 -->
+
 # PRの作業手順
 
 作業PRの手順を定める。イシューの書き方は[開発への参加](../CONTRIBUTING.md)、ソースの変更・検証は[ソースの開発規約](development.md)、リリース準備と公開は[リリース手順](releasing.md)を参照する。
