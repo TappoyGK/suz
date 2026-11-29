@@ -43,9 +43,9 @@ pub(super) fn can_fail(e: &Exact) -> bool {
                     crate::ast::BinaryOperator::Divide
                         | crate::ast::BinaryOperator::Remainder
                         | crate::ast::BinaryOperator::EuclideanRemainder
-                ) && b
-                    .range
-                    .is_none_or(|r| r.min <= Int::ZERO && r.max >= Int::ZERO))
+                ) && !b.proven_nonzero
+                    && b.range
+                        .is_none_or(|r| r.min <= Int::ZERO && r.max >= Int::ZERO))
         }
         _ => false,
     }
@@ -94,6 +94,7 @@ pub(super) fn tree(e: &Exact, c: &mut ExpressionContext) -> String {
             let j = i + 1;
             let left_fails = can_fail(a);
             let right_fails = can_fail(b);
+            let right_nonzero = b.proven_nonzero;
             let a = tree(a, c);
             let b = tree(b, c);
             use crate::ast::BinaryOperator::*;
@@ -136,7 +137,7 @@ pub(super) fn tree(e: &Exact, c: &mut ExpressionContext) -> String {
                 } else {
                     lift(ty, &format!("({left} {} {right})", op.c_symbol()))
                 };
-                if matches!(op, Divide | Remainder | EuclideanRemainder) {
+                if matches!(op, Divide | Remainder | EuclideanRemainder) && !right_nonzero {
                     format!("(suz_cmp_{j}.magnitude == 0 ? {result} : {native})")
                 } else {
                     native

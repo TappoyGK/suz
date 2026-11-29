@@ -204,6 +204,7 @@ pub(super) fn patterns<T>(
                     kind: super::exact::ExactKind::Literal(n),
                     range: Some(crate::numeric::Range::point(n)),
                     location: arm.location,
+                    proven_nonzero: n != crate::numeric::Int::ZERO,
                 })),
             };
         }

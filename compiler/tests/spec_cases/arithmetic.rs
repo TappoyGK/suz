@@ -315,3 +315,80 @@ int main(void) {{ atexit(report); return generated_main(); }}
         }
     }
 }
+
+#[test]
+fn proven_nonzero_divisor_omits_div_zero_check_while_keeping_unproven_and_overflow() {
+    let proven = r#"
+@expects(n != 0)
+fn dv(x: i32, n: i32) -> i32 {
+    return x / n
+}
+fn rem_guarded(x: i32, n: i32) -> i32 {
+    if n != 0 {
+        return x % n
+    }
+    return 0
+}
+fn main() -> u8 {
+    fix a = dv(10, 2)
+    fix b = rem_guarded(10, 3)
+    if a == 5 && b == 1 { return 0 }
+    return 1
+}
+"#;
+    let c_proven = suz::compile(proven.as_bytes()).unwrap();
+    assert!(
+        !c_proven.contains("suz_exact_divrem") && !c_proven.contains("rt.div-zero"),
+        "expected no division-by-zero check when divisor is proven non-zero:\n{c_proven}"
+    );
+
+    // 証明できない形ではゼロ除算検査が残る。
+    for (name, source) in [
+        (
+            "unguarded",
+            "fn f(x: i32, n: i32) -> i32 { return x / n }\nfn main() -> u8 { return f(10, 2) as u8 or 0 }",
+        ),
+        (
+            "reassigned_after_guard",
+            "fn f(x: i32, n: i32, k: i32) -> i32 { var d = n\n if d != 0 { d = k\n return x / d }\n return 0 }\nfn main() -> u8 { return f(10, 2, 1) as u8 or 0 }",
+        ),
+        (
+            "or_flag",
+            "fn f(x: i32, n: i32, flag: bool) -> i32 { if n != 0 || flag { return x / n }\n return 0 }\nfn main() -> u8 { return f(10, 2, false) as u8 or 0 }",
+        ),
+        (
+            "n_minus_1",
+            "fn f(x: i32, n: i32) -> i32 { if n != 0 { return x / (n - 1) }\n return 0 }\nfn main() -> u8 { return f(10, 3) as u8 or 0 }",
+        ),
+        (
+            "mutated_in_loop",
+            "fn f(x: i32, n: i32) -> i32 { var d = n\n if d != 0 { for i in 0..<2 { d -= 1 }\n return x / d }\n return 0 }\nfn main() -> u8 { return f(10, 4) as u8 or 0 }",
+        ),
+    ] {
+        let c = suz::compile(source.as_bytes()).unwrap();
+        assert!(
+            c.contains("rt.div-zero"),
+            "expected division-by-zero check for {name}:\n{c}"
+        );
+    }
+
+    // ゼロ除算検査を省いても INT_MIN / -1 の桁あふれ検査は残る。
+    let overflow_src = r#"
+@expects(n != 0)
+fn dv(x: i32, n: i32) -> i32 {
+    return x / n
+}
+fn main() -> u8 {
+    fix lo: i32 = -2147483648
+    fix r = dv(lo, -1)
+    return r as u8 or 0
+}
+"#;
+    let out = crate::test_util::compile_and_run_c23(overflow_src, "div-proven-overflow.suz");
+    assert_eq!(out.status.code(), Some(101), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("[rt.int-overflow]"),
+        "expected int-overflow panic for INT32_MIN / -1, got: {stderr}"
+    );
+}
