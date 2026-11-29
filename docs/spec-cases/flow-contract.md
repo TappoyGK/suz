@@ -469,6 +469,35 @@ fn main() -> u8 {
 }
 ```
 
+### flow-163 汎用関数の直接呼び出しでも@ensuresを呼び出し元へ引き継ぐ
+- 主根拠：`[contract.ensures-propagate]`
+- 補助根拠：`[contract.expects]`・`[generic.call]`・`[generic.inference]`
+- 結果：正常終了
+
+汎用関数 `count[T]` の呼び出し結果を束縛すると、事後条件 `return <= len a` が実引数 `t` に対応して呼び出し元へ引き継がれ、後続の `take(t, k)` の `@expects(k <= len a)` を証明できる。
+
+```suz
+@ensures(return <= len a)
+fn count[T](a: .[T]) -> len_t {
+    return len a
+}
+
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t {
+    return k
+}
+
+fn main() -> u8 {
+    fix t: .[i32] = .[1, 2, 3]
+    fix k = count(t)
+    fix r = take(t, k)
+    if r != 3 {
+        return 1
+    }
+    return 0
+}
+```
+
 ### flow-142 一般のbool状態条件・比較の反転・notと&&の分解で@expectsを証明する
 - 主根拠：`[contract.proof]`
 - 補助根拠：`[contract.expects]`

@@ -251,3 +251,160 @@ fn main() -> u8 { return 0 }
     assert_eq!(error.rule(), "type.void", "type-005: {error}");
     assert_eq!((error.line, error.column), (1, 15), "type-005: {error}");
 }
+
+#[test]
+fn generic_functions_and_methods_propagate_ensures_to_callers() {
+    let accepted = r#"
+@ensures(return <= len a)
+fn count[T](a: .[T]) -> len_t {
+    return len a
+}
+
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t {
+    return k
+}
+
+struct Bag[T] {
+    items: .[T],
+}
+
+@ensures(return <= len self.items)
+fn Bag[T].size() -> len_t {
+    return len self.items
+}
+
+fn last[T](a: .[T], fallback: T) -> T {
+    fix k = count(a)
+    if k > 0 {
+        return a.[k - 1]
+    }
+    return fallback
+}
+
+@ensures(return >= 0)
+fn clamp_nonneg(x: int) -> int {
+    if x < 0 { return 0 }
+    return x
+}
+
+@expects(v >= 0)
+fn need_nonneg(v: i32) -> i32 {
+    return v
+}
+
+fn main() -> u8 {
+    fix t: .[i32] = .[10, 20, 30]
+    // 型引数を推論する汎用関数の呼び出し
+    fix k1 = count(t)
+    fix r1 = take(t, k1)
+    if r1 != 3 { return 1 }
+
+    // 型引数を明示する汎用関数の呼び出し
+    fix k2 = count[i32](t)
+    fix r2 = take(t, k2)
+    if r2 != 3 { return 2 }
+
+    // 汎用構造体のメソッド
+    fix b = Bag[i32] { items: t }
+    fix k3 = b.size()
+    fix r3 = take(b.items, k3)
+    if r3 != 3 { return 3 }
+
+    // 汎用関数の本体の中での @ensures 引き継ぎ
+    if last(t, -1) != 30 { return 4 }
+
+    // 数値汎用関数の @ensures 引き継ぎ
+    fix c: i32 = clamp_nonneg(-5)
+    if need_nonneg(c) != 0 { return 5 }
+
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(accepted, "generic_ensures_propagate.suz");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // 引き継いだ条件は呼び出し時の実引数に結び付き、別の配列の長さでは証明が通らない。
+    for (name, source, expected_rule) in [
+        (
+            "inferred_wrong_array",
+            r#"
+@ensures(return <= len a)
+fn count[T](a: .[T]) -> len_t { return len a }
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t { return k }
+fn main() -> u8 {
+    fix t: .[i32] = .[1, 2]
+    fix other: .[i32] = .[1, 2, 3, 4]
+    fix k = count(other)
+    fix r = take(t, k)
+    return 0
+}
+"#,
+            "contract.expects",
+        ),
+        (
+            "explicit_wrong_array",
+            r#"
+@ensures(return <= len a)
+fn count[T](a: .[T]) -> len_t { return len a }
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t { return k }
+fn main() -> u8 {
+    fix t: .[i32] = .[1, 2]
+    fix other: .[i32] = .[1, 2, 3, 4]
+    fix k = count[i32](other)
+    fix r = take(t, k)
+    return 0
+}
+"#,
+            "contract.expects",
+        ),
+        (
+            "generic_method_wrong_bag",
+            r#"
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t { return k }
+struct Bag[T] { items: .[T] }
+@ensures(return <= len self.items)
+fn Bag[T].size() -> len_t { return len self.items }
+fn main() -> u8 {
+    fix b1 = Bag[i32] { items: .[1, 2] }
+    fix b2 = Bag[i32] { items: .[1, 2, 3, 4] }
+    fix k = b2.size()
+    fix r = take(b1.items, k)
+    return 0
+}
+"#,
+            "contract.expects",
+        ),
+        (
+            "inside_generic_wrong_array",
+            r#"
+@ensures(return <= len a)
+fn count[T](a: .[T]) -> len_t { return len a }
+fn bad_last[T](a: .[T], other: .[T], fallback: T) -> T {
+    fix k = count(other)
+    if k > 0 { return a.[k - 1] }
+    return fallback
+}
+fn main() -> u8 {
+    fix a: .[i32] = .[1, 2]
+    fix b: .[i32] = .[1, 2, 3]
+    fix r = bad_last(a, b, -1)
+    return 0
+}
+"#,
+            "array.access-handler",
+        ),
+    ] {
+        let err = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, suz::ErrorKind::InvalidSource, "{name}: {err}");
+        assert_eq!(err.rule(), expected_rule, "{name}: {err}");
+    }
+}
