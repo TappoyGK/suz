@@ -21,13 +21,13 @@ const ONE_CASE_INVENTORY: &str = r#"## 目次と件数
 
 ### 結果別件数
 
-| 結果 | 件数 |
-|---|---:|
-| 受理 | 1 |
-| コンパイルエラー | 0 |
-| 実行時パニック | 0 |
-| 診断設定の比較 | 0 |
-| 合計 | 1 |
+| 結果 | 件数 | 設定分 |
+|---|---:|---:|
+| 受理 | 1 | 1 |
+| コンパイルエラー | 0 | 0 |
+| 実行時パニック | 0 | 0 |
+| 診断設定の比較 | 0 | 0 |
+| 合計 | 1 | 1 |
 
 ## 欠番一覧
 
@@ -230,16 +230,20 @@ fn inventory_is_checked_against_the_parsed_cases() {
     for bad in [
         doc.replace("任意 | 1", "任意 | 2"),
         doc.replace("合計 | | | 1", "合計 | | | 2")
-            .replace("| 受理 | 1 |", "| 受理 | 2 |")
-            .replace("| 合計 | 1 |", "| 合計 | 2 |"),
+            .replace("| 受理 | 1 | 1 |", "| 受理 | 2 | 2 |")
+            .replace("| 合計 | 1 | 1 |", "| 合計 | 2 | 2 |"),
         doc.replace("`lex`", "`other`"),
-        doc.replace("| 受理 | 1 |", "| 受理 | 0 |")
-            .replace("| コンパイルエラー | 0 |", "| コンパイルエラー | 1 |"),
-        doc.replace("| 合計 | 1 |", "| 合計 | 2 |"),
-        doc.replace("| 受理 | 1 |", "| 受理 | 1 |\n| 受理 | 1 |"),
+        doc.replace("| 受理 | 1 | 1 |", "| 受理 | 0 | 0 |").replace(
+            "| コンパイルエラー | 0 | 0 |",
+            "| コンパイルエラー | 1 | 1 |",
+        ),
+        doc.replace("| 合計 | 1 | 1 |", "| 合計 | 2 | 2 |"),
+        doc.replace("| 合計 | 1 | 1 |", "| 合計 | 1 | 2 |"),
+        doc.replace("| 受理 | 1 | 1 |", "| 受理 | 1 | 2 |"),
+        doc.replace("| 受理 | 1 | 1 |", "| 受理 | 1 | 1 |\n| 受理 | 1 | 1 |"),
         doc.replace("### 結果別件数", "### その他"),
-        doc.replace("| 実行時パニック | 0 |\n", ""),
-        doc.replace("| 受理 | 1 |", "| 受理 |"),
+        doc.replace("| 実行時パニック | 0 | 0 |\n", ""),
+        doc.replace("| 受理 | 1 | 1 |", "| 受理 | 1 |"),
     ] {
         assert!(validate_inventory(&bad, &cases).is_err());
     }
@@ -247,22 +251,31 @@ fn inventory_is_checked_against_the_parsed_cases() {
         "{}{}",
         doc.replace("任意 | 1", "任意 | 2")
             .replace("合計 | | | 1", "合計 | | | 2")
-            .replace("| 受理 | 1 |", "| 受理 | 2 |")
-            .replace("| 合計 | 1 |", "| 合計 | 2 |"),
+            .replace("| 受理 | 1 | 1 |", "| 受理 | 2 | 2 |")
+            .replace("| 合計 | 1 | 1 |", "| 合計 | 2 | 2 |"),
         SMALL.replace("lex-001", "lex-002")
     );
     validate_inventory(&extended, &extract(&extended).unwrap()).unwrap();
     let compared = format!(
         "{}{}",
         ONE_CASE_INVENTORY
-            .replace("| 受理 | 1 |", "| 受理 | 0 |")
-            .replace("| 診断設定の比較 | 0 |", "| 診断設定の比較 | 1 |"),
+            .replace("| 受理 | 1 | 1 |", "| 受理 | 0 | 0 |")
+            .replace("| 診断設定の比較 | 0 | 0 |", "| 診断設定の比較 | 1 | 3 |")
+            .replace("| 合計 | 1 | 1 |", "| 合計 | 1 | 3 |"),
         SMALL.replace(
             "- 結果：正常終了",
-            "- 結果（通常）：正常終了\n- 結果（警告）：正常終了"
+            "- 結果（通常）：正常終了\n- 結果（警告）：正常終了\n- 結果（強制）：正常終了"
         )
     );
     validate_inventory(&compared, &extract(&compared).unwrap()).unwrap();
+
+    // 3設定の比較例から1設定だけ欠けても（件数は1のままでも）設定分の不一致で検出する。
+    let missing_one_mode = compared.replace("- 結果（強制）：正常終了\n", "");
+    assert!(
+        validate_inventory(&missing_one_mode, &extract(&missing_one_mode).unwrap())
+            .unwrap_err()
+            .contains("inventory and cases disagree")
+    );
 
     // 欠番一覧の欠落・ID再利用・重複・不正範囲・未知接頭辞・空移管先・表後行を拒否する。
     let retired_ok = doc.replace(
