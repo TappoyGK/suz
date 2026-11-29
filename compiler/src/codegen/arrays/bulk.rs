@@ -410,6 +410,10 @@ pub(in crate::codegen) fn emit_bulk_write(
         && is_branchless_scalar_elem(out_elem_ty)
         && bulk_is_pure_infallible(&bulk.element_value)
         && bulk.mask.as_ref().is_some_and(mask_is_pure_infallible);
+    let uses_old_binding = bulk.out_elem_id.is_some()
+        || array_inputs
+            .iter()
+            .any(|(_, source)| matches!(source, BulkArraySource::SameAsDst));
 
     let emit_loop = |c: &mut String,
                      loop_indent: &str,
@@ -457,10 +461,16 @@ pub(in crate::codegen) fn emit_bulk_write(
         .unwrap();
         if let Some(mask_c) = mask_c {
             if branchless_mask {
-                // #if と #else は排他にコンパイルされるため、同じ一時変数番号を再利用して未使用警告を防ぐ。
-                context.temporaries.truncate(temp_start);
-                let (mask_opt, rhs_opt) = emit_parts(true, context);
-                let mask_opt = mask_opt.unwrap();
+                let opt_owned;
+                let (mask_opt, rhs_opt) = if uses_old_binding {
+                    // #if と #else は排他にコンパイルされるため、同じ一時変数番号を再利用して未使用警告を防ぐ。
+                    context.temporaries.truncate(temp_start);
+                    let (m, r) = emit_parts(true, context);
+                    opt_owned = (m.unwrap(), r);
+                    (opt_owned.0.as_str(), opt_owned.1.as_str())
+                } else {
+                    (mask_c.as_str(), rhs_c.as_str())
+                };
                 // 最適化ビルドでは条件選択で自動ベクトル化を可能にし、-O0では偽の位置の計算と書き戻しを避ける（[runtime.array-bulk]）。
                 writeln!(c, "#if defined(__OPTIMIZE__)").unwrap();
                 writeln!(

@@ -2273,34 +2273,54 @@ fn main() -> u8 {
     return 0
 }
 "#;
+    fn extract_loop_body(loop_tail: &str) -> &str {
+        let Some(open) = loop_tail.find('{') else {
+            return "";
+        };
+        let mut depth = 0usize;
+        for (offset, ch) in loop_tail[open..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &loop_tail[open + 1..open + offset];
+                    }
+                }
+                _ => {}
+            }
+        }
+        &loop_tail[open + 1..]
+    }
     let pure_c = suz::compile(pure_source.as_bytes()).expect("pure masked bulk writes compile");
     let loop_count = pure_c.matches("for (size_t suz_bulk_i_").count();
     assert!(
         loop_count > 0,
         "expected bulk loops in generated C:\n{pure_c}"
     );
-    // すべてのマスク付き一括書き込みループで、__OPTIMIZE__側は分岐なし三項選択で1回書き込み、
-    // #else側は条件付き書き込みになることを、一時変数名に頼らず構造で確認する。
+    // すべてのマスク付き一括書き込みループで、__OPTIMIZE__側は分岐なし三項選択で書き込み、
+    // #else側は条件付き書き込みになることを、一時変数名や字下げ・空白に頼らず構造で確認する。
     for block in pure_c.split("for (size_t suz_bulk_i_").skip(1) {
-        let Some(opt_rest) = block.split("#if defined(__OPTIMIZE__)").nth(1) else {
-            panic!("expected #if defined(__OPTIMIZE__) branch in pure masked bulk loop:\n{block}");
+        let body = extract_loop_body(block);
+        let Some(opt_rest) = body.split("#if defined(__OPTIMIZE__)").nth(1) else {
+            panic!("expected #if defined(__OPTIMIZE__) branch in pure masked bulk loop:\n{body}");
         };
         let Some((opt_body, after_else)) = opt_rest.split_once("#else") else {
-            panic!("expected #else branch in pure masked bulk loop:\n{block}");
+            panic!("expected #else branch in pure masked bulk loop:\n{body}");
         };
         let Some((unopt_body, _)) = after_else.split_once("#endif") else {
-            panic!("expected #endif in pure masked bulk loop:\n{block}");
+            panic!("expected #endif in pure masked bulk loop:\n{body}");
         };
         assert!(
             !opt_body.contains("if ("),
             "optimized masked bulk loop must not contain conditional store:\n{opt_body}"
         );
         assert!(
-            opt_body.contains(" ? ") && opt_body.contains("] = "),
+            opt_body.contains('?') && opt_body.contains("] ="),
             "optimized masked bulk loop must assign via ternary select:\n{opt_body}"
         );
         assert!(
-            unopt_body.contains("if (") && unopt_body.contains("] = "),
+            unopt_body.contains("if (") && unopt_body.contains("] ="),
             "unoptimized masked bulk loop must keep conditional store:\n{unopt_body}"
         );
     }
@@ -2408,10 +2428,7 @@ fn main() -> u8 {
         let loops: Vec<&str> = c.split("for (size_t suz_bulk_i_").skip(1).collect();
         assert!(!loops.is_empty(), "{name}: expected bulk loop:\n{c}");
         for loop_tail in loops {
-            let body = loop_tail
-                .split("\n            }")
-                .next()
-                .unwrap_or(loop_tail);
+            let body = extract_loop_body(loop_tail);
             assert!(
                 !body.contains("#if defined(__OPTIMIZE__)"),
                 "{name} must not emit branchless __OPTIMIZE__ path:\n{body}"
@@ -2420,7 +2437,7 @@ fn main() -> u8 {
                 panic!("{name} must keep conditional if store inside bulk loop:\n{body}");
             };
             assert!(
-                inside_if.contains("] = "),
+                inside_if.contains("] ="),
                 "{name} must perform the element store inside if:\n{body}"
             );
         }
