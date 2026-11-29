@@ -1,7 +1,7 @@
 use super::{
     Outcome, Result, Source,
     expectations::{parse_result_line, parse_rule_token, validate},
-    markdown::{block, fence, heading, unique},
+    markdown::{FenceStep, block, fence, heading, step_fence, unique},
 };
 use std::collections::BTreeMap;
 
@@ -236,17 +236,7 @@ pub fn extract(markdown: &str) -> Result<BTreeMap<String, Source>> {
         Ok(())
     };
     for line in markdown.lines() {
-        if let Some((marker, length)) = open_fence {
-            if let Some((closing_marker, closing_length, tail)) = fence(line)
-                && closing_marker == marker
-                && closing_length >= length
-                && tail.trim().is_empty()
-            {
-                open_fence = None;
-            }
-        } else if let Some((marker, length, _)) = fence(line) {
-            open_fence = Some((marker, length));
-        } else {
+        if step_fence(&mut open_fence, line) == FenceStep::Outside {
             if let Some((level, title)) = heading(line)
                 && level <= 3
             {

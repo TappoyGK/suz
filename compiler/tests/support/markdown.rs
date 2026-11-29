@@ -60,16 +60,20 @@ pub(super) fn number<T: std::str::FromStr>(text: &str) -> Result<T> {
     text.parse().map_err(|_| "integer out of range".into())
 }
 
+pub(super) fn is_separator_cells(cells: &[&str]) -> bool {
+    cells.iter().all(|c| {
+        let dashes = c.trim_matches(':');
+        dashes.len() >= 3 && dashes.bytes().all(|b| b == b'-')
+    })
+}
+
 pub(super) fn table_separator(lines: &[&str], i: &mut usize, columns: usize) -> Result<()> {
     let line = lines.get(*i).ok_or("missing table separator")?;
     if !line.trim_start().starts_with('|') {
         return Err("missing table separator".into());
     }
     let separator = table_cells(line, columns)?;
-    if separator.iter().any(|c| {
-        let dashes = c.trim_matches(':');
-        dashes.len() < 3 || !dashes.bytes().all(|b| b == b'-')
-    }) {
+    if !is_separator_cells(&separator) {
         return Err("invalid table separator".into());
     }
     *i += 1;
@@ -98,6 +102,34 @@ pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
         title
     };
     Some((level, title))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FenceStep {
+    Outside,
+    Opened,
+    Inside,
+    Closed,
+}
+
+/// コードブロックの開閉を追跡する。`` ``` `` と `~~~` のフェンスのみをコードブロックとして扱う。
+pub(super) fn step_fence(open_fence: &mut Option<(u8, usize)>, line: &str) -> FenceStep {
+    if let Some((marker, length)) = *open_fence {
+        if let Some((closing_marker, closing_length, tail)) = fence(line)
+            && closing_marker == marker
+            && closing_length >= length
+            && tail.trim().is_empty()
+        {
+            *open_fence = None;
+            return FenceStep::Closed;
+        }
+        return FenceStep::Inside;
+    }
+    if let Some((marker, length, _)) = fence(line) {
+        *open_fence = Some((marker, length));
+        return FenceStep::Opened;
+    }
+    FenceStep::Outside
 }
 
 pub(super) fn fence(line: &str) -> Option<(u8, usize, &str)> {
