@@ -303,21 +303,6 @@ fn main() -> u8 {
 }
 ```
 
-### method-015 通常の仮引数を更新できない
-- 主根拠：`[method.write-target]`
-- 結果：コンパイルエラー `[method.write-target]` 4:30
-
-```suz
-struct Vec2 { x: f32, y: f32 }
-fn Vec2#add(other: Vec2) -> void { self#x += other.x
-    self#y += other.y }
-fn update(p: Vec2) -> void { p#add(p) }
-fn main() -> u8 {
-
-    return 0
-}
-```
-
 ### method-016 更新メソッドの呼び出しはvarの更新に数える
 - 主根拠：`[method.write-effects]`
 - 結果：正常終了

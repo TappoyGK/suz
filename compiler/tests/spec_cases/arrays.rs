@@ -2067,3 +2067,114 @@ fn main() -> u8 {
         assert_eq!(err.rule(), rule, "{code}\n{err}");
     }
 }
+
+#[test]
+fn migrated_array_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "array-014",
+            r##"struct Item { value: i32 }
+fn main() -> u8 {
+    fix a = .[Item { value: 1 }]
+    a.[0]#value = 2
+    return 0
+}
+"##
+            .as_bytes(),
+            "array.readonly",
+            4,
+            6,
+        ),
+        (
+            "array-032",
+            r##"fn main() -> u8 {
+    fix a: #[i32; _, _] = new #[[1]]
+    fix b: .[i32] = a
+    return 0
+}
+"##
+            .as_bytes(),
+            "type.expected",
+            3,
+            21,
+        ),
+        (
+            "array-034",
+            r##"fn main() -> u8 {
+    fix inner: #[i32] = new #[1]
+    fix outer = new #[inner]
+    fix a: .[.[i32]] = outer
+    return 0
+}
+"##
+            .as_bytes(),
+            "type.expected",
+            4,
+            24,
+        ),
+        (
+            "array-037",
+            r##"fn main() -> u8 {
+    var escaped: .[i32]? = nil
+    arena {
+        fix x: i32 = 3
+        escaped = new .[x, 4]
+    }
+    return 0
+}
+"##
+            .as_bytes(),
+            "arena.store",
+            5,
+            9,
+        ),
+        (
+            "array-086",
+            r##"enum Wave: u8 { Saw, Square }
+enum Mode: u8 { Fast, Slow }
+
+fn main() -> u8 {
+    fix out: #[f32; Wave] = new #[0.0; Wave]
+    fix src: .[f32; Mode] = .[Mode.Fast: 1.0, Mode.Slow: 2.0]
+    out#[] = src
+    return 0
+}
+"##
+            .as_bytes(),
+            "array.bulk",
+            7,
+            14,
+        ),
+        (
+            "array-099",
+            r##"struct Point { x: i32, y: i32 }
+fn main() -> u8 {
+    fix a = soa #[Point { x: 1, y: 2 }]
+    return 0
+}
+"##
+            .as_bytes(),
+            "array.new",
+            3,
+            13,
+        ),
+        (
+            "array-108",
+            r##"fn main() -> u8 {
+    fix a = new #[1, 2]
+    fix m = a == 1
+    return 0
+}
+"##
+            .as_bytes(),
+            "array.value",
+            3,
+            15,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

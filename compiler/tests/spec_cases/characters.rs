@@ -311,18 +311,19 @@ fn migrated_char_literal_error_derivatives() {
     for (id, source, line, column) in [
         (
             "lex-043",
-            "fn main() -> u8 {\n    fix ch = \\日本\n    return 0\n}\n",
+            "fn main() -> u8 {\n    fix ch = \\日本\n    return 0\n}\n".as_bytes(),
             2,
             14,
         ),
         (
             "lex-045",
-            "fn main() -> u8 {\n    fix ch = (\\\u{3000})\n    return 0\n}\n",
+            "fn main() -> u8 {\n    fix ch = (\\\u{3000})\n    return 0\n}\n".as_bytes(),
             2,
             15,
         ),
+        ("lex-046", b"fn main() -> u8 {\x0a    fix ch = \x5c", 2, 14),
     ] {
-        let error = suz::compile(source.as_bytes()).unwrap_err();
+        let error = suz::compile(source).unwrap_err();
         assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}");
         assert_eq!(error.rule(), "char.literal", "{id}: {error:?}");
         assert_eq!(

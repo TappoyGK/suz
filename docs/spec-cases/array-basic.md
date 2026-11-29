@@ -325,20 +325,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-014 構造体の要素のフィールドを書き換えない
-- 主根拠：`[array.readonly]`
-- 補助根拠：`[array.write]`・`[struct.field]`
-- 結果：コンパイルエラー `[array.readonly]` 4:6
-
-```suz
-struct Item { value: i32 }
-fn main() -> u8 {
-    fix a = .[Item { value: 1 }]
-    a.[0]#value = 2
-    return 0
-}
-```
-
 ### array-015 部分配列も読み取り専用になる
 - 主根拠：`[array.readonly]`
 - 補助根拠：`[array.index]`・`[array.write]`
@@ -443,19 +429,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-022 トップレベルの定数配列もtextbufに埋め込まない
-- 主根拠：`[symbol.interpolation]`
-- 補助根拠：`[array.readonly]`
-- 結果：コンパイルエラー `[symbol.interpolation]` 3:32
-
-```suz
-fix A: .[i32] = .[1]
-fn main() -> u8 {
-    fix message = textbuf "v=${A}"
-    return 0
-}
-```
-
 ### array-023 配列参照へのポインタで内側の権限を変換しない
 - 主根拠：`[array.readonly-conversion]`
 - 補助根拠：`[type.expected]`・`[array.type]`
@@ -494,19 +467,6 @@ fn main() -> u8 {
 fn main() -> u8 {
     fix a = new #[1, 2]
     fix m = a < 1.5
-    return 0
-}
-```
-
-### array-108 配列参照とスカラーの等値比較はarray.valueで拒否される
-- 主根拠：`[array.value]`
-- 補助根拠：`[expr.equality]`・`[arith.compare]`
-- 結果：コンパイルエラー `[array.value]` 3:15
-
-```suz
-fn main() -> u8 {
-    fix a = new #[1, 2]
-    fix m = a == 1
     return 0
 }
 ```
@@ -594,19 +554,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-032 配列の次元数を暗黙に変えない
-- 主根拠：`[array.readonly-conversion]`
-- 補助根拠：`[type.expected]`・`[array.type]`
-- 結果：コンパイルエラー `[type.expected]` 3:21
-
-```suz
-fn main() -> u8 {
-    fix a: #[i32; _, _] = new #[[1]]
-    fix b: .[i32] = a
-    return 0
-}
-```
-
 ### array-033 nil許容の配列参照を直接読み取り専用にしない
 - 主根拠：`[array.readonly-conversion]`
 - 補助根拠：`[type.expected]`・`[array.type]`・`[arena.let]`
@@ -616,20 +563,6 @@ fn main() -> u8 {
 fn main() -> u8 {
     fix a: #[i32]? = new #[1]
     fix b: .[i32] = a
-    return 0
-}
-```
-
-### array-034 配列要素の参照型を再帰的に変換しない
-- 主根拠：`[array.readonly-conversion]`
-- 補助根拠：`[type.expected]`・`[array.type]`
-- 結果：コンパイルエラー `[type.expected]` 4:24
-
-```suz
-fn main() -> u8 {
-    fix inner: #[i32] = new #[1]
-    fix outer = new #[inner]
-    fix a: .[.[i32]] = outer
     return 0
 }
 ```

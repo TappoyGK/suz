@@ -100,32 +100,6 @@ fn main() -> u8 {
 }
 ```
 
-### ffi-009 Cの引数にlen_tを渡せない
-- 主根拠：`[ffi.type]`
-- 結果：コンパイルエラー `[ffi.type]` 2:25
-
-```suz
-struct Value { n: i32 }
-extern "example.h" { fn consume(value: len_t) -> void }
-fn main() -> u8 {
-
-    return 0
-}
-```
-
-### ffi-010 Cの引数にValueを渡せない
-- 主根拠：`[ffi.type]`
-- 結果：コンパイルエラー `[ffi.type]` 2:25
-
-```suz
-struct Value { n: i32 }
-extern "example.h" { fn consume(value: Value) -> void }
-fn main() -> u8 {
-
-    return 0
-}
-```
-
 ### ffi-011 C構造体のフィールドを読む
 - 主根拠：`[ffi.struct]`
 - 結果：正常終了

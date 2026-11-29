@@ -267,10 +267,6 @@ fn saturating_diagnostics_and_warnings_are_reported() {
             "expr.operator-types",
         ),
         (
-            "fn main() -> u8 { fix a: len_t = 1\n fix b: len_t = a +| a\n return 0 }",
-            "expr.operator-types",
-        ),
-        (
             "fn main() -> u8 { fix a: f64 = 1.0 +| 2.0\n return 0 }",
             "expr.operator-types",
         ),
@@ -285,10 +281,6 @@ fn saturating_diagnostics_and_warnings_are_reported() {
         (
             "fn main() -> u8 { fix a: u8 = (1 as i32) as| u8 or 0\n return a }",
             "expr.cast-sat-handler-syntax",
-        ),
-        (
-            "fn main() -> u8 { fix a: u8 = \"10\" as| u8\n return a }",
-            "symbol.cast-handler",
         ),
         (
             "fn main() -> u8 { fix a: f64 = (1 as i32) as| f64\n return 0 }",

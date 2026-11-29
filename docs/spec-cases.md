@@ -114,23 +114,23 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 
 | 分野 | ID接頭辞 | 対応する仕様 | 件数 |
 |---|---|---|---:|
-| [字句](spec-cases/lex.md) | `lex` | 第3章・付録A | 45 |
+| [字句](spec-cases/lex.md) | `lex` | 第3章・付録A | 44 |
 | [プログラムの構造](spec-cases/prog.md) | `prog` | 第4章 | 18 |
-| [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 71 |
-| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 67 |
-| [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[列挙型添字配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 117 |
-| [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 33 |
-| [式（算術・変換・キャスト）](spec-cases/expr-arith.md)・[演算子・比較連鎖・値ブロック・制御](spec-cases/expr-ops.md) | `expr` | 第7・9章 | 81 |
-| [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第8・11・12章 | 162 |
+| [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 67 |
+| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 59 |
+| [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[列挙型添字配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 109 |
+| [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 29 |
+| [式（算術・変換・キャスト）](spec-cases/expr-arith.md)・[演算子・比較連鎖・値ブロック・制御](spec-cases/expr-ops.md) | `expr` | 第7・9章 | 79 |
+| [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第8・11・12章 | 154 |
 | [エラー型と失敗する関数](spec-cases/errors.md) | `err` | 第8章 | 10 |
 | [作業領域とポインタ](spec-cases/arena.md) | `arena` | 第5・9・11章 | 27 |
-| [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 22 |
-| [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 35 |
+| [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 20 |
+| [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 34 |
 | [汎用](spec-cases/generic.md) | `generic` | 第12章 | 23 |
 | [実行時の検査](spec-cases/runtime.md) | `runtime` | 第13章 | 19 |
-| [ログ](spec-cases/log.md) | `log` | 第7・14章 | 18 |
+| [ログ](spec-cases/log.md) | `log` | 第7・14章 | 17 |
 | [警告と診断設定](spec-cases/diag.md) | `diag` | 第15章 | 15 |
-| 合計 | | | 763 |
+| 合計 | | | 724 |
 
 件数はID接頭辞ごとに数える。flow-090・flow-091はメソッドのファイルに、flow接頭辞の匿名汎用22例は汎用のファイルに掲載する。
 
@@ -139,10 +139,10 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | 結果 | 件数 | 設定分 |
 |---|---:|---:|
 | 受理 | 320 | 320 |
-| コンパイルエラー | 410 | 410 |
+| コンパイルエラー | 371 | 371 |
 | 実行時パニック | 20 | 20 |
 | 診断設定の比較 | 13 | 39 |
-| 合計 | 763 | 789 |
+| 合計 | 724 | 750 |
 
 期待結果が複数の設定を持つ例は「診断設定の比較」に1例として数える。設定が1つの例は、その結果で分類する。設定分には、その分類の各例に記載された設定（`- 結果` の行）の数の合計を記載する。バイト列を指定する例も同じように数える。
 
@@ -173,5 +173,20 @@ Rust結合テストへ移管して欠番としたIDは次のとおり。これ�
 |---|---|
 | `expr-006`・`expr-008`・`expr-011`・`expr-070` | [expressions.rs](../compiler/tests/spec_cases/expressions.rs)（`migrated_jump_and_or_return_position_diagnostics`） |
 | `expr-055`〜`expr-058`・`text-014` | [expressions.rs](../compiler/tests/spec_cases/expressions.rs)（`migrated_jump_and_or_return_position_diagnostics`） |
-| `bind-033`・`array-051` | [constants.rs](../compiler/tests/spec_cases/constants.rs)（`constant_allocations_report_the_operation_instead_of_methods_or_arena_context`） |
-| `lex-043`・`lex-045` | [characters.rs](../compiler/tests/spec_cases/characters.rs)（`migrated_char_literal_error_derivatives`） |
+| `bind-032`〜`bind-033`・`array-051` | [constants.rs](../compiler/tests/spec_cases/constants.rs)（`constant_allocations_report_the_operation_instead_of_methods_or_arena_context`） |
+| `lex-043`・`lex-045`〜`lex-046` | [characters.rs](../compiler/tests/spec_cases/characters.rs)（`migrated_char_literal_error_derivatives`） |
+| `array-014`・`array-032`・`array-034`・`array-037`・`array-086`・`array-099`・`array-108` | [arrays.rs](../compiler/tests/spec_cases/arrays.rs)（`migrated_array_error_derivatives`） |
+| `expr-005`・`expr-087` | [expressions.rs](../compiler/tests/spec_cases/expressions.rs)（`migrated_expr_error_derivatives`） |
+| `flow-022`・`text-023` | [matches.rs](../compiler/tests/spec_cases/matches.rs)（`migrated_match_error_derivatives`） |
+| `flow-053`・`flow-154`・`flow-156`〜`flow-157` | [ranges.rs](../compiler/tests/spec_cases/ranges.rs)（`migrated_for_error_derivatives`） |
+| `flow-059`・`flow-126`〜`flow-127` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_function_and_contract_error_derivatives`） |
+| `text-049`〜`text-050`・`text-065` | [text_buffer.rs](../compiler/tests/spec_cases/text_buffer.rs)（`migrated_text_arena_error_derivatives`） |
+| `array-022`・`text-043`〜`text-044` | [symbol.rs](../compiler/tests/spec_cases/symbol.rs)（`migrated_symbol_template_error_derivatives`） |
+| `text-010`・`text-068` | [symbol_casts.rs](../compiler/tests/spec_cases/symbol_casts.rs)（`migrated_symbol_cast_handler_error_derivatives`） |
+| `bind-005` | [constants.rs](../compiler/tests/spec_cases/constants.rs)（`migrated_constant_expression_error_derivatives`） |
+| `log-015` | [logs.rs](../compiler/tests/spec_cases/logs.rs)（`migrated_log_escape_error_derivatives`） |
+| `type-042`・`type-058`・`type-060` | [numeric.rs](../compiler/tests/spec_cases/numeric.rs)（`migrated_range_type_error_derivatives`） |
+| `ffi-009`〜`ffi-010` | [ffi.rs](../compiler/tests/spec_cases/ffi.rs)（`migrated_ffi_type_error_derivatives`） |
+| `bind-025`・`bind-027` | [execution.rs](../compiler/tests/spec_cases/execution.rs)（`migrated_binding_and_assignment_error_derivatives`） |
+| `method-015` | [methods.rs](../compiler/tests/spec_cases/methods.rs)（`migrated_method_write_target_error_derivatives`） |
+| `type-005` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_void_type_error_derivatives`） |

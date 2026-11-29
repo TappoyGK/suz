@@ -150,32 +150,6 @@ fn main() -> u8 {
 }
 ```
 
-### text-043 他方の分岐のsymbolはテンプレートの要求型にならない
-- 主根拠：`[symbol.template]`
-- 結果：コンパイルエラー `[symbol.template]` 4:27
-
-```suz
-fn main() -> u8 {
-    fix n: u8 = 1
-    fix s: symbol = "name"
-    fix t = ifexpr true { "${n}" } else { s }
-    return 0
-}
-```
-
-### text-044 比較はテンプレートへsymbolを要求しない
-- 主根拠：`[symbol.template]`
-- 結果：コンパイルエラー `[symbol.template]` 4:18
-
-```suz
-fn main() -> u8 {
-    fix n: u8 = 1
-    fix s: symbol = "name"
-    fix t = s == "${n}"
-    return 0
-}
-```
-
 ### text-045 textbuf内の入れ子テンプレートにも生成先が必要
 - 主根拠：`[symbol.template]`
 - 結果：コンパイルエラー `[symbol.template]` 4:24
@@ -209,34 +183,6 @@ fn main() -> u8 {
 fn main() -> u8 {
     var saved: text = ""
     arena { saved = (textbuf "inner").[1:] or "" }
-    return 0
-}
-```
-
-### text-049 関数で作ったtextを外側へ保存しない
-- 主根拠：`[arena.store]`
-- 結果：コンパイルエラー `[arena.store]` 4:13
-
-```suz
-fn copy(t: text) -> text { return textbuf t }
-fn main() -> u8 {
-    var saved: text = ""
-    arena { saved = copy("inner") }
-    return 0
-}
-```
-
-### text-050 構造体変換で作ったtextを外側へ保存しない
-- 主根拠：`[arena.store]`
-- 結果：コンパイルエラー `[arena.store]` 6:13
-
-```suz
-struct Item { body: text }
-fn parse(t: text) -> Item { return t as Item or Item { body: "" } }
-fn main() -> u8 {
-    var saved: text = ""
-    fix input = "Item { body: \"inner\" }"
-    arena { saved = parse(input).body }
     return 0
 }
 ```
@@ -487,20 +433,6 @@ fn main() -> u8 {
             t <- "${i}"
         }
     }
-    return 0
-}
-```
-
-### text-065 内側の作業領域で呼ぶ関数へ外側のtextを渡して追記できない
-- 主根拠：`[text.append-arena]`
-- 結果：コンパイルエラー `[text.append-arena]` 5:13
-
-```suz
-struct Message { body: text }
-fn append(p: mut Message) -> void { p#body <- "!" }
-fn main() -> u8 {
-    fix p = new Message { body: textbuf "outer" }
-    arena { append(p) }
     return 0
 }
 ```

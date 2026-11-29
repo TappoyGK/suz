@@ -443,14 +443,6 @@ fn main() -> u8 {
             "for.pair-target",
         ),
         (
-            "fn main() -> u8 { for i, c in \"abc\" {}\nreturn 0 }",
-            "for.pair-target",
-        ),
-        (
-            "enum Wave: u8 { A }\nfn main() -> u8 { for w, x in Wave {}\nreturn 0 }",
-            "for.pair-target",
-        ),
-        (
             "range Step: u8 = 0..<4\nfn main() -> u8 { for s, x in Step {}\nreturn 0 }",
             "for.pair-target",
         ),
@@ -498,5 +490,72 @@ fn main() -> u8 {
             assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{source}");
             assert!(error.message().contains(rule), "{source}: {error:?}");
         }
+    }
+}
+
+#[test]
+fn migrated_for_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "flow-053",
+            r##"struct Limits { end: u8 }
+
+fn main() -> u8 {
+    var limits = Limits { end: 3 }
+    for i in 0..<limits.end {
+        limits#end = 0
+    }
+    return 0
+}
+"##
+            .as_bytes(),
+            "for.bound-reference",
+            5,
+            18,
+        ),
+        (
+            "flow-154",
+            r##"fn main() -> u8 {
+    fix a = new .[1, 2]
+    fix i = 0
+    for i, x in a {}
+    return 0
+}
+"##
+            .as_bytes(),
+            "decl.shadowing",
+            4,
+            9,
+        ),
+        (
+            "flow-156",
+            r##"fn main() -> u8 {
+    for i, c in "abc" {}
+    return 0
+}
+"##
+            .as_bytes(),
+            "for.pair-target",
+            2,
+            17,
+        ),
+        (
+            "flow-157",
+            r##"enum Wave: u8 { Sine }
+fn main() -> u8 {
+    for w, x in Wave {}
+    return 0
+}
+"##
+            .as_bytes(),
+            "for.pair-target",
+            3,
+            17,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }

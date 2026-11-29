@@ -89,25 +89,6 @@ fn main() -> u8 {
 }
 ```
 
-### flow-022 enumでワイルドカードを使う
-- 主根拠：`[match.pattern]`
-- 結果：コンパイルエラー `[match.pattern]` 7:9
-
-enumの_は禁止。
-
-```suz
-enum Wave: u8 { Sine, Saw }
-
-fn main() -> u8 {
-    match Wave.Sine {
-        Wave.Sine => {}
-        Wave.Saw => {}
-        _ => {}
-    }
-    return 0
-}
-```
-
 ### flow-023 評価後のパターンの重複
 - 主根拠：`[match.pattern]`
 - 結果：コンパイルエラー `[match.pattern]` 4:9
@@ -745,24 +726,6 @@ fn main() -> u8 {
 }
 ```
 
-### flow-053 範囲の終了値にvarのフィールドを使う
-- 主根拠：`[for.bound-reference]`
-- 結果：コンパイルエラー `[for.bound-reference]` 5:18
-
-limitsのフィールドへの参照もvarからの参照として扱う。
-
-```suz
-struct Limits { end: u8 }
-
-fn main() -> u8 {
-    var limits = Limits { end: 3 }
-    for i in 0..<limits.end {
-        limits#end = 0
-    }
-    return 0
-}
-```
-
 ### flow-067 textの反復対象でvarを参照する
 - 主根拠：`[for.bound-reference]`
 - 結果：コンパイルエラー `[for.bound-reference]` 3:15
@@ -817,20 +780,6 @@ fn main() -> u8 {
 }
 ```
 
-### flow-154 2変数反復で外側の名前をシャドーイングすると拒否する
-- 主根拠：`[for.variable]`
-- 補助根拠：`[decl.shadowing]`
-- 結果：コンパイルエラー `[decl.shadowing]` 4:9
-
-```suz
-fn main() -> u8 {
-    fix a = new .[1, 2]
-    fix i = 0
-    for i, x in a {}
-    return 0
-}
-```
-
 ### flow-066 textをスカラー値単位で前後に反復する
 - 主根拠：`[char.for]`
 - 結果：正常終了
@@ -879,29 +828,6 @@ info flow-066.suz:19: changed
 ```suz
 fn main() -> u8 {
     for i, x in 0..<3 {}
-    return 0
-}
-```
-
-### flow-156 文字列に対する2変数反復は拒否する
-- 主根拠：`[for.pair-target]`
-- 結果：コンパイルエラー `[for.pair-target]` 2:17
-
-```suz
-fn main() -> u8 {
-    for i, c in "abc" {}
-    return 0
-}
-```
-
-### flow-157 型名に対する2変数反復は拒否する
-- 主根拠：`[for.pair-target]`
-- 結果：コンパイルエラー `[for.pair-target]` 3:17
-
-```suz
-enum Wave: u8 { Sine }
-fn main() -> u8 {
-    for w, x in Wave {}
     return 0
 }
 ```

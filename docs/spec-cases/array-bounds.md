@@ -111,22 +111,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-037 new .[...] で確保した読み取り専用配列をarenaの外へ持ち出せない
-- 主根拠：`[array.lifetime]`
-- 補助根拠：`[arena.store]`
-- 結果：コンパイルエラー `[arena.store]` 5:9
-
-```suz
-fn main() -> u8 {
-    var escaped: .[i32]? = nil
-    arena {
-        fix x: i32 = 3
-        escaped = new .[x, 4]
-    }
-    return 0
-}
-```
-
 ### array-045 定数式である配列参照は連鎖添字・構造体フィールド・反復でも長さを既知とする
 - 主根拠：`[array.bounds-proof]`
 - 補助根拠：`[const.expression]`・`[array.constant-index]`

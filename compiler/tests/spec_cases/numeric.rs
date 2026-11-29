@@ -338,3 +338,57 @@ fn main() -> u8 {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn migrated_range_type_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "type-042",
+            r##"range Reversed: u8 = 5..=3
+
+fn main() -> u8 {
+    return 0
+}
+"##
+            .as_bytes(),
+            "range.bounds",
+            1,
+            7,
+        ),
+        (
+            "type-058",
+            r##"range Note: u8 = 0..=127
+
+fn main() -> u8 {
+    fix n: Note = 60
+    fix m = n +| n
+    return 0
+}
+"##
+            .as_bytes(),
+            "range.prohibited-ops",
+            5,
+            15,
+        ),
+        (
+            "type-060",
+            r##"range Note: u8 = 0..=127
+
+fn main() -> u8 {
+    fix n: Note = 1
+    fix m = n << 1
+    return 0
+}
+"##
+            .as_bytes(),
+            "range.prohibited-ops",
+            5,
+            15,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

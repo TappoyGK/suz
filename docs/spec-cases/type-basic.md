@@ -54,16 +54,6 @@ fn action(value: void) -> void {}
 fn main() -> u8 { return 0 }
 ```
 
-### type-005 構造体のフィールドの型にvoidを使う
-- 主根拠：`[type.void]`
-- 結果：コンパイルエラー `[type.void]` 1:15
-
-```suz
-struct Item { value: void }
-
-fn main() -> u8 { return 0 }
-```
-
 ### type-006 型の決まった整数同士の暗黙変換
 - 主根拠：`[type.numeric-conversion]`
 - 補助根拠：`[expr.operator-types]`

@@ -56,38 +56,6 @@ fn main() -> u8 {
 }
 ```
 
-### flow-126 fnshapeに契約を付けると拒否する
-- 主根拠：`[contract.decl]`
-- 結果：コンパイルエラー `[contract.decl]` 2:1
-
-`fnshape` 宣言には `@expects`・`@ensures` を付けられない。
-
-```suz
-@expects(true)
-fnshape Callback(i32) -> i32
-
-fn main() -> u8 {
-    return 0
-}
-```
-
-### flow-127 externに契約を付けると拒否する
-- 主根拠：`[contract.decl]`
-- 結果：コンパイルエラー `[contract.decl]` 2:1
-
-`extern` ブロックには `@expects`・`@ensures` を付けられない。
-
-```suz
-@expects(true)
-extern "stdlib.h" {
-    fn abs(x: _int) -> _int
-}
-
-fn main() -> u8 {
-    return 0
-}
-```
-
 ### flow-128 契約と関数宣言の間の空行を拒否する
 - 主根拠：`[contract.decl]`
 - 補助根拠：`[generic.needs-adjacent]`

@@ -297,3 +297,50 @@ fn compound_assignments_check_mutability_types_and_statement_position() {
         );
     }
 }
+
+#[test]
+fn migrated_binding_and_assignment_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "bind-025",
+            r##"fn main() -> u8 {
+    var count: u8 = 10
+    count = expr {
+        if false {
+            count += 1
+        }
+        7
+    }
+    return count
+}
+"##
+            .as_bytes(),
+            "assign.rhs-write",
+            5,
+            13,
+        ),
+        (
+            "bind-027",
+            r##"struct Point { x: u8, y: u8 }
+
+fn main() -> u8 {
+    var point = Point { x: 10, y: 0 }
+    point = expr {
+        point#x = 20
+        Point { x: 1, y: 2 }
+    }
+    return 0
+}
+"##
+            .as_bytes(),
+            "assign.rhs-write",
+            6,
+            9,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

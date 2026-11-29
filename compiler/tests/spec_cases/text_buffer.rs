@@ -226,3 +226,59 @@ int main(int argc, char **argv) {
         );
     }
 }
+
+#[test]
+fn migrated_text_arena_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "text-049",
+            r##"fn copy(t: text) -> text { return textbuf t }
+fn main() -> u8 {
+    var saved: text = ""
+    arena { saved = copy("inner") }
+    return 0
+}
+"##
+            .as_bytes(),
+            "arena.store",
+            4,
+            13,
+        ),
+        (
+            "text-050",
+            r##"struct Item { body: text }
+fn parse(t: text) -> Item { return t as Item or Item { body: "" } }
+fn main() -> u8 {
+    var saved: text = ""
+    fix input = "Item { body: \"inner\" }"
+    arena { saved = parse(input).body }
+    return 0
+}
+"##
+            .as_bytes(),
+            "arena.store",
+            6,
+            13,
+        ),
+        (
+            "text-065",
+            r##"struct Message { body: text }
+fn append(p: mut Message) -> void { p#body <- "!" }
+fn main() -> u8 {
+    fix p = new Message { body: textbuf "outer" }
+    arena { append(p) }
+    return 0
+}
+"##
+            .as_bytes(),
+            "text.append-arena",
+            5,
+            13,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

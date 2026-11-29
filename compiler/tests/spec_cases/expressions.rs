@@ -592,3 +592,44 @@ fn migrated_jump_and_or_return_position_diagnostics() {
         );
     }
 }
+
+#[test]
+fn migrated_expr_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "expr-005",
+            r##"fn action() -> void {}
+
+fn main() -> u8 {
+    matchexpr true {
+        true => action()
+        false => action()
+    }
+    return 0
+}
+"##
+            .as_bytes(),
+            "branch.expression",
+            4,
+            5,
+        ),
+        (
+            "expr-087",
+            r##"fn main() -> u8 {
+    fix a: len_t = 1
+    fix b: len_t = a +| a
+    return 0
+}
+"##
+            .as_bytes(),
+            "expr.operator-types",
+            3,
+            22,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

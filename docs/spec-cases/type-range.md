@@ -66,20 +66,6 @@ fn main() -> u8 {
 }
 ```
 
-### type-042 値域制限型の逆転区間を拒否する
-- 主根拠：`[range.bounds]`
-- 結果：コンパイルエラー `[range.bounds]` 1:7
-
-下限が上限より大きい区間 `5..=3` はコンパイルエラーとなる。
-
-```suz
-range Reversed: u8 = 5..=3
-
-fn main() -> u8 {
-    return 0
-}
-```
-
 ### type-043 値域制限型の基底型超過を拒否する
 - 主根拠：`[range.bounds]`
 - 結果：コンパイルエラー `[range.bounds]` 1:7
@@ -395,22 +381,6 @@ fn main() -> u8 {
 }
 ```
 
-### type-058 値域制限型への飽和算術を拒否する
-- 主根拠：`[range.prohibited-ops]`
-- 結果：コンパイルエラー `[range.prohibited-ops]` 5:15
-
-値域制限型は飽和算術（`+|` 等）の対象外である。
-
-```suz
-range Note: u8 = 0..=127
-
-fn main() -> u8 {
-    fix n: Note = 60
-    fix m = n +| n
-    return 0
-}
-```
-
 ### type-059 値域制限型へのビット演算を拒否する
 - 主根拠：`[range.prohibited-ops]`
 - 結果：コンパイルエラー `[range.prohibited-ops]` 5:13
@@ -423,22 +393,6 @@ range Note: u8 = 0..=127
 fn main() -> u8 {
     fix n: Note = 60
     fix m = ~n
-    return 0
-}
-```
-
-### type-060 値域制限型を左辺とするシフトを拒否する
-- 主根拠：`[range.prohibited-ops]`
-- 結果：コンパイルエラー `[range.prohibited-ops]` 5:15
-
-値域制限型はシフトの左オペランドにできない。
-
-```suz
-range Note: u8 = 0..=127
-
-fn main() -> u8 {
-    fix n: Note = 1
-    fix m = n << 1
     return 0
 }
 ```

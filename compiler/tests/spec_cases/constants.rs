@@ -222,3 +222,24 @@ fn constant_allocations_report_the_operation_instead_of_methods_or_arena_context
     assert_eq!(error.rule(), "const.expression");
     assert_eq!((error.line, error.column), (1, 18));
 }
+
+#[test]
+fn migrated_constant_expression_error_derivatives() {
+    let error = suz::compile(
+        r##"fix RESULT: u8 = expr { 3 }
+
+fn main() -> u8 {
+    return RESULT
+}
+"##
+        .as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.kind,
+        suz::ErrorKind::InvalidSource,
+        "bind-005: {error}"
+    );
+    assert_eq!(error.rule(), "const.expression", "bind-005: {error}");
+    assert_eq!((error.line, error.column), (1, 18), "bind-005: {error}");
+}

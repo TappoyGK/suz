@@ -70,21 +70,6 @@ fn main() -> u8 {
 }
 ```
 
-### bind-005 exprブロックを定数の初期値にする
-- 主根拠：`[const.expression]`
-- 補助根拠：`[const.initializer]`
-- 結果：コンパイルエラー `[const.expression]` 1:18
-
-内容がリテラルだけでも、exprブロックは定数式の構成要素ではない。
-
-```suz
-fix RESULT: u8 = expr { 3 }
-
-fn main() -> u8 {
-    return RESULT
-}
-```
-
 ### bind-006 定数式の成功時は代替値を評価しない
 - 主根拠：`[const.evaluation]`
 - 結果：正常終了 3
@@ -367,25 +352,6 @@ fn main() -> u8 {
 }
 ```
 
-### bind-025 通常の代入の右辺で同じ代入先を書き換える
-- 主根拠：`[assign.rhs-write]`
-- 結果：コンパイルエラー `[assign.rhs-write]` 5:13
-
-通常の代入にも同じ制約を適用する。実行されない分岐内の複合代入も検査対象になる。
-
-```suz
-fn main() -> u8 {
-    var count: u8 = 10
-    count = expr {
-        if false {
-            count += 1
-        }
-        7
-    }
-    return count
-}
-```
-
 ### bind-026 フィールドへの代入の右辺で親の構造体を書き換える
 - 主根拠：`[assign.rhs-write]`
 - 結果：コンパイルエラー `[assign.rhs-write]` 6:9
@@ -400,25 +366,6 @@ fn main() -> u8 {
     point#x = expr {
         point = Point { x: 20, y: 30 }
         1
-    }
-    return 0
-}
-```
-
-### bind-027 構造体への代入の右辺でそのフィールドを書き換える
-- 主根拠：`[assign.rhs-write]`
-- 結果：コンパイルエラー `[assign.rhs-write]` 6:9
-
-point.xへの代入は、外側の代入先point全体と重なる。
-
-```suz
-struct Point { x: u8, y: u8 }
-
-fn main() -> u8 {
-    var point = Point { x: 10, y: 0 }
-    point = expr {
-        point#x = 20
-        Point { x: 1, y: 2 }
     }
     return 0
 }
@@ -485,15 +432,6 @@ fn main() -> u8 {
     COUNT = 2
     return 0
 }
-```
-
-### bind-032 トップレベルでは列挙による配列の確保を拒否する
-- 主根拠：`[const.expression]`
-- 結果：コンパイルエラー `[const.expression]` 1:23
-
-```suz
-fix PALETTE: #[i32] = new #[1, 2, 3]
-fn main() -> u8 { return 0 }
 ```
 
 ### bind-034 トップレベルではnewによる実体の確保を拒否する

@@ -181,29 +181,6 @@ fix VALUE: u8 = "1" as u8
 fn main() -> u8 { return VALUE }
 ```
 
-### text-010 成功する定数文字列のas%にもorを要求する
-- 主根拠：`[symbol.cast-handler]`
-- 結果：コンパイルエラー `[symbol.cast-handler]` 2:23
-
-```suz
-fn main() -> u8 {
-    fix value = "256" as% u8
-    return value
-}
-```
-
-### text-068 symbol からの飽和変換で or を省略すると拒否する
-- 主根拠：`[symbol.cast-handler]`
-- 補助根拠：`[symbol.cast-sat]`
-- 結果：コンパイルエラー `[symbol.cast-handler]` 2:22
-
-```suz
-fn main() -> u8 {
-    fix a: u8 = "10" as| u8
-    return a
-}
-```
-
 ### text-012 symbol変換の評価回数と代替値の遅延評価
 - 主根拠：`[symbol.cast-handler]`
 - 結果：正常終了
@@ -566,20 +543,6 @@ fn main() -> u8 {
         "${NAME}" => { return 1 }
         _ => { return 2 }
     }
-}
-```
-
-### text-023 symbolのmatchに最後のワイルドカードを要求する
-- 主根拠：`[match.exhaustive]`
-- 結果：コンパイルエラー `[match.exhaustive]` 3:5
-
-```suz
-fix STATE: symbol = "ready"
-fn main() -> u8 {
-    match STATE {
-        "ready" => { return 0 }
-    }
-    return 1
 }
 ```
 
