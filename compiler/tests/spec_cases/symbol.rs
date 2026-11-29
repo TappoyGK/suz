@@ -152,18 +152,17 @@ fn constant_and_dynamic_float_templates_agree_for_generated_values() {
 fn migrated_symbol_template_error_derivatives() {
     for (id, source, rule, line, column) in [
         (
-            "text-042",
-            r##"fn main() -> u8 {
-    fix n: u8 = 1
-    fix s: symbol = "name"
-    fix t = "${n}" as symbol
+            "array-022",
+            r##"fix A: .[i32] = .[1]
+fn main() -> u8 {
+    fix message = textbuf "v=${A}"
     return 0
 }
 "##
             .as_bytes(),
-            "symbol.template",
-            4,
-            13,
+            "symbol.interpolation",
+            3,
+            32,
         ),
         (
             "text-043",
@@ -195,6 +194,7 @@ fn migrated_symbol_template_error_derivatives() {
         ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }

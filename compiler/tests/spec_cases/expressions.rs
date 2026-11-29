@@ -614,30 +614,6 @@ fn main() -> u8 {
             5,
         ),
         (
-            "expr-034",
-            r##"fn main() -> u8 {
-    fix ordered = 1 < 2 == 2 > 1
-    return ifexpr ordered { 0 } else { 1 }
-}
-"##
-            .as_bytes(),
-            "expr.comparison-chain",
-            2,
-            30,
-        ),
-        (
-            "expr-035",
-            r##"fn main() -> u8 {
-    fix different = 1 != 2 != 1
-    return ifexpr different { 0 } else { 1 }
-}
-"##
-            .as_bytes(),
-            "expr.comparison-chain",
-            2,
-            28,
-        ),
-        (
             "expr-087",
             r##"fn main() -> u8 {
     fix a: len_t = 1
@@ -652,6 +628,7 @@ fn main() -> u8 {
         ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }

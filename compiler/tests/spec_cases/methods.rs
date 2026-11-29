@@ -143,7 +143,8 @@ fn method_receivers_keep_lifetimes_capture_and_range_restrictions() {
 
 #[test]
 fn migrated_method_write_target_error_derivatives() {
-    let source = r##"struct Vec2 { x: f32, y: f32 }
+    let error = suz::compile(
+        r##"struct Vec2 { x: f32, y: f32 }
 fn Vec2#add(other: Vec2) -> void { self#x += other.x
     self#y += other.y }
 fn update(p: Vec2) -> void { p#add(p) }
@@ -152,8 +153,14 @@ fn main() -> u8 {
     return 0
 }
 "##
-    .as_bytes();
-    let error = suz::compile(source).unwrap_err();
+        .as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.kind,
+        suz::ErrorKind::InvalidSource,
+        "method-015: {error}"
+    );
     assert_eq!(error.rule(), "method.write-target", "method-015: {error}");
     assert_eq!((error.line, error.column), (4, 30), "method-015: {error}");
 }

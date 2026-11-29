@@ -154,6 +154,20 @@ fn main() -> u8 {
 }
 ```
 
+### array-049 ブロック内のfixを経由した定数配列の要素に対する添字はorを要求する
+- 主根拠：`[array.access-handler]`
+- 補助根拠：`[array.bounds-proof]`・`[const.expression]`
+- 結果：コンパイルエラー `[array.access-handler]` 4:23
+
+```suz
+fix JAGGED: .[.[i32]] = .[.[1, 2], .[3]]
+fn main() -> u8 {
+    fix t = JAGGED
+    fix x: i32 = t.[1].[0]
+    return 0
+}
+```
+
 ### array-052 判定済みの条件と合流による添字・切り出しの範囲保証
 - 主根拠：`[array.bounds-proof]`
 - 補助根拠：`[array.index]`・`[array.slice]`・`[array.access-handler]`

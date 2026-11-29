@@ -706,6 +706,26 @@ fn main() -> u8 {
 }
 ```
 
+### flow-052 範囲の開始値の関数引数にvarを使う
+- 主根拠：`[for.bound-reference]`
+- 結果：コンパイルエラー `[for.bound-reference]` 7:23
+
+開始値の式にある実引数も参照の検査対象になる。
+
+```suz
+fn identity(value: u8) -> u8 {
+    return value
+}
+
+fn main() -> u8 {
+    var start: u8 = 0
+    for i in identity(start)..<3 {
+        start = 1
+    }
+    return 0
+}
+```
+
 ### flow-067 textの反復対象でvarを参照する
 - 主根拠：`[for.bound-reference]`
 - 結果：コンパイルエラー `[for.bound-reference]` 3:15

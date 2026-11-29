@@ -443,14 +443,6 @@ fn main() -> u8 {
             "for.pair-target",
         ),
         (
-            "fn main() -> u8 { for i, c in \"abc\" {}\nreturn 0 }",
-            "for.pair-target",
-        ),
-        (
-            "enum Wave: u8 { A }\nfn main() -> u8 { for w, x in Wave {}\nreturn 0 }",
-            "for.pair-target",
-        ),
-        (
             "range Step: u8 = 0..<4\nfn main() -> u8 { for s, x in Step {}\nreturn 0 }",
             "for.pair-target",
         ),
@@ -504,25 +496,6 @@ fn main() -> u8 {
 #[test]
 fn migrated_for_error_derivatives() {
     for (id, source, rule, line, column) in [
-        (
-            "flow-052",
-            r##"fn identity(value: u8) -> u8 {
-    return value
-}
-
-fn main() -> u8 {
-    var start: u8 = 0
-    for i in identity(start)..<3 {
-        start = 1
-    }
-    return 0
-}
-"##
-            .as_bytes(),
-            "for.bound-reference",
-            7,
-            23,
-        ),
         (
             "flow-053",
             r##"struct Limits { end: u8 }
@@ -581,6 +554,7 @@ fn main() -> u8 {
         ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }

@@ -353,20 +353,9 @@ fn main() -> u8 {
             6,
             9,
         ),
-        (
-            "prog-012",
-            r##"fn main() -> u8 {
-    fix value: u8 = value
-    return value
-}
-"##
-            .as_bytes(),
-            "decl.local-scope",
-            2,
-            21,
-        ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }

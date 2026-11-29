@@ -290,34 +290,20 @@ fn c_string_trigraph_sequences_preserve_output_bytes() {
 
 #[test]
 fn migrated_log_escape_error_derivatives() {
-    for (id, source, rule, line, column) in [
-        (
-            "log-015",
-            r##"fn main() -> u8 {
+    let error = suz::compile(
+        r##"fn main() -> u8 {
     log info "invalid: \`"
     return 0
 }
 "##
-            .as_bytes(),
-            "symbol.escape",
-            2,
-            24,
-        ),
-        (
-            "log-017",
-            r##"fn main() -> u8 {
-    log info "invalid: \'"
-    return 0
-}
-"##
-            .as_bytes(),
-            "symbol.escape",
-            2,
-            24,
-        ),
-    ] {
-        let error = suz::compile(source).unwrap_err();
-        assert_eq!(error.rule(), rule, "{id}: {error}");
-        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
-    }
+        .as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.kind,
+        suz::ErrorKind::InvalidSource,
+        "log-015: {error}"
+    );
+    assert_eq!(error.rule(), "symbol.escape", "log-015: {error}");
+    assert_eq!((error.line, error.column), (2, 24), "log-015: {error}");
 }

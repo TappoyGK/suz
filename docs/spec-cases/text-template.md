@@ -137,6 +137,19 @@ fn main() -> u8 {
 }
 ```
 
+### text-042 asの変換先はテンプレートの要求型にならない
+- 主根拠：`[symbol.template]`
+- 結果：コンパイルエラー `[symbol.template]` 4:13
+
+```suz
+fn main() -> u8 {
+    fix n: u8 = 1
+    fix s: symbol = "name"
+    fix t = "${n}" as symbol
+    return 0
+}
+```
+
 ### text-045 textbuf内の入れ子テンプレートにも生成先が必要
 - 主根拠：`[symbol.template]`
 - 結果：コンパイルエラー `[symbol.template]` 4:24
@@ -315,6 +328,23 @@ fn main() -> u8 {
 }
 ```
 
+### text-058 追記する関数へ静的なtextを渡せない
+- 主根拠：`[text.append-arena]`
+- 結果：コンパイルエラー `[text.append-arena]` 8:18
+
+```suz
+fn append(t: text) -> text {
+    var result = t
+    result <- "!"
+    return result
+}
+fn forward(t: text) -> text { return append(t) }
+fn main() -> u8 {
+    fix result = forward("static")
+    return 0
+}
+```
+
 ### text-059 symbolから借りたtextには追記できない
 - 主根拠：`[text.append-arena]`
 - 結果：コンパイルエラー `[text.append-arena]` 4:7
@@ -323,6 +353,22 @@ fn main() -> u8 {
 fn main() -> u8 {
     fix s: symbol = "symbol"
     var t: text = s
+    t <- "x"
+    return 0
+}
+```
+
+### text-060 分岐の一方が静的textなら現在の作業領域にあると判定しない
+- 主根拠：`[text.append-arena]`
+- 結果：コンパイルエラー `[text.append-arena]` 7:7
+
+```suz
+fn choose(t: text, yes: bool) -> text {
+    if yes { return t }
+    return "static"
+}
+fn main() -> u8 {
+    var t = choose(textbuf "arena", true)
     t <- "x"
     return 0
 }

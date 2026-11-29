@@ -173,6 +173,7 @@ fn migrated_symbol_cast_handler_error_derivatives() {
         ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }

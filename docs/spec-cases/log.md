@@ -182,6 +182,17 @@ fn main() -> u8 {
 }
 ```
 
+### log-017 シングルクォートのエスケープはテンプレートで拒否する
+- 主根拠：`[symbol.escape]`
+- 結果：コンパイルエラー `[symbol.escape]` 2:24
+
+```suz
+fn main() -> u8 {
+    log info "invalid: \'"
+    return 0
+}
+```
+
 ### log-018 テンプレートのUnicodeエスケープの範囲外を拒否する
 - 主根拠：`[symbol.escape]`
 - 結果：コンパイルエラー `[symbol.escape]` 2:15

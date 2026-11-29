@@ -140,22 +140,3 @@ fn list_commas_follow_elements_before_statement_newlines() {
     )
     .unwrap();
 }
-
-#[test]
-fn migrated_trailing_comma_error_derivatives() {
-    let source = r##"fn sum(left: u8, right: u8) -> u8 {
-    return left + right
-}
-
-fn main() -> u8 {
-    return sum(
-        1,
-        2
-    )
-}
-"##
-    .as_bytes();
-    let error = suz::compile(source).unwrap_err();
-    assert_eq!(error.rule(), "src.trailing-comma", "lex-020: {error}");
-    assert_eq!((error.line, error.column), (9, 5), "lex-020: {error}");
-}

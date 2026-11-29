@@ -261,41 +261,6 @@ fn main() -> u8 {
             13,
         ),
         (
-            "text-058",
-            r##"fn append(t: text) -> text {
-    var result = t
-    result <- "!"
-    return result
-}
-fn forward(t: text) -> text { return append(t) }
-fn main() -> u8 {
-    fix result = forward("static")
-    return 0
-}
-"##
-            .as_bytes(),
-            "text.append-arena",
-            8,
-            18,
-        ),
-        (
-            "text-060",
-            r##"fn choose(t: text, yes: bool) -> text {
-    if yes { return t }
-    return "static"
-}
-fn main() -> u8 {
-    var t = choose(textbuf "arena", true)
-    t <- "x"
-    return 0
-}
-"##
-            .as_bytes(),
-            "text.append-arena",
-            7,
-            7,
-        ),
-        (
             "text-065",
             r##"struct Message { body: text }
 fn append(p: mut Message) -> void { p#body <- "!" }
@@ -312,6 +277,7 @@ fn main() -> u8 {
         ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }

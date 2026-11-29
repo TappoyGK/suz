@@ -352,6 +352,16 @@ fn main() -> u8 {
 }
 ```
 
+### array-017 定数配列の長さに実行時の値を使わない
+- 主根拠：`[array.constant]`
+- 補助根拠：`[const.expression]`・`[array.layout]`
+- 結果：コンパイルエラー `[array.constant]` 1:37
+
+```suz
+fn make(n: u32) -> .[i32] { return .[0; n] }
+fn main() -> u8 { return 0 }
+```
+
 ### array-018 静的に範囲外と分かる定数添字を拒否する
 - 主根拠：`[array.constant-index]`
 - 補助根拠：`[array.access-handler]`・`[const.evaluation]`
@@ -527,6 +537,19 @@ fn main() -> u8 {
 fn main() -> u8 {
     fix a: .[i32] = .[1]
     fix b: #[i32] = a
+    return 0
+}
+```
+
+### array-031 配列の要素の数値型を暗黙に変えない
+- 主根拠：`[array.readonly-conversion]`
+- 補助根拠：`[type.expected]`・`[array.type]`
+- 結果：コンパイルエラー `[type.expected]` 3:21
+
+```suz
+fn main() -> u8 {
+    fix a: #[i32] = new #[1]
+    fix b: .[i64] = a
     return 0
 }
 ```

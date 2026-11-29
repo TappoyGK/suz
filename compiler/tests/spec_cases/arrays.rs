@@ -2086,29 +2086,6 @@ fn main() -> u8 {
             6,
         ),
         (
-            "array-017",
-            r##"fn make(n: u32) -> .[i32] { return .[0; n] }
-fn main() -> u8 { return 0 }
-"##
-            .as_bytes(),
-            "array.constant",
-            1,
-            37,
-        ),
-        (
-            "array-031",
-            r##"fn main() -> u8 {
-    fix a: #[i32] = new #[1]
-    fix b: .[i64] = a
-    return 0
-}
-"##
-            .as_bytes(),
-            "type.expected",
-            3,
-            21,
-        ),
-        (
             "array-032",
             r##"fn main() -> u8 {
     fix a: #[i32; _, _] = new #[[1]]
@@ -2150,20 +2127,6 @@ fn main() -> u8 { return 0 }
             "arena.store",
             5,
             9,
-        ),
-        (
-            "array-049",
-            r##"fix JAGGED: .[.[i32]] = .[.[1, 2], .[3]]
-fn main() -> u8 {
-    fix t = JAGGED
-    fix x: i32 = t.[1].[0]
-    return 0
-}
-"##
-            .as_bytes(),
-            "array.access-handler",
-            4,
-            23,
         ),
         (
             "array-086",
@@ -2210,21 +2173,8 @@ fn main() -> u8 {
         ),
     ] {
         let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
         assert_eq!(error.rule(), rule, "{id}: {error}");
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
-}
-
-#[test]
-fn migrated_array_interpolation_error_derivatives() {
-    let source = r##"fix A: .[i32] = .[1]
-fn main() -> u8 {
-    fix message = textbuf "v=${A}"
-    return 0
-}
-"##
-    .as_bytes();
-    let error = suz::compile(source).unwrap_err();
-    assert_eq!(error.rule(), "symbol.interpolation", "array-022: {error}");
-    assert_eq!((error.line, error.column), (3, 32), "array-022: {error}");
 }

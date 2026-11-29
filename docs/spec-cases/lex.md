@@ -340,6 +340,25 @@ struct Point {
 fn main() -> u8 { return 0 }
 ```
 
+### lex-020 最後の実引数と別の行で閉じる多行リストのカンマ漏れ
+- 主根拠：`[src.trailing-comma]`
+- 結果：コンパイルエラー `[src.trailing-comma]` 9:5
+
+閉じる丸括弧が最後の実引数と別の行にあるので、2の後に末尾カンマが必要。
+
+```suz
+fn sum(left: u8, right: u8) -> u8 {
+    return left + right
+}
+
+fn main() -> u8 {
+    return sum(
+        1,
+        2
+    )
+}
+```
+
 ### lex-021 最後の実引数と同じ行で閉じる多行リスト
 - 主根拠：`[src.trailing-comma]`
 - 結果：正常終了 3

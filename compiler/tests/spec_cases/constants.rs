@@ -225,33 +225,21 @@ fn constant_allocations_report_the_operation_instead_of_methods_or_arena_context
 
 #[test]
 fn migrated_constant_expression_error_derivatives() {
-    for (id, source, rule, line, column) in [
-        (
-            "bind-005",
-            r##"fix RESULT: u8 = expr { 3 }
+    let error = suz::compile(
+        r##"fix RESULT: u8 = expr { 3 }
 
 fn main() -> u8 {
     return RESULT
 }
 "##
-            .as_bytes(),
-            "const.expression",
-            1,
-            18,
-        ),
-        (
-            "bind-032",
-            r##"fix PALETTE: #[i32] = new #[1, 2, 3]
-fn main() -> u8 { return 0 }
-"##
-            .as_bytes(),
-            "const.expression",
-            1,
-            23,
-        ),
-    ] {
-        let error = suz::compile(source).unwrap_err();
-        assert_eq!(error.rule(), rule, "{id}: {error}");
-        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
-    }
+        .as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.kind,
+        suz::ErrorKind::InvalidSource,
+        "bind-005: {error}"
+    );
+    assert_eq!(error.rule(), "const.expression", "bind-005: {error}");
+    assert_eq!((error.line, error.column), (1, 18), "bind-005: {error}");
 }

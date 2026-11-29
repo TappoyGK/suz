@@ -439,6 +439,32 @@ fn main() -> u8 {
 }
 ```
 
+### expr-034 等値比較を挟んでも不等号の向きは変えられない
+- 主根拠：`[expr.comparison-chain]`
+- 結果：コンパイルエラー `[expr.comparison-chain]` 2:30
+
+==を挟んだ前後で、不等号の向きが変わっている。
+
+```suz
+fn main() -> u8 {
+    fix ordered = 1 < 2 == 2 > 1
+    return ifexpr ordered { 0 } else { 1 }
+}
+```
+
+### expr-035 !=だけの比較も連鎖できない
+- 主根拠：`[expr.comparison-chain]`
+- 結果：コンパイルエラー `[expr.comparison-chain]` 2:28
+
+!=は2つのオペランドの単独の比較で使う。
+
+```suz
+fn main() -> u8 {
+    fix different = 1 != 2 != 1
+    return ifexpr different { 0 } else { 1 }
+}
+```
+
 ### expr-036 等値比較だけの連鎖でbool・enum・構造体を比較する
 - 主根拠：`[expr.comparison-chain]`
 - 補助根拠：`[expr.equality]`
