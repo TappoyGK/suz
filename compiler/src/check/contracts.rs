@@ -1146,11 +1146,11 @@ pub(super) fn check_return(
     Ok(())
 }
 
-/// 初期化式が `@ensures` を持つ関数の直接呼び出し（または脱出ハンドラ付き呼び出し）なら `(callee_id, args)` を抽出する。
+/// 初期化式が `@ensures` を持つ関数の直接呼び出し（または脱出ハンドラ付き呼び出し）なら `(signature, args)` を抽出する。
 pub(super) fn extract_ensures_call(
     initializer: &CheckedExpression,
     scope: &Scope,
-) -> Option<(usize, Vec<CheckedExpression>)> {
+) -> Option<(std::rc::Rc<Signature>, Vec<CheckedExpression>)> {
     let (callee_id, call_args) = match &initializer.value {
         Value::Call { id, arguments, .. } => (*id, arguments.as_slice()),
         Value::HandledCall { call, handler } => {
@@ -1168,7 +1168,7 @@ pub(super) fn extract_ensures_call(
         }
         _ => return None,
     };
-    let signature = scope.functions.values().find(|s| s.id == callee_id)?;
+    let signature = scope.function_by_id(callee_id)?;
     if !signature
         .contracts
         .iter()
@@ -1176,7 +1176,7 @@ pub(super) fn extract_ensures_call(
     {
         return None;
     }
-    Some((callee_id, call_args.to_vec()))
+    Some((std::rc::Rc::clone(signature), call_args.to_vec()))
 }
 
 /// `fix x = f(...)` のような束縛で、呼び出し先関数の `@ensures` を呼び出し元の `Facts` へ引き継ぐ。
@@ -1184,21 +1184,18 @@ pub(super) fn extract_ensures_call(
 pub(super) fn record_ensures_for_call(
     binding_id: usize,
     binding_ty: Type,
-    ensures_call: Option<(usize, Vec<CheckedExpression>)>,
+    ensures_call: Option<(std::rc::Rc<Signature>, Vec<CheckedExpression>)>,
     location: Location,
     scope: &Scope,
 ) {
-    let Some((callee_id, call_args)) = ensures_call else {
-        return;
-    };
-    let Some(signature) = scope.functions.values().find(|s| s.id == callee_id) else {
+    let Some((signature, call_args)) = ensures_call else {
         return;
     };
     let result_expr = CheckedExpression {
         ty: binding_ty,
         value: Value::Local(binding_id),
     };
-    let mut env = SubstEnv::from_call(signature, &call_args);
+    let mut env = SubstEnv::from_call(&signature, &call_args);
     env.bindings.insert("return", &result_expr);
     for contract in signature
         .contracts

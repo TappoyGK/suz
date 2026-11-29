@@ -171,7 +171,8 @@ pub(super) struct Scope {
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
     pub ranges: Rc<Vec<crate::ast::RangeDeclaration>>,
     pub structs: Rc<super::type_parameters::structs::Structs>,
-    pub functions: Rc<BTreeMap<String, Signature>>,
+    pub functions: Rc<BTreeMap<String, Rc<Signature>>>,
+    pub functions_by_id: Rc<Vec<Option<Rc<Signature>>>>,
     pub result: Type,
     pub errors: Rc<Vec<crate::ast::ErrorVariant>>,
     pub current_ensures: Rc<Vec<crate::ast::Contract>>,
@@ -191,6 +192,10 @@ impl Scope {
     }
     pub fn intern_function(&self, signature: crate::ast::FunctionType) -> Type {
         Type::StaticFunction(self.structs.shapes.intern(signature))
+    }
+
+    pub fn function_by_id(&self, id: usize) -> Option<&Rc<Signature>> {
+        self.functions_by_id.get(id).and_then(Option::as_ref)
     }
 
     pub fn get(&self, name: &str) -> Option<&Binding> {
@@ -421,6 +426,7 @@ impl Default for Scope {
             ranges: Rc::default(),
             structs,
             functions: Rc::default(),
+            functions_by_id: Rc::default(),
             result: Type::Integer(IntegerType::U8),
             errors: Rc::default(),
             current_ensures: Rc::default(),

@@ -410,6 +410,7 @@ pub(super) fn satisfy(
     // 操作の照合に必要なのは宣言と仮のオペランドだけ。呼び出し元の局所変数は複製しない。
     let mut context = Scope {
         functions: scope.functions.clone(),
+        functions_by_id: scope.functions_by_id.clone(),
         structs: scope.structs.clone(),
         enums: scope.enums.clone(),
         function_types: scope.function_types.clone(),
