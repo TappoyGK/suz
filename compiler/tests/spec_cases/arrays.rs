@@ -2178,3 +2178,275 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn masked_bulk_write_uses_branchless_select_only_for_pure_infallible_forms() {
+    // 失敗も副作用もないスカラー要素の形（f32・f64・i32ラップ・飽和・ビット演算・失敗しないas・SoA列）は
+    // 最適化ビルド向け（__OPTIMIZE__）に条件分岐のない選択書き込みを、-O0向けに条件付き書き込みを出力する。
+    let pure_source = r#"
+struct Vec2 { x: f32, y: f32 }
+struct Particle { pos: Vec2, vel: Vec2, life: f32 }
+
+fn step_f32(d: #[f32; n], v: .[f32; n], life: .[f32; n], dt: f32) -> void {
+    d#[life > 0.0] += v * dt
+}
+
+fn step_f64(d: #[f64; n], v: .[f64; n], life: .[f64; n], dt: f64) -> void {
+    d#[life > 0.0] += v * dt
+}
+
+fn step_i32_wrap(d: #[i32; n], v: .[i32; n], k: .[i32; n]) -> void {
+    d#[k > 0] = d +% v
+}
+
+fn step_i32_sat_and_cast(out: #[f64; n], a: .[i32; n], b: .[i32; n], k: .[i32; n]) -> void {
+    out#[k > 0] = ((a +| b) & 255) as f64
+}
+
+fn step_soa(particles: soa #[Particle; n], dt: f32) -> void {
+    particles.pos.x#[particles.life > 0.0] += particles.vel.x * dt
+}
+
+fn main() -> u8 {
+    fix d32: #[f32] = new #[1.0, 2.0, 3.0, 4.0]
+    fix v32: .[f32] = .[10.0, 20.0, 30.0, 40.0]
+    fix l32: .[f32] = .[1.0, 0.0, 1.0, -1.0]
+    step_f32(d32, v32, l32, 0.5)
+    if d32.[0] != 6.0 || d32.[1] != 2.0 || d32.[2] != 18.0 || d32.[3] != 4.0 { return 1 }
+
+    fix d64: #[f64] = new #[1.0, 2.0, 3.0, 4.0]
+    fix v64: .[f64] = .[10.0, 20.0, 30.0, 40.0]
+    fix l64: .[f64] = .[1.0, 0.0, 1.0, -1.0]
+    step_f64(d64, v64, l64, 0.5)
+    if d64.[0] != 6.0 || d64.[1] != 2.0 || d64.[2] != 18.0 || d64.[3] != 4.0 { return 2 }
+
+    fix di: #[i32] = new #[2147483647, 2, 3, 4]
+    fix vi: .[i32] = .[1, 20, 30, 40]
+    fix ki: .[i32] = .[1, 0, 2, -1]
+    step_i32_wrap(di, vi, ki)
+    if di.[0] != -2147483648 || di.[1] != 2 || di.[2] != 33 || di.[3] != 4 { return 3 }
+
+    fix out64: #[f64] = new #[99.0, 99.0, 99.0, 99.0]
+    step_i32_sat_and_cast(out64, di, vi, ki)
+    if out64.[0] != 1.0 || out64.[1] != 99.0 || out64.[2] != 63.0 || out64.[3] != 99.0 { return 4 }
+
+    fix ps: soa #[Particle] = new soa #[
+        Particle { pos: Vec2 { x: 1.0, y: 0.0 }, vel: Vec2 { x: 2.0, y: 0.0 }, life: 1.0 },
+        Particle { pos: Vec2 { x: 5.0, y: 0.0 }, vel: Vec2 { x: 4.0, y: 0.0 }, life: 0.0 },
+    ]
+    step_soa(ps, 0.5)
+    if ps.pos.x.[0] != 2.0 || ps.pos.x.[1] != 5.0 { return 5 }
+
+    // 重なりのある切り出し経路でも、偽の位置に現在値を書き戻すため後続の読み取りは変わらない。
+    fix aliased: #[f32] = new #[10.0, 20.0, 30.0, 40.0]
+    fix mask: .[f32] = .[1.0, 0.0, 1.0]
+    fix dst = aliased.[1:4]
+    fix src = aliased.[0:3]
+    dst#[mask > 0.0] = src
+    if aliased.[0] != 10.0 || aliased.[1] != 10.0 || aliased.[2] != 30.0 || aliased.[3] != 30.0 { return 6 }
+
+    // 偽の位置に幅以上のシフト量・0除算/剰余・NaNからのas|があっても未定義動作や値の破壊が起きない。
+    fix sh_out: #[i32] = new #[10, 20]
+    fix sh_a: .[i32] = .[1, 3]
+    fix sh_b: .[i32] = .[40, 2]
+    fix sh_m: .[i32] = .[0, 1]
+    sh_out#[sh_m > 0] = sh_a <<% sh_b
+    if sh_out.[0] != 10 || sh_out.[1] != 12 { return 7 }
+
+    fix f_out: #[f64] = new #[-0.0, 0.0 / 0.0, 5.0]
+    fix f_num: .[f64] = .[1.0, 2.0, 6.0]
+    fix f_den: .[f64] = .[0.0, 0.0, 2.0]
+    fix f_m: .[i32] = .[0, 0, 1]
+    f_out#[f_m > 0] = (f_num / f_den) + (f_num % f_den)
+    if (1.0 / f_out.[0]) >= 0.0 || f_out.[1] == f_out.[1] || f_out.[2] != 3.0 { return 8 }
+
+    fix sat_out: #[i32] = new #[42, 42]
+    fix sat_in: .[f64] = .[0.0 / 0.0, 12.0]
+    sat_out#[sh_m > 0] = sat_in as| i32
+    if sat_out.[0] != 42 || sat_out.[1] != 12 { return 9 }
+
+    // マスクが書き込み先を読む形とマスク論理演算の組み合わせ。
+    fix self_d: #[f32] = new #[-1.0, 2.0, 10.0]
+    self_d#[(self_d > 0.0) & ~(self_d > 5.0)] += 1.0
+    if self_d.[0] != -1.0 || self_d.[1] != 3.0 || self_d.[2] != 10.0 { return 10 }
+
+    return 0
+}
+"#;
+    fn extract_loop_body(loop_tail: &str) -> &str {
+        let Some(open) = loop_tail.find('{') else {
+            return "";
+        };
+        let mut depth = 0usize;
+        for (offset, ch) in loop_tail[open..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &loop_tail[open + 1..open + offset];
+                    }
+                }
+                _ => {}
+            }
+        }
+        &loop_tail[open + 1..]
+    }
+    let pure_c = suz::compile(pure_source.as_bytes()).expect("pure masked bulk writes compile");
+    let loop_count = pure_c.matches("for (size_t suz_bulk_i_").count();
+    assert!(
+        loop_count > 0,
+        "expected bulk loops in generated C:\n{pure_c}"
+    );
+    // すべてのマスク付き一括書き込みループで、__OPTIMIZE__側は分岐なし三項選択で書き込み、
+    // #else側は条件付き書き込みになることを、一時変数名や字下げ・空白に頼らず構造で確認する。
+    for block in pure_c.split("for (size_t suz_bulk_i_").skip(1) {
+        let body = extract_loop_body(block);
+        let Some(opt_rest) = body.split("#if defined(__OPTIMIZE__)").nth(1) else {
+            panic!("expected #if defined(__OPTIMIZE__) branch in pure masked bulk loop:\n{body}");
+        };
+        let Some((opt_body, after_else)) = opt_rest.split_once("#else") else {
+            panic!("expected #else branch in pure masked bulk loop:\n{body}");
+        };
+        let Some((unopt_body, _)) = after_else.split_once("#endif") else {
+            panic!("expected #endif in pure masked bulk loop:\n{body}");
+        };
+        assert!(
+            !opt_body.contains("if ("),
+            "optimized masked bulk loop must not contain conditional store:\n{opt_body}"
+        );
+        assert!(
+            opt_body.contains('?') && opt_body.contains("] ="),
+            "optimized masked bulk loop must assign via ternary select:\n{opt_body}"
+        );
+        assert!(
+            unopt_body.contains("if (") && unopt_body.contains("] ="),
+            "unoptimized masked bulk loop must keep conditional store:\n{unopt_body}"
+        );
+    }
+    let pure_out = compile_and_run_c23(pure_source, "masked_bulk_branchless_pure.suz");
+    assert_eq!(
+        pure_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&pure_out.stderr)
+    );
+
+    // 失敗しうる演算・or・失敗しうるas・演算子メソッド・失敗しうるマスク・非スカラー要素（構造体）は
+    // 常に条件付き書き込み（if の中での書き込み）を維持する。
+    for (name, source) in [
+        (
+            "checked_add",
+            r#"
+fn main() -> u8 {
+    fix d: #[i32] = new #[2147483647, 1]
+    fix v: .[i32] = .[1, 2]
+    fix m: .[i32] = .[0, 1]
+    d#[m > 0] = d + v
+    if d.[0] != 2147483647 || d.[1] != 3 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "int_div",
+            r#"
+fn main() -> u8 {
+    fix out: #[i32] = new #[9, 9]
+    fix a: .[i32] = .[10, 20]
+    fix b: .[i32] = .[0, 4]
+    out#[b != 0] = a / b
+    if out.[0] != 9 || out.[1] != 5 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "fallible_cast_or",
+            r#"
+fn bump(c: mut i64) -> i32 {
+    #c = .c + 1
+    return -1
+}
+fn main() -> u8 {
+    fix calls = new 0
+    fix out: #[i32] = new #[7, 7]
+    fix x: .[f64] = .[1.0e20, 3.0]
+    fix m: .[i32] = .[0, 1]
+    out#[m > 0] = x as i32 or bump(calls)
+    if out.[0] != 7 || out.[1] != 3 || .calls != 0 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "operator_method",
+            r#"
+struct Boxed { v: i32 }
+fn Boxed.+(other: Boxed) -> Boxed {
+    return Boxed { v: self.v + other.v }
+}
+fn main() -> u8 {
+    fix a = new #[Boxed { v: 2147483647 }, Boxed { v: 1 }]
+    fix b = new #[Boxed { v: 1 }, Boxed { v: 2 }]
+    fix m: .[i32] = .[0, 1]
+    a#[m > 0] = a + b
+    if a.[0].v != 2147483647 || a.[1].v != 3 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "fallible_mask",
+            r#"
+fn main() -> u8 {
+    fix a: .[i32] = .[0, 5]
+    fix b: .[i32] = .[0, 2]
+    fix dst: #[i32] = new #[9, 9]
+    dst#[0 < a < (10 / b)] = 1
+    if dst.[0] != 9 || dst.[1] != 9 { return 1 }
+    return 0
+}
+"#,
+        ),
+        (
+            "struct_element",
+            r#"
+struct Pt { x: f32, y: f32 }
+fn main() -> u8 {
+    fix out = new #[Pt { x: 1.0, y: 2.0 }, Pt { x: 3.0, y: 4.0 }]
+    fix src: .[Pt] = .[Pt { x: 10.0, y: 20.0 }, Pt { x: 30.0, y: 40.0 }]
+    fix m: .[i32] = .[0, 1]
+    out#[m > 0] = src
+    if out.[0].x != 1.0 || out.[1].x != 30.0 || out.[1].y != 40.0 { return 1 }
+    return 0
+}
+"#,
+        ),
+    ] {
+        let c = suz::compile(source.as_bytes()).expect(name);
+        let loops: Vec<&str> = c.split("for (size_t suz_bulk_i_").skip(1).collect();
+        assert!(!loops.is_empty(), "{name}: expected bulk loop:\n{c}");
+        for loop_tail in loops {
+            let body = extract_loop_body(loop_tail);
+            assert!(
+                !body.contains("#if defined(__OPTIMIZE__)"),
+                "{name} must not emit branchless __OPTIMIZE__ path:\n{body}"
+            );
+            let Some((_, inside_if)) = body.split_once("if (") else {
+                panic!("{name} must keep conditional if store inside bulk loop:\n{body}");
+            };
+            assert!(
+                inside_if.contains("] ="),
+                "{name} must perform the element store inside if:\n{body}"
+            );
+        }
+        let out = compile_and_run_c23(source, &format!("masked_bulk_conditional_{name}.suz"));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{name} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

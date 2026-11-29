@@ -406,47 +406,98 @@ pub(in crate::codegen) fn emit_bulk_write(
         }
     }
 
+    let branchless_mask = bulk.mask.is_some()
+        && is_branchless_scalar_elem(out_elem_ty)
+        && bulk_is_pure_infallible(&bulk.element_value)
+        && bulk.mask.as_ref().is_some_and(mask_is_pure_infallible);
+    let uses_old_binding = bulk.out_elem_id.is_some()
+        || array_inputs
+            .iter()
+            .any(|(_, source)| matches!(source, BulkArraySource::SameAsDst));
+
     let emit_loop = |c: &mut String,
                      loop_indent: &str,
                      dst_name: &str,
                      in_names: &[String],
                      context: &mut ExpressionContext| {
         let idx_var = format!("suz_bulk_i_{bid}");
-        let mut saved = Vec::new();
-        if let Some(out_id) = bulk.out_elem_id {
-            saved.push((
-                out_id,
-                context
-                    .bulk_bindings
-                    .insert(out_id, format!("{dst_name}[{idx_var}]")),
-            ));
-        }
-        for (j, &(elem_id, _)) in array_inputs.iter().enumerate() {
-            saved.push((
-                elem_id,
-                context
-                    .bulk_bindings
-                    .insert(elem_id, format!("{}[{idx_var}]", in_names[j])),
-            ));
-        }
-        let mask_c = bulk.mask.as_ref().map(|mask| emit_bulk_mask(mask, context));
-        let rhs_c = expression(&bulk.element_value, context);
-        for (id, prev) in saved.into_iter().rev() {
-            if let Some(prev) = prev {
-                context.bulk_bindings.insert(id, prev);
-            } else {
-                context.bulk_bindings.remove(&id);
+        let old_var = format!("suz_bulk_old_{bid}");
+        let new_var = format!("suz_bulk_new_{bid}");
+        let emit_parts = |use_old_var: bool, context: &mut ExpressionContext| {
+            let mut saved = Vec::new();
+            if let Some(out_id) = bulk.out_elem_id {
+                let binding = if use_old_var {
+                    old_var.clone()
+                } else {
+                    format!("{dst_name}[{idx_var}]")
+                };
+                saved.push((out_id, context.bulk_bindings.insert(out_id, binding)));
             }
-        }
+            for (j, &(elem_id, ref source)) in array_inputs.iter().enumerate() {
+                let binding = if use_old_var && matches!(source, BulkArraySource::SameAsDst) {
+                    old_var.clone()
+                } else {
+                    format!("{}[{idx_var}]", in_names[j])
+                };
+                saved.push((elem_id, context.bulk_bindings.insert(elem_id, binding)));
+            }
+            let mask_c = bulk.mask.as_ref().map(|mask| emit_bulk_mask(mask, context));
+            let rhs_c = expression(&bulk.element_value, context);
+            for (id, prev) in saved.into_iter().rev() {
+                if let Some(prev) = prev {
+                    context.bulk_bindings.insert(id, prev);
+                } else {
+                    context.bulk_bindings.remove(&id);
+                }
+            }
+            (mask_c, rhs_c)
+        };
+        let temp_start = context.temporaries.len();
+        let (mask_c, rhs_c) = emit_parts(false, context);
         writeln!(
             c,
             "{loop_indent}for (size_t {idx_var} = 0; {idx_var} < suz_bulk_n_{bid}; ++{idx_var}) {{"
         )
         .unwrap();
         if let Some(mask_c) = mask_c {
-            writeln!(c, "{loop_indent}    if ({mask_c}) {{").unwrap();
-            writeln!(c, "{loop_indent}        {dst_name}[{idx_var}] = {rhs_c};").unwrap();
-            writeln!(c, "{loop_indent}    }}").unwrap();
+            if branchless_mask {
+                let opt_owned;
+                let (mask_opt, rhs_opt) = if uses_old_binding {
+                    // #if と #else は排他にコンパイルされるため、同じ一時変数番号を再利用して未使用警告を防ぐ。
+                    context.temporaries.truncate(temp_start);
+                    let (m, r) = emit_parts(true, context);
+                    opt_owned = (m.unwrap(), r);
+                    (opt_owned.0.as_str(), opt_owned.1.as_str())
+                } else {
+                    (mask_c.as_str(), rhs_c.as_str())
+                };
+                // 最適化ビルドでは条件選択で自動ベクトル化を可能にし、-O0では偽の位置の計算と書き戻しを避ける（[runtime.array-bulk]）。
+                writeln!(c, "#if defined(__OPTIMIZE__)").unwrap();
+                writeln!(
+                    c,
+                    "{loop_indent}    const {dst_c_ty} {old_var} = {dst_name}[{idx_var}];"
+                )
+                .unwrap();
+                writeln!(
+                    c,
+                    "{loop_indent}    const {dst_c_ty} {new_var} = {rhs_opt};"
+                )
+                .unwrap();
+                writeln!(
+                    c,
+                    "{loop_indent}    {dst_name}[{idx_var}] = ({mask_opt}) ? {new_var} : {old_var};"
+                )
+                .unwrap();
+                writeln!(c, "#else").unwrap();
+                writeln!(c, "{loop_indent}    if ({mask_c}) {{").unwrap();
+                writeln!(c, "{loop_indent}        {dst_name}[{idx_var}] = {rhs_c};").unwrap();
+                writeln!(c, "{loop_indent}    }}").unwrap();
+                writeln!(c, "#endif").unwrap();
+            } else {
+                writeln!(c, "{loop_indent}    if ({mask_c}) {{").unwrap();
+                writeln!(c, "{loop_indent}        {dst_name}[{idx_var}] = {rhs_c};").unwrap();
+                writeln!(c, "{loop_indent}    }}").unwrap();
+            }
         } else {
             writeln!(c, "{loop_indent}    {dst_name}[{idx_var}] = {rhs_c};").unwrap();
         }
@@ -564,6 +615,102 @@ fn emit_bulk_mask(mask: &crate::check::ir::CheckedMask, context: &mut Expression
             emit_bulk_mask(r, context)
         ),
         CheckedMask::Not(inner) => format!("(!(_Bool)({}))", emit_bulk_mask(inner, context)),
+    }
+}
+
+/// 条件選択による自動ベクトル化の対象とするスカラー要素型か判定する。
+/// 構造体などの非スカラー要素はベクトル化の利益がなく、偽の位置での書き戻しコストが増えるため除外する。
+fn is_branchless_scalar_elem(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Integer(_)
+            | Type::Range(_)
+            | Type::Float(_)
+            | Type::Bool
+            | Type::Char
+            | Type::Enum(_)
+            | Type::CInteger(_)
+    )
+}
+
+fn mask_is_pure_infallible(mask: &crate::check::ir::CheckedMask) -> bool {
+    use crate::check::ir::CheckedMask;
+    match mask {
+        CheckedMask::Leaf(expr) => bulk_is_pure_infallible(expr),
+        CheckedMask::And(l, r) | CheckedMask::Or(l, r) | CheckedMask::Xor(l, r) => {
+            mask_is_pure_infallible(l) && mask_is_pure_infallible(r)
+        }
+        CheckedMask::Not(inner) => mask_is_pure_infallible(inner),
+    }
+}
+
+/// 要素式に失敗も副作用もないか判定する。
+/// ここに列挙した安全と分かっている式だけを許可し、それ以外は条件付き書き込みへ残す。
+fn bulk_is_pure_infallible(expr: &CheckedExpression) -> bool {
+    use crate::check::IntegerOperation;
+    match &expr.value {
+        Value::Local(_)
+        | Value::Integer { .. }
+        | Value::Float(_)
+        | Value::Bool(_)
+        | Value::Nil
+        | Value::CIntegerLiteral { .. }
+        | Value::IntegerArithmetic {
+            operation: IntegerOperation::NegatedLiteral(_),
+            ..
+        } => true,
+        Value::Exact(e) => !super::super::exact::can_fail(e) && exact_leaves_pure_infallible(e),
+        Value::Binary { left, right, .. } | Value::Logical { left, right, .. } => {
+            bulk_is_pure_infallible(left) && bulk_is_pure_infallible(right)
+        }
+        Value::Negate(inner)
+        | Value::BitNot(inner)
+        | Value::WrapNegate(inner)
+        | Value::SaturatingNegate(inner)
+        | Value::Not(inner)
+        | Value::NonNil(inner)
+        | Value::Cast(inner)
+        | Value::Truncate(inner)
+        | Value::SaturatingCast(inner)
+        | Value::Field { target: inner, .. }
+        | Value::Len(inner)
+        | Value::ArrayLength { target: inner, .. } => bulk_is_pure_infallible(inner),
+        Value::Comparison {
+            methods, operands, ..
+        } => !methods.iter().any(Option::is_some) && operands.iter().all(bulk_is_pure_infallible),
+        Value::Struct { fields } => fields.iter().all(|(_, v)| bulk_is_pure_infallible(v)),
+        Value::With { target, fields } => {
+            bulk_is_pure_infallible(target)
+                && fields.iter().all(|(_, v)| bulk_is_pure_infallible(v))
+        }
+        Value::If {
+            branches,
+            otherwise,
+        } => {
+            branches.iter().all(|(cond, value)| {
+                bulk_is_pure_infallible(cond) && bulk_is_pure_infallible(value)
+            }) && bulk_is_pure_infallible(otherwise)
+        }
+        Value::Match { target, arms, .. } => {
+            bulk_is_pure_infallible(target)
+                && arms.iter().all(|(pat, value)| {
+                    pat.as_ref().is_none_or(bulk_is_pure_infallible)
+                        && bulk_is_pure_infallible(value)
+                })
+        }
+        _ => false,
+    }
+}
+
+fn exact_leaves_pure_infallible(e: &crate::check::exact::Exact) -> bool {
+    use crate::check::exact::ExactKind;
+    match &e.kind {
+        ExactKind::Literal(_) => true,
+        ExactKind::Leaf(expr) => bulk_is_pure_infallible(expr),
+        ExactKind::Negate(inner) => exact_leaves_pure_infallible(inner),
+        ExactKind::Binary(_, left, right) => {
+            exact_leaves_pure_infallible(left) && exact_leaves_pure_infallible(right)
+        }
     }
 }
 
