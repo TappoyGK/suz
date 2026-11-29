@@ -536,77 +536,102 @@ pub(in crate::check) fn eval_condition(
                 t,
             ))
         }
-        ExpressionKind::Logical {
-            operator,
-            left,
-            right,
-        } => {
-            let (checked_left, left_t, left_f) = eval_condition(left, scope)?;
-            if checked_left.ty != Type::Bool {
-                return Err(expr.location.error(
+        ExpressionKind::Logical { operator, .. } => {
+            let op = *operator;
+            let mut chain_exprs: Vec<&Expression> = Vec::new();
+            let mut chain_locs: Vec<Location> = Vec::new();
+            let mut cur = expr;
+            while let ExpressionKind::Logical {
+                operator: cur_op,
+                left,
+                right,
+            } = &cur.kind
+                && matches!(
+                    (*cur_op, op),
+                    (LogicalOperator::And, LogicalOperator::And)
+                        | (LogicalOperator::Or, LogicalOperator::Or)
+                )
+            {
+                chain_exprs.push(right);
+                chain_locs.push(cur.location);
+                cur = left;
+            }
+            chain_exprs.push(cur);
+            chain_exprs.reverse();
+            chain_locs.reverse();
+
+            let (mut checked, mut running_t, mut running_f) =
+                eval_condition(chain_exprs[0], scope)?;
+            if checked.ty != Type::Bool {
+                return Err(chain_locs[0].error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "expr.operator-types",
                         "{} requires bool operands",
-                        operator.symbol()
+                        op.symbol()
                     ),
                 ));
             }
             let saved = scope.array_bounds.facts.borrow().clone();
-            let (checked_right, right_t, right_f) = match operator {
-                LogicalOperator::And => {
-                    *scope.array_bounds.facts.borrow_mut() = left_t.clone();
-                    eval_condition(right, scope)?
-                }
-                LogicalOperator::Or => {
-                    *scope.array_bounds.facts.borrow_mut() = left_f.clone();
-                    eval_condition(right, scope)?
-                }
-            };
-            *scope.array_bounds.facts.borrow_mut() = saved;
-            if checked_right.ty != Type::Bool {
-                return Err(expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "expr.operator-types",
-                        "{} requires bool operands",
-                        operator.symbol()
-                    ),
-                ));
-            }
-            let (mut true_facts, mut false_facts) = match operator {
-                LogicalOperator::And => (right_t, Facts::join_all(&[left_f, right_f])),
-                LogicalOperator::Or => (Facts::join_all(&[left_t, right_t]), right_f),
-            };
-            if let (Some(lp), Some(rp)) = (
-                pred_expr_from_checked(&checked_left),
-                pred_expr_from_checked(&checked_right),
-            ) {
-                match operator {
+            let mut joined_paths = Vec::with_capacity(chain_exprs.len());
+            for (i, right_expr) in chain_exprs.iter().enumerate().skip(1) {
+                let loc = chain_locs[i - 1];
+                let (checked_right, right_t, right_f) = match op {
                     LogicalOperator::And => {
-                        false_facts.add_predicate(
-                            PredExpr::And(Box::new(lp), Box::new(rp)).negate(),
-                            expr.location,
-                        );
+                        joined_paths.push(running_f);
+                        *scope.array_bounds.facts.borrow_mut() = running_t;
+                        eval_condition(right_expr, scope)?
                     }
                     LogicalOperator::Or => {
-                        true_facts
-                            .add_predicate(PredExpr::Or(Box::new(lp), Box::new(rp)), expr.location);
+                        joined_paths.push(running_t);
+                        *scope.array_bounds.facts.borrow_mut() = running_f;
+                        eval_condition(right_expr, scope)?
+                    }
+                };
+                if checked_right.ty != Type::Bool {
+                    *scope.array_bounds.facts.borrow_mut() = saved;
+                    return Err(loc.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "expr.operator-types",
+                            "{} requires bool operands",
+                            op.symbol()
+                        ),
+                    ));
+                }
+                running_t = right_t;
+                running_f = right_f;
+                checked = CheckedExpression {
+                    ty: Type::Bool,
+                    value: Value::Logical {
+                        operator: op,
+                        left: Box::new(checked),
+                        right: Box::new(checked_right),
+                    },
+                };
+            }
+            *scope.array_bounds.facts.borrow_mut() = saved;
+            let (mut true_facts, mut false_facts) = match op {
+                LogicalOperator::And => {
+                    joined_paths.push(running_f);
+                    (running_t, Facts::join_all(&joined_paths))
+                }
+                LogicalOperator::Or => {
+                    joined_paths.push(running_t);
+                    (Facts::join_all(&joined_paths), running_f)
+                }
+            };
+            if let Some(pred) = pred_expr_from_checked(&checked) {
+                match op {
+                    LogicalOperator::And => {
+                        false_facts.add_predicate(pred.negate(), expr.location);
+                    }
+                    LogicalOperator::Or => {
+                        true_facts.add_predicate(pred, expr.location);
                     }
                 }
             }
-            Ok((
-                CheckedExpression {
-                    ty: Type::Bool,
-                    value: Value::Logical {
-                        operator: *operator,
-                        left: Box::new(checked_left),
-                        right: Box::new(checked_right),
-                    },
-                },
-                true_facts,
-                false_facts,
-            ))
+            Ok((checked, true_facts, false_facts))
         }
         ExpressionKind::Comparison {
             locations,

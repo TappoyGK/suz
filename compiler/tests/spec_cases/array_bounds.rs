@@ -657,3 +657,65 @@ fn main() -> u8 {
     );
     assert_eq!(nested_break.status.code(), Some(0), "{nested_break:?}");
 }
+
+#[test]
+fn lazy_join_preserves_nonneg_after_loop_and_logical_chains() {
+    // ループ本体が if/else 合流で終わっても、後続で符号なし・len_t の非負条件を失わない。
+    let loop_join = r#"
+fn f(a: .[i64], c: bool, i: len_t) -> i64 {
+    for k in 0..<2 {
+        if c { log info "a" } else { log info "b" }
+    }
+    if i < len a { return a.[len a - 1] }
+    return 0
+}
+fn main() -> u8 {
+    fix a = new #[1, 2, 3]
+    if f(a, true, 1) != 3 { return 1 }
+    return 0
+}
+"#;
+    let out_loop = compile_and_run_c23(loop_join, "loop-join-nonneg.suz");
+    assert_eq!(out_loop.status.code(), Some(0), "{out_loop:?}");
+
+    // || 連鎖の真の側の合流で全経路から導ける添字範囲を保証する。
+    let or_chain = r#"
+fn f(a: .[i64], x: len_t, m: len_t, k: len_t) -> i64 {
+    if m <= len a && k <= len a {
+        if x < m || x < k || x < len a { return a.[x] }
+    }
+    return 0
+}
+fn main() -> u8 {
+    fix a = new #[1, 2, 3]
+    if f(a, 1, 2, 3) != 2 { return 1 }
+    return 0
+}
+"#;
+    let c_or = suz::compile(or_chain.as_bytes()).unwrap();
+    assert!(
+        !c_or.contains("suz_array_bounds"),
+        "expected || chain join to eliminate bounds check:\n{c_or}"
+    );
+    let out_or = compile_and_run_c23(or_chain, "or-chain-join.suz");
+    assert_eq!(out_or.status.code(), Some(0), "{out_or:?}");
+
+    // 事前条件 a <= b と !(a <= c && b <= c) の合流から c < b を導けること。
+    let transitive = r#"
+fn check_joined(a: i32, b: i32, c: i32, arr: .[i32; n]) -> i32 {
+    if a <= b && c >= 0 && b <= len arr {
+        if a <= c && b <= c {
+            return 0
+        }
+        return arr.[c]
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+"#;
+    let c_trans = suz::compile(transitive.as_bytes()).unwrap();
+    assert!(
+        !c_trans.contains("suz_array_bounds"),
+        "expected joined logical facts to eliminate bounds check:\n{c_trans}"
+    );
+}
