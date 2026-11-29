@@ -186,8 +186,7 @@ fn request(
     if let Some(&id) = instances.named_ids.get(&key) {
         return Ok(id);
     }
-    let id = instances.next_id;
-    instances.next_id += 1;
+    let id = instances.alloc_id(function);
     instances.named_ids.insert(key, id);
     let mut path = scope.named.instantiation_path.as_ref().clone();
     path.push((function, arguments.clone()));

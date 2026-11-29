@@ -195,7 +195,13 @@ impl Scope {
     }
 
     pub fn function_by_id(&self, id: usize) -> Option<&Rc<Signature>> {
-        self.functions_by_id.get(id).and_then(Option::as_ref)
+        self.functions_by_id
+            .get(id)
+            .and_then(Option::as_ref)
+            .or_else(|| {
+                let declared = self.instances.borrow().declared_function(id)?;
+                self.functions_by_id.get(declared).and_then(Option::as_ref)
+            })
     }
 
     pub fn get(&self, name: &str) -> Option<&Binding> {
