@@ -330,6 +330,15 @@ fn target_dimension(target: &CheckedExpression, axis: usize, scope: &Scope) -> O
     }
 }
 
+/// 配列参照 `target` の `axis` 番目の次元の長さが静的に既知の定数ならその値を返す。
+pub(in crate::check) fn known_length(
+    target: &CheckedExpression,
+    axis: usize,
+    scope: &Scope,
+) -> Option<i128> {
+    target_dimension(target, axis, scope).and_then(Dimension::known)
+}
+
 /// 配列参照 `target` の `axis` 番目の次元の長さを、仕様 1.1 の項として抽出する。
 pub(super) fn target_dim_affine(
     target: &CheckedExpression,

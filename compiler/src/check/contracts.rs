@@ -350,9 +350,13 @@ pub(super) fn validate_and_assume(
     Ok(())
 }
 
-/// 契約式内の仮引数名・`return` 名を、呼び出し実引数や返却式へ対応づける環境。
+/// 契約式内の仮引数名・寸法名・`return` 名を、呼び出し実引数や返却式へ対応づける環境。
 struct SubstEnv<'a> {
     bindings: BTreeMap<&'a str, &'a CheckedExpression>,
+    dimensions: BTreeMap<&'a str, (&'a CheckedExpression, usize)>,
+    /// `true` のときは関数本体の `return` 検査（同一スコープのためローカル参照を許可）、
+    /// `false` のときは呼び出し元での検査（呼び出し元のローカル名前空間へフォールバックしない）。
+    allow_locals: bool,
 }
 
 impl<'a> SubstEnv<'a> {
@@ -363,13 +367,47 @@ impl<'a> SubstEnv<'a> {
                 bindings.insert(name.as_str(), arg);
             }
         }
-        Self { bindings }
+        let mut dimensions = BTreeMap::new();
+        if let Some(dims) = &signature.dimension_names {
+            for (name, param_index, axis) in dims.iter() {
+                if let Some(arg) = arguments.get(*param_index) {
+                    dimensions.insert(name.as_str(), (arg, *axis));
+                }
+            }
+        }
+        Self {
+            bindings,
+            dimensions,
+            allow_locals: false,
+        }
     }
 
     fn from_return(returned: &'a CheckedExpression) -> Self {
         let mut bindings = BTreeMap::new();
         bindings.insert("return", returned);
-        Self { bindings }
+        Self {
+            bindings,
+            dimensions: BTreeMap::new(),
+            allow_locals: true,
+        }
+    }
+
+    fn lookup_scope<'s>(&self, name: &str, scope: &'s Scope) -> Option<&'s Binding> {
+        if self.allow_locals {
+            scope.get(name)
+        } else {
+            scope.constants.get(name)
+        }
+    }
+}
+
+fn dim_checked_expr(arg: &CheckedExpression, axis: usize) -> CheckedExpression {
+    CheckedExpression {
+        ty: Type::Integer(crate::ast::IntegerType::Len),
+        value: Value::ArrayLength {
+            target: Box::new(arg.clone()),
+            dimension: axis,
+        },
     }
 }
 
@@ -389,7 +427,10 @@ fn subst_affine(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<
             if let Some(bound) = env.bindings.get(name.as_str()) {
                 return affine(bound, scope);
             }
-            if let Some(binding) = scope.get(name) {
+            if let Some(&(arg, axis)) = env.dimensions.get(name.as_str()) {
+                return affine(&dim_checked_expr(arg, axis), scope);
+            }
+            if let Some(binding) = env.lookup_scope(name, scope) {
                 if let Some(constant) = &binding.constant
                     && let Ok(Some(n)) = constant_integer(constant)
                 {
@@ -468,7 +509,10 @@ fn subst_checked_target(
             if let Some(bound) = env.bindings.get(name.as_str()) {
                 return Some((*bound).clone());
             }
-            let binding = scope.get(name)?;
+            if let Some(&(arg, axis)) = env.dimensions.get(name.as_str()) {
+                return Some(dim_checked_expr(arg, axis));
+            }
+            let binding = env.lookup_scope(name, scope)?;
             if let Some(c) = &binding.constant {
                 return Some(c.clone());
             }
@@ -566,6 +610,19 @@ pub(in crate::check) fn checked_int_range(
     if let Ok(Some(n)) = constant_integer(expr) {
         return Some(Range::point(Int::from_i128(n)));
     }
+    match &expr.value {
+        Value::Len(target) => {
+            if let Some(n) = super::arrays::bounds::known_length(target, 0, scope) {
+                return Some(Range::point(Int::from_i128(n)));
+            }
+        }
+        Value::ArrayLength { target, dimension } => {
+            if let Some(n) = super::arrays::bounds::known_length(target, *dimension, scope) {
+                return Some(Range::point(Int::from_i128(n)));
+            }
+        }
+        _ => {}
+    }
     let mut range = match &expr.value {
         Value::Exact(e) => e.range,
         Value::IntegerArithmetic {
@@ -624,7 +681,10 @@ fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<R
             if let Some(bound) = env.bindings.get(name.as_str()) {
                 return checked_int_range(bound, scope);
             }
-            let binding = scope.get(name)?;
+            if let Some(&(arg, axis)) = env.dimensions.get(name.as_str()) {
+                return checked_int_range(&dim_checked_expr(arg, axis), scope);
+            }
+            let binding = env.lookup_scope(name, scope)?;
             if let Some(c) = &binding.constant {
                 return checked_int_range(c, scope);
             }
@@ -677,8 +737,10 @@ fn expr_is_integer(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> bool
             if let Some(bound) = env.bindings.get(name.as_str()) {
                 return bound.ty.is_integer() || bound.ty == Type::Exact;
             }
-            scope
-                .get(name)
+            if env.dimensions.contains_key(name.as_str()) {
+                return true;
+            }
+            env.lookup_scope(name, scope)
                 .is_some_and(|b| b.ty.is_integer() || b.ty == Type::Exact)
         }
         ExpressionKind::Binary { left, right, .. } => {
@@ -713,7 +775,18 @@ fn subst_pred(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<Pr
             if let Some(bound) = env.bindings.get(name.as_str()) {
                 return pred_expr_from_checked(bound);
             }
-            let binding = scope.get(name)?;
+            if let Some(&(arg, axis)) = env.dimensions.get(name.as_str()) {
+                if let Some(target_pred) = pred_expr_from_checked(arg) {
+                    return Some(PredExpr::Len(Box::new(target_pred), axis));
+                }
+                if let Some(a) = affine(&dim_checked_expr(arg, axis), scope)
+                    && a.term == Term::Zero
+                {
+                    return Some(PredExpr::Int(a.offset));
+                }
+                return None;
+            }
+            let binding = env.lookup_scope(name, scope)?;
             if let Some(c) = &binding.constant {
                 return pred_expr_from_checked(c);
             }

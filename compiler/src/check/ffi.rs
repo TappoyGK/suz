@@ -36,6 +36,7 @@ pub(super) fn signatures(
                 type_parameter_names: None,
                 needs: Vec::new(),
                 parameter_names: None,
+                dimension_names: None,
                 contracts: Vec::new(),
                 method: None,
                 external: true,
