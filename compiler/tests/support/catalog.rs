@@ -40,7 +40,7 @@ pub fn load(docs: &Path) -> Result<BTreeMap<String, Source>> {
     Ok(sources)
 }
 
-// 二つの目録は同じ表の形式を使い、見出しと行のキーだけが異なる。
+// 目次表（件数）と結果別件数表（件数・設定分）、および欠番一覧を実際の例と照合する。
 pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) -> Result<()> {
     let mut groups = BTreeMap::<&str, usize>::new();
     for id in sources.keys() {
@@ -60,26 +60,23 @@ pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) ->
     )?;
 
     const COMPARISON: &str = "診断設定の比較";
-    let mut outcomes: BTreeMap<_, _> = [Outcome::Exit, Outcome::CompileError, Outcome::Panic]
-        .iter()
-        .map(|outcome| (outcome.inventory_name(), 0))
-        .chain([(COMPARISON, 0)])
-        .collect();
+    let mut outcomes: BTreeMap<_, (usize, usize)> =
+        [Outcome::Exit, Outcome::CompileError, Outcome::Panic]
+            .iter()
+            .map(|outcome| (outcome.inventory_name(), (0, 0)))
+            .chain([(COMPARISON, (0, 0))])
+            .collect();
     for source in sources.values() {
         let category = if source.runs.len() > 1 {
             COMPARISON
         } else {
             source.runs[0].result.inventory_name()
         };
-        *outcomes.get_mut(category).unwrap() += 1;
+        let entry = outcomes.get_mut(category).unwrap();
+        entry.0 += 1;
+        entry.1 += source.runs.len();
     }
-    validate_count_table(
-        markdown,
-        "### 結果別件数",
-        &["結果", "件数"],
-        |row| Ok(row[0]),
-        &outcomes,
-    )?;
+    validate_outcome_table(markdown, &outcomes)?;
     for id in retired_ids(markdown)? {
         let (prefix, _) = split_id(&id)?;
         if !groups.contains_key(prefix) {
@@ -245,6 +242,41 @@ fn validate_count_table<'a>(
         }
     }
     if &declared != actual || total != Some(actual.values().sum()) {
+        return Err("inventory and cases disagree".into());
+    }
+    Ok(())
+}
+
+fn validate_outcome_table(markdown: &str, actual: &BTreeMap<&str, (usize, usize)>) -> Result<()> {
+    let header = ["結果", "件数", "設定分"];
+    let mut lines = markdown
+        .lines()
+        .skip_while(|line| *line != "### 結果別件数");
+    lines.next().ok_or("missing inventory")?;
+    let lines: Vec<_> = lines.take_while(|line| !line.starts_with('#')).collect();
+    let mut i = 0;
+    skip_blank(&lines, &mut i);
+    if table_cells(lines.get(i).ok_or("missing inventory table")?, header.len())? != header {
+        return Err("invalid inventory header".into());
+    }
+    i += 1;
+    table_separator(&lines, &mut i, header.len())?;
+    let mut declared = BTreeMap::new();
+    let mut total = None;
+    while i < lines.len() && lines[i].starts_with('|') {
+        let row = table_cells(lines[i], header.len())?;
+        i += 1;
+        let cases = number::<usize>(row[1])?;
+        let runs = number::<usize>(row[2])?;
+        if row[0] == "合計" {
+            unique(&mut total, (cases, runs), "inventory total")?;
+        } else if declared.insert(row[0], (cases, runs)).is_some() {
+            return Err("duplicate inventory category".into());
+        }
+    }
+    let expected_cases: usize = actual.values().map(|(cases, _)| *cases).sum();
+    let expected_runs: usize = actual.values().map(|(_, runs)| *runs).sum();
+    if &declared != actual || total != Some((expected_cases, expected_runs)) {
         return Err("inventory and cases disagree".into());
     }
     Ok(())
