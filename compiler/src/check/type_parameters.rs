@@ -297,7 +297,7 @@ pub(super) fn struct_requirements(
         let declaration = scope.structs.get(id);
         if let Some(app) = &declaration.application {
             pending.extend(app.arguments.iter().copied());
-            super::operator_methods::validate_instantiation(ty.leaf(), scope, location)?;
+            super::operator_methods::validate_instantiation(id, app, scope, location)?;
             requirements::validate_substitution(
                 &declaration.needs,
                 &app.arguments,

@@ -85,29 +85,22 @@ pub(super) fn select<'a>(
 
 /// 型引数の代入で右辺の型が一致しても、定義を選ぶ順序で意味を変えない。
 pub(super) fn validate_instantiation(
-    owner: Type,
+    struct_id: usize,
+    app: &crate::ast::generics::Application,
     scope: &Scope,
     location: crate::ast::Location,
 ) -> Result<(), Diagnostic> {
-    let Type::Struct(struct_id) = owner.pointee().unwrap_or(owner) else {
-        return Ok(());
-    };
     if scope.operator_methods_by_owner.is_empty() {
         return Ok(());
     }
-    let declaration = scope.structs.get(struct_id);
-    let Some(app) = &declaration.application else {
-        return Ok(());
-    };
     let Some(methods) = scope.operator_methods_by_owner.get(&app.declaration) else {
         return Ok(());
     };
-    if !declaration.symbolic
-        && scope
-            .instances
-            .borrow()
-            .validated_operator_instantiations
-            .contains(&struct_id)
+    if scope
+        .instances
+        .borrow()
+        .validated_operator_instantiations
+        .contains(&struct_id)
     {
         return Ok(());
     }
@@ -134,13 +127,11 @@ pub(super) fn validate_instantiation(
         }
         signatures.push((op, rhs));
     }
-    if !declaration.symbolic {
-        scope
-            .instances
-            .borrow_mut()
-            .validated_operator_instantiations
-            .insert(struct_id);
-    }
+    scope
+        .instances
+        .borrow_mut()
+        .validated_operator_instantiations
+        .insert(struct_id);
     Ok(())
 }
 
