@@ -355,3 +355,193 @@ fn generic_struct_recursion_reports_use_and_definition_locations() {
         assert!(cause.message().contains("[u8] to [i32]"), "{error}");
     }
 }
+
+#[test]
+fn generic_struct_in_array_element_checks_needs_and_operator_overlap() {
+    let needs_prefix = "struct Blob { v: i32 }\n@needs T: +(T) -> T\nstruct Acc[T] { value: T }\n";
+    let overlap_prefix = "struct Pair[A, B] { a: A, b: B }\nfn Pair[A, B].+(other: A) -> i32 { return 1 }\nfn Pair[A, B].+(other: B) -> i32 { return 2 }\n";
+
+    // 共通の出現位置（S を Acc[Blob] / Pair[i32, i32] に置き換えて両方検査する）。
+    let common_cases: &[(&str, &str, usize, usize)] = &[
+        (
+            "readonly array param",
+            "fn f(p: .[S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "mutable array param",
+            "fn f(p: #[S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "nilable array param",
+            "fn f(p: .[S]?) -> i32 { return 0 }",
+            4,
+            6,
+        ),
+        (
+            "multidimensional array param",
+            "fn f(p: .[S; _, _]) -> i32 { return 0 }",
+            4,
+            6,
+        ),
+        (
+            "named-dimension array param",
+            "fn f(p: .[S; n]) -> len_t { return n }",
+            4,
+            6,
+        ),
+        (
+            "array of array param",
+            "fn f(p: .[.[S]]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "array of pointer param",
+            "fn f(p: .[ref S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "soa array param",
+            "fn f(p: soa .[S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        ("array return type", "fn f() -> .[S]? { return nil }", 4, 4),
+        (
+            "local array type annotation",
+            "fn f() -> i32 {\n    fix q: .[S]? = nil\n    return 0\n}",
+            5,
+            9,
+        ),
+        ("struct field", "struct Holder { items: .[S] }", 4, 8),
+        (
+            "generic struct type argument",
+            "struct Box[T] { value: T }\nfn f(b: Box[.[S]]) -> i32 { return 0 }",
+            5,
+            6,
+        ),
+        ("fnshape parameter", "fnshape Take(.[S]) -> i32", 4, 9),
+    ];
+
+    for (prefix, subject, expected_rule) in [
+        (needs_prefix, "Acc[Blob]", "generic.needs-check"),
+        (overlap_prefix, "Pair[i32, i32]", "operator.overload"),
+    ] {
+        for &(label, template, line, column) in common_cases {
+            let body = template.replace('S', subject);
+            let source = format!("{prefix}{body}\nfn main() -> u8 {{ return 0 }}\n");
+            let error =
+                suz::compile(source.as_bytes()).expect_err(&format!("{expected_rule} / {label}"));
+            assert_eq!(error.rule(), expected_rule, "{label}: {error}");
+            assert_eq!(
+                (error.line, error.column),
+                (line, column),
+                "{label}: {error}"
+            );
+        }
+    }
+
+    // 汎用構造体のフィールド経由・汎用関数の定義/具体化など、個別の形を検査する。
+    let extra_cases: &[(&str, &str, &str, usize, usize)] = &[
+        (
+            "generic struct field definition without needs",
+            needs_prefix,
+            "struct Hold[T] { items: .[Acc[T]] }\nfn f(h: Hold[Blob]) -> i32 { return 0 }",
+            4,
+            8,
+        ),
+        (
+            "generic struct field instantiation (overlap)",
+            overlap_prefix,
+            "struct Hold[A, B] { items: .[Pair[A, B]] }\nfn f(h: Hold[i32, i32]) -> i32 { return 0 }",
+            5,
+            6,
+        ),
+        (
+            "generic function definition without needs",
+            needs_prefix,
+            "fn g[T](p: .[Acc[T]]) -> len_t { return len p }",
+            4,
+            9,
+        ),
+        (
+            "generic function definition with duplicate type param overlap",
+            overlap_prefix,
+            "fn g[T](p: .[Pair[T, T]]) -> len_t { return len p }",
+            4,
+            9,
+        ),
+    ];
+
+    for &(label, prefix, body, line, column) in extra_cases {
+        let expected_rule = if prefix == needs_prefix {
+            "generic.needs-check"
+        } else {
+            "operator.overload"
+        };
+        let source = format!("{prefix}{body}\nfn main() -> u8 {{ return 0 }}\n");
+        let error = suz::compile(source.as_bytes()).expect_err(label);
+        assert_eq!(error.rule(), expected_rule, "{label}: {error}");
+        assert_eq!(
+            (error.line, error.column),
+            (line, column),
+            "{label}: {error}"
+        );
+    }
+
+    // 汎用関数の具体化時に本体内の配列要素型で演算子重なりが検出されること（呼び出し元と定義内の両位置）。
+    let inst_source = format!(
+        "{overlap_prefix}fn g[A, B](a: .[A], b: .[B]) -> len_t {{\n    fix q: .[Pair[A, B]]? = nil\n    return len a + len b\n}}\nfn use(a: .[i32], b: .[i32]) -> len_t {{ return g(a, b) }}\nfn main() -> u8 {{ return 0 }}\n"
+    );
+    let error = suz::compile(inst_source.as_bytes()).expect_err("generic function instantiation");
+    assert_eq!(error.rule(), "generic.check", "{error}");
+    assert_eq!((error.line, error.column), (8, 48), "{error}");
+    assert_eq!(error.related.len(), 1, "{error}");
+    assert_eq!(error.related[0].rule(), "operator.overload", "{error}");
+    assert_eq!(
+        (error.related[0].line, error.related[0].column),
+        (5, 9),
+        "{error}"
+    );
+}
+
+#[test]
+fn generic_struct_in_array_element_allows_valid_instantiations() {
+    let source = r#"
+@needs T: +(T) -> T
+struct Acc[T] { value: T }
+
+struct Pair[A, B] { a: A, b: B }
+fn Pair[A, B].+(other: A) -> i32 { return 1 }
+fn Pair[A, B].+(other: B) -> i32 { return 2 }
+
+struct Box[T] { value: T }
+struct Holder { items: .[Acc[i32]] }
+@needs T: +(T) -> T
+struct Hold[T] { items: .[Acc[T]] }
+fnshape Take(.[Acc[i32]]) -> len_t
+
+fn take_acc(p: .[Acc[i32]]) -> len_t { return len p }
+fn take_nested(p: .[.[Pair[i32, bool]]]) -> len_t { return len p }
+fn take_box(b: Box[.[Acc[i32]]]) -> len_t { return len b.value }
+fn take_hold(h: Hold[i32]) -> len_t { return len h.items }
+
+fn main() -> u8 {
+    fix a = new #[Acc[i32] { value: 1 }; 2]
+    fix h = Holder { items: a }
+    fix b = Box[.[Acc[i32]]] { value: a }
+    fix hold = Hold[i32] { items: a }
+    fix q: .[Pair[i32, bool]]? = nil
+    if take_acc(h.items) != 2 || take_box(b) != 2 || take_hold(hold) != 2 {
+        return 1
+    }
+    return 0
+}
+"#;
+    suz::compile(source.as_bytes()).unwrap();
+}
