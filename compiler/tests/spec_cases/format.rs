@@ -507,12 +507,19 @@ fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
             .contains("retired IDs: unexpected table row after table")
     );
 
-    // 11. 閉じていないフェンスを含む文書は拒否する。
-    let unclosed_fence_doc = format!("{ONE_CASE_INVENTORY}\n```text\nunclosed\n");
-    assert!(
-        validate_inventory(&unclosed_fence_doc, &cases)
-            .unwrap_err()
-            .contains("index: unclosed fence")
+    // 11. 閉じていないフェンスを含む文書は、目次と件数の節の外にあっても節名を付けず unclosed fence で拒否する。
+    let unclosed_after_retired = format!("{ONE_CASE_INVENTORY}\n```text\nunclosed\n");
+    assert_eq!(
+        validate_inventory(&unclosed_after_retired, &cases).unwrap_err(),
+        "unclosed fence"
+    );
+    let unclosed_after_outcome = ONE_CASE_INVENTORY.replace(
+        "| 合計 | 1 | 1 |\n",
+        "| 合計 | 1 | 1 |\n\n```text\nunclosed\n",
+    );
+    assert_eq!(
+        validate_inventory(&unclosed_after_outcome, &cases).unwrap_err(),
+        "unclosed fence"
     );
 
     // 12. (a) 字下げした表の行は、見出し・区切り・データ行のいずれでも字下げエラーで報告する。
@@ -668,6 +675,30 @@ fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
             .unwrap_err()
             .contains("index: unexpected prefix `zzz` (declared 0, actual 0)")
     );
+    // 17b. 例がある接頭辞の行が目次表にないときは、欠番の有無にかかわらず index: missing prefix で報告する。
+    //      例がなく欠番だけの接頭辞が目次表にないときは retired IDs: unknown retired ID prefix で報告する。
+    let missing_active_without_retired =
+        ONE_CASE_INVENTORY.replace("| 例 | `lex` | 任意 | 1 |\n", "");
+    assert_eq!(
+        validate_inventory(&missing_active_without_retired, &cases).unwrap_err(),
+        "index: missing prefix `lex` (actual 1)"
+    );
+    let missing_active_with_retired = missing_active_without_retired.replace(
+        "| 欠番ID | 移管先テスト |\n|---|---|\n",
+        "| 欠番ID | 移管先テスト |\n|---|---|\n| `lex-002` | test |\n",
+    );
+    assert_eq!(
+        validate_inventory(&missing_active_with_retired, &cases).unwrap_err(),
+        "index: missing prefix `lex` (actual 1)"
+    );
+    let missing_retired_only_prefix = ONE_CASE_INVENTORY.replace(
+        "| 欠番ID | 移管先テスト |\n|---|---|\n",
+        "| 欠番ID | 移管先テスト |\n|---|---|\n| `zzz-001` | test |\n",
+    );
+    assert_eq!(
+        validate_inventory(&missing_retired_only_prefix, &cases).unwrap_err(),
+        "retired IDs: unknown retired ID prefix: zzz-001"
+    );
 
     // 18. 目次と件数の「分野」「対応する仕様」列が空の行は拒否する。
     assert!(
@@ -749,6 +780,18 @@ fn catalog_tables_ignore_fenced_headings_and_enforce_section_and_total_rules() {
         ),
         (
             ONE_CASE_INVENTORY.replace("|---|---:|---:|", "|--|--:|--:|"),
+            "outcome: invalid table separator",
+        ),
+        (
+            ONE_CASE_INVENTORY.replace("|---|---:|---:|", "|::---::|---:|---:|"),
+            "outcome: invalid table separator",
+        ),
+        (
+            ONE_CASE_INVENTORY.replace("|---|---:|---:|", "|:::---|---:|---:|"),
+            "outcome: invalid table separator",
+        ),
+        (
+            ONE_CASE_INVENTORY.replace("|---|---:|---:|", "|---|---::|---:|"),
             "outcome: invalid table separator",
         ),
         (

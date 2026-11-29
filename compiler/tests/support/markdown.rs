@@ -62,7 +62,8 @@ pub(super) fn number<T: std::str::FromStr>(text: &str) -> Result<T> {
 
 pub(super) fn is_separator_cells(cells: &[&str]) -> bool {
     cells.iter().all(|c| {
-        let dashes = c.trim_matches(':');
+        let dashes = c.strip_prefix(':').unwrap_or(c);
+        let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
         dashes.len() >= 3 && dashes.bytes().all(|b| b == b'-')
     })
 }

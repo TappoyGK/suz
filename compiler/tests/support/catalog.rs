@@ -74,6 +74,13 @@ pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) ->
             .entry(id.split_once('-').unwrap().0)
             .or_default() += 1;
     }
+    for (&prefix, &actual_count) in &expected_groups {
+        if !declared_index.contains_key(prefix) {
+            return Err(format!(
+                "index: missing prefix `{prefix}` (actual {actual_count})"
+            ));
+        }
+    }
     for id in &retired {
         let (prefix, _) = split_id(id).map_err(|e| format!("retired IDs: {e}"))?;
         if !declared_index.contains_key(prefix) {
@@ -98,13 +105,6 @@ pub fn validate_inventory(markdown: &str, sources: &BTreeMap<String, Source>) ->
                 ));
             }
             Some(_) => {}
-        }
-    }
-    for (&prefix, &actual_count) in &expected_groups {
-        if !declared_index.contains_key(prefix) {
-            return Err(format!(
-                "index: missing prefix `{prefix}` (actual {actual_count})"
-            ));
         }
     }
     let expected_total: usize = expected_groups.values().sum();
@@ -157,7 +157,7 @@ fn section_table<'a>(
         }
     }
     if open_fence.is_some() {
-        return Err(format!("{label}: unclosed fence"));
+        return Err("unclosed fence".into());
     }
     let lines = found_section.ok_or_else(|| format!("{label}: missing section"))?;
     let mut i = 0;
