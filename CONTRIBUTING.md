@@ -1,3 +1,6 @@
+<!-- 正本: https://github.com/TappoyGK/suzrin/blob/main/CONTRIBUTING.md -->
+<!-- 変更は TappoyGK/suzrin で行い、scripts/sync.py で各リポジトリへ反映する。 -->
+
 # 開発への参加
 
 この文書は、GitHubイシューの書き方と更新方法を定める。

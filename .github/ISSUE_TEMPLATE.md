@@ -1,3 +1,4 @@
+<!-- 正本: https://github.com/TappoyGK/suzrin/blob/main/.github/ISSUE_TEMPLATE.md -->
 <!-- 記入内容と規則は CONTRIBUTING.md「イシューを書く」に従う。 -->
 
 ## 目的

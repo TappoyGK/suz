@@ -13,14 +13,19 @@
 
 | 文書 | 内容 |
 |---|---|
-| [開発への参加](../CONTRIBUTING.md) | イシューの書き方・更新方法、実装STEP |
-| [ソースの開発規約](development.md) | 配置・命名、コメント、ターミナル出力、テスト、整形・リント |
-| [PRの作業手順](pr.md) | PR本文、作業ブランチ、コミット、レビュー、スタック管理 |
-| [仕様の執筆・レビュー基準](spec-writing.md) | 保証の書き方・規則の配置・編集時の確認 |
+| [開発への参加](../CONTRIBUTING.md) | イシューの書き方・更新方法、実装STEP（正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
+| [ソースの開発規約](development.md) | 配置・命名、コメント、ターミナル出力、テスト、整形・リント（共通正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
+| [PRの作業手順](pr.md) | PR本文、作業ブランチ、コミット、レビュー、スタック管理（正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
+| [仕様の執筆・レビュー基準](spec-writing.md) | 保証の書き方・規則の配置・編集時の確認（共通正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
 | [設計記録](design.md) | 設計の理由と経緯 |
 | [コンパイラ](../compiler/README.md) | ビルド・利用方法・検証方法 |
 | [テスト基盤](../compiler/tests/README.md) | テストの実行方法と例集の検証契約 |
 | [ランタイム実装](../runtime/README.md) | Cランタイムの構成と同梱ライブラリ |
+
+### 共有文書の更新
+
+- `CONTRIBUTING.md`・`.github/ISSUE_TEMPLATE.md`・`.github/PULL_REQUEST_TEMPLATE.md`・`docs/pr.md`の正本は[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)にあり、変更は`suzrin`側で行ってから`suzrin`の`scripts/sync.py`で各リポジトリへ反映する。
+- `docs/spec-writing.md`と`docs/development.md`の共通部分を変更するときも、[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)の文書（`docs/spec-writing-common.md`・`docs/development-common.md`）を更新する。
 
 ## リリース
 
