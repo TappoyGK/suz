@@ -109,7 +109,10 @@ pub(super) struct Instance {
 pub(super) struct Instances {
     ids: BTreeMap<(usize, GenericTypes), usize>,
     pub queue: VecDeque<Instance>,
-    pub(super) next_id: usize,
+    first_id: usize,
+    next_id: usize,
+    /// 具体化ID（`id - first_id`）から宣言側の関数IDへのO(1)逆引き表。
+    instance_functions: Vec<usize>,
     pub named: Vec<super::type_parameters::Instance>,
     pub named_ids: BTreeMap<(usize, Vec<Type>), usize>,
     pub named_requirements: BTreeSet<(usize, Vec<Type>)>,
@@ -122,9 +125,22 @@ impl Instances {
     // 同じ型の代入には同じ番号を共有する。
     pub fn new(first_id: usize) -> Self {
         Self {
+            first_id,
             next_id: first_id,
             ..Self::default()
         }
+    }
+    /// 具体化用の関数IDを払い出し、宣言側の関数IDを逆引き表へ記録する。
+    pub fn alloc_id(&mut self, function: usize) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.instance_functions.push(function);
+        id
+    }
+    /// 具体化IDから元の宣言側の関数IDをO(1)で返す。
+    pub fn declared_function(&self, id: usize) -> Option<usize> {
+        id.checked_sub(self.first_id)
+            .and_then(|offset| self.instance_functions.get(offset).copied())
     }
     pub fn request(
         &mut self,
@@ -138,8 +154,7 @@ impl Instances {
         let id = if let Some(id) = self.ids.get(&key) {
             *id
         } else {
-            let id = self.next_id;
-            self.next_id += 1;
+            let id = self.alloc_id(function);
             self.ids.insert(key, id);
             id
         };
