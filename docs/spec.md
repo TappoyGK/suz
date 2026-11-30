@@ -2110,7 +2110,7 @@ fn main() -> u8 {
 
 **[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。
 
-**[contract.ensures-propagate]** 直接呼び出し（および失敗時に脱出する `or return`・`or fail`）の結果を束縛したとき、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[array.bounds-proof]）。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件、および `or 代替値` の合流後は持ち越さない。
+**[contract.ensures-propagate]** 直接呼び出し（および失敗時に脱出する `or return`・`or fail`）の結果を束縛したとき、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[array.bounds-proof]）。`#` メソッド（[method.self-write]）では、`self` に依存する条件も、呼び出しによる受け手の条件の無効化の後に、呼び出し後の受け手について引き継ぐ。引き継いだ条件の記憶・無効化と項として扱える範囲は [array.bounds-proof] に従い、共有参照先・配列要素に依存する条件は持ち越さない。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件、および `or 代替値` の合流後は持ち越さない。
 
 **[contract.proof]** 契約の静的証明は、[array.bounds-proof] と同じく最適化設定や実装固有の追加推論に依らない次の固定規則で判定する。条件の記憶と無効化は [array.bounds-proof] に従う。
 

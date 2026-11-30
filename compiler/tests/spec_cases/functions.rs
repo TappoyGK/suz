@@ -408,3 +408,285 @@ fn main() -> u8 {
         assert_eq!(err.rule(), expected_rule, "{name}: {err}");
     }
 }
+
+#[test]
+fn method_contracts_with_self_len_prove_expects_and_propagate_ensures() {
+    let accepted = r#"
+struct Bag { items: .[i32] }
+struct Outer { bag: Bag }
+struct Gbag[T] { items: .[T] }
+
+@expects(i < len self.items)
+fn Bag.get(i: len_t) -> i32 {
+    return self.items.[i]
+}
+
+@expects(1 < len self.items)
+fn Bag.second_via_self() -> i32 {
+    return self.get(1)
+}
+
+@expects(i < len self.items)
+fn Bag#seek(i: len_t) -> i32 {
+    return self.items.[i]
+}
+
+@ensures(return <= len self.items)
+fn Bag.size() -> len_t {
+    return len self.items
+}
+
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+
+@expects(i < len self.items)
+fn Gbag[T].get(i: len_t) -> T {
+    return self.items.[i]
+}
+
+@ensures(return <= len self.items)
+fn Gbag[T].size() -> len_t {
+    return len self.items
+}
+
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t {
+    return k
+}
+
+fn check_caller_shapes(b: Bag, i: len_t) -> i32 {
+    var acc: i32 = 0
+    if i < len b.items { acc += b.get(i) }
+    if len b.items > i { acc += b.get(i) }
+    if i + 1 < len b.items { acc += b.get(i) }
+    if 0 < len b.items { acc += b.get(0) }
+    for idx in 0..<len b.items {
+        acc += b.get(idx)
+    }
+    return acc
+}
+
+fn check_literal_receiver(t: .[i32], i: len_t) -> i32 {
+    if i < len t {
+        return Bag { items: t }.get(i)
+    }
+    return -1
+}
+
+fn main() -> u8 {
+    fix t: .[i32] = .[10, 20, 30]
+    fix b = Bag { items: t }
+    if check_caller_shapes(b, 1) != 20 + 20 + 20 + 10 + 60 { return 1 }
+    if check_literal_receiver(t, 2) != 30 { return 2 }
+
+    // fix / var / 汎用構造体 / メソッド内の self.get(1) / #メソッド
+    if 1 < len b.items {
+        if b.second_via_self() != 20 { return 3 }
+    }
+    var vb = Bag { items: t }
+    if 2 < len vb.items {
+        if vb#seek(2) != 30 { return 4 }
+    }
+    fix gb = Gbag[i32] { items: t }
+    if 0 < len gb.items {
+        if gb.get(0) != 10 { return 5 }
+    }
+
+    // @ensures の引き継ぎ：添字・切り出し・入れ子受け手・汎用構造体・連鎖メソッド呼び出し
+    fix n = b.size()
+    if n > 0 {
+        if b.items.[n - 1] != 30 { return 6 }
+        if b.get(n - 1) != 30 { return 7 }
+    }
+    fix sl = b.items.[0:n]
+    if len sl != 3 { return 8 }
+
+    var outer = Outer { bag: Bag { items: t } }
+    fix on = outer.bag.size()
+    if on > 0 {
+        if outer.bag.items.[on - 1] != 30 { return 9 }
+    }
+    fix gn = gb.size()
+    if gn > 0 {
+        if gb.items.[gn - 1] != 30 { return 10 }
+    }
+
+    // #メソッドの @ensures 引き継ぎ（var / 入れ子 / 連続呼び出し）
+    fix s1 = vb#shrink(.[5, 6, 7])
+    if take(vb.items, s1) != 3 { return 11 }
+    fix sl1 = vb.items.[0:s1]
+    if len sl1 != 3 { return 12 }
+    fix s2 = vb#shrink(.[99])
+    fix sl2 = vb.items.[0:s2]
+    if len sl2 != 1 { return 13 }
+    if s2 > 0 {
+        if vb.items.[s2 - 1] != 99 { return 14 }
+    }
+
+    fix os = outer.bag#shrink(.[42, 43])
+    if take(outer.bag.items, os) != 2 { return 15 }
+    if os > 0 {
+        if outer.bag.items.[os - 1] != 43 { return 16 }
+    }
+    return 0
+}
+"#;
+    let c = suz::compile(accepted.as_bytes()).unwrap();
+    let dir = crate::test_util::TemporaryDirectory::new();
+    let c_path = dir.0.join("case.c");
+    std::fs::write(&c_path, c).unwrap();
+    for opt in ["-O0", "-O2"] {
+        let batch = crate::support::batch::Batch::build_with_flags(
+            &dir.0,
+            &[(0, c_path.clone())],
+            1,
+            &[
+                opt,
+                "-fsanitize=address,undefined",
+                "-fno-sanitize-recover=all",
+            ],
+        )
+        .unwrap_or_else(|e| panic!("build failed ({opt}): {e}"));
+        let output = batch.run(0).unwrap();
+        assert!(output.status.success(), "{opt}: {output:?}");
+    }
+
+    // 誤った証明が通らないことを確認する拒否ケース。
+    for (name, source, expected_rule) in [
+        (
+            "wrong_receiver_ensures",
+            r#"
+struct Bag { items: .[i32] }
+@ensures(return <= len self.items)
+fn Bag.size() -> len_t { return len self.items }
+fn f(b1: Bag, b2: Bag) -> i32 {
+    fix n = b1.size()
+    if n > 0 { return b2.items.[n - 1] }
+    return 0
+}
+fn main() -> u8 { return 0 }
+"#,
+            "array.access-handler",
+        ),
+        (
+            "pre_call_fact_invalidated_by_mut_method",
+            r#"
+struct Bag { items: .[i32] }
+fn Bag#shrink(short: .[i32]) -> void { self#items = short }
+fn f(i: len_t) -> i32 {
+    var b = Bag { items: .[1, 2, 3] }
+    if i < len b.items {
+        b#shrink(.[1])
+        return b.items.[i]
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+"#,
+            "array.access-handler",
+        ),
+        (
+            "consecutive_mut_method_invalidates_previous_ensures",
+            r#"
+struct Bag { items: .[i32] }
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+fn main() -> u8 {
+    var b = Bag { items: .[1, 2, 3, 4] }
+    fix n = b#shrink(.[1, 2, 3])
+    fix m = b#shrink(.[1])
+    fix bad = b.items.[0:n]
+    if len bad == 0 && m == 0 { return 1 }
+    return 0
+}
+"#,
+            "array.access-handler",
+        ),
+        (
+            "post_call_field_write_invalidates_ensures",
+            r#"
+struct Bag { items: .[i32] }
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t { return k }
+fn main() -> u8 {
+    var b = Bag { items: .[1, 2, 3] }
+    fix n = b#shrink(.[1, 2])
+    b#items = .[1]
+    fix r = take(b.items, n)
+    if r == 0 { return 1 }
+    return 0
+}
+"#,
+            "contract.expects",
+        ),
+        (
+            "pointer_receiver_does_not_propagate_ensures",
+            r#"
+struct Bag { items: .[i32] }
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t { return k }
+fn f(p: mut Bag) -> len_t {
+    fix n = p#shrink(.[1, 2])
+    return take(p.items, n)
+}
+fn main() -> u8 { return 0 }
+"#,
+            "contract.expects",
+        ),
+        (
+            "pointer_in_field_does_not_propagate_ensures",
+            r#"
+struct Bag { items: .[i32] }
+struct LinkHolder { link: mut Bag }
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+fn f(h: LinkHolder) -> i32 {
+    fix n = h.link#shrink(.[1, 2])
+    if n > 0 { return h.link.items.[n - 1] }
+    return 0
+}
+fn main() -> u8 { return 0 }
+"#,
+            "array.access-handler",
+        ),
+        (
+            "pointer_receiver_does_not_use_term_comparison",
+            r#"
+struct Bag { items: .[i32] }
+@expects(i < len self.items)
+fn Bag.get(i: len_t) -> i32 { return self.items.[i] }
+fn f(p: ref Bag, i: len_t) -> i32 {
+    if i + 1 < len p.items {
+        return p.get(i)
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+"#,
+            "contract.expects",
+        ),
+    ] {
+        let err = suz::compile(source.as_bytes()).expect_err(name);
+        assert_eq!(err.kind, suz::ErrorKind::InvalidSource, "{name}: {err}");
+        assert_eq!(err.rule(), expected_rule, "{name}: {err}");
+    }
+}

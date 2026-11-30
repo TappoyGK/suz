@@ -341,6 +341,59 @@ fn main() -> u8 {
 }
 ```
 
+### flow-164 メソッドの@expectsに書いたlen self.フィールドを呼び出し元の条件で証明する
+- 主根拠：`[contract.expects]`
+- 補助根拠：`[method.self-read]`・`[array.bounds-proof]`
+- 結果：正常終了
+
+メソッドの `@expects(i < len self.items)` は、呼び出し元の受け手 `b` に対する `i < len b.items` の条件で証明できる。
+
+```suz
+struct Bag { items: .[i32] }
+
+@expects(i < len self.items)
+fn Bag.get(i: len_t) -> i32 {
+    return self.items.[i]
+}
+
+fn pick(b: Bag, i: len_t) -> i32 {
+    if i < len b.items {
+        return b.get(i)
+    }
+    return -1
+}
+
+fn main() -> u8 {
+    fix b = Bag { items: .[10, 20, 30] }
+    if pick(b, 1) != 20 || pick(b, 5) != -1 { return 1 }
+    return 0
+}
+```
+
+### flow-165 メソッドの@expectsに書いたlen self.フィールドを条件なしで呼ぶと拒否する
+- 主根拠：`[contract.expects]`
+- 補助根拠：`[method.self-read]`
+- 結果：コンパイルエラー `[contract.expects]` 9:14
+
+`i < len b.items` を証明できない位置から `@expects(i < len self.items)` を持つメソッドを呼ぶと拒否する。
+
+```suz
+struct Bag { items: .[i32] }
+
+@expects(i < len self.items)
+fn Bag.get(i: len_t) -> i32 {
+    return self.items.[i]
+}
+
+fn bad(b: Bag, i: len_t) -> i32 {
+    return b.get(i)
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
 ### flow-137 return前のifガードと代替値で@ensuresを満たす
 - 主根拠：`[contract.ensures]`
 - 結果：正常終了
@@ -493,6 +546,60 @@ fn main() -> u8 {
     fix r = take(t, k)
     if r != 3 {
         return 1
+    }
+    return 0
+}
+```
+
+### flow-166 #メソッドの@ensuresを呼び出し後の受け手へ引き継いで添字に使う
+- 主根拠：`[contract.ensures-propagate]`
+- 補助根拠：`[method.self-write]`・`[array.bounds-proof]`
+- 結果：正常終了
+
+`#` メソッドの `self` に依存する `@ensures` は、呼び出しによる受け手の条件無効化の後に、呼び出し後の受け手について引き継がれる。
+
+```suz
+struct Bag { items: .[i32] }
+
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+
+fn main() -> u8 {
+    var b = Bag { items: .[1, 2, 3] }
+    fix n = b#shrink(.[10, 20])
+    if n > 0 {
+        if b.items.[n - 1] != 20 { return 1 }
+    }
+    return 0
+}
+```
+
+### flow-167 #メソッドの呼び出し後に受け手のフィールドを書き換えると引き継いだ@ensuresを忘れる
+- 主根拠：`[contract.ensures-propagate]`
+- 補助根拠：`[method.self-write]`・`[array.bounds-proof]`
+- 結果：コンパイルエラー `[array.access-handler]` 14:24
+
+`#` メソッドから引き継いだ受け手フィールドの条件は、その後のフィールド代入によって無効化される。
+
+```suz
+struct Bag { items: .[i32] }
+
+@ensures(return <= len self.items)
+fn Bag#shrink(short: .[i32]) -> len_t {
+    self#items = short
+    return len self.items
+}
+
+fn main() -> u8 {
+    var b = Bag { items: .[1, 2, 3] }
+    fix n = b#shrink(.[1, 2])
+    b#items = .[1]
+    if n > 0 {
+        fix v = b.items.[n - 1]
+        if v == 0 { return 1 }
     }
     return 0
 }

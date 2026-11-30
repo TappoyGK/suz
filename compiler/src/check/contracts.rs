@@ -359,19 +359,26 @@ struct SubstEnv<'a> {
     allow_locals: bool,
 }
 
+fn unwrap_receiver(mut expr: &CheckedExpression) -> &CheckedExpression {
+    while let Value::Receiver { target, .. } = &expr.value {
+        expr = target;
+    }
+    expr
+}
+
 impl<'a> SubstEnv<'a> {
     fn from_call(signature: &'a Signature, arguments: &'a [CheckedExpression]) -> Self {
         let mut bindings = BTreeMap::new();
         if let Some(names) = &signature.parameter_names {
             for (name, arg) in names.iter().zip(arguments) {
-                bindings.insert(name.as_str(), arg);
+                bindings.insert(name.as_str(), unwrap_receiver(arg));
             }
         }
         let mut dimensions = BTreeMap::new();
         if let Some(dims) = &signature.dimension_names {
             for (name, param_index, axis) in dims.iter() {
                 if let Some(arg) = arguments.get(*param_index) {
-                    dimensions.insert(name.as_str(), (arg, *axis));
+                    dimensions.insert(name.as_str(), (unwrap_receiver(arg), *axis));
                 }
             }
         }
