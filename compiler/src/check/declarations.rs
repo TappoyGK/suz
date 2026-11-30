@@ -252,13 +252,15 @@ impl Resolver<'_> {
                 ),
             ));
         }
-        self.ranges[id].ty.set_bounds(
-            lo.to_i128().expect("range min fits in i128"),
-            hi.to_i128().expect("range max fits in i128"),
-        );
+        let min = lo.to_i128().expect("range min fits in i128");
+        let max = hi.to_i128().expect("range max fits in i128");
+        self.ranges[id].ty.set_bounds(min, max);
         self.resolved_ranges[id] = true;
         self.visiting_ranges.remove(&id);
-        self.bindings.ranges = std::rc::Rc::new(self.ranges.clone());
+        debug_assert_eq!(std::rc::Rc::strong_count(&self.bindings.ranges), 1);
+        std::rc::Rc::make_mut(&mut self.bindings.ranges)[id]
+            .ty
+            .set_bounds(min, max);
         Ok(())
     }
 
@@ -349,17 +351,16 @@ impl Resolver<'_> {
         for (dependency, location) in names {
             self.resolve(&dependency, location)?;
         }
+        if let Some(ty) = declaration.annotation
+            && let crate::ast::Type::Range(r) = ty.leaf()
+        {
+            self.resolve_range(r.id)?;
+        }
         let mut scope = self.bindings.clone();
         scope.constant_initializer = true;
         let annotation = declaration
             .annotation
-            .map(|ty| {
-                if let crate::ast::Type::Range(r) = ty.leaf() {
-                    self.resolve_range(r.id)?;
-                }
-                scope.ranges = self.bindings.ranges.clone();
-                scope.resolve_type_at(ty, declaration.location)
-            })
+            .map(|ty| scope.resolve_type_at(ty, declaration.location))
             .transpose()?;
         let checked = expression(&declaration.initializer, annotation, &scope)?;
         if super::ffi::uses_c_environment(&checked) {
