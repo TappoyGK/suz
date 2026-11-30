@@ -448,7 +448,8 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
                     ),
                 ));
             }
-            if let Some(decl) = context.bindings.enums.iter().find(|e| e.name == *type_name) {
+            if let Some(&id) = context.bindings.enum_names.get(type_name.as_str()) {
+                let decl = &context.bindings.enums[id];
                 let ty = Type::Enum(decl.ty);
                 let hi = (decl.variants.len() - 1) as i128;
                 (
@@ -456,12 +457,8 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
                     None,
                     ty,
                 )
-            } else if let Some(decl) = context
-                .bindings
-                .ranges
-                .iter()
-                .find(|r| r.name == *type_name)
-            {
+            } else if let Some(&id) = context.bindings.range_names.get(type_name.as_str()) {
+                let decl = &context.bindings.ranges[id];
                 let ty = Type::Range(decl.ty);
                 let (lo, hi) = decl.ty.bounds();
                 (

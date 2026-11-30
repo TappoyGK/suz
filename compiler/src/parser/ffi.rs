@@ -92,12 +92,11 @@ impl Parser<'_, '_> {
         let mut functions = Vec::new();
         while self.token().kind != Kind::Symbol("}") {
             if self.token().kind == Kind::Keyword("struct") {
-                self.cursor = self
+                let id = self
                     .structs
-                    .iter()
-                    .find(|s| s.start == self.cursor)
-                    .expect("collected extern struct")
-                    .end;
+                    .binary_search_by_key(&self.cursor, |s| s.start)
+                    .expect("collected extern struct");
+                self.cursor = self.structs[id].end;
                 if !matches!(
                     self.token().kind,
                     Kind::Newline | Kind::BlankLine | Kind::Symbol("}")

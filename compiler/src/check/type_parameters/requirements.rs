@@ -414,6 +414,9 @@ pub(super) fn satisfy(
         operator_methods_by_owner: scope.operator_methods_by_owner.clone(),
         structs: scope.structs.clone(),
         enums: scope.enums.clone(),
+        enum_names: scope.enum_names.clone(),
+        ranges: scope.ranges.clone(),
+        range_names: scope.range_names.clone(),
         function_types: scope.function_types.clone(),
         has_operator_methods: scope.has_operator_methods,
         named: std::rc::Rc::new(crate::check::scope::NamedTypes {

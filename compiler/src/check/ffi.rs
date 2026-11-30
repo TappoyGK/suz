@@ -8,6 +8,9 @@ use std::{
 
 pub(super) fn signatures(
     program: &Program,
+    structs: &super::type_parameters::structs::Structs,
+    enum_names: &BTreeMap<String, usize>,
+    binding_names: &BTreeSet<&str>,
     signatures: &mut BTreeMap<String, Rc<Signature>>,
 ) -> Result<(), Diagnostic> {
     let mut c_names = BTreeSet::new();
@@ -22,10 +25,10 @@ pub(super) fn signatures(
             ));
         }
         if signatures.contains_key(&function.name)
-            || program.bindings.iter().any(|d| d.name == function.name)
-            || program.enums.iter().any(|d| d.name == function.name)
-            || program.structs.iter().any(|d| d.name == function.name)
-            || program.fnshapes.iter().any(|d| d.name == function.name)
+            || binding_names.contains(function.name.as_str())
+            || enum_names.contains_key(&function.name)
+            || structs.contains_name(&function.name)
+            || structs.shapes.contains_name(&function.name)
         {
             return Err(function.location.error(
                 ErrorKind::InvalidSource,
@@ -53,10 +56,10 @@ pub(super) fn signatures(
     for function in &program.externs {
         for parameter in &function.parameters {
             if signatures.contains_key(&parameter.name)
-                || program.bindings.iter().any(|d| d.name == parameter.name)
-                || program.enums.iter().any(|d| d.name == parameter.name)
-                || program.structs.iter().any(|d| d.name == parameter.name)
-                || program.fnshapes.iter().any(|d| d.name == parameter.name)
+                || binding_names.contains(parameter.name.as_str())
+                || enum_names.contains_key(&parameter.name)
+                || structs.contains_name(&parameter.name)
+                || structs.shapes.contains_name(&parameter.name)
             {
                 return Err(parameter.location.error(
                     ErrorKind::InvalidSource,

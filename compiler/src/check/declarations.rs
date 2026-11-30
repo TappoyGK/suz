@@ -406,14 +406,7 @@ pub(super) fn resolve(
         warnings: Vec::new(),
     };
     for declaration in declarations {
-        if resolver
-            .bindings
-            .structs
-            .shapes
-            .contains_name(&declaration.name)
-            || resolver.bindings.structs.contains_name(&declaration.name)
-            || enums.iter().any(|e| e.name == declaration.name)
-            || ranges.iter().any(|r| r.name == declaration.name)
+        if resolver.bindings.is_type_name(&declaration.name)
             || declaration.name == "main"
             || resolver
                 .declarations
