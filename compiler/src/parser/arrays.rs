@@ -63,9 +63,10 @@ impl Parser<'_, '_> {
                         }
                         Kind::Ident(name) if super::names::is_type_spelling(name) => {
                             let Some(decl) = parser
-                                .enums
-                                .iter()
-                                .find(|d| d.name == name && !d.ty.is_error)
+                                .enum_names
+                                .get(name)
+                                .map(|&id| &parser.enums[id])
+                                .filter(|d| !d.ty.is_error)
                             else {
                                 return Err(parser.error(
                                     ErrorKind::InvalidSource,

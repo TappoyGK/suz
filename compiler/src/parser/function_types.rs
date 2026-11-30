@@ -7,9 +7,7 @@ use crate::{
 };
 
 /// 型引数などの情報が増えても、名前の解決で宣言を毎回全件走査しない。
-pub(super) fn name_index(
-    declarations: &[FnShapeDeclaration],
-) -> std::rc::Rc<std::collections::BTreeMap<String, usize>> {
+pub(super) fn name_index(declarations: &[FnShapeDeclaration]) -> super::NameIndex {
     std::rc::Rc::new(
         declarations
             .iter()
@@ -19,12 +17,17 @@ pub(super) fn name_index(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parser<'a, 's>(
     tokens: &'a [Token<'s>],
     enums: &'a [EnumDeclaration],
+    enum_names: super::NameIndex,
     ranges: &'a [crate::ast::RangeDeclaration],
+    range_names: super::NameIndex,
     structs: &'a [StructDeclaration],
+    struct_names: super::NameIndex,
     declarations: &'a [FnShapeDeclaration],
+    fnshape_names: super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
 ) -> Parser<'a, 's> {
@@ -39,10 +42,13 @@ fn parser<'a, 's>(
         allows: Vec::new(),
         tokens,
         enums,
+        enum_names,
         ranges,
+        range_names,
         structs,
+        struct_names,
         fnshapes: declarations,
-        fnshape_names: name_index(declarations),
+        fnshape_names,
         restricted_condition: false,
         cursor: 0,
         constant_expression: false,
@@ -57,9 +63,13 @@ pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, D
     let mut p = parser(
         tokens,
         &[],
+        Default::default(),
         &[],
+        Default::default(),
         &[],
+        Default::default(),
         &[],
+        Default::default(),
         Default::default(),
         Default::default(),
     );
@@ -104,12 +114,17 @@ pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, D
     Ok(result)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
     tokens: &[Token<'_>],
     enums: &[EnumDeclaration],
+    enum_names: &super::NameIndex,
     ranges: &[crate::ast::RangeDeclaration],
+    range_names: &super::NameIndex,
     structs: &mut [StructDeclaration],
+    struct_names: &super::NameIndex,
     declarations: &mut [FnShapeDeclaration],
+    fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
 ) -> Result<Vec<FunctionType>, Diagnostic> {
@@ -119,9 +134,9 @@ pub(super) fn resolve(
     let mut names = std::collections::BTreeSet::new();
     for d in declarations.iter() {
         if !names.insert(&d.name)
-            || enums.iter().any(|e| e.name == d.name)
-            || ranges.iter().any(|r| r.name == d.name)
-            || structs.iter().any(|s| s.name == d.name)
+            || enum_names.contains_key(&d.name)
+            || range_names.contains_key(&d.name)
+            || struct_names.contains_key(&d.name)
         {
             return Err(d.location.error(
                 ErrorKind::InvalidSource,
@@ -132,9 +147,13 @@ pub(super) fn resolve(
     let mut p = parser(
         tokens,
         enums,
+        enum_names.clone(),
         ranges,
+        range_names.clone(),
         structs,
+        struct_names.clone(),
         declarations,
+        fnshape_names.clone(),
         applications.clone(),
         need_groups,
     );

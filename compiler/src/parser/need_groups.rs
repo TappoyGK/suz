@@ -46,8 +46,11 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
         allows: Vec::new(),
         tokens,
         enums: &[],
+        enum_names: Default::default(),
         ranges: &[],
+        range_names: Default::default(),
         structs: &[],
+        struct_names: Default::default(),
         fnshapes: &[],
         fnshape_names: Default::default(),
         restricted_condition: false,
@@ -195,8 +198,8 @@ impl Parser<'_, '_> {
         let groups = self.need_groups.clone();
         let mut result = Vec::new();
         for (id, d) in groups.declarations.iter().enumerate() {
-            if self.enums.iter().any(|e| e.name == d.name)
-                || self.structs.iter().any(|s| s.name == d.name)
+            if self.enum_names.contains_key(&d.name)
+                || self.struct_names.contains_key(&d.name)
                 || self.fnshape_names.contains_key(&d.name)
             {
                 return Err(d.location.error(
@@ -284,8 +287,8 @@ impl Parser<'_, '_> {
         let parameters = std::mem::replace(&mut self.type_parameters, d.parameters.clone());
         // 型引数の名前も、一覧の定義位置で全トップレベル宣言と照合する。
         for parameter in &d.parameters {
-            if self.enums.iter().any(|e| e.name == parameter.name)
-                || self.structs.iter().any(|s| s.name == parameter.name)
+            if self.enum_names.contains_key(&parameter.name)
+                || self.struct_names.contains_key(&parameter.name)
                 || self.fnshape_names.contains_key(&parameter.name)
                 || groups.names.contains_key(&parameter.name)
             {

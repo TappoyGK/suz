@@ -35,8 +35,8 @@ impl Parser<'_, '_> {
             ));
         };
         names::check(names::Shape::TypeParameter, name, location)?;
-        if self.structs.iter().any(|d| d.name == name)
-            || self.enums.iter().any(|d| d.name == name)
+        if self.struct_names.contains_key(name)
+            || self.enum_names.contains_key(name)
             || self.fnshape_names.contains_key(name)
             || self.need_groups.names.contains_key(name)
         {

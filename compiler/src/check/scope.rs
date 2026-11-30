@@ -169,7 +169,9 @@ pub(super) struct Scope {
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
     pub constants: Rc<BTreeMap<String, Binding>>,
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
+    pub enum_names: Rc<BTreeMap<String, usize>>,
     pub ranges: Rc<Vec<crate::ast::RangeDeclaration>>,
+    pub range_names: Rc<BTreeMap<String, usize>>,
     pub structs: Rc<super::type_parameters::structs::Structs>,
     pub functions: Rc<BTreeMap<String, Rc<Signature>>>,
     pub functions_by_id: Rc<Vec<Option<Rc<Signature>>>>,
@@ -386,8 +388,8 @@ impl Scope {
     }
     pub fn is_type_name(&self, name: &str) -> bool {
         self.structs.shapes.contains_name(name)
-            || self.enums.iter().any(|decl| decl.name == name)
-            || self.ranges.iter().any(|decl| decl.name == name)
+            || self.enum_names.contains_key(name)
+            || self.range_names.contains_key(name)
             || self.structs.contains_name(name)
     }
 }
@@ -423,7 +425,9 @@ impl Default for Scope {
             uncaptured: Default::default(),
             constants: Rc::default(),
             enums: Rc::default(),
+            enum_names: Rc::default(),
             ranges: Rc::default(),
+            range_names: Rc::default(),
             structs,
             functions: Rc::default(),
             functions_by_id: Rc::default(),

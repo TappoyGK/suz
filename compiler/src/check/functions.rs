@@ -14,7 +14,10 @@ use crate::{
     Diagnostic, ErrorKind,
     ast::{Expression, ExpressionKind, Program, Type},
 };
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 type SignatureTables = (
     Rc<BTreeMap<String, Rc<Signature>>>,
@@ -25,6 +28,9 @@ type SignatureTables = (
 fn build_signatures(
     program: &Program,
     structs: &super::type_parameters::structs::Structs,
+    enum_names: &BTreeMap<String, usize>,
+    range_names: &BTreeMap<String, usize>,
+    binding_names: &BTreeSet<&str>,
 ) -> Result<SignatureTables, Diagnostic> {
     let mut signatures: BTreeMap<String, Rc<Signature>> = BTreeMap::new();
     for (id, function) in program.functions.iter().enumerate() {
@@ -71,9 +77,9 @@ fn build_signatures(
             }
         }
         if signatures.contains_key(&function.name)
-            || program.bindings.iter().any(|c| c.name == function.name)
-            || program.enums.iter().any(|e| e.name == function.name)
-            || program.ranges.iter().any(|r| r.name == function.name)
+            || binding_names.contains(function.name.as_str())
+            || enum_names.contains_key(&function.name)
+            || range_names.contains_key(&function.name)
             || structs.contains_name(&function.name)
             || structs.shapes.contains_name(&function.name)
         {
@@ -136,7 +142,7 @@ fn build_signatures(
             }),
         );
     }
-    super::ffi::signatures(program, &mut signatures)?;
+    super::ffi::signatures(program, structs, enum_names, binding_names, &mut signatures)?;
     let mut by_id = vec![None; program.functions.len() + program.externs.len()];
     let mut operator_methods_by_owner: BTreeMap<usize, Vec<Rc<Signature>>> = BTreeMap::new();
     for signature in signatures.values() {
@@ -166,14 +172,33 @@ fn build_signatures(
 
 pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     super::generic::validate(program)?;
+    let binding_names: BTreeSet<&str> = program.bindings.iter().map(|b| b.name.as_str()).collect();
+    let enum_names: Rc<BTreeMap<String, usize>> = Rc::new(
+        program
+            .enums
+            .iter()
+            .enumerate()
+            .map(|(id, e)| (e.name.clone(), id))
+            .collect(),
+    );
+    let range_names: Rc<BTreeMap<String, usize>> = Rc::new(
+        program
+            .ranges
+            .iter()
+            .enumerate()
+            .map(|(id, r)| (r.name.clone(), id))
+            .collect(),
+    );
     let structs = Rc::new(super::type_parameters::structs::Structs::new(program));
     structs.prepare()?;
     let (signatures, functions_by_id, operator_methods_by_owner) =
-        build_signatures(program, &structs)?;
+        build_signatures(program, &structs, &enum_names, &range_names, &binding_names)?;
     let main_id = signatures["main"].id;
     let scope = Scope {
         function_types: structs.shapes.types.clone(),
         structs,
+        enum_names: enum_names.clone(),
+        range_names: range_names.clone(),
         has_operator_methods: program
             .functions
             .iter()
@@ -195,7 +220,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         let structs = Rc::new(super::type_parameters::structs::Structs::new(&cloned));
         structs.prepare()?;
         let (signatures, functions_by_id, operator_methods_by_owner) =
-            build_signatures(&cloned, &structs)?;
+            build_signatures(&cloned, &structs, &enum_names, &range_names, &binding_names)?;
         globals.function_types = structs.shapes.types.clone();
         globals.structs = structs;
         globals.functions = signatures;
