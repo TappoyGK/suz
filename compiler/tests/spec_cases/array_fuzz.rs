@@ -61,7 +61,7 @@ fn main() -> u8 {{
 fn lifetime(index: usize, invalid: bool) -> String {
     let pointer = if invalid { "inner" } else { "outer" };
     let update = match index % 4 {
-        0 => format!("a[0]#[0] = {pointer}"),
+        0 => format!("a.[0]#[0] = {pointer}"),
         1 => format!("fix row = a.[0]\nrow#[0] = {pointer}"),
         2 => format!("fix slice = a.[0:1]\nslice.[0]#[0] = {pointer}"),
         _ => format!("for row in a {{ row#[0] = {pointer} }}"),
