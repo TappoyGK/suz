@@ -275,6 +275,19 @@ pub(super) fn method_signature(
     Ok(resolved)
 }
 
+/// ポインタと配列の要素型をたどって、内側の構造体宣言IDを取り出す。
+fn unwrap_struct(mut ty: Type, scope: &Scope) -> Option<usize> {
+    loop {
+        match ty.leaf() {
+            Type::Struct(id) => return Some(id),
+            Type::Array(id) | Type::ArrayRef { id, .. } => {
+                ty = scope.structs.arrays.borrow().get(id).element;
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// 型を使う位置で、構造体本体とフィールドに含まれる型の要求を確認する。
 /// メソッド固有の要求はここでは検査しない。
 pub(super) fn struct_requirements(
@@ -282,21 +295,36 @@ pub(super) fn struct_requirements(
     scope: &Scope,
     location: Location,
 ) -> Result<(), Diagnostic> {
-    if !matches!(ty.leaf(), Type::Struct(_)) {
+    let Some(first) = unwrap_struct(ty, scope) else {
+        return Ok(());
+    };
+    if scope
+        .instances
+        .borrow()
+        .validated_struct_requirements
+        .contains(&first)
+    {
         return Ok(());
     }
-    let mut pending = vec![ty];
+    let mut pending = vec![first];
     let mut seen = std::collections::BTreeSet::new();
-    while let Some(ty) = pending.pop() {
-        let Type::Struct(id) = ty.leaf() else {
-            continue;
-        };
-        if !seen.insert(id) {
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id)
+            || scope
+                .instances
+                .borrow()
+                .validated_struct_requirements
+                .contains(&id)
+        {
             continue;
         }
         let declaration = scope.structs.get(id);
         if let Some(app) = &declaration.application {
-            pending.extend(app.arguments.iter().copied());
+            pending.extend(
+                app.arguments
+                    .iter()
+                    .filter_map(|&arg| unwrap_struct(arg, scope)),
+            );
             super::operator_methods::validate_instantiation(id, app, scope, location)?;
             requirements::validate_substitution(
                 &declaration.needs,
@@ -308,7 +336,18 @@ pub(super) fn struct_requirements(
                 requirements::satisfy(need, &app.arguments, scope, location)?;
             }
         }
-        pending.extend(declaration.fields.iter().map(|f| f.ty));
+        pending.extend(
+            declaration
+                .fields
+                .iter()
+                .filter_map(|f| unwrap_struct(f.ty, scope)),
+        );
+    }
+    let mut instances = scope.instances.borrow_mut();
+    for id in seen {
+        if !scope.structs.symbolic(Type::Struct(id)) {
+            instances.validated_struct_requirements.insert(id);
+        }
     }
     Ok(())
 }

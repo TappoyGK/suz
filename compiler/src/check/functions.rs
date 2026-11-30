@@ -201,11 +201,10 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         globals.functions = signatures;
         globals.functions_by_id = functions_by_id;
         globals.operator_methods_by_owner = operator_methods_by_owner;
-        globals
-            .instances
-            .borrow_mut()
-            .validated_operator_instantiations
-            .clear();
+        let mut instances = globals.instances.borrow_mut();
+        instances.validated_operator_instantiations.clear();
+        instances.validated_struct_requirements.clear();
+        drop(instances);
         globals.ranges = Rc::new(resolved_ranges.clone());
         patched_program = cloned;
         &patched_program

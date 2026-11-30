@@ -260,7 +260,7 @@ impl Structs {
         )
     }
     pub fn prepare(&self) -> Result<(), Diagnostic> {
-        self.shapes.prepare_plain();
+        self.shapes.prepare_plain(&self.arrays.borrow());
         // 直接参照する関数型を先に登録し、長い宣言列を再帰でたどらない。
         let mut order: Vec<_> = (0..self.shapes.declarations.len()).collect();
         order.sort_by_key(|id| self.shapes.declarations[*id].type_id);

@@ -622,6 +622,19 @@ fn main() -> u8 {
 }
 ```
 
+### generic-024 配列の要素型に書いた汎用構造体の具体化でも要求を検査する
+- 主根拠：`[generic.needs-owner]`
+- 補助根拠：`[generic.needs-check]`
+- 結果：コンパイルエラー `[generic.needs-check]` 4:13
+
+```suz
+struct Blob { v: i32 }
+@needs T: +(T) -> T
+struct Acc[T] { value: T }
+fn in_array(p: .[Acc[Blob]]) -> len_t { return len p }
+fn main() -> u8 { return 0 }
+```
+
 ### generic-016 名前付きの要求一覧を使う
 - 主根拠：`[generic.needs-group]`
 - 結果：正常終了

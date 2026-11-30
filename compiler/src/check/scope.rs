@@ -243,6 +243,7 @@ impl Scope {
                 | Type::Application(_)
                 | Type::Struct(_)
                 | Type::Pointer { .. }
+                | Type::Array(_)
                 | Type::ArrayRef { .. }
                 | Type::StaticShape(_)
                 | Type::Shape(_)
