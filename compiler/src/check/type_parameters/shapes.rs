@@ -46,7 +46,7 @@ impl Shapes {
     }
     /// 型適用を含まない通常の署名には予約枠も具体化表も不要。
     /// 構造体名は既に宣言番号を持つので、相互参照でもその番号を使える。
-    pub fn prepare_plain(&self) {
+    pub fn prepare_plain(&self, arrays: &crate::ast::arrays::Types) {
         for (id, declaration) in self.declarations.iter().enumerate() {
             let signature = &self.templates[declaration.type_id];
             if !declaration.type_parameters.is_empty()
@@ -54,15 +54,7 @@ impl Shapes {
                     .parameters
                     .iter()
                     .chain([&signature.result])
-                    .any(|ty| {
-                        matches!(
-                            ty.leaf(),
-                            Type::Application(_)
-                                | Type::StaticShape(_)
-                                | Type::Shape(_)
-                                | Type::Parameter(_)
-                        )
-                    })
+                    .any(|&ty| needs_resolution(ty, arrays))
             {
                 continue;
             }
@@ -216,5 +208,19 @@ impl Shapes {
         self.canonical.borrow_mut().retain(|_, id| *id < start);
         self.aliases.borrow_mut().retain(|id, _| *id < start);
         self.backreferences.borrow_mut().retain(|id| *id < start);
+    }
+}
+
+fn needs_resolution(mut ty: Type, arrays: &crate::ast::arrays::Types) -> bool {
+    loop {
+        match ty.leaf() {
+            Type::Application(_) | Type::StaticShape(_) | Type::Shape(_) | Type::Parameter(_) => {
+                return true;
+            }
+            Type::Array(id) | Type::ArrayRef { id, .. } => {
+                ty = arrays.get(id).element;
+            }
+            _ => return false,
+        }
     }
 }

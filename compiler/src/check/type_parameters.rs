@@ -298,10 +298,24 @@ pub(super) fn struct_requirements(
     let Some(first) = unwrap_struct(ty, scope) else {
         return Ok(());
     };
+    if scope
+        .instances
+        .borrow()
+        .validated_struct_requirements
+        .contains(&first)
+    {
+        return Ok(());
+    }
     let mut pending = vec![first];
     let mut seen = std::collections::BTreeSet::new();
     while let Some(id) = pending.pop() {
-        if !seen.insert(id) {
+        if !seen.insert(id)
+            || scope
+                .instances
+                .borrow()
+                .validated_struct_requirements
+                .contains(&id)
+        {
             continue;
         }
         let declaration = scope.structs.get(id);
@@ -328,6 +342,12 @@ pub(super) fn struct_requirements(
                 .iter()
                 .filter_map(|f| unwrap_struct(f.ty, scope)),
         );
+    }
+    let mut instances = scope.instances.borrow_mut();
+    for id in seen {
+        if !scope.structs.symbolic(Type::Struct(id)) {
+            instances.validated_struct_requirements.insert(id);
+        }
     }
     Ok(())
 }

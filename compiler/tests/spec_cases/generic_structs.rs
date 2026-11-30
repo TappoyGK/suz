@@ -530,6 +530,9 @@ fn take_acc(p: .[Acc[i32]]) -> len_t { return len p }
 fn take_nested(p: .[.[Pair[i32, bool]]]) -> len_t { return len p }
 fn take_box(b: Box[.[Acc[i32]]]) -> len_t { return len b.value }
 fn take_hold(h: Hold[i32]) -> len_t { return len h.items }
+fn call_take(f: fn Take, a: .[Acc[i32]]) -> len_t { return f(a) }
+fnshape TakeOpt(.[Acc[i32]]?) -> i32
+fn call_opt(f: fn TakeOpt, a: .[Acc[i32]]?) -> i32 { return f(a) }
 
 fn main() -> u8 {
     fix a = new #[Acc[i32] { value: 1 }; 2]
@@ -537,11 +540,19 @@ fn main() -> u8 {
     fix b = Box[.[Acc[i32]]] { value: a }
     fix hold = Hold[i32] { items: a }
     fix q: .[Pair[i32, bool]]? = nil
-    if take_acc(h.items) != 2 || take_box(b) != 2 || take_hold(hold) != 2 {
-        return 1
-    }
+    fix r1 = call_opt(fn [](p: .[Acc[i32]]?) -> i32 {
+        let v = p { return (len v) as i32 }
+        return 7
+    }, nil)
+    fix r2 = call_opt(fn [](p: .[Acc[i32]]?) -> i32 {
+        let v = p { return (len v) as i32 }
+        return 7
+    }, a)
+    if take_acc(h.items) != 2 || take_box(b) != 2 || take_hold(hold) != 2 { return 1 }
+    if call_take(fn take_acc, a) != 2 || r1 != 7 || r2 != 2 { return 2 }
     return 0
 }
 "#;
-    suz::compile(source.as_bytes()).unwrap();
+    let output = compile_and_run_c23(source, "generic-struct-array-valid.suz");
+    assert!(output.status.success(), "{output:?}");
 }
