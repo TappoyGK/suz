@@ -355,7 +355,7 @@ impl Parser<'_, '_> {
             return Ok(Type::Parameter(index));
         }
         if let Kind::Ident(name) = self.token().kind
-            && let Some(id) = self.structs.iter().position(|d| d.name == name)
+            && let Some(&id) = self.struct_names.get(name)
         {
             self.cursor += 1;
             return self.struct_type(id);
@@ -363,21 +363,13 @@ impl Parser<'_, '_> {
         let ty = match self.token().kind {
             Kind::TypeName(name) => Type::from_name(name).unwrap(),
             Kind::Ident(name) => self
-                .enums
-                .iter()
-                .find(|decl| decl.name == name)
-                .map(|decl| Type::Enum(decl.ty))
+                .enum_names
+                .get(name)
+                .map(|&id| Type::Enum(self.enums[id].ty))
                 .or_else(|| {
-                    self.ranges
-                        .iter()
-                        .find(|decl| decl.name == name)
-                        .map(|decl| Type::Range(decl.ty))
-                })
-                .or_else(|| {
-                    self.structs
-                        .iter()
-                        .position(|decl| decl.name == name)
-                        .map(Type::Struct)
+                    self.range_names
+                        .get(name)
+                        .map(|&id| Type::Range(self.ranges[id].ty))
                 })
                 .ok_or_else(|| {
                     self.error(
@@ -417,14 +409,15 @@ impl Parser<'_, '_> {
         let (mut name, method) = if matches!(self.token().kind, Kind::Symbol("." | "#")) {
             let mutable = self.token().kind == Kind::Symbol("#");
             let owner = self
-                .structs
-                .iter()
-                .position(|s| s.name == owner_name)
+                .struct_names
+                .get(owner_name)
+                .copied()
                 .map(Type::Struct)
                 .or_else(|| {
-                    self.enums
-                        .iter()
-                        .find(|e| e.name == owner_name && !e.ty.is_error)
+                    self.enum_names
+                        .get(owner_name)
+                        .map(|&id| &self.enums[id])
+                        .filter(|e| !e.ty.is_error)
                         .map(|e| Type::Enum(e.ty))
                 })
                 .ok_or_else(|| {
@@ -700,9 +693,10 @@ impl Parser<'_, '_> {
                 ));
             };
             let declaration = self
-                .enums
-                .iter()
-                .find(|d| d.name == name && d.ty.is_error)
+                .enum_names
+                .get(name)
+                .map(|&id| &self.enums[id])
+                .filter(|d| d.ty.is_error)
                 .ok_or_else(|| {
                     self.error(
                         ErrorKind::InvalidSource,

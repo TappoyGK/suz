@@ -108,7 +108,8 @@ impl Parser<'_, '_> {
 pub(super) fn collect(
     tokens: &[Token<'_>],
     enums: &[EnumDeclaration],
-) -> Result<Vec<RangeDeclaration>, Diagnostic> {
+    enum_names: &super::NameIndex,
+) -> Result<(Vec<RangeDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
         applications: Default::default(),
         type_parameters: Vec::new(),
@@ -120,8 +121,11 @@ pub(super) fn collect(
         allows: Vec::new(),
         tokens,
         enums,
+        enum_names: enum_names.clone(),
         ranges: &[],
+        range_names: Default::default(),
         structs: &[],
+        struct_names: Default::default(),
         fnshapes: &[],
         fnshape_names: Default::default(),
         restricted_condition: false,
@@ -132,18 +136,20 @@ pub(super) fn collect(
         limit_location: None,
     };
     let mut ranges = Vec::<RangeDeclaration>::new();
+    let mut range_names = std::collections::BTreeMap::new();
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
         if depth == 0 && p.token().kind == Kind::Keyword("range") {
             let declaration = p.range_declaration(ranges.len())?;
-            if enums.iter().any(|e| e.name == declaration.name)
-                || ranges.iter().any(|r| r.name == declaration.name)
+            if enum_names.contains_key(&declaration.name)
+                || range_names.contains_key(&declaration.name)
             {
                 return Err(declaration.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("decl.duplicate", "duplicate type name"),
                 ));
             }
+            range_names.insert(declaration.name.clone(), ranges.len());
             ranges.push(declaration);
             continue;
         }
@@ -154,5 +160,5 @@ pub(super) fn collect(
         }
         p.cursor += 1;
     }
-    Ok(ranges)
+    Ok((ranges, std::rc::Rc::new(range_names)))
 }

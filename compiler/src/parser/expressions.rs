@@ -573,7 +573,7 @@ impl Parser<'_, '_> {
                     ));
                 }
                 if matches!(self.token().kind, Kind::Symbol("{" | "["))
-                    && self.structs.iter().any(|decl| decl.name == name)
+                    && let Some(&id) = self.struct_names.get(name)
                 {
                     if self.restricted_condition {
                         return Err(location.error(
@@ -584,18 +584,13 @@ impl Parser<'_, '_> {
                             ),
                         ));
                     }
-                    let id = self
-                        .structs
-                        .iter()
-                        .position(|decl| decl.name == name)
-                        .unwrap();
                     let ty = self.struct_type(id)?;
                     ExpressionKind::Struct {
                         ty,
                         fields: self.delimited_list("{", "}", Self::field_initializer)?,
                     }
                 } else if self.token().kind == Kind::Symbol(".")
-                    && self.enums.iter().any(|decl| decl.name == name)
+                    && self.enum_names.contains_key(name)
                 {
                     self.cursor += 1;
                     let Kind::Ident(variant) = self.token().kind else {
