@@ -46,7 +46,7 @@ def verify(binary, version, cc, directory):
     source = directory / "program.suz"
     # 内蔵ランタイムと環境層を使う最小の入力で、配布物だけでリンク・実行できるか確認する。
     source.write_text("""fn main() -> u8 {
-    log info `distribution check`
+    log info "distribution check"
     return 7
 }
 """)
