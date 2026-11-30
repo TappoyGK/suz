@@ -12,6 +12,10 @@ pub(super) struct Signature {
     // 診断用の名前は汎用宣言だけに保持し、署名を複製するときも共有する。
     pub type_parameter_names: Option<Rc<Vec<String>>>,
     pub needs: Vec<crate::ast::generics::Need>,
+    pub parameter_names: Option<Rc<Vec<String>>>,
+    /// 契約を持つ関数の仮引数寸法名（最初の出現のみ）: `(寸法名, 仮引数位置, 次元位置)`。
+    pub dimension_names: Option<Rc<Vec<(String, usize, usize)>>>,
+    pub contracts: Vec<crate::ast::Contract>,
     pub method: Option<crate::ast::Method>,
     pub external: bool,
     pub id: usize,
@@ -32,12 +36,16 @@ impl Signature {
     }
 }
 
+type RedundantHandlers = BTreeMap<(usize, usize), Vec<crate::Diagnostic>>;
+
 // 診断とランタイム定数の出力先を、字句スコープ間で共有する。
 #[derive(Clone, Default)]
 pub(super) struct Outputs {
     pub divisions: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
+    pub float_sat_nans: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub comparisons: Rc<std::cell::RefCell<BTreeMap<(usize, usize), bool>>>,
     pub constant_texts: Rc<std::cell::RefCell<std::collections::BTreeSet<String>>>,
+    pub redundant_array_handlers: Rc<std::cell::RefCell<RedundantHandlers>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -124,6 +132,7 @@ pub(super) struct NamedTypes {
 #[derive(Clone)]
 pub(super) struct Scope {
     pub array_bounds: super::arrays::bounds::State,
+    pub ref_captured: Rc<std::cell::RefCell<std::collections::BTreeSet<usize>>>,
     pub named: Rc<NamedTypes>,
 
     // 定義のないプログラムでは、演算子用の型ヒント取得を省く。
@@ -136,7 +145,7 @@ pub(super) struct Scope {
     pub calls_used: Rc<std::cell::Cell<bool>>,
     // ループがないプログラムでは、寿命検査だけを行い蓄積警告の情報を作らない。
     pub program_loops_used: Rc<std::cell::Cell<bool>>,
-    pub program_pointers_used: Rc<std::cell::Cell<bool>>,
+    pub program_references_used: Rc<std::cell::Cell<bool>>,
     pub callables_used: Rc<std::cell::Cell<bool>>,
     pub trusted_block: bool,
     // 最も内側のerror腕の成功型。関数の戻り値型とは独立し、クロージャ境界で解除する。
@@ -160,26 +169,34 @@ pub(super) struct Scope {
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
     pub constants: Rc<BTreeMap<String, Binding>>,
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
+    pub enum_names: Rc<BTreeMap<String, usize>>,
+    pub ranges: Rc<Vec<crate::ast::RangeDeclaration>>,
+    pub range_names: Rc<BTreeMap<String, usize>>,
     pub structs: Rc<super::type_parameters::structs::Structs>,
-    pub functions: Rc<BTreeMap<String, Signature>>,
+    pub functions: Rc<BTreeMap<String, Rc<Signature>>>,
+    pub functions_by_id: Rc<Vec<Option<Rc<Signature>>>>,
+    /// 構造体宣言IDごとの二項演算子メソッド署名一覧（`validate_instantiation` の全関数走査を避ける）。
+    pub operator_methods_by_owner: Rc<BTreeMap<usize, Vec<Rc<Signature>>>>,
     pub result: Type,
     pub errors: Rc<Vec<crate::ast::ErrorVariant>>,
+    pub current_ensures: Rc<Vec<crate::ast::Contract>>,
 }
 impl Scope {
     pub fn contains_function(&self, ty: Type) -> bool {
-        match ty {
-            Type::StaticFunction(_) | Type::Function(_) => true,
-            Type::Struct(id) => self
-                .structs
-                .get(id)
-                .fields
-                .iter()
-                .any(|f| self.contains_function(f.ty)),
-            _ => false,
-        }
+        self.structs.contains_function(ty)
     }
     pub fn intern_function(&self, signature: crate::ast::FunctionType) -> Type {
         Type::StaticFunction(self.structs.shapes.intern(signature))
+    }
+
+    pub fn function_by_id(&self, id: usize) -> Option<&Rc<Signature>> {
+        self.functions_by_id
+            .get(id)
+            .and_then(Option::as_ref)
+            .or_else(|| {
+                let declared = self.instances.borrow().declared_function(id)?;
+                self.functions_by_id.get(declared).and_then(Option::as_ref)
+            })
     }
 
     pub fn get(&self, name: &str) -> Option<&Binding> {
@@ -219,12 +236,17 @@ impl Scope {
         ty: Type,
         location: crate::ast::Location,
     ) -> Result<Type, crate::Diagnostic> {
+        if let Type::Range(r) = ty {
+            return Ok(Type::Range(self.ranges[r.id].ty));
+        }
         if !matches!(
             ty,
             Type::Parameter(_)
                 | Type::Application(_)
                 | Type::Struct(_)
                 | Type::Pointer { .. }
+                | Type::Array(_)
+                | Type::ArrayRef { .. }
                 | Type::StaticShape(_)
                 | Type::Shape(_)
                 | Type::StaticFunction(_)
@@ -266,12 +288,37 @@ impl Scope {
     pub fn type_name(&self, ty: Type) -> String {
         match ty {
             Type::Array(id) => {
-                let array = self.structs.arrays.borrow().get(id);
-                let element = self.type_name(array.element);
-                if array.rank == 1 {
-                    format!("[{element}]")
+                let (element_ty, soa, dims) = {
+                    let arrays = self.structs.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.soa, array.format_dims(&self.enums))
+                };
+                let element = self.type_name(element_ty);
+                let soa = if soa { "soa " } else { "" };
+                if let Some(dims) = dims {
+                    format!("{soa}[{element}; {dims}]")
                 } else {
-                    format!("[{element}; {}]", vec!["_"; array.rank].join(", "))
+                    format!("{soa}[{element}]")
+                }
+            }
+            Type::ArrayRef {
+                id,
+                mutable,
+                nilable,
+            } => {
+                let (element_ty, soa, dims) = {
+                    let arrays = self.structs.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.soa, array.format_dims(&self.enums))
+                };
+                let element = self.type_name(element_ty);
+                let soa = if soa { "soa " } else { "" };
+                let prefix = if mutable { "#" } else { "." };
+                let suffix = if nilable { "?" } else { "" };
+                if let Some(dims) = dims {
+                    format!("{soa}{prefix}[{element}; {dims}]{suffix}")
+                } else {
+                    format!("{soa}{prefix}[{element}]{suffix}")
                 }
             }
             Type::Parameter(id) => self
@@ -280,11 +327,17 @@ impl Scope {
                 .get(id)
                 .map_or_else(|| "type parameter".into(), |p| p.name.clone()),
             Type::Pointer { .. } => format!(
-                "ptr{} {}",
-                if ty.is_nullable() { "?" } else { "" },
+                "{}{} {}",
+                if ty.is_readonly_pointer() {
+                    "ref"
+                } else {
+                    "mut"
+                },
+                if ty.is_nilable() { "?" } else { "" },
                 self.type_name(ty.pointee().unwrap())
             ),
             Type::Enum(ty) => self.enums[ty.id].name.clone(),
+            Type::Range(ty) => self.ranges[ty.id].name.clone(),
             Type::Struct(id) => {
                 let declaration = self.structs.get(id);
                 if declaration.symbolic {
@@ -335,7 +388,8 @@ impl Scope {
     }
     pub fn is_type_name(&self, name: &str) -> bool {
         self.structs.shapes.contains_name(name)
-            || self.enums.iter().any(|decl| decl.name == name)
+            || self.enum_names.contains_key(name)
+            || self.range_names.contains_key(name)
             || self.structs.contains_name(name)
     }
 }
@@ -350,7 +404,7 @@ impl Default for Scope {
             lifetime_used: Default::default(),
             calls_used: Default::default(),
             program_loops_used: Default::default(),
-            program_pointers_used: Default::default(),
+            program_references_used: Default::default(),
             callables_used: Default::default(),
             trusted_block: false,
             recovery: None,
@@ -361,6 +415,7 @@ impl Default for Scope {
             generic_calls: None,
             instances: Rc::default(),
             array_bounds: Default::default(),
+            ref_captured: Default::default(),
             type_hints: Rc::default(),
             hint_depth: Rc::default(),
             float_hints: Rc::default(),
@@ -370,10 +425,16 @@ impl Default for Scope {
             uncaptured: Default::default(),
             constants: Rc::default(),
             enums: Rc::default(),
+            enum_names: Rc::default(),
+            ranges: Rc::default(),
+            range_names: Rc::default(),
             structs,
             functions: Rc::default(),
+            functions_by_id: Rc::default(),
+            operator_methods_by_owner: Rc::default(),
             result: Type::Integer(IntegerType::U8),
             errors: Rc::default(),
+            current_ensures: Rc::default(),
         }
     }
 }

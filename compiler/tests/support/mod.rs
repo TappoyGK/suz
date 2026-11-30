@@ -3,7 +3,7 @@ mod cases;
 pub mod catalog;
 mod expectations;
 pub mod float_runtime;
-mod markdown;
+pub mod markdown;
 pub mod runner;
 pub mod runtime_link;
 mod timing;
@@ -20,6 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 pub struct Source {
     pub bytes: Vec<u8>,
     pub rule: String,
+    pub secondary_rules: Vec<String>,
     pub runs: Vec<Run>,
 }
 

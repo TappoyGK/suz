@@ -247,3 +247,47 @@ fn main() -> u8 {
             .contains("const.expression")
     );
 }
+
+#[test]
+fn migrated_match_error_derivatives() {
+    for (id, source, rule, line, column) in [
+        (
+            "flow-022",
+            r##"enum Wave: u8 { Sine, Saw }
+
+fn main() -> u8 {
+    match Wave.Sine {
+        Wave.Sine => {}
+        Wave.Saw => {}
+        _ => {}
+    }
+    return 0
+}
+"##
+            .as_bytes(),
+            "match.pattern",
+            7,
+            9,
+        ),
+        (
+            "text-023",
+            r##"fix STATE: symbol = "ready"
+fn main() -> u8 {
+    match STATE {
+        "ready" => { return 0 }
+    }
+    return 1
+}
+"##
+            .as_bytes(),
+            "match.exhaustive",
+            3,
+            5,
+        ),
+    ] {
+        let error = suz::compile(source).unwrap_err();
+        assert_eq!(error.kind, suz::ErrorKind::InvalidSource, "{id}: {error}");
+        assert_eq!(error.rule(), rule, "{id}: {error}");
+        assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
+    }
+}

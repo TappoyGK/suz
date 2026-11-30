@@ -21,9 +21,23 @@ pub(super) use analysis::analyze;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(super) use validation::validate;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum GenericIntType {
+    Integer(IntegerType),
+    Range(crate::ast::RangeType),
+}
+impl GenericIntType {
+    pub fn to_type(self) -> Type {
+        match self {
+            Self::Integer(t) => Type::Integer(t),
+            Self::Range(r) => Type::Range(r),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct GenericTypes {
-    pub int: Option<IntegerType>,
+    pub int: Option<GenericIntType>,
     pub float: Option<FloatType>,
 }
 impl GenericTypes {
@@ -32,8 +46,12 @@ impl GenericTypes {
             Type::Pointer { .. } => self
                 .resolve(ty.pointee().unwrap())
                 .pointer()
-                .with_nullable(ty.is_nullable()),
-            Type::GenericInt => Type::Integer(self.int.expect("int declared in signature")),
+                .with_readonly(ty.is_readonly_pointer())
+                .with_nilable(ty.is_nilable()),
+            Type::GenericInt => match self.int.expect("int declared in signature") {
+                GenericIntType::Integer(t) => Type::Integer(t),
+                GenericIntType::Range(r) => Type::Range(r),
+            },
             Type::GenericFloat => Type::Float(self.float.expect("float declared in signature")),
             _ => ty,
         }
@@ -91,10 +109,17 @@ pub(super) struct Instance {
 pub(super) struct Instances {
     ids: BTreeMap<(usize, GenericTypes), usize>,
     pub queue: VecDeque<Instance>,
-    pub(super) next_id: usize,
+    first_id: usize,
+    next_id: usize,
+    /// 具体化ID（`id - first_id`）から宣言側の関数IDへのO(1)逆引き表。
+    instance_functions: Vec<usize>,
     pub named: Vec<super::type_parameters::Instance>,
     pub named_ids: BTreeMap<(usize, Vec<Type>), usize>,
     pub named_requirements: BTreeSet<(usize, Vec<Type>)>,
+    /// 演算子メソッドの重複検査を通過済みの具体化構造体ID。
+    pub validated_operator_instantiations: BTreeSet<usize>,
+    /// 構造体要求・演算子重なり・フィールド到達先の検査を通過済みの具体構造体ID。
+    pub validated_struct_requirements: BTreeSet<usize>,
     pub named_cursor: usize,
     pub checked_instances: BTreeSet<usize>,
     pub analyzed_functions: BTreeMap<usize, std::rc::Rc<Analysis>>,
@@ -104,9 +129,22 @@ impl Instances {
     // 同じ型の代入には同じ番号を共有する。
     pub fn new(first_id: usize) -> Self {
         Self {
+            first_id,
             next_id: first_id,
             ..Self::default()
         }
+    }
+    /// 具体化用の関数IDを払い出し、宣言側の関数IDを逆引き表へ記録する。
+    pub fn alloc_id(&mut self, function: usize) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.instance_functions.push(function);
+        id
+    }
+    /// 具体化IDから元の宣言側の関数IDをO(1)で返す。
+    pub fn declared_function(&self, id: usize) -> Option<usize> {
+        id.checked_sub(self.first_id)
+            .and_then(|offset| self.instance_functions.get(offset).copied())
     }
     pub fn request(
         &mut self,
@@ -120,8 +158,7 @@ impl Instances {
         let id = if let Some(id) = self.ids.get(&key) {
             *id
         } else {
-            let id = self.next_id;
-            self.next_id += 1;
+            let id = self.alloc_id(function);
             self.ids.insert(key, id);
             id
         };
@@ -152,7 +189,8 @@ impl ResolvedTypes {
             Type::Pointer { .. } => self
                 .resolve(ty.pointee().unwrap())
                 .pointer()
-                .with_nullable(ty.is_nullable()),
+                .with_readonly(ty.is_readonly_pointer())
+                .with_nilable(ty.is_nilable()),
             Type::GenericInt => self.int.unwrap(),
             Type::GenericFloat => self.float.unwrap(),
             _ => ty,
@@ -161,7 +199,8 @@ impl ResolvedTypes {
     pub fn concrete(&self) -> GenericTypes {
         GenericTypes {
             int: self.int.map(|ty| match ty {
-                Type::Integer(t) => t,
+                Type::Integer(t) => GenericIntType::Integer(t),
+                Type::Range(r) => GenericIntType::Range(r),
                 _ => unreachable!("instantiation requires concrete types"),
             }),
             float: self.float.map(|ty| match ty {
@@ -244,6 +283,11 @@ pub(super) fn resolve(
             && family.contains(ty)
         {
             types.push(ty);
+        }
+        // 通常整数型（len_t含む）が候補に含まれる場合は、順序によらず先に通常整数型を処理して
+        // 異なる値域制限型同士の混在（例: fix r: u8 = add(note, velocity)）も共通の通常整数型へ解決する。
+        if family == Family::Int && types.iter().any(|t| matches!(t, Type::Integer(_))) {
+            types.sort_by_key(|t| usize::from(!matches!(t, Type::Integer(_))));
         }
         let mut joined = None;
         for ty in types {

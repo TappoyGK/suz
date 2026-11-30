@@ -38,10 +38,6 @@ pub(super) fn block(lines: &[&str], i: &mut usize, language: &str) -> Result<Str
     Ok(content)
 }
 
-pub(super) fn cells(line: &str) -> Result<Vec<&str>> {
-    table_cells(line, 4)
-}
-
 pub(super) fn table_cells(line: &str, columns: usize) -> Result<Vec<&str>> {
     let inner = line
         .strip_prefix('|')
@@ -55,22 +51,30 @@ pub(super) fn table_cells(line: &str, columns: usize) -> Result<Vec<&str>> {
 }
 
 pub(super) fn number<T: std::str::FromStr>(text: &str) -> Result<T> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.is_empty()
+        || !text.bytes().all(|b| b.is_ascii_digit())
+        || (text.len() > 1 && text.starts_with('0'))
+    {
         return Err("invalid unsigned integer".into());
     }
     text.parse().map_err(|_| "integer out of range".into())
 }
 
-pub(super) fn separator(lines: &[&str], i: &mut usize) -> Result<()> {
-    table_separator(lines, i, 4)
+pub(super) fn is_separator_cells(cells: &[&str]) -> bool {
+    cells.iter().all(|c| {
+        let dashes = c.strip_prefix(':').unwrap_or(c);
+        let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+        dashes.len() >= 3 && dashes.bytes().all(|b| b == b'-')
+    })
 }
 
 pub(super) fn table_separator(lines: &[&str], i: &mut usize, columns: usize) -> Result<()> {
-    let separator = table_cells(lines.get(*i).ok_or("missing table separator")?, columns)?;
-    if separator.iter().any(|c| {
-        let dashes = c.trim_matches(':');
-        dashes.len() < 3 || !dashes.bytes().all(|b| b == b'-')
-    }) {
+    let line = lines.get(*i).ok_or("missing table separator")?;
+    if !line.trim_start().starts_with('|') {
+        return Err("missing table separator".into());
+    }
+    let separator = table_cells(line, columns)?;
+    if !is_separator_cells(&separator) {
         return Err("invalid table separator".into());
     }
     *i += 1;
@@ -78,7 +82,7 @@ pub(super) fn table_separator(lines: &[&str], i: &mut usize, columns: usize) -> 
 }
 
 // 節の区切りはATX形式の見出しだけ。コードフェンス内は常にデータとして扱う。
-pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
+pub fn heading(line: &str) -> Option<(usize, &str)> {
     let text = line.trim_start_matches(' ');
     if line.len() - text.len() > 3 {
         return None;
@@ -99,6 +103,34 @@ pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
         title
     };
     Some((level, title))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FenceStep {
+    Outside,
+    Opened,
+    Inside,
+    Closed,
+}
+
+/// コードブロックの開閉を追跡する。`` ``` `` と `~~~` のフェンスのみをコードブロックとして扱う。
+pub fn step_fence(open_fence: &mut Option<(u8, usize)>, line: &str) -> FenceStep {
+    if let Some((marker, length)) = *open_fence {
+        if let Some((closing_marker, closing_length, tail)) = fence(line)
+            && closing_marker == marker
+            && closing_length >= length
+            && tail.trim().is_empty()
+        {
+            *open_fence = None;
+            return FenceStep::Closed;
+        }
+        return FenceStep::Inside;
+    }
+    if let Some((marker, length, _)) = fence(line) {
+        *open_fence = Some((marker, length));
+        return FenceStep::Opened;
+    }
+    FenceStep::Outside
 }
 
 pub(super) fn fence(line: &str) -> Option<(u8, usize, &str)> {

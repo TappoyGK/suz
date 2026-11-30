@@ -1,0 +1,218 @@
+//! O(1) 複製・O(log n) 挿入・検索と O(n) 整列構築を提供する永続 AVL 木。
+
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+struct PMapNode<K, V> {
+    key: K,
+    val: V,
+    height: u8,
+    left: Option<Rc<PMapNode<K, V>>>,
+    right: Option<Rc<PMapNode<K, V>>>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PMap<K, V> {
+    root: Option<Rc<PMapNode<K, V>>>,
+}
+
+impl<K, V> Default for PMap<K, V> {
+    fn default() -> Self {
+        Self { root: None }
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> PMap<K, V> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+
+    pub(super) fn ptr_eq(&self, other: &Self) -> bool {
+        match (&self.root, &other.root) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    pub(super) fn get(&self, key: &K) -> Option<&V> {
+        self.get_by(|node_key| key.cmp(node_key))
+    }
+
+    pub(super) fn get_by(&self, mut cmp: impl FnMut(&K) -> std::cmp::Ordering) -> Option<&V> {
+        let mut cur = self.root.as_deref();
+        while let Some(node) = cur {
+            match cmp(&node.key) {
+                std::cmp::Ordering::Less => cur = node.left.as_deref(),
+                std::cmp::Ordering::Greater => cur = node.right.as_deref(),
+                std::cmp::Ordering::Equal => return Some(&node.val),
+            }
+        }
+        None
+    }
+
+    pub(super) fn from_sorted(entries: Vec<(K, V)>) -> Self {
+        fn build<K: Ord + Clone, V: Clone>(
+            iter: &mut std::vec::IntoIter<(K, V)>,
+            len: usize,
+        ) -> Option<Rc<PMapNode<K, V>>> {
+            if len == 0 {
+                return None;
+            }
+            let left_len = len / 2;
+            let left = build(iter, left_len);
+            let (key, val) = iter.next().unwrap();
+            let right = build(iter, len - left_len - 1);
+            Some(PMap::make_node(key, val, left, right))
+        }
+        let len = entries.len();
+        let mut iter = entries.into_iter();
+        Self {
+            root: build(&mut iter, len),
+        }
+    }
+
+    pub(super) fn insert(&self, key: K, val: V) -> Self {
+        Self {
+            root: Some(Self::insert_node(self.root.as_ref(), key, val)),
+        }
+    }
+
+    fn node_height(node: Option<&Rc<PMapNode<K, V>>>) -> i32 {
+        node.map_or(0, |n| i32::from(n.height))
+    }
+
+    fn make_node(
+        key: K,
+        val: V,
+        left: Option<Rc<PMapNode<K, V>>>,
+        right: Option<Rc<PMapNode<K, V>>>,
+    ) -> Rc<PMapNode<K, V>> {
+        let hl = Self::node_height(left.as_ref());
+        let hr = Self::node_height(right.as_ref());
+        let height = (hl.max(hr) + 1) as u8;
+        Rc::new(PMapNode {
+            key,
+            val,
+            height,
+            left,
+            right,
+        })
+    }
+
+    fn balance(
+        key: K,
+        val: V,
+        left: Option<Rc<PMapNode<K, V>>>,
+        right: Option<Rc<PMapNode<K, V>>>,
+    ) -> Rc<PMapNode<K, V>> {
+        let bf = Self::node_height(left.as_ref()) - Self::node_height(right.as_ref());
+        if bf > 1 {
+            let l = left.expect("left child exists when bf > 1");
+            if Self::node_height(l.left.as_ref()) >= Self::node_height(l.right.as_ref()) {
+                let new_r = Self::make_node(key, val, l.right.clone(), right);
+                Self::make_node(l.key.clone(), l.val.clone(), l.left.clone(), Some(new_r))
+            } else {
+                let lr = l.right.as_ref().expect("left-right child exists");
+                let new_l = Self::make_node(
+                    l.key.clone(),
+                    l.val.clone(),
+                    l.left.clone(),
+                    lr.left.clone(),
+                );
+                let new_r = Self::make_node(key, val, lr.right.clone(), right);
+                Self::make_node(lr.key.clone(), lr.val.clone(), Some(new_l), Some(new_r))
+            }
+        } else if bf < -1 {
+            let r = right.expect("right child exists when bf < -1");
+            if Self::node_height(r.right.as_ref()) >= Self::node_height(r.left.as_ref()) {
+                let new_l = Self::make_node(key, val, left, r.left.clone());
+                Self::make_node(r.key.clone(), r.val.clone(), Some(new_l), r.right.clone())
+            } else {
+                let rl = r.left.as_ref().expect("right-left child exists");
+                let new_l = Self::make_node(key, val, left, rl.left.clone());
+                let new_r = Self::make_node(
+                    r.key.clone(),
+                    r.val.clone(),
+                    rl.right.clone(),
+                    r.right.clone(),
+                );
+                Self::make_node(rl.key.clone(), rl.val.clone(), Some(new_l), Some(new_r))
+            }
+        } else {
+            Self::make_node(key, val, left, right)
+        }
+    }
+
+    fn insert_node(node: Option<&Rc<PMapNode<K, V>>>, key: K, val: V) -> Rc<PMapNode<K, V>> {
+        let Some(n) = node else {
+            return Self::make_node(key, val, None, None);
+        };
+        match key.cmp(&n.key) {
+            std::cmp::Ordering::Less => {
+                let new_l = Self::insert_node(n.left.as_ref(), key, val);
+                Self::balance(n.key.clone(), n.val.clone(), Some(new_l), n.right.clone())
+            }
+            std::cmp::Ordering::Greater => {
+                let new_r = Self::insert_node(n.right.as_ref(), key, val);
+                Self::balance(n.key.clone(), n.val.clone(), n.left.clone(), Some(new_r))
+            }
+            std::cmp::Ordering::Equal => Self::make_node(key, val, n.left.clone(), n.right.clone()),
+        }
+    }
+
+    pub(super) fn for_each(&self, f: &mut impl FnMut(&K, &V)) {
+        fn walk<K, V>(node: Option<&Rc<PMapNode<K, V>>>, f: &mut impl FnMut(&K, &V)) {
+            if let Some(n) = node {
+                walk(n.left.as_ref(), f);
+                f(&n.key, &n.val);
+                walk(n.right.as_ref(), f);
+            }
+        }
+        walk(self.root.as_ref(), f);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PMap, PMapNode};
+    use std::rc::Rc;
+
+    fn assert_balanced_bst<K: Ord, V>(node: Option<&Rc<PMapNode<K, V>>>) -> i32 {
+        let Some(n) = node else {
+            return 0;
+        };
+        if let Some(l) = n.left.as_ref() {
+            assert!(l.key < n.key, "left child must be smaller than parent");
+        }
+        if let Some(r) = n.right.as_ref() {
+            assert!(n.key < r.key, "right child must be larger than parent");
+        }
+        let lh = assert_balanced_bst(n.left.as_ref());
+        let rh = assert_balanced_bst(n.right.as_ref());
+        assert!(
+            (lh - rh).abs() <= 1,
+            "AVL balance violated: left={lh}, right={rh}"
+        );
+        let expected_h = 1 + lh.max(rh);
+        assert_eq!(i32::from(n.height), expected_h);
+        expected_h
+    }
+
+    #[test]
+    fn pmap_from_sorted_builds_balanced_avl_tree() {
+        for n in 0..=64usize {
+            let entries: Vec<(usize, usize)> = (0..n).map(|i| (i * 2, i * 10)).collect();
+            let map = PMap::from_sorted(entries);
+            assert_balanced_bst(map.root.as_ref());
+            let mut visited = Vec::new();
+            map.for_each(&mut |k, v| visited.push((*k, *v)));
+            assert_eq!(visited.len(), n);
+            for (i, &entry) in visited.iter().enumerate() {
+                assert_eq!(map.get(&(i * 2)), Some(&(i * 10)));
+                assert_eq!(entry, (i * 2, i * 10));
+            }
+            assert_eq!(map.get(&(n * 2 + 1)), None);
+        }
+    }
+}

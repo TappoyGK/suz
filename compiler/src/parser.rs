@@ -16,9 +16,10 @@ mod function_types;
 mod functions;
 mod generics;
 mod logs;
-mod names;
+pub(crate) mod names;
 mod need_groups;
 pub(crate) mod nesting;
+mod ranges;
 mod statements;
 pub(crate) mod structs;
 
@@ -33,18 +34,26 @@ enum FixedToken {
     Symbol(&'static str),
 }
 
+type NameIndex = std::rc::Rc<std::collections::BTreeMap<String, usize>>;
+
 struct Parser<'a, 's> {
     applications: crate::ast::generics::Applications,
     type_parameters: Vec<crate::ast::generics::TypeParameter>,
     pending_needs: Vec<(usize, usize)>,
+    pending_contracts: Vec<(usize, usize)>,
+    in_ensures: bool,
     need_groups: std::rc::Rc<need_groups::Groups>,
     generic_functions: std::rc::Rc<std::collections::BTreeSet<String>>,
     allows: Vec<crate::warnings::AllowScope>,
     tokens: &'a [Token<'s>],
     enums: &'a [crate::ast::EnumDeclaration],
+    enum_names: NameIndex,
+    ranges: &'a [crate::ast::RangeDeclaration],
+    range_names: NameIndex,
     structs: &'a [crate::ast::StructDeclaration],
+    struct_names: NameIndex,
     fnshapes: &'a [crate::ast::FnShapeDeclaration],
-    fnshape_names: std::rc::Rc<std::collections::BTreeMap<String, usize>>,
+    fnshape_names: NameIndex,
     restricted_condition: bool,
     cursor: usize,
     constant_expression: bool,
@@ -152,8 +161,10 @@ impl<'a, 's> Parser<'a, 's> {
 
 pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
     let need_groups = need_groups::collect(tokens)?;
-    let enums = enums::collect(tokens)?;
+    let (enums, enum_names) = enums::collect(tokens)?;
+    let (ranges, range_names) = ranges::collect(tokens, &enums, &enum_names)?;
     let mut fnshapes = function_types::headers(tokens)?;
+    let fnshape_names = function_types::name_index(&fnshapes);
     let applications = crate::ast::generics::Applications::default();
     for (id, declaration) in fnshapes.iter_mut().enumerate() {
         if declaration.type_parameters.is_empty() {
@@ -165,18 +176,27 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
             ));
         }
     }
-    let mut structs = structs::collect(
+    let (mut structs, struct_names) = structs::collect(
         tokens,
         &enums,
+        &enum_names,
+        &ranges,
+        &range_names,
         &fnshapes,
+        &fnshape_names,
         applications.clone(),
         need_groups.clone(),
     )?;
     let function_types = function_types::resolve(
         tokens,
         &enums,
+        &enum_names,
+        &ranges,
+        &range_names,
         &mut structs,
+        &struct_names,
         &mut fnshapes,
+        &fnshape_names,
         applications.clone(),
         need_groups.clone(),
     )?;
@@ -185,12 +205,18 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         applications: applications.clone(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
+        pending_contracts: Vec::new(),
+        in_ensures: false,
         generic_functions: std::rc::Rc::new(generics::function_names(tokens)),
         allows: Vec::new(),
         enums: &enums,
+        enum_names,
+        ranges: &ranges,
+        range_names,
         structs: &structs,
+        struct_names,
         fnshapes: &fnshapes,
-        fnshape_names: function_types::name_index(&fnshapes),
+        fnshape_names,
         restricted_condition: false,
         tokens,
         cursor: 0,
@@ -220,6 +246,17 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
                 ),
             ));
         }
+        if !p.pending_contracts.is_empty()
+            && !matches!(p.token().kind, Kind::Symbol("@") | Kind::Keyword("fn"))
+        {
+            return Err(p.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "contract.decl",
+                    "@expects and @ensures must precede a function or method declaration"
+                ),
+            ));
+        }
         match p.token().kind {
             Kind::Symbol("@") => {
                 p.collect_need()?;
@@ -233,23 +270,30 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
             Kind::Keyword("fix") => bindings.push(p.top_level_binding()?),
             Kind::Keyword("fnshape") => {
                 p.pending_needs.clear();
-                p.cursor = fnshapes.iter().find(|d| d.start == p.cursor).unwrap().end;
+                let id = fnshapes
+                    .binary_search_by_key(&p.cursor, |d| d.start)
+                    .unwrap();
+                p.cursor = fnshapes[id].end;
             }
             Kind::Keyword("struct") => {
                 // 構造体の要求は前方宣言の収集時に、その型引数のスコープで解析済み。
                 p.pending_needs.clear();
-                p.cursor = structs
-                    .iter()
-                    .find(|decl| decl.start == p.cursor)
-                    .unwrap()
-                    .end;
+                let id = structs
+                    .binary_search_by_key(&p.cursor, |decl| decl.start)
+                    .unwrap();
+                p.cursor = structs[id].end;
             }
             Kind::Keyword("enum" | "error") => {
-                p.cursor = enums
-                    .iter()
-                    .find(|decl| decl.start == p.cursor)
-                    .unwrap()
-                    .end;
+                let id = enums
+                    .binary_search_by_key(&p.cursor, |decl| decl.start)
+                    .unwrap();
+                p.cursor = enums[id].end;
+            }
+            Kind::Keyword("range") => {
+                let id = ranges
+                    .binary_search_by_key(&p.cursor, |decl| decl.start)
+                    .unwrap();
+                p.cursor = ranges[id].end;
             }
             Kind::Keyword("arena") => {
                 return Err(p.location().error(
@@ -276,7 +320,7 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "decl.top-level",
-                        "expected a fix, fn, fnshape, needs, struct, enum, error or extern declaration"
+                        "expected a fix, fn, fnshape, needs, struct, enum, range, error or extern declaration"
                     ),
                 ));
             }
@@ -308,6 +352,7 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         function_types,
         structs,
         enums,
+        ranges,
         bindings,
         functions,
     })

@@ -25,6 +25,16 @@ pub(in crate::check) struct Structs {
     need_names: BTreeSet<String>,
     original_count: usize,
     enums: Vec<crate::ast::EnumDeclaration>,
+    ranges: Vec<crate::ast::RangeDeclaration>,
+    contains_array_ref_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_pointer_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_arena_ref_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_function_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_arena_mutable_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_c_type_cache: RefCell<BTreeMap<usize, bool>>,
+    minimum_size_cache: RefCell<BTreeMap<usize, u64>>,
+    #[cfg(test)]
+    pub(in crate::check) property_cache_misses: std::cell::Cell<usize>,
 }
 impl From<Vec<StructDeclaration>> for Structs {
     fn from(declarations: Vec<StructDeclaration>) -> Self {
@@ -44,11 +54,102 @@ impl Structs {
             applications: program.applications.clone(),
             shapes: super::shapes::Shapes::new(program),
             enums: program.enums.clone(),
+            ranges: program.ranges.clone(),
             ..Self::from(program.structs.clone())
         }
     }
     pub fn get(&self, id: usize) -> Rc<StructDeclaration> {
         self.declarations.borrow()[self.canonical_id(id)].clone()
+    }
+    fn type_contains(
+        &self,
+        ty: Type,
+        cache: &RefCell<BTreeMap<usize, bool>>,
+        leaf: fn(Type) -> bool,
+    ) -> bool {
+        match ty {
+            Type::Struct(id) => {
+                let id = self.canonical_id(id);
+                if let Some(&cached) = cache.borrow().get(&id) {
+                    return cached;
+                }
+                #[cfg(test)]
+                self.property_cache_misses
+                    .set(self.property_cache_misses.get() + 1);
+                let declaration = self.declarations.borrow()[id].clone();
+                let result = declaration
+                    .fields
+                    .iter()
+                    .any(|field| self.type_contains(field.ty, cache, leaf));
+                cache.borrow_mut().insert(id, result);
+                result
+            }
+            other => leaf(other),
+        }
+    }
+    pub fn contains_array_reference(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_array_ref_cache, |t| {
+            t.array_id().is_some()
+        })
+    }
+    pub fn contains_pointer(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_pointer_cache, |t| {
+            matches!(
+                t,
+                Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer
+            )
+        })
+    }
+    pub fn contains_arena_references(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_arena_ref_cache, |t| {
+            matches!(t, Type::ArrayRef { .. } | Type::Text | Type::CPointer)
+                || t.pointee().is_some()
+        })
+    }
+    pub fn contains_function(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_function_cache, |t| {
+            matches!(t, Type::StaticFunction(_) | Type::Function(_))
+        })
+    }
+    pub fn contains_arena_mutable_or_pointer(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_arena_mutable_cache, |t| {
+            matches!(
+                t,
+                Type::Pointer { .. } | Type::ArrayRef { mutable: true, .. }
+            )
+        })
+    }
+    pub fn contains_c_type(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_c_type_cache, |t| {
+            matches!(t, Type::CPointer | Type::CInteger(_))
+        })
+    }
+    pub fn minimum_size(&self, ty: Type) -> u64 {
+        match ty {
+            Type::Integer(t) => u64::from(t.bits().div_ceil(8)),
+            Type::Range(t) => u64::from(t.base.bits().div_ceil(8)),
+            Type::Enum(t) => u64::from(t.base.bits().div_ceil(8)),
+            Type::Float(crate::ast::FloatType::F64) => 8,
+            Type::Float(crate::ast::FloatType::F32) | Type::Char => 4,
+            Type::Text => 17,
+            Type::Struct(id) => {
+                let id = self.canonical_id(id);
+                if let Some(&cached) = self.minimum_size_cache.borrow().get(&id) {
+                    return cached;
+                }
+                #[cfg(test)]
+                self.property_cache_misses
+                    .set(self.property_cache_misses.get() + 1);
+                let declaration = self.declarations.borrow()[id].clone();
+                let total: u64 = declaration
+                    .fields
+                    .iter()
+                    .fold(0u64, |acc, f| acc.saturating_add(self.minimum_size(f.ty)));
+                self.minimum_size_cache.borrow_mut().insert(id, total);
+                total
+            }
+            _ => 1,
+        }
     }
     fn canonical_id(&self, mut id: usize) -> usize {
         while let Some(&next) = self.aliases.borrow().get(&id) {
@@ -61,13 +162,36 @@ impl Structs {
             return self
                 .normalize(inner)
                 .pointer()
-                .with_nullable(ty.is_nullable());
+                .with_readonly(ty.is_readonly_pointer())
+                .with_nilable(ty.is_nilable());
         }
         match ty {
             Type::Array(id) => {
-                let array = self.arrays.borrow().get(id);
+                let array = self.arrays.borrow().get(id).clone();
                 let element = self.normalize(array.element);
-                self.arrays.borrow_mut().intern(element, array.rank)
+                self.arrays
+                    .borrow_mut()
+                    .intern_dims(element, array.dims, array.soa)
+            }
+            Type::ArrayRef {
+                id,
+                mutable,
+                nilable,
+            } => {
+                let array = self.arrays.borrow().get(id).clone();
+                let element = self.normalize(array.element);
+                let Type::Array(id) = self
+                    .arrays
+                    .borrow_mut()
+                    .intern_dims(element, array.dims, array.soa)
+                else {
+                    unreachable!()
+                };
+                Type::ArrayRef {
+                    id,
+                    mutable,
+                    nilable,
+                }
             }
             Type::Struct(id) => Type::Struct(self.canonical_id(id)),
             _ => self.shapes.normalize(ty),
@@ -80,6 +204,13 @@ impl Structs {
             let before = self.shapes.alias_count() + self.aliases.borrow().len();
             let mut instances = self.instances.borrow_mut();
             instances.clear();
+            self.contains_array_ref_cache.borrow_mut().clear();
+            self.contains_pointer_cache.borrow_mut().clear();
+            self.contains_arena_ref_cache.borrow_mut().clear();
+            self.contains_function_cache.borrow_mut().clear();
+            self.contains_arena_mutable_cache.borrow_mut().clear();
+            self.contains_c_type_cache.borrow_mut().clear();
+            self.minimum_size_cache.borrow_mut().clear();
             let count = self.declarations.borrow().len();
             for id in 0..count {
                 if self.aliases.borrow().contains_key(&id) {
@@ -129,7 +260,7 @@ impl Structs {
         )
     }
     pub fn prepare(&self) -> Result<(), Diagnostic> {
-        self.shapes.prepare_plain();
+        self.shapes.prepare_plain(&self.arrays.borrow());
         // 直接参照する関数型を先に登録し、長い宣言列を再帰でたどらない。
         let mut order: Vec<_> = (0..self.shapes.declarations.len()).collect();
         order.sort_by_key(|id| self.shapes.declarations[*id].type_id);
@@ -195,7 +326,9 @@ impl Structs {
     #[inline]
     pub fn symbolic(&self, ty: Type) -> bool {
         match ty.leaf() {
-            Type::Array(id) => self.symbolic(self.arrays.borrow().get(id).element),
+            Type::Array(id) | Type::ArrayRef { id, .. } => {
+                self.symbolic(self.arrays.borrow().get(id).element)
+            }
             Type::Parameter(_) => true,
             Type::Struct(id) => self.get(id).symbolic,
             Type::Application(id) | Type::StaticShape(id) | Type::Shape(id) => self.applications
@@ -211,7 +344,9 @@ impl Structs {
     }
     fn symbolic_inner(&self, ty: Type, seen: &mut BTreeSet<usize>) -> bool {
         match ty.leaf() {
-            Type::Array(id) => self.symbolic_inner(self.arrays.borrow().get(id).element, seen),
+            Type::Array(id) | Type::ArrayRef { id, .. } => {
+                self.symbolic_inner(self.arrays.borrow().get(id).element, seen)
+            }
             Type::Parameter(_) => true,
             Type::Struct(id) => self.get(id).symbolic,
             Type::StaticFunction(id) | Type::Function(id) => {
@@ -235,7 +370,7 @@ impl Structs {
     }
     /// コード生成前に解決する型。名前付き型引数と、既存のint・floatの両方を含む。
     pub fn unresolved(&self, ty: Type) -> bool {
-        if let Type::Array(id) = ty.leaf() {
+        if let Type::Array(id) | Type::ArrayRef { id, .. } = ty.leaf() {
             return self.unresolved(self.arrays.borrow().get(id).element);
         }
         ty.leaf().symbolic() || self.symbolic(ty)
@@ -243,14 +378,52 @@ impl Structs {
     pub fn name(&self, ty: Type) -> String {
         if let Some(inner) = ty.pointee() {
             return format!(
-                "ptr{} {}",
-                if ty.is_nullable() { "?" } else { "" },
+                "{}{} {}",
+                if ty.is_readonly_pointer() {
+                    "ref"
+                } else {
+                    "mut"
+                },
+                if ty.is_nilable() { "?" } else { "" },
                 self.name(inner)
             );
         }
         match ty {
+            Type::Array(id) => {
+                let (element_ty, dims) = {
+                    let arrays = self.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.format_dims(&self.enums))
+                };
+                let element = self.name(element_ty);
+                if let Some(dims) = dims {
+                    format!("[{element}; {dims}]")
+                } else {
+                    format!("[{element}]")
+                }
+            }
+            Type::ArrayRef {
+                id,
+                mutable,
+                nilable,
+            } => {
+                let (element_ty, dims) = {
+                    let arrays = self.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.format_dims(&self.enums))
+                };
+                let element = self.name(element_ty);
+                let prefix = if mutable { "#" } else { "." };
+                let suffix = if nilable { "?" } else { "" };
+                if let Some(dims) = dims {
+                    format!("{prefix}[{element}; {dims}]{suffix}")
+                } else {
+                    format!("{prefix}[{element}]{suffix}")
+                }
+            }
             Type::Struct(id) => self.get(id).name.clone(),
             Type::Enum(ty) => self.enums[ty.id].name.clone(),
+            Type::Range(ty) => self.ranges[ty.id].name.clone(),
             Type::Parameter(id) => format!("T{}", id + 1),
             Type::Application(id) => {
                 let app = &self.applications[id];
@@ -270,12 +443,49 @@ impl Structs {
     pub fn name_with_parameters(&self, ty: Type, parameters: &[TypeParameter]) -> String {
         if let Some(inner) = ty.pointee() {
             return format!(
-                "ptr{} {}",
-                if ty.is_nullable() { "?" } else { "" },
+                "{}{} {}",
+                if ty.is_readonly_pointer() {
+                    "ref"
+                } else {
+                    "mut"
+                },
+                if ty.is_nilable() { "?" } else { "" },
                 self.name_with_parameters(inner, parameters)
             );
         }
         match ty {
+            Type::Array(id) => {
+                let (element_ty, dims) = {
+                    let arrays = self.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.format_dims(&self.enums))
+                };
+                let element = self.name_with_parameters(element_ty, parameters);
+                if let Some(dims) = dims {
+                    format!("[{element}; {dims}]")
+                } else {
+                    format!("[{element}]")
+                }
+            }
+            Type::ArrayRef {
+                id,
+                mutable,
+                nilable,
+            } => {
+                let (element_ty, dims) = {
+                    let arrays = self.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.format_dims(&self.enums))
+                };
+                let element = self.name_with_parameters(element_ty, parameters);
+                let prefix = if mutable { "#" } else { "." };
+                let suffix = if nilable { "?" } else { "" };
+                if let Some(dims) = dims {
+                    format!("{prefix}[{element}; {dims}]{suffix}")
+                } else {
+                    format!("{prefix}[{element}]{suffix}")
+                }
+            }
             Type::Parameter(id) => parameters
                 .get(id)
                 .map_or_else(|| self.name(ty), |p| p.name.clone()),
@@ -313,7 +523,9 @@ impl Structs {
                 continue;
             }
             match ty {
-                Type::Array(id) => pending.push(self.arrays.borrow().get(id).element),
+                Type::Array(id) | Type::ArrayRef { id, .. } => {
+                    pending.push(self.arrays.borrow().get(id).element)
+                }
                 Type::Struct(id) => {
                     if let Some(app) = &self.get(id).application {
                         pending.extend(&app.arguments);
@@ -370,7 +582,11 @@ impl Structs {
             return Ok(ty);
         }
         match ty.leaf() {
-            Type::Array(_) | Type::Application(_) | Type::StaticShape(_) | Type::Shape(_) => {}
+            Type::Array(_)
+            | Type::ArrayRef { .. }
+            | Type::Application(_)
+            | Type::StaticShape(_)
+            | Type::Shape(_) => {}
             Type::Parameter(_) | Type::Struct(_) | Type::StaticFunction(_) | Type::Function(_) => {
                 // 既に解決した型へ置き換える型引数がなければ、展開表に触れない。
                 if arguments.is_empty() {
@@ -456,7 +672,10 @@ impl Structs {
                     crate::diagnostic!("arena.ptr-type", "pointer requires a stored value type"),
                 ));
             }
-            return Ok(inner.pointer().with_nullable(ty.is_nullable()));
+            return Ok(inner
+                .pointer()
+                .with_readonly(ty.is_readonly_pointer())
+                .with_nilable(ty.is_nilable()));
         }
         if matches!(
             ty,
@@ -465,7 +684,7 @@ impl Structs {
             return self.resolve_shape(ty, arguments, location, path, parameters);
         }
         if let Type::Array(id) = ty {
-            let array = self.arrays.borrow().get(id);
+            let array = self.arrays.borrow().get(id).clone();
             let element =
                 self.resolve_inner(array.element, arguments, location, path, parameters)?;
             if element == Type::Void || matches!(element, Type::Function(_)) {
@@ -474,7 +693,50 @@ impl Structs {
                     crate::diagnostic!("array.type", "array elements require stored value types"),
                 ));
             }
-            return Ok(self.arrays.borrow_mut().intern(element, array.rank));
+            if array.soa && !matches!(element, Type::Struct(_) | Type::Parameter(_)) {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.soa-type", "soa array elements must be structs"),
+                ));
+            }
+            return Ok(self
+                .arrays
+                .borrow_mut()
+                .intern_dims(element, array.dims, array.soa));
+        }
+        if let Type::ArrayRef {
+            id,
+            mutable,
+            nilable,
+        } = ty
+        {
+            let array = self.arrays.borrow().get(id).clone();
+            let element =
+                self.resolve_inner(array.element, arguments, location, path, parameters)?;
+            if element == Type::Void || matches!(element, Type::Function(_)) {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.type", "array elements require stored value types"),
+                ));
+            }
+            if array.soa && !matches!(element, Type::Struct(_) | Type::Parameter(_)) {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.soa-type", "soa array elements must be structs"),
+                ));
+            }
+            let Type::Array(id) = self
+                .arrays
+                .borrow_mut()
+                .intern_dims(element, array.dims, array.soa)
+            else {
+                unreachable!()
+            };
+            return Ok(Type::ArrayRef {
+                id,
+                mutable,
+                nilable,
+            });
         }
         let application = match ty {
             Type::Parameter(id) => return Ok(arguments.get(id).copied().unwrap_or(ty)),
@@ -719,3 +981,6 @@ impl Structs {
         Ok(Type::Struct(id))
     }
 }
+
+#[cfg(test)]
+mod tests;

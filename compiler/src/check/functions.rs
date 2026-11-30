@@ -14,13 +14,25 @@ use crate::{
     Diagnostic, ErrorKind,
     ast::{Expression, ExpressionKind, Program, Type},
 };
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
-pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
-    super::generic::validate(program)?;
-    let structs = Rc::new(super::type_parameters::structs::Structs::new(program));
-    structs.prepare()?;
-    let mut signatures = BTreeMap::new();
+type SignatureTables = (
+    Rc<BTreeMap<String, Rc<Signature>>>,
+    Rc<Vec<Option<Rc<Signature>>>>,
+    Rc<BTreeMap<usize, Vec<Rc<Signature>>>>,
+);
+
+fn build_signatures(
+    program: &Program,
+    structs: &super::type_parameters::structs::Structs,
+    enum_names: &BTreeMap<String, usize>,
+    range_names: &BTreeMap<String, usize>,
+    binding_names: &BTreeSet<&str>,
+) -> Result<SignatureTables, Diagnostic> {
+    let mut signatures: BTreeMap<String, Rc<Signature>> = BTreeMap::new();
     for (id, function) in program.functions.iter().enumerate() {
         let mut method = function.method;
         if let Some(method) = &mut method {
@@ -65,8 +77,9 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
             }
         }
         if signatures.contains_key(&function.name)
-            || program.bindings.iter().any(|c| c.name == function.name)
-            || program.enums.iter().any(|e| e.name == function.name)
+            || binding_names.contains(function.name.as_str())
+            || enum_names.contains_key(&function.name)
+            || range_names.contains_key(&function.name)
             || structs.contains_name(&function.name)
             || structs.shapes.contains_name(&function.name)
         {
@@ -77,7 +90,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         }
         signatures.insert(
             function.name.clone(),
-            Signature {
+            Rc::new(Signature {
                 type_parameters: function.type_parameters.len(),
                 type_parameter_names: (!function.type_parameters.is_empty()).then(|| {
                     Rc::new(
@@ -89,6 +102,21 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
                     )
                 }),
                 needs: function.needs.clone(),
+                parameter_names: (!function.contracts.is_empty())
+                    .then(|| Rc::new(function.parameters.iter().map(|p| p.name.clone()).collect())),
+                dimension_names: (!function.contracts.is_empty()).then(|| {
+                    let mut dims = Vec::new();
+                    let mut seen = std::collections::BTreeSet::new();
+                    for (param_index, parameter) in function.parameters.iter().enumerate() {
+                        for dim in &parameter.dimensions {
+                            if seen.insert(dim.name.as_str()) {
+                                dims.push((dim.name.clone(), param_index, dim.index));
+                            }
+                        }
+                    }
+                    Rc::new(dims)
+                }),
+                contracts: function.contracts.clone(),
                 method,
                 external: false,
                 id,
@@ -111,26 +139,103 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
                     &function.type_parameters,
                 )?,
                 errors: function.errors.clone(),
-            },
+            }),
         );
     }
-    super::ffi::signatures(program, &mut signatures)?;
+    super::ffi::signatures(program, structs, enum_names, binding_names, &mut signatures)?;
+    let mut by_id = vec![None; program.functions.len() + program.externs.len()];
+    let mut operator_methods_by_owner: BTreeMap<usize, Vec<Rc<Signature>>> = BTreeMap::new();
+    for signature in signatures.values() {
+        by_id[signature.id] = Some(Rc::clone(signature));
+        if signature.parameters.len() == 2
+            && let Some(method) = signature.method
+            && method.operator.is_some()
+            && let Type::Struct(owner_id) = method.owner
+        {
+            let decl_id = structs
+                .get(owner_id)
+                .application
+                .as_ref()
+                .map_or(owner_id, |app| app.declaration);
+            operator_methods_by_owner
+                .entry(decl_id)
+                .or_default()
+                .push(Rc::clone(signature));
+        }
+    }
+    Ok((
+        Rc::new(signatures),
+        Rc::new(by_id),
+        Rc::new(operator_methods_by_owner),
+    ))
+}
+
+pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
+    super::generic::validate(program)?;
+    let binding_names: BTreeSet<&str> = program.bindings.iter().map(|b| b.name.as_str()).collect();
+    let enum_names: Rc<BTreeMap<String, usize>> = Rc::new(
+        program
+            .enums
+            .iter()
+            .enumerate()
+            .map(|(id, e)| (e.name.clone(), id))
+            .collect(),
+    );
+    let range_names: Rc<BTreeMap<String, usize>> = Rc::new(
+        program
+            .ranges
+            .iter()
+            .enumerate()
+            .map(|(id, r)| (r.name.clone(), id))
+            .collect(),
+    );
+    let structs = Rc::new(super::type_parameters::structs::Structs::new(program));
+    structs.prepare()?;
+    let (signatures, functions_by_id, operator_methods_by_owner) =
+        build_signatures(program, &structs, &enum_names, &range_names, &binding_names)?;
     let main_id = signatures["main"].id;
-    let signatures = Rc::new(signatures);
     let scope = Scope {
         function_types: structs.shapes.types.clone(),
         structs,
+        enum_names: enum_names.clone(),
+        range_names: range_names.clone(),
         has_operator_methods: program
             .functions
             .iter()
             .any(|f| f.method.is_some_and(|m| m.operator.is_some())),
         functions: signatures,
+        functions_by_id,
+        operator_methods_by_owner,
         instances: Rc::new(std::cell::RefCell::new(super::generic::Instances::new(
             program.functions.len() + program.externs.len(),
         ))),
         ..Scope::default()
     };
-    let (globals, mut warnings) = declarations::resolve(&program.bindings, &program.enums, scope)?;
+    let (mut globals, resolved_ranges, mut warnings) =
+        declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
+    let patched_program;
+    let program = if !resolved_ranges.is_empty() {
+        let mut cloned = program.clone();
+        cloned.patch_ranges(&resolved_ranges);
+        let structs = Rc::new(super::type_parameters::structs::Structs::new(&cloned));
+        structs.prepare()?;
+        let (signatures, functions_by_id, operator_methods_by_owner) =
+            build_signatures(&cloned, &structs, &enum_names, &range_names, &binding_names)?;
+        globals.function_types = structs.shapes.types.clone();
+        globals.structs = structs;
+        globals.functions = signatures;
+        globals.functions_by_id = functions_by_id;
+        globals.operator_methods_by_owner = operator_methods_by_owner;
+        let mut instances = globals.instances.borrow_mut();
+        instances.validated_operator_instantiations.clear();
+        instances.validated_struct_requirements.clear();
+        drop(instances);
+        globals.ranges = Rc::new(resolved_ranges.clone());
+        patched_program = cloned;
+        &patched_program
+    } else {
+        program
+    };
     for group in &program.need_groups {
         definition_scope(
             &globals,
@@ -225,8 +330,8 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         }
     }
     // 関数型がスカラーだけでも、クロージャはポインタを捕捉できる。
-    // 型検査済みの全本体・捕捉・具体化でポインタがなければ、寿命解析自体が不要。
-    let arena_warnings = if globals.program_pointers_used.get() {
+    // 型検査済みの全本体・捕捉・具体化で参照を含む値がなければ、寿命解析自体が不要。
+    let arena_warnings = if globals.program_references_used.get() {
         super::arena::check_program(
             &mut functions,
             program.functions.len()..program.functions.len() + program.externs.len(),
@@ -246,12 +351,28 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     Ok(CheckedProgram {
         arrays: globals.structs.arrays.borrow().clone(),
         arena_warnings,
+        array_handler_warnings: globals
+            .outputs
+            .redundant_array_handlers
+            .borrow()
+            .iter()
+            .map(|(&(line, column), related)| {
+                (crate::ast::Location { line, column }, related.clone())
+            })
+            .collect(),
         externs: program.externs.clone(),
         external_base: program.functions.len(),
         function_types: globals.function_types.borrow().clone(),
         division_warnings: globals
             .outputs
             .divisions
+            .borrow()
+            .iter()
+            .map(|&(line, column)| crate::ast::Location { line, column })
+            .collect(),
+        float_sat_nan_warnings: globals
+            .outputs
+            .float_sat_nans
             .borrow()
             .iter()
             .map(|&(line, column)| crate::ast::Location { line, column })
@@ -454,6 +575,7 @@ pub(super) fn check_function(
     id: usize,
 ) -> Result<(CheckedFunction, Vec<crate::ast::Location>), Diagnostic> {
     scope.array_bounds = Default::default();
+    scope.ref_captured = Default::default();
     let mut references = BTreeMap::new();
     if let Some(method) = function.method.filter(|m| m.mutable) {
         references.insert(
@@ -486,6 +608,7 @@ pub(super) fn check_with_captures(
     if scope.instance() {
         scope.outputs.comparisons = Default::default();
         scope.outputs.divisions = Default::default();
+        scope.outputs.float_sat_nans = Default::default();
     }
     scope.errors = Rc::new(function.errors.clone());
     scope.result = scope.resolve_type_at(function.result, function.location)?;
@@ -513,6 +636,7 @@ pub(super) fn check_with_captures(
             let mut binding = binding.clone();
             binding.id = parameter_id;
             binding.ty = parameter_type;
+            scope.ref_captured.borrow_mut().insert(parameter_id);
             scope.locals.insert(parameter.name.clone(), binding);
             continue;
         }
@@ -561,6 +685,15 @@ pub(super) fn check_with_captures(
             Some(&mut dimension_names),
         )?;
     }
+    super::contracts::validate_and_assume(&function.contracts, &mut scope)?;
+    scope.current_ensures = Rc::new(
+        function
+            .contracts
+            .iter()
+            .filter(|c| c.kind == crate::ast::ContractKind::Ensures)
+            .cloned()
+            .collect(),
+    );
     statements.extend(statements::block_with_bindings(
         &function.statements,
         &mut scope,
@@ -650,7 +783,7 @@ pub(super) fn call(
     let generic = signature.is_generic();
     let types = super::generic::resolve(signature, arguments, expected, scope, expr.location)?;
     let concrete = |ty| types.resolve(ty);
-    let arguments = arguments
+    let arguments: Vec<_> = arguments
         .iter()
         .zip(&signature.parameters)
         .map(|(argument, ty)| {
@@ -661,6 +794,7 @@ pub(super) fn call(
             }
         })
         .collect::<Result<_, _>>()?;
+    super::contracts::check_call(signature, &arguments, expr.location, scope)?;
     if generic && scope.generic_check() {
         scope.defer_call(signature.id, types.int, types.float, expr.location, false);
     }
@@ -675,7 +809,7 @@ pub(super) fn call(
     } else {
         signature.id
     };
-    super::errors::finish(
+    let result = super::errors::finish(
         CheckedExpression {
             ty: concrete(signature.result),
             value: Value::Call {
@@ -688,7 +822,9 @@ pub(super) fn call(
         handler,
         expr,
         scope,
-    )
+    )?;
+    super::arrays::bounds::forget_call(scope);
+    Ok(result)
 }
 
 pub(super) fn return_value(
@@ -705,7 +841,9 @@ pub(super) fn return_value(
             ),
         ));
     }
-    expression(value, Some(scope.result), scope)
+    let checked = expression(value, Some(scope.result), scope)?;
+    super::contracts::check_return(&checked, value.location, scope)?;
+    Ok(checked)
 }
 
 /// 要求のある定義だけで要求検査を行い、通常の宣言は呼び出し元のスコープを使う。

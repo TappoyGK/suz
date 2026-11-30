@@ -143,25 +143,36 @@ impl Parser<'_, '_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
     tokens: &[Token<'_>],
     enums: &[EnumDeclaration],
+    enum_names: &super::NameIndex,
+    ranges: &[crate::ast::RangeDeclaration],
+    range_names: &super::NameIndex,
     fnshapes: &[crate::ast::FnShapeDeclaration],
+    fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
-) -> Result<Vec<StructDeclaration>, Diagnostic> {
+) -> Result<(Vec<StructDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
         need_groups,
         applications,
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
+        pending_contracts: Vec::new(),
+        in_ensures: false,
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
         enums,
+        enum_names: enum_names.clone(),
+        ranges,
+        range_names: range_names.clone(),
         structs: &[],
+        struct_names: Default::default(),
         fnshapes,
-        fnshape_names: super::function_types::name_index(fnshapes),
+        fnshape_names: fnshape_names.clone(),
         restricted_condition: false,
         cursor: 0,
         constant_expression: false,
@@ -170,6 +181,7 @@ pub(super) fn collect(
         limit_location: None,
     };
     let mut headers = Vec::<StructDeclaration>::new();
+    let mut header_names = std::collections::BTreeMap::new();
     let mut requirement_ranges = Vec::new();
     let mut depth = 0usize;
     let mut external_header = None;
@@ -183,7 +195,14 @@ pub(super) fn collect(
             && matches!(
                 p.token().kind,
                 Kind::Keyword(
-                    "fn" | "arena" | "fnshape" | "needs" | "fix" | "extern" | "enum" | "error"
+                    "fn" | "arena"
+                        | "fnshape"
+                        | "needs"
+                        | "fix"
+                        | "extern"
+                        | "enum"
+                        | "range"
+                        | "error"
                 )
             )
         {
@@ -255,9 +274,10 @@ pub(super) fn collect(
             super::names::check(super::names::Shape::Type, name, p.location())?;
             let name = name.to_owned();
             // 列挙型との重複と同じく、構造体の名前の位置で報告する。
-            if fnshapes.iter().any(|decl| decl.name == name)
-                || enums.iter().any(|decl| decl.name == name)
-                || headers.iter().any(|decl| decl.name == name)
+            if fnshape_names.contains_key(&name)
+                || enum_names.contains_key(&name)
+                || range_names.contains_key(&name)
+                || header_names.contains_key(&name)
             {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
@@ -296,6 +316,7 @@ pub(super) fn collect(
                 p.cursor += 1;
             }
             requirement_ranges.push(std::mem::take(&mut p.pending_needs));
+            header_names.insert(name.clone(), headers.len());
             headers.push(StructDeclaration {
                 symbolic: !type_parameters.is_empty(),
                 type_parameters,
@@ -320,7 +341,9 @@ pub(super) fn collect(
         }
         p.cursor += 1;
     }
+    let struct_names = std::rc::Rc::new(header_names);
     p.structs = &headers;
+    p.struct_names = struct_names.clone();
     p.prepare_need_groups()?;
     let mut declarations = headers.clone();
     for (decl, ranges) in declarations.iter_mut().zip(requirement_ranges) {
@@ -367,7 +390,7 @@ pub(super) fn collect(
         |id| &declarations[id],
         &p.applications.borrow().arrays,
     )?;
-    Ok(declarations)
+    Ok((declarations, struct_names))
 }
 
 /// 既存の宣言を変更しない具体化では、追加した宣言だけを検査する。
@@ -382,8 +405,8 @@ pub(crate) fn validate_layout_range<'a>(
         return Ok(());
     }
     for include_pointers in [false, true] {
-        // 先に値だけの循環を調べ、その後に非nullポインタを含む初期化の循環を調べる。
-        // nullableの辺は初期化をnullで打ち切れるため、後者の依存から除く。
+        // 先に値だけの循環を調べ、その後に非nilポインタを含む初期化の循環を調べる。
+        // nilableの辺は初期化をnilで打ち切れるため、後者の依存から除く。
         let dependencies: Vec<Vec<_>> = (start..end)
             .map(|id| {
                 let decl = declaration(id);
@@ -394,14 +417,17 @@ pub(crate) fn validate_layout_range<'a>(
                         if include_pointers {
                             loop {
                                 if let Some(inner) = ty.pointee() {
-                                    if ty.is_nullable() {
+                                    if ty.is_nilable() {
                                         return None;
                                     }
                                     ty = inner;
-                                } else if let Type::Array(id) = ty {
+                                } else if let Type::ArrayRef { id, nilable, .. } = ty {
+                                    if nilable {
+                                        return None;
+                                    }
                                     let array = arrays.get(id);
-                                    // 一次元はnew []で初期化を打ち切れる。多次元は初期値が必要。
-                                    if array.rank == 1 {
+                                    // 一次元はnew #[]や.[]で初期化を打ち切れる。多次元は初期値が必要。
+                                    if array.rank() == 1 {
                                         return None;
                                     }
                                     ty = array.element;
@@ -460,7 +486,7 @@ pub(crate) fn validate_layout_range<'a>(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "arena.recursive-struct",
-                            "non-null initialization cycle: {}",
+                            "non-nil initialization cycle: {}",
                             fields
                         ),
                     ));

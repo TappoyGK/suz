@@ -28,12 +28,12 @@ fn main() -> u8 {
 fn generic_recursive_structs_use_the_existing_arena_rules() {
     let output = compile_and_run_c23(
         r#"
-struct Node[T] { value: T, next: ptr? Node[T] }
-fn node[T](value: T) -> ptr Node[T] { return new Node[T] { value: value, next: null } }
+struct Node[T] { value: T, next: mut? Node[T] }
+fn node[T](value: T) -> mut Node[T] { return new Node[T] { value: value, next: nil } }
 fn main() -> u8 {
     arena {
-        fix ptr first = node[i32](3)
-        fix ptr second = node[i32](4)
+        fix first = node[i32](3)
+        fix second = node[i32](4)
         first#next = second
         let n = first.next { if n.value != 4 { return 1 } }
     }
@@ -83,10 +83,10 @@ fn main() -> u8 {
 fn generic_structs_reject_invalid_layouts_receiver_parameters_and_variance() {
     for source in [
         "struct Bad[T] { value: Bad[T] }\nfn main() -> u8 { return 0 }",
-        "struct Bad[T] { next: ptr Bad[T] }\nfn main() -> u8 { return 0 }",
-        "struct Grow[T] { next: ptr? Grow[ptr T] }\nfn main() -> u8 { return 0 }",
+        "struct Bad[T] { next: mut Bad[T] }\nfn main() -> u8 { return 0 }",
+        "struct Grow[T] { next: mut? Grow[mut T] }\nfn main() -> u8 { return 0 }",
         "struct Box[T] { value: T }\nfn Box[U].get() -> U { return self.value }\nfn main() -> u8 { return 0 }",
-        "struct Box[T] { value: T }\nfn read(box: Box[ptr? i32]) -> void {}\nfn main() -> u8 { arena { fix ptr p = new (1 as i32)\nread(Box[ptr i32] { value: p }) }\nreturn 0 }",
+        "struct Box[T] { value: T }\nfn read(box: Box[mut? i32]) -> void {}\nfn main() -> u8 { arena { fix p = new (1 as i32)\nread(Box[mut i32] { value: p }) }\nreturn 0 }",
         "struct Box[T] { value: T }\nfn main() -> u8 { fix box = Box { value: 1 }\nreturn 0 }",
     ] {
         assert!(suz::compile(source.as_bytes()).is_err(), "{source}");
@@ -99,9 +99,9 @@ fn generic_struct_field_stores_reject_shorter_arena_lifetimes() {
 struct Box[T] { value: T }
 fn main() -> u8 {
     arena {
-        var saved = Box[ptr? i32] { value: null }
+        var saved = Box[mut? i32] { value: nil }
         arena {
-            fix ptr p = new (1 as i32)
+            fix p = new (1 as i32)
             saved#value = p
         }
     }
@@ -148,19 +148,19 @@ fn main() -> u8 {
 fn generic_struct_methods_and_callbacks_preserve_pointer_lifetimes() {
     for invoke in [
         "saved#replace(p)",
-        "apply(fn [var saved](p: ptr? i32) -> void { saved#replace(p) }, p)",
+        "apply(fn [var saved](p: mut? i32) -> void { saved#replace(p) }, p)",
     ] {
         let source = format!(
             r#"
 struct Box[T] {{ value: T }}
 fn Box[T]#replace(value: T) -> void {{ self#value = value }}
-fnshape Update(ptr? i32) -> void
-fn apply(f: fn Update, p: ptr? i32) -> void {{ f(p) }}
+fnshape Update(mut? i32) -> void
+fn apply(f: fn Update, p: mut? i32) -> void {{ f(p) }}
 fn main() -> u8 {{
     arena {{
-        var saved = Box[ptr? i32] {{ value: null }}
+        var saved = Box[mut? i32] {{ value: nil }}
         arena {{
-            fix ptr p = new (1 as i32)
+            fix p = new (1 as i32)
             {invoke}
         }}
     }}
@@ -226,14 +226,14 @@ fn generic_structs_parse_concrete_type_names_in_constants_and_runtime_values() {
     let output = compile_and_run_c23(
         r#"
 struct Box[T] { value: T }
-fix SAVED = `Box[i32] { value: 7 }` as Box[i32] or Box[i32] { value: 0 }
+fix SAVED = "Box[i32] { value: 7 }" as Box[i32] or Box[i32] { value: 0 }
 fn parse(source: symbol) -> Box[Box[i32]] {
     return source as Box[Box[i32]] or Box[Box[i32]] { value: SAVED }
 }
 fn main() -> u8 {
     if SAVED.value != 7 { return 1 }
-    if parse(`Box [ Box [ i32 ] ] { value: Box[i32] { value: 9 } }`).value.value != 9 { return 2 }
-    if parse(`Box[Box[u32]] { value: Box[i32] { value: 9 } }`).value.value != 7 { return 3 }
+    if parse("Box [ Box [ i32 ] ] { value: Box[i32] { value: 9 } }").value.value != 9 { return 2 }
+    if parse("Box[Box[u32]] { value: Box[i32] { value: 9 } }").value.value != 7 { return 3 }
     return 0
 }
 "#,
@@ -269,7 +269,7 @@ fn main() -> u8 {
             "generic.operations",
         ),
         (
-            "struct Box[T] { value: T }\nfn render[T](b: Box[T]) -> symbol { return `value: ${b.value}` }\nfn main() -> u8 { return 0 }",
+            "struct Box[T] { value: T }\nfn render[T](b: Box[T]) -> symbol { return \"value: ${b.value}\" }\nfn main() -> u8 { return 0 }",
             "symbol.interpolation",
         ),
     ] {
@@ -280,13 +280,13 @@ fn main() -> u8 {
 
 #[test]
 fn generic_struct_recursion_checks_concrete_transitions() {
-    for ty in ["i32", "ptr i32"] {
+    for ty in ["i32", "mut i32"] {
         let source = format!(
-            "struct Down[T] {{ next: ptr? Down[i32] }}\nfn main() -> u8 {{ fix d = Down[{ty}] {{ next: null }}\nreturn 0 }}"
+            "struct Down[T] {{ next: mut? Down[i32] }}\nfn main() -> u8 {{ fix d = Down[{ty}] {{ next: nil }}\nreturn 0 }}"
         );
         suz::compile(source.as_bytes()).unwrap();
     }
-    let source = "struct Down[T] { next: ptr? Down[i32] }\nfn main() -> u8 { fix d = Down[u8] { next: null }\nreturn 0 }";
+    let source = "struct Down[T] { next: mut? Down[i32] }\nfn main() -> u8 { fix d = Down[u8] { next: nil }\nreturn 0 }";
     let error = suz::compile(source.as_bytes()).unwrap_err().to_string();
     assert!(error.contains("generic.recursion"), "{error}");
     assert!(error.contains("[u8] to [i32]"), "{error}");
@@ -296,20 +296,20 @@ fn generic_struct_recursion_checks_concrete_transitions() {
 fn generic_struct_recursion_reports_declared_parameter_names() {
     for (source, expected) in [
         (
-            "struct Grow[Item] { next: ptr? Grow[ptr Item] }",
-            "[Item] to [ptr Item]",
+            "struct Grow[Item] { next: mut? Grow[mut Item] }",
+            "[Item] to [mut Item]",
         ),
         (
-            "struct Grow[Item] { next: ptr? Grow[ptr Item] }\nfn unused[Other, Value](v: Grow[Value]) -> void {}",
-            "[Value] to [ptr Value]",
+            "struct Grow[Item] { next: mut? Grow[mut Item] }\nfn unused[Other, Value](v: Grow[Value]) -> void {}",
+            "[Value] to [mut Value]",
         ),
         (
-            "struct Box[T] { value: T }\nstruct Wrap[Item] { next: ptr? Wrap[Box[Item]] }",
+            "struct Box[T] { value: T }\nstruct Wrap[Item] { next: mut? Wrap[Box[Item]] }",
             "[Item] to [Box[Item]]",
         ),
         (
-            "struct First[Item] { next: ptr? Second[Item] }\nstruct Second[Other] { next: ptr? First[ptr Other] }",
-            "[Item] to [ptr Item]",
+            "struct First[Item] { next: mut? Second[Item] }\nstruct Second[Other] { next: mut? First[mut Other] }",
+            "[Item] to [mut Item]",
         ),
     ] {
         let source = format!("{source}\nfn main() -> u8 {{ return 0 }}");
@@ -328,22 +328,22 @@ fn generic_struct_recursion_reports_use_and_definition_locations() {
             6,
         ),
         (
-            "fn main() -> u8 {\n    fix x = Down[u8] { next: null }\n    return 0\n}",
+            "fn main() -> u8 {\n    fix x = Down[u8] { next: nil }\n    return 0\n}",
             5,
             13,
         ),
         (
-            "fn a() -> Down[u8] { return Down[u8] { next: null } }\nfn main() -> u8 { return 0 }",
+            "fn a() -> Down[u8] { return Down[u8] { next: nil } }\nfn main() -> u8 { return 0 }",
             4,
             4,
         ),
         (
-            "fn main() -> u8 {\n    fix x: Down[u8] = Down[u8] { next: null }\n    return 0\n}",
+            "fn main() -> u8 {\n    fix x: Down[u8] = Down[u8] { next: nil }\n    return 0\n}",
             5,
             9,
         ),
     ] {
-        let source = format!("struct Down[T] {{\n    next: ptr? Down[i32],\n}}\n{usage}");
+        let source = format!("struct Down[T] {{\n    next: mut? Down[i32],\n}}\n{usage}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert_eq!(error.rule(), "generic.check", "{error}");
         assert_eq!((error.line, error.column), (line, column), "{error}");
@@ -354,4 +354,205 @@ fn generic_struct_recursion_reports_use_and_definition_locations() {
         assert_eq!((cause.line, cause.column), (2, 5), "{error}");
         assert!(cause.message().contains("[u8] to [i32]"), "{error}");
     }
+}
+
+#[test]
+fn generic_struct_in_array_element_checks_needs_and_operator_overlap() {
+    let needs_prefix = "struct Blob { v: i32 }\n@needs T: +(T) -> T\nstruct Acc[T] { value: T }\n";
+    let overlap_prefix = "struct Pair[A, B] { a: A, b: B }\nfn Pair[A, B].+(other: A) -> i32 { return 1 }\nfn Pair[A, B].+(other: B) -> i32 { return 2 }\n";
+
+    // 共通の出現位置（S を Acc[Blob] / Pair[i32, i32] に置き換えて両方検査する）。
+    let common_cases: &[(&str, &str, usize, usize)] = &[
+        (
+            "readonly array param",
+            "fn f(p: .[S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "mutable array param",
+            "fn f(p: #[S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "nilable array param",
+            "fn f(p: .[S]?) -> i32 { return 0 }",
+            4,
+            6,
+        ),
+        (
+            "multidimensional array param",
+            "fn f(p: .[S; _, _]) -> i32 { return 0 }",
+            4,
+            6,
+        ),
+        (
+            "named-dimension array param",
+            "fn f(p: .[S; n]) -> len_t { return n }",
+            4,
+            6,
+        ),
+        (
+            "array of array param",
+            "fn f(p: .[.[S]]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "array of pointer param",
+            "fn f(p: .[ref S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        (
+            "soa array param",
+            "fn f(p: soa .[S]) -> len_t { return len p }",
+            4,
+            6,
+        ),
+        ("array return type", "fn f() -> .[S]? { return nil }", 4, 4),
+        (
+            "local array type annotation",
+            "fn f() -> i32 {\n    fix q: .[S]? = nil\n    return 0\n}",
+            5,
+            9,
+        ),
+        ("struct field", "struct Holder { items: .[S] }", 4, 8),
+        (
+            "generic struct type argument",
+            "struct Box[T] { value: T }\nfn f(b: Box[.[S]]) -> i32 { return 0 }",
+            5,
+            6,
+        ),
+        ("fnshape parameter", "fnshape Take(.[S]) -> i32", 4, 9),
+    ];
+
+    for (prefix, subject, expected_rule) in [
+        (needs_prefix, "Acc[Blob]", "generic.needs-check"),
+        (overlap_prefix, "Pair[i32, i32]", "operator.overload"),
+    ] {
+        for &(label, template, line, column) in common_cases {
+            let body = template.replace('S', subject);
+            let source = format!("{prefix}{body}\nfn main() -> u8 {{ return 0 }}\n");
+            let error =
+                suz::compile(source.as_bytes()).expect_err(&format!("{expected_rule} / {label}"));
+            assert_eq!(error.rule(), expected_rule, "{label}: {error}");
+            assert_eq!(
+                (error.line, error.column),
+                (line, column),
+                "{label}: {error}"
+            );
+        }
+    }
+
+    // 汎用構造体のフィールド経由・汎用関数の定義/具体化など、個別の形を検査する。
+    let extra_cases: &[(&str, &str, &str, usize, usize)] = &[
+        (
+            "generic struct field definition without needs",
+            needs_prefix,
+            "struct Hold[T] { items: .[Acc[T]] }\nfn f(h: Hold[Blob]) -> i32 { return 0 }",
+            4,
+            8,
+        ),
+        (
+            "generic struct field instantiation (overlap)",
+            overlap_prefix,
+            "struct Hold[A, B] { items: .[Pair[A, B]] }\nfn f(h: Hold[i32, i32]) -> i32 { return 0 }",
+            5,
+            6,
+        ),
+        (
+            "generic function definition without needs",
+            needs_prefix,
+            "fn g[T](p: .[Acc[T]]) -> len_t { return len p }",
+            4,
+            9,
+        ),
+        (
+            "generic function definition with duplicate type param overlap",
+            overlap_prefix,
+            "fn g[T](p: .[Pair[T, T]]) -> len_t { return len p }",
+            4,
+            9,
+        ),
+    ];
+
+    for &(label, prefix, body, line, column) in extra_cases {
+        let expected_rule = if prefix == needs_prefix {
+            "generic.needs-check"
+        } else {
+            "operator.overload"
+        };
+        let source = format!("{prefix}{body}\nfn main() -> u8 {{ return 0 }}\n");
+        let error = suz::compile(source.as_bytes()).expect_err(label);
+        assert_eq!(error.rule(), expected_rule, "{label}: {error}");
+        assert_eq!(
+            (error.line, error.column),
+            (line, column),
+            "{label}: {error}"
+        );
+    }
+
+    // 汎用関数の具体化時に本体内の配列要素型で演算子重なりが検出されること（呼び出し元と定義内の両位置）。
+    let inst_source = format!(
+        "{overlap_prefix}fn g[A, B](a: .[A], b: .[B]) -> len_t {{\n    fix q: .[Pair[A, B]]? = nil\n    return len a + len b\n}}\nfn use(a: .[i32], b: .[i32]) -> len_t {{ return g(a, b) }}\nfn main() -> u8 {{ return 0 }}\n"
+    );
+    let error = suz::compile(inst_source.as_bytes()).expect_err("generic function instantiation");
+    assert_eq!(error.rule(), "generic.check", "{error}");
+    assert_eq!((error.line, error.column), (8, 48), "{error}");
+    assert_eq!(error.related.len(), 1, "{error}");
+    assert_eq!(error.related[0].rule(), "operator.overload", "{error}");
+    assert_eq!(
+        (error.related[0].line, error.related[0].column),
+        (5, 9),
+        "{error}"
+    );
+}
+
+#[test]
+fn generic_struct_in_array_element_allows_valid_instantiations() {
+    let source = r#"
+@needs T: +(T) -> T
+struct Acc[T] { value: T }
+
+struct Pair[A, B] { a: A, b: B }
+fn Pair[A, B].+(other: A) -> i32 { return 1 }
+fn Pair[A, B].+(other: B) -> i32 { return 2 }
+
+struct Box[T] { value: T }
+struct Holder { items: .[Acc[i32]] }
+@needs T: +(T) -> T
+struct Hold[T] { items: .[Acc[T]] }
+fnshape Take(.[Acc[i32]]) -> len_t
+
+fn take_acc(p: .[Acc[i32]]) -> len_t { return len p }
+fn take_nested(p: .[.[Pair[i32, bool]]]) -> len_t { return len p }
+fn take_box(b: Box[.[Acc[i32]]]) -> len_t { return len b.value }
+fn take_hold(h: Hold[i32]) -> len_t { return len h.items }
+fn call_take(f: fn Take, a: .[Acc[i32]]) -> len_t { return f(a) }
+fnshape TakeOpt(.[Acc[i32]]?) -> i32
+fn call_opt(f: fn TakeOpt, a: .[Acc[i32]]?) -> i32 { return f(a) }
+
+fn main() -> u8 {
+    fix a = new #[Acc[i32] { value: 1 }; 2]
+    fix h = Holder { items: a }
+    fix b = Box[.[Acc[i32]]] { value: a }
+    fix hold = Hold[i32] { items: a }
+    fix q: .[Pair[i32, bool]]? = nil
+    fix r1 = call_opt(fn [](p: .[Acc[i32]]?) -> i32 {
+        let v = p { return (len v) as i32 }
+        return 7
+    }, nil)
+    fix r2 = call_opt(fn [](p: .[Acc[i32]]?) -> i32 {
+        let v = p { return (len v) as i32 }
+        return 7
+    }, a)
+    if take_acc(h.items) != 2 || take_box(b) != 2 || take_hold(hold) != 2 { return 1 }
+    if call_take(fn take_acc, a) != 2 || r1 != 7 || r2 != 2 { return 2 }
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(source, "generic-struct-array-valid.suz");
+    assert!(output.status.success(), "{output:?}");
 }

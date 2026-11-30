@@ -85,25 +85,32 @@ pub(super) fn select<'a>(
 
 /// 型引数の代入で右辺の型が一致しても、定義を選ぶ順序で意味を変えない。
 pub(super) fn validate_instantiation(
-    owner: Type,
+    struct_id: usize,
+    app: &crate::ast::generics::Application,
     scope: &Scope,
     location: crate::ast::Location,
 ) -> Result<(), Diagnostic> {
-    let arguments = scope.method_arguments(owner);
-    if arguments.is_empty() || !scope.has_operator_methods {
+    if scope.operator_methods_by_owner.is_empty() {
         return Ok(());
     }
-    let owner_name = scope.method_owner_name(owner);
+    let Some(methods) = scope.operator_methods_by_owner.get(&app.declaration) else {
+        return Ok(());
+    };
+    if scope
+        .instances
+        .borrow()
+        .validated_operator_instantiations
+        .contains(&struct_id)
+    {
+        return Ok(());
+    }
     let mut signatures = Vec::new();
-    for signature in scope.functions.values() {
-        let Some(method) = signature.method else {
-            continue;
-        };
-        let Some(op) = method.operator else { continue };
-        if signature.parameters.len() != 2 || scope.method_owner_name(method.owner) != owner_name {
-            continue;
-        }
-        let rhs = scope.substitute(signature.parameters[1], &arguments, location)?;
+    for signature in methods {
+        let op = signature
+            .method
+            .and_then(|method| method.operator)
+            .expect("indexed operator method");
+        let rhs = scope.substitute(signature.parameters[1], &app.arguments, location)?;
         if signatures.iter().any(|&(other_op, other): &(&str, Type)| {
             op == other_op
                 && (rhs == other
@@ -120,6 +127,11 @@ pub(super) fn validate_instantiation(
         }
         signatures.push((op, rhs));
     }
+    scope
+        .instances
+        .borrow_mut()
+        .validated_operator_instantiations
+        .insert(struct_id);
     Ok(())
 }
 
@@ -161,7 +173,27 @@ pub(super) fn supported(op: crate::ast::BinaryOperator) -> bool {
     use crate::ast::BinaryOperator::*;
     matches!(
         op,
-        Add | Subtract | Multiply | Divide | Remainder | And | Or | Xor | ShiftLeft | ShiftRight
+        Add | Subtract
+            | Multiply
+            | Divide
+            | Remainder
+            | EuclideanRemainder
+            | WrapAdd
+            | WrapSubtract
+            | WrapMultiply
+            | SaturatingAdd
+            | SaturatingSubtract
+            | SaturatingMultiply
+            | And
+            | Or
+            | Xor
+            | ShiftLeft
+            | ShiftRight
+            | LogicalShiftRight
+            | WrapShiftLeft
+            | WrapShiftRight
+            | WrapLogicalShiftRight
+            | SaturatingShiftLeft
     )
 }
 
@@ -205,6 +237,8 @@ pub(super) fn hint(op: &str, left: &Expression, right: &Expression, scope: &Scop
 pub(super) fn unary(expr: &Expression) -> Option<(&'static str, &Expression)> {
     match &expr.kind {
         ExpressionKind::Negate(inner) => Some(("-", inner)),
+        ExpressionKind::WrapNegate(inner) => Some(("-%", inner)),
+        ExpressionKind::SaturatingNegate(inner) => Some(("-|", inner)),
         ExpressionKind::BitNot(inner) => Some(("~", inner)),
         ExpressionKind::Not(inner) => Some(("not", inner)),
         ExpressionKind::Len(inner) => Some(("len", inner)),
@@ -306,7 +340,7 @@ pub(super) fn compound(
         } = &expr.kind
         && supported(*operator)
     {
-        let name = resolve(operator.c_symbol(), left, right, scope)?;
+        let name = resolve(operator.symbol(), left, right, scope)?;
         let signature = &scope.functions[name];
         let result = scope.substitute(
             signature.result,
@@ -319,7 +353,7 @@ pub(super) fn compound(
                 crate::diagnostic!(
                     "operator.compound",
                     "operator {}= requires a result of type {}, found {}",
-                    operator.c_symbol(),
+                    operator.symbol(),
                     scope.type_name(target),
                     scope.type_name(result)
                 ),

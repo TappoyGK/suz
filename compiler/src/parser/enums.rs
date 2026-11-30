@@ -124,17 +124,25 @@ impl Parser<'_, '_> {
 
 // 後方の宣言も参照できるよう、型注釈を解析する前に列挙型を登録する。
 // 関数と式のブロックは区切りの深さを使って読み飛ばす。
-pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Vec<EnumDeclaration>, Diagnostic> {
+pub(super) fn collect(
+    tokens: &[Token<'_>],
+) -> Result<(Vec<EnumDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
+        pending_contracts: Vec::new(),
+        in_ensures: false,
         need_groups: Default::default(),
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
         enums: &[],
+        enum_names: Default::default(),
+        ranges: &[],
+        range_names: Default::default(),
         structs: &[],
+        struct_names: Default::default(),
         fnshapes: &[],
         fnshape_names: Default::default(),
         restricted_condition: false,
@@ -145,16 +153,18 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Vec<EnumDeclaration>, Diag
         limit_location: None,
     };
     let mut enums = Vec::<EnumDeclaration>::new();
+    let mut enum_names = std::collections::BTreeMap::new();
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
         if depth == 0 && matches!(p.token().kind, Kind::Keyword("enum" | "error")) {
             let declaration = p.enum_declaration(enums.len())?;
-            if enums.iter().any(|e| e.name == declaration.name) {
+            if enum_names.contains_key(&declaration.name) {
                 return Err(declaration.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("decl.duplicate", "duplicate enum name"),
                 ));
             }
+            enum_names.insert(declaration.name.clone(), enums.len());
             enums.push(declaration);
             continue;
         }
@@ -165,5 +175,5 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Vec<EnumDeclaration>, Diag
         }
         p.cursor += 1;
     }
-    Ok(enums)
+    Ok((enums, std::rc::Rc::new(enum_names)))
 }
