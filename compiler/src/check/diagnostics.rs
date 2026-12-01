@@ -39,13 +39,36 @@ pub(super) fn collect(expr: &CheckedExpression, locations: &mut Vec<Location>) {
             end,
             handler,
             ..
+        }
+        | Value::ArrayView {
+            target,
+            start,
+            end,
+            handler,
+            ..
         } => {
             collect(target, locations);
             for bound in [start, end].into_iter().flatten() {
                 collect(bound, locations);
             }
-            if let Some(CheckedHandler::Value(value)) = handler {
+            if let Some(CheckedHandler::Value(value) | CheckedHandler::Return { value, .. }) =
+                handler
+            {
                 collect(value, locations);
+            }
+        }
+        Value::ArrayRead { address, handler } => {
+            collect(address, locations);
+            if let Some(CheckedHandler::Value(value) | CheckedHandler::Return { value, .. }) =
+                handler
+            {
+                collect(value, locations);
+            }
+        }
+        Value::ArrayElement { target, indices } => {
+            collect(target, locations);
+            for (index, _, _) in indices {
+                collect(index, locations);
             }
         }
         Value::Template { parts, .. } | Value::Panic { parts, .. } => {
@@ -180,14 +203,7 @@ pub(super) fn collect(expr: &CheckedExpression, locations: &mut Vec<Location>) {
             }
             if let Some(handler) = &red.fallback {
                 match handler {
-                    CheckedHandler::Value(value) => {
-                        if let Value::Exact(e) = &value.value {
-                            e.leaves(&mut |v| collect(v, locations));
-                        } else {
-                            collect(value, locations);
-                        }
-                    }
-                    CheckedHandler::Return { value, .. } => {
+                    CheckedHandler::Value(value) | CheckedHandler::Return { value, .. } => {
                         collect(value, locations);
                     }
                 }

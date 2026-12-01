@@ -3502,4 +3502,46 @@ fn main() -> u8 { return 0 }
         vec![3, 4],
         "expected arithmetic warnings on lines 3 and 4, got: {warnings:?}"
     );
+
+    // 段階4指摘1: min/max の代替値の中の算術も [diagnostic.arithmetic] の対象になる
+    let reduction_fallback_arith = r#"
+fn f(a: .[i64], k: i64) -> i64 {
+    fix m = max[=> a] or k + 1
+    return m
+}
+fn main() -> u8 { return 0 }
+"#;
+    let warnings = suz::check_source(
+        reduction_fallback_arith.as_bytes(),
+        suz::ArithmeticMode::Warn,
+    )
+    .unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.rule() == "diagnostic.arithmetic" && w.line == 3),
+        "expected arithmetic warning on line 3 for max fallback k + 1, got: {warnings:?}"
+    );
+
+    // 段階4指摘2: 配列の添字・切り出しの代替値の中の算術も [diagnostic.arithmetic] の対象になる
+    let array_fallback_arith = r#"
+fn f(a: .[i64], k: i64) -> i64 {
+    fix x = a.[0] or k + 1
+    fix s = a.[0:1] or new #[k + 2]
+    return (x + (s.[0] or 0)) or 0
+}
+fn main() -> u8 { return 0 }
+"#;
+    let warnings =
+        suz::check_source(array_fallback_arith.as_bytes(), suz::ArithmeticMode::Warn).unwrap();
+    let lines: Vec<usize> = warnings
+        .iter()
+        .filter(|w| w.rule() == "diagnostic.arithmetic")
+        .map(|w| w.line)
+        .collect();
+    assert_eq!(
+        lines,
+        vec![3, 4],
+        "expected arithmetic warnings on lines 3 and 4 for array fallbacks, got: {warnings:?}"
+    );
 }
