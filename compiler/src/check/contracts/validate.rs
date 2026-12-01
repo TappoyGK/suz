@@ -1,4 +1,7 @@
-//! 契約（requires / ensures）のAST検証・型検査・関数本体での仮定登録を担う。
+//! 関数の契約（`@expects`・`@ensures`）のAST検証・型検査・関数本体での仮定登録を担う。
+//!
+//! 利用元: [`super`]。
+//! 主な対象規則: `[contract.decl]`、`[contract.expr]`、`[contract.return]`。
 use super::super::{
     arrays::bounds::{affine, eval_condition, pred_expr_from_checked},
     exact::{Exact, ExactKind},

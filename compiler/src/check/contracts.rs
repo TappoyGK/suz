@@ -1,7 +1,7 @@
 //! 関数の契約（`@expects`・`@ensures`）の式検証・静的証明・事後条件の引き継ぎを扱う。
 //!
 //! 利用元: [`crate::check::functions`]、[`crate::check::type_parameters`]、[`crate::check::statements`]。
-//! 主な対象規則: `[contract.decl]`、`[contract.expr]`、`[contract.return]`、`[contract.expects]`、`[contract.ensures]`、`[contract.fn-value]`。
+//! 主な対象規則: `[contract.decl]`、`[contract.expects]`、`[contract.ensures]`、`[contract.fn-value]`。
 
 use super::{
     arrays::{

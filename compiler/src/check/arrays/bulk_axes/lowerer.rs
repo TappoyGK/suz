@@ -1,4 +1,7 @@
 //! 多次元軸束縛一括書き込みの右辺走査と準備評価入力の抽出を担う。
+//!
+//! 利用元: [`super`]。
+//! 主な対象規則: `[array.bulk-axes]`、`[array.bulk-handler]`、`[array.index]`、`[array.value]`、`[array.enum-index]`。
 use std::collections::HashMap;
 
 use super::super::bounds;

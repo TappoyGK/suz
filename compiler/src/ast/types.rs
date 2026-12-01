@@ -1,4 +1,6 @@
 //! 整数・浮動小数点・列挙・値域制限・汎用数値・ポインタ・C整数などの型表現を定義する。
+//!
+//! 利用元: [`crate::ast`]。
 use super::{Expression, Location, pointer_shape::PointerShape};
 
 /// Suzの具体的な整数型。格納範囲と対応するC型を定める。Lenはビット演算を持たない個数用の型。
@@ -640,6 +642,7 @@ impl Type {
     }
 }
 
+/// C環境で幅や符号が決まる整数型。Suzの演算型と分けて保持する。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CIntegerType {
     Int,

@@ -1,4 +1,7 @@
 //! 配列の一括生成・リダクションに関する寿命解析走査を担う。
+//!
+//! 利用元: [`super::walk`]。
+//! 主な対象規則: `[array.bulk-new]`、`[array.reduction]`、`[array.lifetime]`。
 use super::*;
 
 impl Analysis {

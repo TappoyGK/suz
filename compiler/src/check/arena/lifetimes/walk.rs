@@ -1,4 +1,7 @@
 //! 寿命解析グラフを構築するための式・文走査を担う。
+//!
+//! 利用元: [`super`]。
+//! 主な対象規則: `[arena.lifetime]`、`[array.lifetime]`。
 use super::*;
 
 impl Analysis {

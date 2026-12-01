@@ -1,4 +1,7 @@
-//! 式の型推論（operand_type・default_type・branch_type）とリテラル検査を担う。
+//! 式の型推論（`operand_type`・`default_type`・`branch_type`）とリテラル検査を担う。
+//!
+//! 利用元: [`super`]。
+//! 主な対象規則: `[expr.operator-types]`、`[lit.float-range]`、`[lit.range]`、`[type.literal-default]`。
 use super::super::{
     generic::domain,
     ir::{CheckedExpression, Value},
@@ -518,7 +521,7 @@ pub(in crate::check) fn float_bits(text: &str, ty: FloatType) -> Option<u64> {
 
 // 型のヒントは、生存している1つのAST式の検査中だけ共有する。境界で消去し、
 
-pub(super) fn allocation_type(value: &Expression, bindings: &Scope) -> Option<Type> {
+fn allocation_type(value: &Expression, bindings: &Scope) -> Option<Type> {
     match &value.kind {
         ExpressionKind::New(inner) => Some(
             operand_type(inner, bindings)
@@ -533,7 +536,7 @@ pub(super) fn allocation_type(value: &Expression, bindings: &Scope) -> Option<Ty
     }
 }
 
-pub(super) fn has_nil_branch(value: &Expression) -> bool {
+fn has_nil_branch(value: &Expression) -> bool {
     match &value.kind {
         ExpressionKind::Nil => true,
         ExpressionKind::Group(inner) | ExpressionKind::Block { value: inner, .. } => {
@@ -549,7 +552,7 @@ pub(super) fn has_nil_branch(value: &Expression) -> bool {
 }
 
 // nilの分岐には、他の分岐から決めた参照先の型を要求する。
-pub(super) fn branch_type<'a>(
+fn branch_type<'a>(
     values: impl Iterator<Item = &'a Expression> + Clone,
     bindings: &Scope,
 ) -> Option<Type> {

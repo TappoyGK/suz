@@ -17,7 +17,7 @@ use eval::{
 };
 pub(super) use eval::{float_to_integer, float_to_integer_bounds};
 
-pub(super) fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
+fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
     if matches!(
         expr.value,
         Value::ArrayRead { .. } | Value::ArrayView { .. }
@@ -500,7 +500,7 @@ pub(super) fn constant_float(expr: &CheckedExpression) -> Result<Option<f64>, Di
     Ok(evaluate(expr)?.and_then(|value| constant_float_raw(&value)))
 }
 
-pub(super) fn text_cast(
+fn text_cast(
     operand: &CheckedExpression,
     target: Type,
     kind: crate::ast::CastKind,
@@ -554,7 +554,7 @@ fn slice_result(expr: &CheckedExpression) -> Option<CheckedExpression> {
     };
     Some(CheckedExpression { ty: expr.ty, value })
 }
-pub(super) fn slice_value(expr: &CheckedExpression) -> Option<CheckedExpression> {
+fn slice_value(expr: &CheckedExpression) -> Option<CheckedExpression> {
     slice_result(expr).or_else(|| {
         let Value::Slice {
             handler: Some(CheckedHandler::Value(value)),

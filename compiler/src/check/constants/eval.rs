@@ -1,4 +1,7 @@
 //! 定数の整数・浮動小数点・真偽値・構造体・配列アクセスの評価を担う。
+//!
+//! 利用元: [`super`]。
+//! 主な対象規則: `[const.evaluation]`。
 use super::super::ir::{CheckedExpression, CheckedHandler, IntegerOperation, Value};
 use super::{evaluate_raw, slice_value, text_cast};
 use crate::{
@@ -24,12 +27,7 @@ pub(in crate::check) fn float_to_integer_sat_bounds(value: f64, min: i128, max: 
     (value.trunc() as i128).clamp(min, max)
 }
 
-pub(super) fn integer_result(
-    operator: BinaryOperator,
-    a: i128,
-    b: i128,
-    ty: IntegerType,
-) -> Option<i128> {
+fn integer_result(operator: BinaryOperator, a: i128, b: i128, ty: IntegerType) -> Option<i128> {
     if matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
         && (b == 0 || (a == ty.bounds().0 && b == -1))
     {
@@ -312,7 +310,7 @@ pub(super) fn constant_integer_raw(expr: &CheckedExpression) -> Option<i128> {
     }
 }
 
-pub(super) fn integer_as_float(value: i128, ty: FloatType) -> f64 {
+fn integer_as_float(value: i128, ty: FloatType) -> f64 {
     // f64を経由した二重丸めを避け、直接f32へ変換する。
     match ty {
         FloatType::F32 => (value as f32) as f64,
@@ -588,7 +586,7 @@ pub(super) fn constant_field(
         .map(|(_, value)| value)
 }
 
-pub(super) fn equal_structs(left: &CheckedExpression, right: &CheckedExpression) -> Option<bool> {
+fn equal_structs(left: &CheckedExpression, right: &CheckedExpression) -> Option<bool> {
     let (Value::Struct { fields: left }, Value::Struct { fields: right }) =
         (&left.value, &right.value)
     else {
@@ -613,7 +611,7 @@ pub(super) fn equal_structs(left: &CheckedExpression, right: &CheckedExpression)
 }
 
 // 連続する添字・切り出しの1段の結果。orのない途中の段の範囲外は、外側の段のorへ伝える。
-pub(super) enum ArrayStep {
+enum ArrayStep {
     Value(CheckedExpression),
     OutOfRange,
 }
@@ -645,7 +643,7 @@ fn chain_fallback(handler: &Option<CheckedHandler>) -> Option<ArrayStep> {
 }
 
 // 定数配列の部分参照を求める。反復初期化は展開せず、一つの初期値と寸法を保つ。
-pub(super) fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
+fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
     if let Value::ArrayView {
         target,
         start,

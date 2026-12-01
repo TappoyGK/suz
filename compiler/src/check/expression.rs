@@ -1,7 +1,7 @@
 //! 式の型を推論して検査し、型と参照先を持つIRの式へ変換する。構文別の判定は子モジュールへ渡す。
 //!
 //! 利用元: [`crate::check::statements`]、[`crate::check::functions`]。
-//! 主な対象規則: `[decl.local-scope]`、`[enum.access]`、`[expr.operator-types]`、`[lit.float-range]`、`[lit.range]`、`[num.fn-convert]`。
+//! 主な対象規則: `[decl.local-scope]`、`[enum.access]`、`[num.fn-convert]`。
 
 use crate::check::generic::domain;
 use crate::check::scope::Scope;

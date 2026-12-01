@@ -1,4 +1,7 @@
 //! 呼び出し可能値・クロージャの捕捉とフロー解析の式・文走査を担う。
+//!
+//! 利用元: [`super`]。
+//! 主な対象規則: `[closure.capture-value]`、`[closure.capture-reference]`、`[fn.environment-storage]`。
 use super::*;
 
 pub(super) struct Walk<'a> {
