@@ -826,6 +826,23 @@ impl Walk<'_> {
                     }
                     self.save_fields(bulk.element_value.ty, &values);
                 }
+                CheckedStatement::ArrayAxisBulkWrite(bulk) => {
+                    let target_ptrs = self.expr(&mut bulk.target);
+                    for input in &mut bulk.inputs {
+                        self.expr(&mut input.expr);
+                        for slot in &mut input.slots {
+                            if let crate::check::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                                self.expr(expr);
+                            }
+                        }
+                    }
+                    let values = self.expr(&mut bulk.element_value);
+                    for pointer in target_ptrs.values().flat_map(|set| set.values()) {
+                        self.program
+                            .write(Flow::Heap(pointer.function), values.clone());
+                    }
+                    self.save_fields(bulk.element_value.ty, &values);
+                }
                 CheckedStatement::Return { value, .. } => {
                     let values = self.expr(value);
                     merge(&mut self.returned, values);

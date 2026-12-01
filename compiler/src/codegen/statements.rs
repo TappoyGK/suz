@@ -89,6 +89,9 @@ pub(super) fn emit_block(
             CheckedStatement::ArrayBulkWrite(bulk) => {
                 super::arrays::emit_bulk_write(c, bulk, depth, next_assignment, context);
             }
+            CheckedStatement::ArrayAxisBulkWrite(bulk) => {
+                super::arrays::emit_axis_bulk_write(c, bulk, depth, next_assignment, context);
+            }
 
             CheckedStatement::Recover(value) => {
                 let target = context

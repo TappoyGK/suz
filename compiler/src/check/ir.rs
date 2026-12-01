@@ -107,6 +107,7 @@ pub(crate) enum CheckedStatement {
         location: Location,
     },
     ArrayBulkWrite(Box<CheckedBulkWrite>),
+    ArrayAxisBulkWrite(Box<CheckedAxisBulkWrite>),
 
     Ignore(Box<crate::ast::Ignore>),
     Recover(CheckedExpression),
@@ -221,12 +222,61 @@ pub(crate) enum BulkInput {
         array_id: usize,
         elem_id: usize,
         expr: CheckedExpression,
-        length_proven: bool,
+        lengths_proven: Vec<bool>,
         location: Location,
     },
     Scalar {
         local_id: usize,
         expr: CheckedExpression,
+    },
+}
+
+/// 軸束縛による多次元配列の一括書き込みの検査済みIR。
+#[derive(Clone)]
+pub(crate) struct CheckedAxisBulkWrite {
+    pub target: CheckedExpression,
+    /// 左辺の軸変数（外側から内側）。
+    pub axes: Vec<CheckedBulkAxis>,
+    /// 準備評価の対象となる軸付きアクセス（左辺評価後、ソース左から右の順）。
+    pub inputs: Vec<AxisBulkInput>,
+    /// 複合代入時に書き込み先の現在要素を参照する仮ローカルID。
+    pub out_elem_id: Option<usize>,
+    /// 要素ごとの書き込み値。
+    pub element_value: CheckedExpression,
+    pub location: Location,
+}
+
+/// 軸束縛の一括書き込みにおける1つの軸変数。
+#[derive(Clone)]
+pub(crate) struct CheckedBulkAxis {
+    pub local_id: usize,
+    pub ty: Type,
+}
+
+/// 軸束縛の一括書き込みで準備評価する配列アクセス。
+#[derive(Clone)]
+pub(crate) struct AxisBulkInput {
+    pub array_id: usize,
+    pub elem_id: usize,
+    pub expr: CheckedExpression,
+    pub slots: Vec<AxisIndexSlot>,
+    pub location: Location,
+}
+
+/// 準備評価対象の配列アクセスにおける1次元分の添字。
+#[derive(Clone)]
+pub(crate) enum AxisIndexSlot {
+    /// 左辺で束縛した軸変数（`axis_index` は `axes` 内の添字）。
+    Axis {
+        axis_index: usize,
+        length_proven: bool,
+    },
+    /// 軸変数に依存しない固定添字。
+    Fixed {
+        local_id: usize,
+        expr: CheckedExpression,
+        bounds_proven: bool,
+        location: Location,
     },
 }
 

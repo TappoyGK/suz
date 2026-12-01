@@ -68,6 +68,18 @@ pub(crate) fn walk_expression<V: Visitor + ?Sized>(
             }
             walk_handler(visitor, fallback)?;
         }
+        ExpressionKind::MultiIndex {
+            target,
+            indices,
+            fallback,
+            ..
+        } => {
+            visitor.expression(target)?;
+            for index in indices {
+                visitor.expression(index)?;
+            }
+            walk_handler(visitor, fallback)?;
+        }
         ExpressionKind::Template(parts) | ExpressionKind::Panic(parts) => {
             for part in parts {
                 if let TemplatePart::Value(value) = part {

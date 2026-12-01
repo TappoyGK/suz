@@ -1,5 +1,6 @@
 //! 配列参照は実体の先頭と各次元の長さを持つ。確保前の評価と添字の短絡順序をここで保つ。
 mod bulk;
+mod bulk_axes;
 mod constant;
 use super::{
     ExpressionContext,
@@ -10,6 +11,7 @@ use crate::{
     check::{CheckedExpression, Value},
 };
 pub(super) use bulk::emit_bulk_write;
+pub(super) use bulk_axes::emit_axis_bulk_write;
 pub(super) use constant::{constant, constant_element};
 use std::fmt::Write;
 

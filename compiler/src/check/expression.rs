@@ -342,6 +342,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         | ExpressionKind::Not(_)
         | ExpressionKind::Logical { .. }
         | ExpressionKind::Comparison { .. } => Some(Type::Bool),
+        ExpressionKind::MultiIndex { .. } => None,
     }
 }
 
@@ -693,6 +694,15 @@ fn expression_checked(
                 super::function_values::invoke(expr, target, arguments, bindings, None)?
             }
             ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
+            ExpressionKind::MultiIndex { .. } => {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "array.index",
+                        "comma-separated array indexing is only allowed inside an axis-bound bulk write"
+                    ),
+                ));
+            }
             ExpressionKind::TextAppend { .. }
             | ExpressionKind::TextBuffer { .. }
             | ExpressionKind::Template(_) => super::text::expression(expr, required, bindings)?,

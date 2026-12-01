@@ -128,6 +128,104 @@ fn main() -> u8 {
 }
 ```
 
+### array-121 多次元配列の軸束縛と無添字の一括書き込み・転置・自己転置・固定添字・列挙型次元
+- 主根拠：`[array.bulk-axes]`
+- 補助根拠：`[array.bulk]`・`[array.bulk-eval]`・`[array.enum-type]`
+- 結果：正常終了
+
+```suz
+enum Wave: u8 { Saw, Square }
+enum Ch: u8 { Left, Right }
+
+fn main() -> u8 {
+    // 縦・横のブロードキャストと複合代入
+    fix a: .[f32; _, _] = .[[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]]
+    fix b: .[f32] = .[1.0, 2.0]
+    fix c: .[f32] = .[10.0, 20.0, 30.0]
+    fix out = new #[0.0 as f32; 2, 3]
+    out#[y, x] = a.[y, x] * 0.5 + b.[y]
+    if out.[0].[0] != 2.0 || out.[0].[2] != 4.0 || out.[1].[0] != 6.0 || out.[1].[2] != 8.0 { return 1 }
+    out#[y, x] += c.[x]
+    if out.[0].[0] != 12.0 || out.[1].[2] != 38.0 { return 2 }
+
+    // 転置と自己転置（[[1, 2], [3, 4]] -> [[1, 3], [3, 4]]）
+    fix src: .[i64; _, _] = .[[1, 2, 3], [4, 5, 6]]
+    fix tr = new #[0; 3, 2]
+    tr#[x, y] = src.[y, x]
+    if tr.[0].[1] != 4 || tr.[2].[0] != 3 || tr.[2].[1] != 6 { return 3 }
+    fix sq = new #[[1, 2], [3, 4]]
+    sq#[x, y] = sq.[y, x]
+    if sq.[0].[0] != 1 || sq.[0].[1] != 3 || sq.[1].[0] != 3 || sq.[1].[1] != 4 { return 4 }
+
+    // 固定添字（整数・列挙型）と列挙型の次元を含む多次元配列
+    fix frames: .[i64; _, _, _] = .[[[1, 2], [3, 4]], [[10, 20], [30, 40]]]
+    fix picked = new #[0; 2, 2]
+    fix t: len_t = 1
+    picked#[y, x] = frames.[t, y, x]
+    if picked.[0].[0] != 10 || picked.[1].[1] != 40 { return 5 }
+
+    fix buf = new #[1.0 as f32; Wave, 2]
+    fix gains: .[f32; Wave] = .[Wave.Saw: 2.0, Wave.Square: 3.0]
+    buf#[w, i] = buf.[w, i] * gains.[w]
+    if buf.[Wave.Saw].[1] != 2.0 || buf.[Wave.Square].[0] != 3.0 { return 6 }
+
+    fix samples = new #[0 as i32; 2, 2, Ch]
+    samples.[0].[1]#[Ch.Left] = 7
+    fix left = new #[0 as i32; 2, 2]
+    left#[y, x] = samples.[y, x, Ch.Left]
+    if left.[0].[1] != 7 || left.[1].[0] != 0 { return 7 }
+
+    // 軸を書かない多次元一括書き込みと最初の次元の切り出し
+    fix g = new #[[1, 2], [3, 4]]
+    fix h = new #[[10, 20], [30, 40]]
+    g#[] += h
+    if g.[0].[0] != 11 || g.[1].[1] != 44 { return 8 }
+    g#[0:1] = 99
+    if g.[0].[0] != 99 || g.[0].[1] != 99 || g.[1].[0] != 33 { return 9 }
+    return 0
+}
+```
+
+### array-124 軸束縛の左辺で既存の名前と重複する軸変数は拒否される
+- 主根拠：`[array.bulk-axes]`
+- 補助根拠：`[decl.shadowing]`
+- 結果：コンパイルエラー `[decl.shadowing]` 5:10
+
+```suz
+fn main() -> u8 {
+    fix out = new #[0; 2, 2]
+    fix a = new #[1; 2, 2]
+    fix y: len_t = 0
+    out#[y, x] = a.[y, x]
+    return 0
+}
+```
+
+### array-125 軸束縛の添字に軸変数を使う算術式は拒否される
+- 主根拠：`[array.bulk-axes]`
+- 結果：コンパイルエラー `[array.index]` 4:23
+
+```suz
+fn main() -> u8 {
+    fix out = new #[0; 2, 2]
+    fix a = new #[1; 2, 2]
+    out#[y, x] = a.[y + 1, x]
+    return 0
+}
+```
+
+### array-126 軸束縛の一括書き込み文の外でカンマ区切りの添字は使えない
+- 主根拠：`[array.bulk-axes]`
+- 結果：コンパイルエラー `[array.index]` 3:14
+
+```suz
+fn main() -> u8 {
+    fix g = new #[[1, 2], [3, 4]]
+    fix v = g.[0, 1] or 0
+    return 0
+}
+```
+
 ### array-079 構造体要素の配列への演算子メソッド適用と添字順の呼び出し順序
 - 主根拠：`[array.bulk-ops]`
 - 補助根拠：`[operator.method]`・`[operator.arith-boundary]`
@@ -401,6 +499,35 @@ fn main() -> u8 {
     fix out = new #[0; 3]
     fix src = new #[1, 2, 3, 4]
     out#[1:5] = src
+    return 0
+}
+```
+
+### array-122 空形状の多次元配列一括書き込みで形状不一致はパニックする
+- 主根拠：`[array.bulk-bounds]`
+- 補助根拠：`[array.bulk]`・`[rt.array-bounds]`
+- 結果：パニック `[rt.array-bounds]` 4:14
+
+```suz
+fn main() -> u8 {
+    fix out = new #[0; 0, 2]
+    fix src = new #[0; 0, 3]
+    out#[] = src
+    return 0
+}
+```
+
+### array-123 軸束縛一括書き込みの固定添字が範囲外なら書き込み前にパニックする
+- 主根拠：`[array.bulk-bounds]`
+- 補助根拠：`[array.bulk-axes]`・`[rt.array-bounds]`
+- 結果：パニック `[rt.array-bounds]` 5:26
+
+```suz
+fn main() -> u8 {
+    fix frames = new #[1; 2, 2, 2]
+    fix out = new #[0; 2, 2]
+    fix t: len_t = 2
+    out#[y, x] = frames.[t, y, x]
     return 0
 }
 ```

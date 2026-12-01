@@ -396,12 +396,13 @@ pub(super) fn slice_length_affine(
 }
 
 /// 書き込み先の対象長さ `out_len` と入力配列 `input` の長さが等しいことを静的に証明できるか判定する。
-pub(super) fn proves_same_length(
+pub(super) fn proves_same_dim_length(
     out_len: &Affine,
     input: &CheckedExpression,
+    axis: usize,
     scope: &Scope,
 ) -> bool {
-    let Some(input_len) = target_dim_affine(input, 0, scope) else {
+    let Some(input_len) = target_dim_affine(input, axis, scope) else {
         return false;
     };
     if out_len == &input_len {
@@ -484,10 +485,21 @@ pub(in crate::check) fn loop_array_index_bound(
     location: Location,
     scope: &mut Scope,
 ) {
+    axis_index_bound(index_id, array_expr, 0, location, scope);
+}
+
+/// 配列 `array_expr` の第 `axis` 次元について、`0 <= index_id < len(array_expr, axis)` を覚える。
+pub(in crate::check) fn axis_index_bound(
+    index_id: usize,
+    array_expr: &CheckedExpression,
+    axis: usize,
+    location: Location,
+    scope: &mut Scope,
+) {
     if !is_bounds_proof_array_term(array_expr, scope) {
         return;
     }
-    let Some(len_affine) = target_dim_affine(array_expr, 0, scope) else {
+    let Some(len_affine) = target_dim_affine(array_expr, axis, scope) else {
         return;
     };
     let i_term = Affine::term(Term::Local(index_id));

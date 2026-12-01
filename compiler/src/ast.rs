@@ -1005,6 +1005,18 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
             }
             patch_handler(fallback, ranges);
         }
+        ExpressionKind::MultiIndex {
+            target,
+            indices,
+            fallback,
+            ..
+        } => {
+            patch_expr(target, ranges);
+            for index in indices {
+                patch_expr(index, ranges);
+            }
+            patch_handler(fallback, ranges);
+        }
         ExpressionKind::Template(parts) | ExpressionKind::Panic(parts) => {
             for part in parts {
                 if let TemplatePart::Value(v) = part {
@@ -1287,6 +1299,7 @@ pub(crate) enum BulkSelector {
         start: Option<Box<Expression>>,
         end: Option<Box<Expression>>,
     },
+    Axes(Vec<(String, Location)>),
 }
 
 /// 代入文の読み出しと右辺を、算術またはtext追記として組み立てる。
@@ -1645,6 +1658,13 @@ pub(crate) enum ExpressionKind {
         start: Option<Box<Expression>>,
         end: Option<Box<Expression>>,
         index: bool,
+        fallback: Option<FailureHandler>,
+        fallback_location: Option<Location>,
+    },
+    /// 軸束縛の一括書き込み内だけで許すカンマ区切りの多次元添字（`a.[y, x]`）。
+    MultiIndex {
+        target: Box<Expression>,
+        indices: Vec<Expression>,
         fallback: Option<FailureHandler>,
         fallback_location: Option<Location>,
     },
