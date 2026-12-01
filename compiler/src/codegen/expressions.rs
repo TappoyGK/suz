@@ -420,8 +420,8 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
         } => {
             let value = expression(target, context);
             let array = context.arrays.get(target.ty.array_id().unwrap());
-            if let Some(enum_ty) = array.dims[dimension] {
-                format!("((void)({value}), (int32_t){})", enum_ty.count)
+            if let Some(dim_ty) = array.dims[dimension] {
+                format!("((void)({value}), (int32_t){})", dim_ty.count_i128())
             } else {
                 let ridx = array.runtime_dim_index(dimension).unwrap();
                 format!("({value}).lengths[{ridx}]")
@@ -449,8 +449,8 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             // 実体またはビューが保持する個数、または列挙型次元の定数個数を使う。オペランドは一度だけ評価する。
             if let Some(id) = inner.ty.array_id() {
                 let array = context.arrays.get(id);
-                if let Some(enum_ty) = array.first_enum() {
-                    format!("((void)({value}), (int32_t){})", enum_ty.count)
+                if let Some(dim_ty) = array.first_index_type() {
+                    format!("((void)({value}), (int32_t){})", dim_ty.count_i128())
                 } else {
                     format!("({value}).lengths[0]")
                 }

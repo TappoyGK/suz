@@ -62,21 +62,26 @@ impl Parser<'_, '_> {
                             dims.push(None);
                         }
                         Kind::Ident(name) if super::names::is_type_spelling(name) => {
-                            let Some(decl) = parser
+                            if let Some(decl) = parser
                                 .enum_names
                                 .get(name)
                                 .map(|&id| &parser.enums[id])
                                 .filter(|d| !d.ty.is_error)
-                            else {
+                            {
+                                dims.push(Some(crate::ast::arrays::ArrayIndexType::Enum(decl.ty)));
+                            } else if let Some(decl) =
+                                parser.range_names.get(name).map(|&id| &parser.ranges[id])
+                            {
+                                dims.push(Some(crate::ast::arrays::ArrayIndexType::Range(decl.ty)));
+                            } else {
                                 return Err(parser.error(
                                     ErrorKind::InvalidSource,
                                     crate::diagnostic!(
                                         "array.enum-dimension",
-                                        "unknown enum type '{name}' in array dimension"
+                                        "unknown index type '{name}' in array dimension"
                                     ),
                                 ));
-                            };
-                            dims.push(Some(decl.ty));
+                            }
                         }
                         Kind::Ident(name) if names => {
                             let location = parser.location();

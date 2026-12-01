@@ -55,22 +55,22 @@ pub(in crate::check) fn check(
             ),
         ));
     }
-    let (target_dims, target_enum, out_elem_ty) = {
+    let (target_dims, target_index_ty, out_elem_ty) = {
         let arrays = context.bindings.structs.arrays.borrow();
         let target_array = arrays.get(target_array_id);
         (
             target_array.dims.clone(),
-            target_array.first_enum(),
+            target_array.first_index_type(),
             target_array.element,
         )
     };
     if let BulkSelector::Axes(axes) = &bulk.selector {
         return super::bulk_axes::check(bulk, axes, target, target_dims, out_elem_ty, context);
     }
-    if target_enum.is_some() && matches!(bulk.selector, BulkSelector::Slice { .. }) {
+    if target_index_ty.is_some() && matches!(bulk.selector, BulkSelector::Slice { .. }) {
         return Err(bulk.location.error(
             ErrorKind::InvalidSource,
-            crate::diagnostic!("array.enum-index", "enum-indexed arrays cannot be sliced"),
+            crate::diagnostic!("array.enum-index", "index-typed arrays cannot be sliced"),
         ));
     }
 
@@ -327,7 +327,7 @@ pub(in crate::check) fn check_mask(
         let target_array = arrays.get(target_array_id);
         (
             target_array.rank(),
-            target_array.first_enum(),
+            target_array.first_index_type(),
             target_array.element,
         )
     };
@@ -464,7 +464,7 @@ pub(in crate::check) fn check_mask(
 struct Lowerer<'a, 'b> {
     context: &'a mut StatementContext<'b>,
     out_dims_affine: Vec<Option<super::facts::Affine>>,
-    target_dims: Vec<Option<crate::ast::EnumType>>,
+    target_dims: Vec<Option<crate::ast::arrays::ArrayIndexType>>,
     inputs: Vec<BulkInput>,
     temp_names: Vec<String>,
 }

@@ -16,8 +16,66 @@ use super::{
 };
 use crate::{
     Diagnostic, ErrorKind,
-    ast::{Expression, ExpressionKind, FailureHandler, Type},
+    ast::{Expression, ExpressionKind, FailureHandler, Location, Type, arrays::ArrayIndexType},
 };
+
+pub(super) fn resolve_index_type(
+    name: &str,
+    location: Location,
+    scope: &Scope,
+) -> Result<ArrayIndexType, Diagnostic> {
+    if let Some(&id) = scope.enum_names.get(name)
+        && !scope.enums[id].ty.is_error
+    {
+        return Ok(ArrayIndexType::Enum(scope.enums[id].ty));
+    }
+    if let Some(&id) = scope.range_names.get(name) {
+        let dim = ArrayIndexType::Range(scope.ranges[id].ty);
+        if dim.count_len().is_none() {
+            return Err(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "array.layout",
+                    "range type '{name}' has too many elements for an array dimension"
+                ),
+            ));
+        }
+        return Ok(dim);
+    }
+    Err(location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "array.enum-dimension",
+            "unknown index type '{name}' in array dimension"
+        ),
+    ))
+}
+
+pub(super) fn check_typed_index(
+    index_expr: &Expression,
+    dim_ty: ArrayIndexType,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    match dim_ty {
+        ArrayIndexType::Enum(enum_ty) => {
+            let value = expression::expression(index_expr, None, scope)?;
+            if value.ty != Type::Enum(enum_ty) {
+                return Err(index_expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "array.enum-index",
+                        "enum-indexed array requires an index of type '{}'",
+                        scope.enums[enum_ty.id].name
+                    ),
+                ));
+            }
+            Ok(value)
+        }
+        ArrayIndexType::Range(range_ty) => {
+            expression::coerced(index_expr, Some(Type::Range(range_ty)), scope)
+        }
+    }
+}
 
 pub(super) fn initializer(
     expr: &Expression,
@@ -42,7 +100,7 @@ pub(super) fn initializer(
         _ => None,
     };
 
-    let mut dim_enums: Vec<Option<crate::ast::EnumType>> = Vec::new();
+    let mut dim_types: Vec<Option<ArrayIndexType>> = Vec::new();
     let mut depth_bracket_slots: Vec<Option<Vec<Vec<usize>>>> = Vec::new();
     let mut checked_lengths = Vec::new();
 
@@ -51,24 +109,12 @@ pub(super) fn initializer(
             if let ExpressionKind::Name(name) = &length.kind
                 && crate::parser::names::is_type_spelling(name)
             {
-                let Some(decl) = scope
-                    .enums
-                    .iter()
-                    .find(|d| &d.name == name && !d.ty.is_error)
-                else {
-                    return Err(length.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "array.enum-dimension",
-                            "unknown enum type '{name}' in array initializer"
-                        ),
-                    ));
-                };
-                dim_enums.push(Some(decl.ty));
+                let dim = resolve_index_type(name, length.location, scope)?;
+                dim_types.push(Some(dim));
                 checked_lengths.push(CheckedExpression {
                     ty: Type::Integer(crate::ast::IntegerType::Len),
                     value: Value::Integer {
-                        value: decl.ty.count as i128,
+                        value: dim.count_i128(),
                         minus: None,
                     },
                 });
@@ -88,7 +134,7 @@ pub(super) fn initializer(
                         crate::diagnostic!("array.layout", "array dimension is outside len_t"),
                     ));
                 }
-                dim_enums.push(None);
+                dim_types.push(None);
                 checked_lengths.push(v);
             }
         }
@@ -183,7 +229,7 @@ pub(super) fn initializer(
                     all_slots.push(bracket_slots);
                 }
                 let enum_ty = enum_ty.unwrap();
-                dim_enums.push(Some(enum_ty));
+                dim_types.push(Some(ArrayIndexType::Enum(enum_ty)));
                 depth_bracket_slots.push(Some(all_slots));
                 checked_lengths.push(CheckedExpression {
                     ty: Type::Integer(crate::ast::IntegerType::Len),
@@ -195,14 +241,37 @@ pub(super) fn initializer(
             } else {
                 let length = &lengths[depth];
                 let v = expression::expression(length, None, scope)?;
-                dim_enums.push(None);
+                let expected_range = expected_array
+                    .as_ref()
+                    .filter(|arr| arr.rank() == key_groups.len())
+                    .and_then(|arr| arr.dims[depth])
+                    .filter(|d| matches!(d, ArrayIndexType::Range(_)));
+                if let Some(dim @ ArrayIndexType::Range(r)) = expected_range {
+                    let actual = constants::constant_integer(&v)?;
+                    let expected_count = dim.count_i128();
+                    if actual != Some(expected_count) {
+                        return Err(expr.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "array.enum-init",
+                                "array initializer has {} elements, expected {} for range '{}'",
+                                actual.unwrap_or(0),
+                                expected_count,
+                                scope.ranges[r.id].name
+                            ),
+                        ));
+                    }
+                    dim_types.push(Some(dim));
+                } else {
+                    dim_types.push(None);
+                }
                 depth_bracket_slots.push(None);
                 checked_lengths.push(v);
             }
         }
     }
 
-    let slots = if !*repeated && dim_enums.iter().any(Option::is_some) {
+    let slots = if !*repeated && depth_bracket_slots.iter().any(Option::is_some) {
         let rank = checked_lengths.len();
         let dim_lens: Vec<usize> = checked_lengths
             .iter()
@@ -250,19 +319,24 @@ pub(super) fn initializer(
                 ),
             ));
         }
-        if array.dims != dim_enums {
-            let has_enum =
-                array.dims.iter().any(Option::is_some) || dim_enums.iter().any(Option::is_some);
-            if !has_enum && array.rank() != dim_enums.len() {
+        if array.dims != dim_types {
+            let has_typed_dim =
+                array.dims.iter().any(Option::is_some) || dim_types.iter().any(Option::is_some);
+            if !has_typed_dim && array.rank() != dim_types.len() {
                 return Err(expr.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array rank does not match the required type"),
                 ));
             }
-            let message = if dim_enums.iter().any(Option::is_some) {
+            let message = if dim_types.iter().any(Option::is_some) {
                 crate::diagnostic!(
                     "array.enum-init",
-                    "enum-indexed array type does not match the required type"
+                    "index-typed array does not match the required type"
+                )
+            } else if *repeated {
+                crate::diagnostic!(
+                    "array.enum-init",
+                    "index-typed arrays require '; TypeName' in repeated initializers"
                 )
             } else {
                 crate::diagnostic!(
@@ -337,11 +411,15 @@ pub(super) fn initializer(
         }
     }
     let rank = checked_lengths.len();
+    let dim_offsets = dim_types
+        .iter()
+        .map(|d| d.map_or(0, ArrayIndexType::min_value))
+        .collect();
     let ty = scope
         .structs
         .arrays
         .borrow_mut()
-        .intern_dims(element, dim_enums, *soa);
+        .intern_dims(element, dim_types, *soa);
     Ok(CheckedExpression {
         ty,
         value: Value::Array {
@@ -352,6 +430,7 @@ pub(super) fn initializer(
                 origins: (0..rank).map(|axis| (expr.location, axis)).collect(),
                 constant_counts,
                 slots,
+                dim_offsets,
             }),
         },
     })
@@ -469,18 +548,8 @@ fn access(
                 let ExpressionKind::Slice { start: Some(i), .. } = &step.kind else {
                     unreachable!()
                 };
-                if let Some(enum_ty) = array.dims[axis] {
-                    let value = expression::expression(i, None, scope)?;
-                    if value.ty != Type::Enum(enum_ty) {
-                        return Err(i.location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "array.enum-index",
-                                "enum-indexed array requires an index of type '{}'",
-                                scope.enums[enum_ty.id].name
-                            ),
-                        ));
-                    }
+                if let Some(dim_ty) = array.dims[axis] {
+                    let value = check_typed_index(i, dim_ty, scope)?;
                     checked.push((value, step.location, true));
                     continue;
                 }
@@ -533,12 +602,12 @@ fn access(
             else {
                 unreachable!()
             };
-            if !*index && array.first_enum().is_some() {
+            if !*index && array.first_index_type().is_some() {
                 return Err(step.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "array.enum-index",
-                        "slicing is not supported for enum-indexed arrays"
+                        "slicing is not supported for index-typed arrays"
                     ),
                 ));
             }
@@ -552,19 +621,9 @@ fn access(
             } else {
                 target.ty
             };
-            let (start, end, proven) = if *index && let Some(enum_ty) = array.first_enum() {
+            let (start, end, proven) = if *index && let Some(dim_ty) = array.first_index_type() {
                 let index_expr = start.as_ref().unwrap();
-                let value = expression::expression(index_expr, None, scope)?;
-                if value.ty != Type::Enum(enum_ty) {
-                    return Err(index_expr.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "array.enum-index",
-                            "enum-indexed array requires an index of type '{}'",
-                            scope.enums[enum_ty.id].name
-                        ),
-                    ));
-                }
+                let value = check_typed_index(index_expr, dim_ty, scope)?;
                 (Some(Box::new(value)), None, true)
             } else {
                 let start = start

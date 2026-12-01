@@ -9,8 +9,9 @@ use super::{bounds, bulk, bulk_init::BulkLocalsGuard};
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
-        BulkInitAxis, EnumType, Expression, ExpressionKind, FailureHandler, FieldInitializer,
-        IntegerType, Location, MatchArm, Statement, TemplatePart, Type,
+        BulkInitAxis, Expression, ExpressionKind, FailureHandler, FieldInitializer, IntegerType,
+        Location, MatchArm, Statement, TemplatePart, Type,
+        arrays::ArrayIndexType,
         visit::{Visitor, walk_expression},
     },
     check::{
@@ -26,7 +27,7 @@ use crate::{
 
 pub(super) struct PreparedAxes {
     pub lowered_rhs: Expression,
-    pub resolved_dims: Vec<Option<EnumType>>,
+    pub resolved_dims: Vec<Option<ArrayIndexType>>,
     pub axis_affines: Vec<Option<super::facts::Affine>>,
     pub checked_axes: Vec<CheckedBulkInitAxis>,
     pub inputs: Vec<AxisBulkInput>,
@@ -60,8 +61,8 @@ pub(super) fn prepare_axes<'a>(
         axis_map.insert(axis.name.clone(), idx);
     }
 
-    // 1. 明示長（`軸: 長さ` または `軸: 列挙型`）を左から右へ検査する（[array.layout] に従い定数の不正を拒否）。
-    let mut axis_dims: Vec<Option<Option<EnumType>>> = vec![None; axes.len()];
+    // 1. 明示長（`軸: 長さ` または `軸: 列挙型/値域制限型`）を左から右へ検査する（[array.layout] に従い定数の不正を拒否）。
+    let mut axis_dims: Vec<Option<Option<ArrayIndexType>>> = vec![None; axes.len()];
     let mut axis_affines: Vec<Option<super::facts::Affine>> = vec![None; axes.len()];
     let mut explicit_lengths: Vec<Option<(usize, CheckedExpression, Location)>> =
         vec![None; axes.len()];
@@ -74,21 +75,8 @@ pub(super) fn prepare_axes<'a>(
         if let ExpressionKind::Name(type_name) = &len_expr.kind
             && crate::parser::names::is_type_spelling(type_name)
         {
-            let Some(decl) = scope
-                .enum_names
-                .get(type_name.as_str())
-                .map(|&id| &scope.enums[id])
-                .filter(|decl| !decl.ty.is_error)
-            else {
-                return Err(len_expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "array.enum-dimension",
-                        "unknown enum type '{type_name}' in array dimension"
-                    ),
-                ));
-            };
-            axis_dims[d] = Some(Some(decl.ty));
+            let dim = super::resolve_index_type(type_name, len_expr.location, scope)?;
+            axis_dims[d] = Some(Some(dim));
             continue;
         }
         let checked_len = expression::expression(len_expr, None, scope)?;
@@ -133,7 +121,7 @@ pub(super) fn prepare_axes<'a>(
     } = lowerer;
 
     // 3. すべての軸で長さと添字種別が確定していることを検証する。
-    let mut resolved_dims: Vec<Option<EnumType>> = Vec::with_capacity(axes.len());
+    let mut resolved_dims: Vec<Option<ArrayIndexType>> = Vec::with_capacity(axes.len());
     for (d, axis) in axes.iter().enumerate() {
         let Some(dim_kind) = axis_dims[d] else {
             return Err(axis.location.error(
@@ -158,7 +146,7 @@ pub(super) fn prepare_axes<'a>(
     for (d, axis) in axes.iter().enumerate() {
         let local_id = scope.alloc_bulk_id();
         let ty = resolved_dims[d]
-            .map(Type::Enum)
+            .map(ArrayIndexType::ty)
             .unwrap_or(Type::Integer(IntegerType::Len));
         guard.insert(
             axis.name.clone(),
@@ -193,7 +181,7 @@ pub(super) fn check(
     axes: &[BulkInitAxis],
     value: &Expression,
     soa: bool,
-    expected_array: Option<(Type, Vec<Option<EnumType>>, bool)>,
+    expected_array: Option<(Type, Vec<Option<ArrayIndexType>>, bool)>,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     if let Some((_, exp_dims, _)) = &expected_array
@@ -277,8 +265,8 @@ pub(super) fn check(
     let mut count = Some(1_u64);
     let minimum = super::minimum_size(element_value.ty, scope);
     for (d, axis) in checked_axes.iter().enumerate().rev() {
-        let dim_const = if let Some(enum_ty) = resolved_dims[d] {
-            Some(enum_ty.count as i128)
+        let dim_const = if let Some(dim_ty) = resolved_dims[d] {
+            Some(dim_ty.count_i128())
         } else if let Some((_, expr, _)) = &axis.explicit_length {
             constants::constant_integer(expr)?
         } else {
@@ -326,7 +314,7 @@ struct AxisInitLowerer<'a, 'b> {
     scope: &'a Scope,
     guard: &'b mut BulkLocalsGuard<'a>,
     axis_map: HashMap<String, usize>,
-    axis_dims: Vec<Option<Option<EnumType>>>,
+    axis_dims: Vec<Option<Option<ArrayIndexType>>>,
     axis_affines: Vec<Option<super::facts::Affine>>,
     inferred_from: Vec<Option<(usize, usize)>>,
     inputs: Vec<AxisBulkInput>,
@@ -455,19 +443,8 @@ impl AxisInitLowerer<'_, '_> {
                     axis_index,
                     length_proven,
                 });
-            } else if let Some(enum_ty) = in_dims[dim] {
-                let checked_idx =
-                    expression::expression(idx, Some(Type::Enum(enum_ty)), self.scope)?;
-                if checked_idx.ty != Type::Enum(enum_ty) {
-                    return Err(idx.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "array.enum-index",
-                            "enum-indexed array requires an index of type '{}'",
-                            self.scope.enums[enum_ty.id].name
-                        ),
-                    ));
-                }
+            } else if let Some(dim_ty) = in_dims[dim] {
+                let checked_idx = super::check_typed_index(idx, dim_ty, self.scope)?;
                 let local_id = self.scope.alloc_bulk_id();
                 slots.push(AxisIndexSlot::Fixed {
                     local_id,

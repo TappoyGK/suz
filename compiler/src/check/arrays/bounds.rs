@@ -336,6 +336,20 @@ pub(in crate::check) fn target_dim_info(
     axis: usize,
     scope: &Scope,
 ) -> (Option<i128>, Option<Affine>) {
+    if let Some(id) = target.ty.array_id()
+        && let Some(dim_ty) = scope
+            .structs
+            .arrays
+            .borrow()
+            .get(id)
+            .dims
+            .get(axis)
+            .copied()
+            .flatten()
+    {
+        let count = dim_ty.count_i128();
+        return (Some(count), Some(Affine::constant(count)));
+    }
     if let Some(dim) = target_dimension(target, axis, scope) {
         return (dim.known(), Some(dim_to_affine(dim)));
     }

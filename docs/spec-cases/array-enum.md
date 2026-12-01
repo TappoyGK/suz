@@ -451,3 +451,157 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### array-138 値域制限型添字配列の宣言・位置列挙・反復初期化・len・算術式添字
+- 主根拠：`[array.enum-type]`
+- 補助根拠：`[array.enum-init]`、`[array.enum-index]`、`[array.enum-len]`
+- 結果：正常終了
+
+```suz
+range Month: u8 = 1..=12
+
+fix DAYS: .[u8; Month] = .[31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+fn next_days(m: Month) -> u8 {
+    return DAYS.[m + 1 or 1]
+}
+
+fn main() -> u8 {
+    if len DAYS != 12 { return 1 }
+    if DAYS.[1] != 31 || DAYS.[2] != 28 || DAYS.[12] != 31 { return 2 }
+    if next_days(1) != 28 || next_days(12) != 31 { return 3 }
+
+    fix counts = new #[0 as i32; Month]
+    counts#[1] = 10
+    counts#[12] = 20
+    if len counts != 12 || counts.[1] != 10 || counts.[12] != 20 || counts.[6] != 0 { return 4 }
+    return 0
+}
+```
+
+### array-139 負の下限や基底型境界付近の値域制限型添字配列と2変数反復
+- 主根拠：`[array.enum-iteration]`
+- 補助根拠：`[array.enum-type]`、`[array.enum-index]`、`[array.enum-len]`
+- 結果：正常終了
+
+```suz
+range Step: i8 = -1..=1
+range HighU64: u64 = 18446744073709551614..<18446744073709551616
+range LowI64: i64 = -9223372036854775808..=-9223372036854775807
+
+fn main() -> u8 {
+    fix w: .[i32; Step] = .[10, 20, 30]
+    if len w != 3 || w.[-1] != 10 || w.[0] != 20 || w.[1] != 30 { return 1 }
+
+    var acc: i32 = 0
+    for s, v in w {
+        acc = acc + s * v or return 2
+    }
+    if acc != 20 { return 3 }
+
+    var rev_order: i32 = 0
+    rev s, v in w {
+        rev_order = rev_order * 100 + (s + 2) * 10 + v / 10 or return 4
+    }
+    if rev_order != 332211 { return 5 }
+
+    fix hi: .[u8; HighU64] = .[7, 9]
+    if len hi != 2 || hi.[18446744073709551614] != 7 || hi.[18446744073709551615] != 9 { return 6 }
+
+    fix lo: .[u8; LowI64] = .[4, 6]
+    if len lo != 2 || lo.[-9223372036854775808] != 4 || lo.[-9223372036854775807] != 6 { return 7 }
+    return 0
+}
+```
+
+### array-140 値域制限型添字配列の一括配列生成・一括書き込み・リダクション
+- 主根拠：`[array.bulk-axes]`
+- 補助根拠：`[array.bulk-new]`、`[array.reduction]`、`[array.enum-type]`
+- 結果：正常終了
+
+```suz
+range Month: u8 = 1..=12
+range Step: i8 = -1..=1
+
+fn main() -> u8 {
+    fix squares: #[i32; Month] = new #[m: Month => m * m]
+    if squares.[1] != 1 || squares.[12] != 144 { return 1 }
+
+    fix total: i32 = sum[m: Month => squares.[m]]
+    if total != 650 { return 2 }
+
+    fix grid = new #[m: Month, s: Step => (m as i32) * 10 + s]
+    grid#[m, s] += 100
+    if grid.[1].[(-1)] != 109 || grid.[12].[1] != 221 { return 3 }
+
+    fix row_min: i32 = min[s: Step => grid.[1].[s]]
+    fix row_max: i32 = max[s: Step => grid.[1].[s]]
+    if row_min != 109 || row_max != 111 { return 4 }
+    return 0
+}
+```
+
+### array-141 値域制限型と列挙型・長さ次元を混在させた多次元配列と切り出し・SoA
+- 主根拠：`[array.enum-index]`
+- 補助根拠：`[array.enum-type]`、`[array.slice]`、`[array.soa-type]`
+- 結果：正常終了
+
+```suz
+enum Ch: u8 { Left, Right }
+range Note: u8 = 60..<64
+
+struct Voice {
+    gain: i32,
+    pan: i8,
+}
+
+fn main() -> u8 {
+    fix table: #[i32; _, Note] = new #[0; 3, Note]
+    table.[1]#[60] = 11
+    table.[1]#[63] = 22
+    fix tail = table.[1:3]
+    if len tail != 2 || len tail.[0] != 4 || tail.[0].[60] != 11 || tail.[0].[63] != 22 { return 1 }
+
+    fix mix: .[i32; Ch, Note] = .[
+        Ch.Left:  [1, 2, 3, 4],
+        Ch.Right: [5, 6, 7, 8],
+    ]
+    if mix.[Ch.Left].[60] != 1 || mix.[Ch.Right].[63] != 8 { return 2 }
+
+    fix voices = new soa #[Voice { gain: 0, pan: 0 }; Note]
+    voices.[60]#gain = 50
+    voices.[63]#pan = -1
+    if len voices.gain != 4 || voices.gain.[60] != 50 || voices.pan.[63] != -1 { return 3 }
+    return 0
+}
+```
+
+### array-142 要素数がlen_tの上限を超える値域制限型は配列の添字にできない
+- 主根拠：`[array.layout]`
+- 補助根拠：`[array.enum-type]`
+- 結果：コンパイルエラー `[array.layout]` 4:28
+
+```suz
+range Huge: u64 = 0..=18446744073709551615
+
+fn main() -> u8 {
+    fix a = new #[0 as u8; Huge]
+    return 0
+}
+```
+
+### array-143 同じ値域でも別の値域制限型の配列は暗黙変換できない
+- 主根拠：`[array.type]`
+- 補助根拠：`[array.enum-type]`
+- 結果：コンパイルエラー `[type.expected]` 6:28
+
+```suz
+range StepA: i8 = -1..=1
+range StepB: i8 = -1..=1
+
+fn main() -> u8 {
+    fix a: .[i32; StepA] = .[1, 2, 3]
+    fix b: .[i32; StepB] = a
+    return 0
+}
+```

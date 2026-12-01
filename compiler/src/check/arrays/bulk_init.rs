@@ -6,7 +6,7 @@
 use super::{bounds, bulk};
 use crate::{
     Diagnostic, ErrorKind,
-    ast::{EnumType, Expression, ExpressionKind, FailureHandler, Location, Type},
+    ast::{Expression, ExpressionKind, FailureHandler, Location, Type, arrays::ArrayIndexType},
     check::{
         expression,
         ir::{BulkInput, CheckedArrayBulkInit, CheckedBulkInitKind, CheckedExpression, Value},
@@ -74,10 +74,10 @@ pub(in crate::check) fn infer_type(
                 .array_reference(true),
         );
     }
-    let mut dims: Vec<Option<EnumType>> = Vec::with_capacity(axes.len());
+    let mut dims: Vec<Option<ArrayIndexType>> = Vec::with_capacity(axes.len());
     let mut guard = BulkLocalsGuard::new(scope);
     for axis in axes {
-        let enum_ty = axis.length.as_ref().and_then(|len_expr| {
+        let dim_ty = axis.length.as_ref().and_then(|len_expr| {
             if let ExpressionKind::Name(name) = &len_expr.kind
                 && crate::parser::names::is_type_spelling(name)
             {
@@ -86,14 +86,20 @@ pub(in crate::check) fn infer_type(
                     .get(name.as_str())
                     .map(|&id| &scope.enums[id])
                     .filter(|d| !d.ty.is_error)
-                    .map(|d| d.ty)
+                    .map(|d| ArrayIndexType::Enum(d.ty))
+                    .or_else(|| {
+                        scope
+                            .range_names
+                            .get(name.as_str())
+                            .map(|&id| ArrayIndexType::Range(scope.ranges[id].ty))
+                    })
             } else {
                 None
             }
         });
-        dims.push(enum_ty);
-        let ty = enum_ty
-            .map(Type::Enum)
+        dims.push(dim_ty);
+        let ty = dim_ty
+            .map(ArrayIndexType::ty)
             .unwrap_or(Type::Integer(crate::ast::IntegerType::Len));
         guard.insert(
             axis.name.clone(),
@@ -119,8 +125,8 @@ pub(in crate::check) fn infer_type(
 fn infer_unindexed_shape_and_elem(
     expr: &Expression,
     scope: &Scope,
-) -> Option<(Vec<Option<EnumType>>, Type)> {
-    fn first_array_dims(expr: &Expression, scope: &Scope) -> Option<Vec<Option<EnumType>>> {
+) -> Option<(Vec<Option<ArrayIndexType>>, Type)> {
+    fn first_array_dims(expr: &Expression, scope: &Scope) -> Option<Vec<Option<ArrayIndexType>>> {
         if let Some(ty) = expression::operand_type(expr, scope)
             && !ty.is_nilable()
             && let Some(id) = ty.array_id()
@@ -288,7 +294,7 @@ impl Drop for BulkLocalsGuard<'_> {
 
 pub(super) struct LoweredUnindexed {
     pub lowered: Expression,
-    pub dims: Vec<Option<EnumType>>,
+    pub dims: Vec<Option<ArrayIndexType>>,
     pub inputs: Vec<BulkInput>,
 }
 
@@ -330,7 +336,7 @@ fn check_unindexed(
     location: Location,
     value: &Expression,
     soa: bool,
-    expected_array: Option<(Type, Vec<Option<EnumType>>, bool)>,
+    expected_array: Option<(Type, Vec<Option<ArrayIndexType>>, bool)>,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     let expected_elem = expected_array.as_ref().map(|(e, _, _)| *e);
@@ -397,7 +403,7 @@ struct UnindexedInitLowerer<'a, 'b> {
     scope: &'a Scope,
     guard: &'b mut BulkLocalsGuard<'a>,
     allow_mask: bool,
-    first_dims: Option<Vec<Option<EnumType>>>,
+    first_dims: Option<Vec<Option<ArrayIndexType>>>,
     first_dims_affine: Vec<Option<super::facts::Affine>>,
     inputs: Vec<BulkInput>,
 }

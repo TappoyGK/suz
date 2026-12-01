@@ -332,7 +332,11 @@ impl Scope {
                 let (element_ty, soa, dims) = {
                     let arrays = self.structs.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.soa, array.format_dims(&self.enums))
+                    (
+                        array.element,
+                        array.soa,
+                        array.format_dims(&self.enums, &self.ranges),
+                    )
                 };
                 let element = self.type_name(element_ty);
                 let soa = if soa { "soa " } else { "" };
@@ -350,7 +354,11 @@ impl Scope {
                 let (element_ty, soa, dims) = {
                     let arrays = self.structs.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.soa, array.format_dims(&self.enums))
+                    (
+                        array.element,
+                        array.soa,
+                        array.format_dims(&self.enums, &self.ranges),
+                    )
                 };
                 let element = self.type_name(element_ty);
                 let soa = if soa { "soa " } else { "" };

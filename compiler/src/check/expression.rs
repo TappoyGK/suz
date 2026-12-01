@@ -55,7 +55,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             let element = values
                 .first()
                 .map(|v| operand_type(v, bindings).unwrap_or_else(|| default_type(v, bindings)))?;
-            let dims: Vec<Option<crate::ast::EnumType>> = if *repeated {
+            let dims: Vec<Option<crate::ast::arrays::ArrayIndexType>> = if *repeated {
                 lengths
                     .iter()
                     .map(|length| match &length.kind {
@@ -63,10 +63,18 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
                             if crate::parser::names::is_type_spelling(name) =>
                         {
                             bindings
-                                .enums
-                                .iter()
-                                .find(|d| &d.name == name && !d.ty.is_error)
-                                .map(|d| d.ty)
+                                .enum_names
+                                .get(name.as_str())
+                                .map(|&id| &bindings.enums[id])
+                                .filter(|d| !d.ty.is_error)
+                                .map(|d| crate::ast::arrays::ArrayIndexType::Enum(d.ty))
+                                .or_else(|| {
+                                    bindings.range_names.get(name.as_str()).map(|&id| {
+                                        crate::ast::arrays::ArrayIndexType::Range(
+                                            bindings.ranges[id].ty,
+                                        )
+                                    })
+                                })
                         }
                         _ => None,
                     })
@@ -84,7 +92,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
                                     .enums
                                     .iter()
                                     .find(|d| &d.name == enum_name && !d.ty.is_error)
-                                    .map(|d| d.ty),
+                                    .map(|d| crate::ast::arrays::ArrayIndexType::Enum(d.ty)),
                                 _ => None,
                             })
                     })

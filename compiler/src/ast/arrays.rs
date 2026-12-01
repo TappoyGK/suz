@@ -1,11 +1,62 @@
-//! 配列の要素型・次元数・次元ごとの添字列挙型を共通化する。長さの次元の値は型に含めない。
-use super::{EnumDeclaration, EnumType, Type};
+//! 配列の要素型・次元数・次元ごとの添字の型（列挙型・値域制限型）を共通化する。長さの次元の値は型に含めない。
+use super::{EnumDeclaration, EnumType, RangeDeclaration, RangeType, Type};
 use std::collections::BTreeMap;
+
+/// 配列の「添字の型の次元」に指定できる型（列挙型または値域制限型）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ArrayIndexType {
+    Enum(EnumType),
+    Range(RangeType),
+}
+
+impl ArrayIndexType {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Enum(ty) => Type::Enum(ty),
+            Self::Range(ty) => Type::Range(ty),
+        }
+    }
+
+    pub fn count_i128(self) -> i128 {
+        match self {
+            Self::Enum(ty) => ty.count as i128,
+            Self::Range(ty) => {
+                let (lo, hi) = ty.bounds();
+                hi - lo + 1
+            }
+        }
+    }
+
+    pub fn count_len(self) -> Option<i32> {
+        let count = self.count_i128();
+        (count <= i128::from(i32::MAX)).then_some(count as i32)
+    }
+
+    pub fn min_value(self) -> i128 {
+        match self {
+            Self::Enum(_) => 0,
+            Self::Range(ty) => ty.bounds().0,
+        }
+    }
+
+    pub fn name<'a>(self, enums: &'a [EnumDeclaration], ranges: &'a [RangeDeclaration]) -> &'a str {
+        match self {
+            Self::Enum(ty) => enums[ty.id].name.as_str(),
+            Self::Range(ty) => ranges[ty.id].name.as_str(),
+        }
+    }
+
+    pub fn patch_ranges(&mut self, ranges: &[RangeDeclaration]) {
+        if let Self::Range(ty) = self {
+            *ty = ranges[ty.id].ty;
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ArrayType {
     pub element: Type,
-    pub dims: Vec<Option<EnumType>>,
+    pub dims: Vec<Option<ArrayIndexType>>,
     pub soa: bool,
 }
 
@@ -14,11 +65,11 @@ impl ArrayType {
         self.dims.len()
     }
 
-    pub fn first_enum(&self) -> Option<EnumType> {
+    pub fn first_index_type(&self) -> Option<ArrayIndexType> {
         self.dims.first().copied().flatten()
     }
 
-    pub fn sub_dims(&self) -> Vec<Option<EnumType>> {
+    pub fn sub_dims(&self) -> Vec<Option<ArrayIndexType>> {
         self.dims[1..].to_vec()
     }
 
@@ -32,7 +83,11 @@ impl ArrayType {
             .then(|| self.dims[..axis].iter().filter(|d| d.is_none()).count())
     }
 
-    pub fn format_dims(&self, enums: &[EnumDeclaration]) -> Option<String> {
+    pub fn format_dims(
+        &self,
+        enums: &[EnumDeclaration],
+        ranges: &[RangeDeclaration],
+    ) -> Option<String> {
         if self.dims.len() == 1 && self.dims[0].is_none() {
             return None;
         }
@@ -40,7 +95,7 @@ impl ArrayType {
             self.dims
                 .iter()
                 .map(|d| match d {
-                    Some(enum_ty) => enums[enum_ty.id].name.as_str(),
+                    Some(index_ty) => index_ty.name(enums, ranges),
                     None => "_",
                 })
                 .collect::<Vec<_>>()
@@ -55,7 +110,12 @@ pub(crate) struct Types {
     ids: BTreeMap<ArrayType, usize>,
 }
 impl Types {
-    pub fn intern_dims(&mut self, element: Type, dims: Vec<Option<EnumType>>, soa: bool) -> Type {
+    pub fn intern_dims(
+        &mut self,
+        element: Type,
+        dims: Vec<Option<ArrayIndexType>>,
+        soa: bool,
+    ) -> Type {
         let array = ArrayType { element, dims, soa };
         if let Some(&id) = self.ids.get(&array) {
             return Type::Array(id);
@@ -76,6 +136,9 @@ impl Types {
         self.ids.clear();
         for (id, entry) in self.entries.iter_mut().enumerate() {
             entry.element.patch_ranges(ranges);
+            for index_ty in entry.dims.iter_mut().flatten() {
+                index_ty.patch_ranges(ranges);
+            }
             self.ids.insert(entry.clone(), id);
         }
     }

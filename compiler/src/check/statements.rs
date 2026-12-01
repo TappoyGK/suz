@@ -480,7 +480,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
             super::ranges::check_references(start, context.bindings)?;
             let value = expression(start, None, context.bindings)?;
             if let Some(id) = value.ty.array_id().filter(|_| !value.ty.is_nilable()) {
-                let (rank, element, sub_dims, soa, first_enum) = {
+                let (rank, element, sub_dims, soa, first_index) = {
                     let arrays = context.bindings.structs.arrays.borrow();
                     let array = arrays.get(id);
                     (
@@ -488,7 +488,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
                         array.element,
                         (array.rank() > 1).then(|| array.sub_dims()),
                         array.soa,
-                        array.first_enum(),
+                        array.first_index_type(),
                     )
                 };
                 let elem_ty = if rank == 1 {
@@ -503,8 +503,8 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
                         .array_reference(value.ty.is_readonly_array())
                 };
                 let idx_ty = index.as_ref().map(|_| {
-                    first_enum
-                        .map(Type::Enum)
+                    first_index
+                        .map(crate::ast::arrays::ArrayIndexType::ty)
                         .unwrap_or(Type::Integer(crate::ast::IntegerType::Len))
                 });
                 (

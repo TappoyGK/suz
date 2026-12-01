@@ -3545,3 +3545,245 @@ fn main() -> u8 { return 0 }
         "expected arithmetic warnings on lines 3 and 4 for array fallbacks, got: {warnings:?}"
     );
 }
+
+#[test]
+fn range_indexed_array_semantics_and_edge_cases() {
+    let source = r#"
+range Solo: u8 = 5..=5
+range Month: u8 = 1..<13
+range Step: i8 = -1..=1
+range HighU64: u64 = 18446744073709551614..<18446744073709551616
+range LowI64: i64 = -9223372036854775808..=-9223372036854775807
+
+fix DAYS: .[u8; Month] = .[31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+fix PLAIN: .[i32] = .[100, 200, 300]
+
+fn bump(c: mut i32, v: i32) -> i32 {
+    #c = .c + 1 or 0
+    return v
+}
+
+fn make_days(c: mut i32) -> .[u8; Month] {
+    #c = .c + 10 or 0
+    return DAYS
+}
+
+fn write_next_or_first(a: #[i32; Month], m: Month, c: mut i32) -> void {
+    a#[m + 1 or 1] = bump(c, 99)
+}
+
+fn runtime_read_plain(m: Month) -> i32 {
+    return PLAIN.[m] or -1
+}
+
+fn main() -> u8 {
+    // 1要素の値域制限型
+    fix solo: #[i32; Solo] = new #[42]
+    if len solo != 1 || solo.[5] != 42 { return 1 }
+    solo#[5] = 99
+    if solo.[5] != 99 { return 2 }
+
+    // len の対象式評価・副作用の維持
+    fix c = new (0 as i32)
+    if len make_days(c) != 12 || .c != 10 { return 3 }
+
+    // 添字位置の算術式 + or 代替値（配列アクセス自体は境界検査不要）
+    fix table: #[i32; Month] = new #[0; Month]
+    write_next_or_first(table, 12, c)
+    if .c != 11 || table.[1] != 99 { return 4 }
+    write_next_or_first(table, 11, c)
+    if .c != 12 || table.[12] != 99 { return 5 }
+
+    // 長さ次元配列を値域制限型の値で添字するときは 0 始まり（下限を引かない）
+    fix m1: Month = 1
+    if (PLAIN.[m1] or -1) != 200 || runtime_read_plain(m1) != 200 { return 6 }
+
+    // 負の下限の for/rev で負の値がそのまま保たれる（非負扱いされない）
+    fix step_vals: .[i32; Step] = .[10, 20, 30]
+    var neg_seen: i32 = 0
+    for s, v in step_vals {
+        if s < 0 {
+            neg_seen = v
+        }
+    }
+    if neg_seen != 10 { return 7 }
+
+    // 浮動小数点 sum の 8 レーン割り当ては走査順の 0 始まり（Month=1 がレーン 0）
+    fix f_range: .[f32; Month] = .[
+        1.0e7, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0,
+        1.0, 0.25, 0.5, 0.75,
+    ]
+    fix f_plain: .[f32] = .[
+        1.0e7, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0,
+        1.0, 0.25, 0.5, 0.75,
+    ]
+    fix s_range: f32 = sum[m: Month => f_range.[m]]
+    fix s_plain: f32 = sum[i: 12 => f_plain.[i]]
+    if s_range != s_plain { return 8 }
+
+    // u64::MAX / i64::MIN 付近の実行時添字・一括初期化・for
+    fix hi: #[i32; HighU64] = new #[k: HighU64 => k - 18446744073709551614]
+    if hi.[18446744073709551614] != 0 || hi.[18446744073709551615] != 1 { return 9 }
+    var hi_sum: i32 = 0
+    for k, v in hi {
+        if k == 18446744073709551615 {
+            hi_sum = hi_sum + v + 10 or return 10
+        }
+    }
+    if hi_sum != 11 { return 11 }
+
+    fix lo = new #[k: LowI64 => ifexpr k == -9223372036854775808 { 1 as i32 } else { 2 as i32 }]
+    if lo.[-9223372036854775808] != 1 || lo.[-9223372036854775807] != 2 { return 12 }
+    var lo_rev: i32 = 0
+    rev k, v in lo {
+        lo_rev = lo_rev * 10 + v or return 13
+    }
+    if lo_rev != 21 { return 14 }
+
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(source, "range_indexed_semantics.suz");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
+fn range_indexed_array_rejections() {
+    let cases: &[(&str, &str)] = &[
+        // 1. 要素数が len_t 上限超（型注釈）
+        (
+            "range Huge: u64 = 0..=18446744073709551615\nfn f(a: .[u8; Huge]) -> void {}\nfn main() -> u8 { return 0 }\n",
+            "array.layout",
+        ),
+        // 2. 他次元が長さ 0 でも len_t 上限超は拒否
+        (
+            "range Huge: i64 = -2147483648..=2147483647\nfn main() -> u8 {\n    fix a = new #[0 as u8; 0, Huge]\n    return 0\n}\n",
+            "array.layout",
+        ),
+        // 3. 一括配列生成の軸指定でも len_t 上限超は拒否
+        (
+            "range Huge: u64 = 0..=2147483648\nfn main() -> u8 {\n    fix a = new #[r: Huge => 0 as u8]\n    return 0\n}\n",
+            "array.layout",
+        ),
+        // 4. 反復初期化で整数長は拒否
+        (
+            "range Month: u8 = 1..=12\nfn main() -> u8 {\n    fix a: .[u8; Month] = .[0; 12]\n    return 0\n}\n",
+            "array.enum-init",
+        ),
+        // 5. 位置列挙の要素数不一致
+        (
+            "range Month: u8 = 1..=12\nfn main() -> u8 {\n    fix a: .[u8; Month] = .[1, 2, 3]\n    return 0\n}\n",
+            "array.enum-init",
+        ),
+        // 6. 整数キー付き構文は拒否
+        (
+            "range Step: i8 = -1..=1\nfn main() -> u8 {\n    fix a: .[i32; Step] = .[0: 1, 1: 2, 2: 3]\n    return 0\n}\n",
+            "array.enum-init",
+        ),
+        // 7. 既存の長さ次元配列参照から値域制限型添字配列への暗黙変換は拒否
+        (
+            "range Step: i8 = -1..=1\nfn main() -> u8 {\n    fix p: .[i32] = .[1, 2, 3]\n    fix r: .[i32; Step] = p\n    return 0\n}\n",
+            "type.expected",
+        ),
+        // 8. 通常整数による添字は拒否
+        (
+            "range Month: u8 = 1..=12\nfn f(a: .[u8; Month], i: u8) -> u8 { return a.[i] }\nfn main() -> u8 { return 0 }\n",
+            "type.expected",
+        ),
+        // 9. 範囲外リテラル添字は拒否
+        (
+            "range Month: u8 = 1..=12\nfn f(a: .[u8; Month]) -> u8 { return a.[0] }\nfn main() -> u8 { return 0 }\n",
+            "lit.range",
+        ),
+        // 10. スライス a.[:] は拒否
+        (
+            "range Month: u8 = 1..=12\nfn f(a: .[u8; Month]) -> .[u8; Month] { return a.[:] }\nfn main() -> u8 { return 0 }\n",
+            "array.enum-index",
+        ),
+        // 11. 一括切り出し書き込みは拒否
+        (
+            "range Month: u8 = 1..=12\nfn f(a: #[u8; Month]) -> void { a#[0:2] = 0 }\nfn main() -> u8 { return 0 }\n",
+            "array.enum-index",
+        ),
+        // 12. 別の値域制限型同士の一括演算混在は拒否
+        (
+            "range StepA: i8 = -1..=1\nrange StepB: i8 = -1..=1\nfn f(a: #[i32; StepA], b: .[i32; StepB]) -> void { a#[] = b }\nfn main() -> u8 { return 0 }\n",
+            "array.bulk",
+        ),
+    ];
+
+    for (idx, (src, expected_rule)) in cases.iter().enumerate() {
+        let err = suz::check_source(src.as_bytes(), suz::ArithmeticMode::Default).unwrap_err();
+        assert_eq!(
+            err.rule(),
+            *expected_rule,
+            "case #{idx} expected [{expected_rule}], got: {err:?}"
+        );
+    }
+
+    // 13. 不要な or に対する [array.redundant-handler] 警告
+    let redundant_or = r#"
+range Month: u8 = 1..=12
+fn f(a: .[u8; Month], m: Month) -> u8 {
+    return a.[m] or 0
+}
+fn main() -> u8 { return 0 }
+"#;
+    let warnings =
+        suz::check_source(redundant_or.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.rule() == "array.redundant-handler"),
+        "expected [array.redundant-handler], got: {warnings:?}"
+    );
+}
+
+#[test]
+fn range_indexed_array_generated_c_omits_lengths_and_bounds_checks() {
+    let source = r#"
+range Month: u8 = 1..=12
+range LowI64: i64 = -9223372036854775808..=-9223372036854775807
+
+fn read_month(a: .[i32; Month], m: Month) -> i32 {
+    return a.[m]
+}
+
+fn read_low(a: .[i32; LowI64], k: LowI64) -> i32 {
+    return a.[k]
+}
+
+fn read_mixed(a: .[i32; _, Month], i: len_t, m: Month) -> i32 {
+    return a.[i].[m] or 0
+}
+
+fn main() -> u8 {
+    fix m = new #[0 as i32; Month]
+    fix l = new #[0 as i32; LowI64]
+    fix x = new #[0 as i32; 2, Month]
+    fix r = read_month(m, 1) + read_low(l, -9223372036854775808) + read_mixed(x, 0, 12) or 0
+    if r != 0 { return 1 }
+    return 0
+}
+"#;
+    let c = suz::compile(source.as_bytes()).unwrap();
+    // 値域制限型のみの配列記述子に lengths フィールドを持たせない
+    assert!(
+        c.contains("typedef struct { const void *data; } suz_readonly_array_"),
+        "expected range-only array descriptor without lengths field in:\n{c}"
+    );
+    // 長さ次元 + 値域制限型次元の記述子は lengths[1] のみ
+    assert!(
+        c.contains("int32_t lengths[1];"),
+        "expected mixed [_, Month] array descriptor with lengths[1] in:\n{c}"
+    );
+    // 非ゼロ下限のオフセットは符号なし64ビット減算で正確に計算する
+    assert!(
+        c.contains("UINT64_C(1)"),
+        "expected exact unsigned offset subtraction for Month in:\n{c}"
+    );
+    assert!(
+        c.contains("UINT64_C(9223372036854775808)"),
+        "expected exact unsigned offset subtraction for LowI64 (INT64_MIN) in:\n{c}"
+    );
+}

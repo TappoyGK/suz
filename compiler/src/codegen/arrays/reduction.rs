@@ -446,11 +446,11 @@ fn emit_prepare_axes(
 
     // 3. 各軸の長さを確定
     for (d, axis) in axes.iter().enumerate() {
-        if let Some(enum_ty) = red.dims[d] {
+        if let Some(dim_ty) = red.dims[d] {
             write!(
                 c,
                 "const int64_t suz_red_len_{bid}_{d} = {}; ",
-                enum_ty.count
+                dim_ty.count_i128()
             )
             .unwrap();
         } else if let Some((_, len_expr, _)) = &axis.explicit_length {
@@ -801,9 +801,10 @@ fn emit_axis_binding_with_expr(
     if let CheckedBulkInitKind::Axes { axes, .. } = &red.init_kind {
         let axis = &axes[d];
         let c_ty = axis.ty.c_name();
+        let axis_val = super::dim_value_from_pos_expr(axis.ty, idx_expr);
         write!(
             c,
-            "const {c_ty} suz_local_{} = ({c_ty})({idx_expr}); (void)suz_local_{}; ",
+            "const {c_ty} suz_local_{} = {axis_val}; (void)suz_local_{}; ",
             axis.local_id, axis.local_id
         )
         .unwrap();
@@ -942,7 +943,7 @@ fn flat_index_axes(
     last_dim: usize,
     last_idx_expr: &str,
 ) -> String {
-    let slot_idx = |slot: &AxisIndexSlot| -> String {
+    let slot_idx = |d: usize, slot: &AxisIndexSlot| -> String {
         match slot {
             AxisIndexSlot::Axis { axis_index, .. } => {
                 if *axis_index == last_dim {
@@ -952,17 +953,17 @@ fn flat_index_axes(
                 }
             }
             AxisIndexSlot::Fixed { local_id, .. } => {
-                format!("(size_t)suz_red_fix_{bid}_{local_id}")
+                super::dim_offset_expr(arr.dims[d], &format!("suz_red_fix_{bid}_{local_id}"))
             }
         }
     };
     if slots.len() == 1 {
-        return slot_idx(&slots[0]);
+        return slot_idx(0, &slots[0]);
     }
-    let mut flat = slot_idx(&slots[0]);
+    let mut flat = slot_idx(0, &slots[0]);
     for (d, slot) in slots.iter().enumerate().skip(1) {
         let dim_len = dim_len_c(arr, arr_var, d);
-        let idx = slot_idx(slot);
+        let idx = slot_idx(d, slot);
         flat = format!("(({flat}) * (size_t)({dim_len}) + {idx})");
     }
     flat

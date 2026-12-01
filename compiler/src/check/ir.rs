@@ -13,6 +13,8 @@ pub(crate) struct ArrayMetadata {
     pub constant_counts: Vec<u64>,
     /// 列挙子キー初期化の記述順から宣言順スロット番号への対応。通常配列・反復初期化では空。
     pub slots: Vec<usize>,
+    /// 各次元の下限オフセット（値域制限型次元では `L`、それ以外は `0`）。定数評価で 0 始まり添字へ換算する。
+    pub dim_offsets: Vec<i128>,
 }
 
 /// [`crate::ast::Program`] の意味検査結果。
@@ -316,7 +318,7 @@ pub(crate) struct CheckedBulkInitAxis {
 pub(crate) struct CheckedArrayReduction {
     pub kind: crate::ast::ArrayReductionKind,
     pub init_kind: CheckedBulkInitKind,
-    pub dims: Vec<Option<crate::ast::EnumType>>,
+    pub dims: Vec<Option<crate::ast::arrays::ArrayIndexType>>,
     pub element_value: CheckedExpression,
     /// 整数リダクションの既定格納型（`[arith.store]` の `join` 用）。
     pub operand_ty: Type,
