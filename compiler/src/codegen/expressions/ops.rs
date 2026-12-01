@@ -1,7 +1,7 @@
 //! 飽和キャスト・二項演算・比較連鎖のC23コード生成を担う。
 //!
 //! 利用元: [`super`]。
-//! 主な対象規則: `[expr.cast-sat]`、`[arith.exact]`、`[conv.compare]`。
+//! 主な対象規則: `[expr.as-sat]`、`[arith.exact]`、`[conv.compare]`。
 use super::{equality, expression, unordered_read};
 use crate::{
     ast::{BinaryOperator, ComparisonOperator},
