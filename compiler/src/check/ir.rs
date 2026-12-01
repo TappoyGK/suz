@@ -294,7 +294,6 @@ pub(crate) enum CheckedBulkInitKind {
     Unindexed {
         inputs: Vec<BulkInput>,
     },
-    #[expect(dead_code)]
     Axes {
         axes: Vec<CheckedBulkInitAxis>,
         inputs: Vec<AxisBulkInput>,
@@ -309,7 +308,6 @@ pub(crate) struct CheckedBulkInitAxis {
     /// `軸: 長さ` の明示長式（列挙型次元や推論時は `None`）。
     pub explicit_length: Option<(usize, CheckedExpression, Location)>,
     /// 長さ推論元となる `inputs` 内の `(input_idx, dim_idx)`（明示長または列挙型次元のとき `None`）。
-    #[expect(dead_code)]
     pub inferred_from: Option<(usize, usize)>,
 }
 

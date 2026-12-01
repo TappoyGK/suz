@@ -50,13 +50,14 @@ pub(in crate::check) fn check(
     }
 
     if !axes.is_empty() {
-        return Err(expr.location.error(
-            ErrorKind::Unsupported,
-            crate::diagnostic!(
-                "array.bulk",
-                "axis-bound bulk array initialization is not yet implemented"
-            ),
-        ));
+        return super::bulk_init_axes::check(
+            expr.location,
+            axes,
+            value,
+            *soa,
+            expected_array,
+            scope,
+        );
     }
 
     check_unindexed(expr.location, value, *soa, expected_array, scope)
