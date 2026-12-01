@@ -101,6 +101,7 @@ pub(super) fn check(
         checked_axes.push(CheckedBulkAxis { local_id, ty });
     }
 
+    context.bindings.program_loops_used.set(true);
     let saved_loop_depth = context.bindings.loop_depth;
     context.bindings.loop_depth = saved_loop_depth + 1;
 

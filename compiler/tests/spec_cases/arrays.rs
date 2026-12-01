@@ -2448,3 +2448,259 @@ fn main() -> u8 {
         );
     }
 }
+
+#[test]
+fn nd_array_bulk_write_covers_axes_eval_order_conditionals_empty_soa_and_restrict() {
+    // 1. 準備評価の回数・要素ごとの呼び出し回数・条件付きアクセス・境界証明・空形状 O(N+1)・SoA 混在
+    let runtime_source = r#"
+enum Wave: u8 { Saw, Square }
+struct Pt { x: i32, y: i32 }
+
+fn pick_frame(frames: .[i64; _, _, _], calls: #[i32]) -> .[i64; _, _, _] {
+    calls#[0] += 1
+    return frames
+}
+
+fn pick_t(t: len_t, calls: #[i32]) -> len_t {
+    calls#[1] += 1
+    return t
+}
+
+fn scale(calls: #[i32]) -> i64 {
+    calls#[2] += 1
+    return 10
+}
+
+fn gain_of(w: Wave) -> i32 {
+    return matchexpr w {
+        Wave.Saw => 2
+        Wave.Square => 5
+    }
+}
+
+fn copy_with_proven_cond(out: #[i64; h, w], same: .[i64; h, w], small: .[i64; _, _]) -> void {
+    // same は共通寸法名 (h, w) のため条件付きアクセスでも or 不要
+    // small は異なる形状でも条件付きアクセスのため事前形状検査せず or で処理
+    out#[y, x] = ifexpr y == 0 { same.[y, x] } else { small.[y, x] or -1 }
+}
+
+fn main() -> u8 {
+    // 評価回数: 準備評価対象（配列参照・固定添字）は 1 回、要素式内の scale() は要素ごと（2*3 = 6 回）
+    fix calls = new #[0 as i32; 3]
+    fix frames: .[i64; _, _, _] = .[[[1, 2, 3], [4, 5, 6]], [[10, 20, 30], [40, 50, 60]]]
+    fix out = new #[0; 2, 3]
+    out#[y, x] = pick_frame(frames, calls).[pick_t(1, calls), y, x] + scale(calls) + (y + x) as i64
+    if calls.[0] != 1 || calls.[1] != 1 || calls.[2] != 6 { return 1 }
+    if out.[0].[0] != 20 || out.[0].[2] != 42 || out.[1].[0] != 51 || out.[1].[2] != 73 { return 2 }
+
+    // 空形状 (1000000000, 0) でも O(N + 1) で即終了し、要素式内の scale() は 0 回、準備評価は 1 回
+    fix empty_calls = new #[0 as i32; 3]
+    fix huge_empty = new #[0; 1000000000, 0]
+    fix huge_src = new #[0; 1000000000, 0]
+    huge_empty#[y, x] = huge_src.[y, x] + scale(empty_calls)
+    if empty_calls.[2] != 0 { return 3 }
+    huge_empty#[] = huge_src
+
+    // 条件付きアクセス（分岐の腕・短絡評価・or 代替値）と [array.bounds-proof]
+    fix dst = new #[0; 2, 2]
+    fix same: .[i64; _, _] = .[[10, 20], [30, 40]]
+    fix small: .[i64; _, _] = .[[99]]
+    copy_with_proven_cond(dst, same, small)
+    if dst.[0].[0] != 10 || dst.[0].[1] != 20 || dst.[1].[0] != -1 || dst.[1].[1] != -1 { return 4 }
+
+    // && / || の右辺は準備評価しない（small は (1, 1) で dst (2, 2) と形状不一致だがパニックしない）
+    fix cond_out = new #[false; 2, 2]
+    cond_out#[y, x] = (y == 0 && x == 0) && ((small.[y, x] or 0) == 99)
+    if not cond_out.[0].[0] || cond_out.[0].[1] || cond_out.[1].[0] || cond_out.[1].[1] { return 5 }
+
+    // 軸変数を関数引数へ渡す（列挙型次元）
+    fix wbuf = new #[0 as i32; Wave, 2]
+    wbuf#[w, i] = gain_of(w) + i as i32
+    if wbuf.[Wave.Saw].[0] != 2 || wbuf.[Wave.Saw].[1] != 3 || wbuf.[Wave.Square].[0] != 5 || wbuf.[Wave.Square].[1] != 6 { return 6 }
+
+    // SoA 多次元配列と通常多次元配列の混在（無添字 & 軸束縛転置）
+    fix soa_in = new soa #[Pt { x: 0, y: 0 }; 2, 3]
+    soa_in.[0]#[1] = Pt { x: 10, y: 20 }
+    soa_in.[1]#[2] = Pt { x: 30, y: 40 }
+    fix normal_tr = new #[Pt { x: 0, y: 0 }; 3, 2]
+    normal_tr#[x, y] = soa_in.[y, x]
+    if normal_tr.[1].[0].x != 10 || normal_tr.[1].[0].y != 20 || normal_tr.[2].[1].x != 30 || normal_tr.[2].[1].y != 40 { return 7 }
+    fix soa_out = new soa #[Pt { x: 0, y: 0 }; 3, 2]
+    soa_out#[] = normal_tr
+    if soa_out.[1].[0].x != 10 || soa_out.[2].[1].y != 40 { return 8 }
+
+    // 自己転置（[[1, 2], [3, 4]] -> [[1, 3], [3, 4]]）
+    fix sq = new #[[1, 2], [3, 4]]
+    sq#[x, y] = sq.[y, x]
+    if sq.[0].[0] != 1 || sq.[0].[1] != 3 || sq.[1].[0] != 3 || sq.[1].[1] != 4 { return 9 }
+    return 0
+}
+"#;
+    let out = compile_and_run_c23(runtime_source, "nd_array_bulk_runtime.suz");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. [runtime.array-bulk]: 非重複時は restrict を使い、呼び出しや条件付き読み出しを含む場合は restrict を付けない
+    let c_disjoint = suz::compile(
+        br#"
+fn tr(dst: #[f32; _, _], src: .[f32; _, _]) -> void {
+    dst#[x, y] = src.[y, x]
+}
+fn main() -> u8 { return 0 }
+"#,
+    )
+    .unwrap();
+    assert!(
+        c_disjoint.contains("*restrict suz_bulk_dst_"),
+        "expected restrict fast path for disjoint transpose:\n{c_disjoint}"
+    );
+    assert!(
+        c_disjoint.contains("suz_bulk_dst_lo_"),
+        "expected runtime disjointness check for transpose:\n{c_disjoint}"
+    );
+
+    let c_with_call = suz::compile(
+        br#"
+fn f(x: f32) -> f32 { return x }
+fn tr(dst: #[f32; _, _], src: .[f32; _, _]) -> void {
+    dst#[x, y] = f(src.[y, x])
+}
+fn main() -> u8 { return 0 }
+"#,
+    )
+    .unwrap();
+    assert!(
+        !c_with_call.contains("*restrict"),
+        "must omit restrict when element expression contains a call:\n{c_with_call}"
+    );
+
+    // 3. [arena.loop-allocation]: 軸束縛の本体内の確保に警告が出る
+    let alloc_warnings = suz::check_source(
+        br#"
+struct Boxed { v: i64 }
+fn main() -> u8 {
+    fix out = new #[0 as i64; 2, 2]
+    out#[y, x] = (new Boxed { v: (y + x) as i64 }).v
+    return 0
+}
+"#,
+        suz::ArithmeticMode::Default,
+    )
+    .unwrap();
+    assert!(
+        alloc_warnings
+            .iter()
+            .any(|w| w.rule() == "arena.loop-allocation"),
+        "expected arena.loop-allocation warning, got: {alloc_warnings:?}"
+    );
+
+    // 4. 空形状の軸束縛でも形状不一致・固定添字範囲外はパニックする
+    for (name, src, expected_substr) in [
+        (
+            "empty_axis_mismatch",
+            r#"
+fn main() -> u8 {
+    fix out = new #[0; 0, 2]
+    fix src = new #[0; 0, 3]
+    out#[y, x] = src.[y, x]
+    return 0
+}
+"#,
+            "[rt.array-bounds]",
+        ),
+        (
+            "empty_fixed_oob",
+            r#"
+fn main() -> u8 {
+    fix out = new #[0; 0, 2]
+    fix frames = new #[0; 1, 0, 2]
+    fix t: len_t = 1
+    out#[y, x] = frames.[t, y, x]
+    return 0
+}
+"#,
+            "[rt.array-bounds]",
+        ),
+    ] {
+        let out = compile_and_run_c23(src, &format!("{name}.suz"));
+        assert_eq!(out.status.code(), Some(101), "{name}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(expected_substr), "{name}: {stderr}");
+    }
+
+    // 5. コンパイルエラー網羅
+    for (name, src, rule) in [
+        (
+            "duplicate_axis",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n out#[i, i] = 1\n return 0 }",
+            "decl.duplicate",
+        ),
+        (
+            "shadow_local",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix y: len_t = 0\n out#[y, x] = 1\n return 0 }",
+            "decl.shadowing",
+        ),
+        (
+            "rank_mismatch_axes",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n out#[z, y, x] = 1\n return 0 }",
+            "array.write",
+        ),
+        (
+            "no_axis_in_multi_index",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix m = new #[1; 2, 2]\n out#[y, x] = m.[0, 1]\n return 0 }",
+            "array.index",
+        ),
+        (
+            "stencil_2d",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix a = new #[1; 2, 2]\n out#[y, x] = a.[y + 1, x]\n return 0 }",
+            "array.index",
+        ),
+        (
+            "stencil_1d",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix b = new #[1; 2]\n out#[y, x] = b.[y + 1]\n return 0 }",
+            "array.index",
+        ),
+        (
+            "multi_index_outside",
+            "fn main() -> u8 { fix m = new #[1; 2, 2]\n fix v = m.[0, 1] or 0\n return 0 }",
+            "array.index",
+        ),
+        (
+            "pre_eval_or_handler",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix a = new #[1; 2, 2]\n out#[y, x] = a.[y, x] or 0\n return 0 }",
+            "array.bulk-handler",
+        ),
+        (
+            "pre_eval_target_uses_axis",
+            "fn get(i: len_t, a: .[i64]) -> .[i64] { return a }\nfn main() -> u8 { fix out = new #[0; 2, 2]\n fix b = new #[1; 2]\n out#[y, x] = get(y, b).[x]\n return 0 }",
+            "array.index",
+        ),
+        (
+            "or_return_in_axis_bulk",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix a = new #[1; 2, 2]\n out#[y, x] = (10 / a.[y, x]) or return 1\n return 0 }",
+            "array.bulk-handler",
+        ),
+        (
+            "enum_length_mismatch",
+            "enum Kind: u8 { A, B }\nfn main() -> u8 { fix out = new #[0; Kind, 2]\n fix a = new #[1; 2, 2]\n out#[e, x] = a.[e, x]\n return 0 }",
+            "array.enum-index",
+        ),
+        (
+            "unindexed_rank_mismatch",
+            "fn main() -> u8 { fix out = new #[0; 2, 2]\n fix a = new #[1; 2]\n out#[] = a\n return 0 }",
+            "array.bulk",
+        ),
+        (
+            "unindexed_enum_slice",
+            "enum Kind: u8 { A, B }\nfn main() -> u8 { fix out = new #[0; Kind, 2]\n out#[0:1] = 1\n return 0 }",
+            "array.enum-index",
+        ),
+    ] {
+        let err = suz::compile(src.as_bytes()).unwrap_err();
+        assert_eq!(err.rule(), rule, "{name}: {err}");
+    }
+}
