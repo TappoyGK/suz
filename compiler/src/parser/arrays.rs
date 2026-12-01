@@ -186,6 +186,118 @@ impl Parser<'_, '_> {
         false
     }
 
+    /// `名前[` の直後が `=>`、または軸名（`[name.value]`）に続く `,`・`:`・`=>` ならリダクションと識別する。
+    pub(super) fn is_array_reduction(&self) -> bool {
+        if self.token().kind != Kind::Symbol("[") {
+            return false;
+        }
+        let Some(first) = self.tokens.get(self.cursor + 1) else {
+            return false;
+        };
+        if first.kind == Kind::Symbol("=>") {
+            return true;
+        }
+        if let Kind::Ident(axis_name) = first.kind
+            && super::names::is_value_spelling(axis_name)
+            && let Some(second) = self.tokens.get(self.cursor + 2)
+            && matches!(second.kind, Kind::Symbol("," | ":" | "=>"))
+        {
+            return true;
+        }
+        false
+    }
+
+    fn parse_bulk_init_axes(&mut self) -> Result<Vec<crate::ast::BulkInitAxis>, Diagnostic> {
+        let mut axes = Vec::new();
+        if self.token().kind != Kind::Symbol("=>") {
+            loop {
+                let axis_loc = self.location();
+                let Kind::Ident(axis_name) = self.token().kind else {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("array.bulk", "bulk array axis must be an identifier"),
+                    ));
+                };
+                super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                self.cursor += 1;
+                let length = if self.token().kind == Kind::Symbol(":") {
+                    self.cursor += 1;
+                    Some(self.expression()?)
+                } else {
+                    None
+                };
+                axes.push(crate::ast::BulkInitAxis {
+                    name: axis_name.into(),
+                    location: axis_loc,
+                    length,
+                });
+                if self.token().kind == Kind::Symbol(",") {
+                    self.cursor += 1;
+                    if self.token().kind == Kind::Symbol("=>") {
+                        return Err(self.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "array.bulk",
+                                "trailing comma is not allowed in bulk array axes"
+                            ),
+                        ));
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        Ok(axes)
+    }
+
+    #[inline(never)]
+    pub(super) fn array_reduction(
+        &mut self,
+        kind: crate::ast::ArrayReductionKind,
+        location: crate::ast::Location,
+    ) -> Result<Expression, Diagnostic> {
+        let bracket_location = self.location();
+        let (axes, value) = self.nested(bracket_location, |parser| {
+            parser.expect(FixedToken::Symbol("["))?;
+            let axes = parser.parse_bulk_init_axes()?;
+            parser.expect(FixedToken::Symbol("=>"))?;
+            let value = parser.expression()?;
+            parser.expect(FixedToken::Symbol("]"))?;
+            Ok((axes, value))
+        })?;
+        let base_height = 1 + value.height.max(
+            axes.iter()
+                .filter_map(|a| a.length.as_ref().map(|e| e.height))
+                .max()
+                .unwrap_or(0),
+        );
+        self.check_height(base_height, location)?;
+        let (fallback, fallback_location) =
+            if kind.is_extremum() && self.token().kind == Kind::Keyword("or") {
+                let or_location = self.location();
+                self.check_height(base_height + 1, or_location)?;
+                let previous_limit = self.limit_location.replace(or_location);
+                self.cursor += 1;
+                let handler = self.failure_handler();
+                self.limit_location = previous_limit;
+                (Some(handler?), Some(or_location))
+            } else {
+                (None, None)
+            };
+        let result = self.primary_node(
+            ExpressionKind::ArrayReduction(Box::new(crate::ast::ArrayReduction {
+                kind,
+                axes,
+                value: Box::new(value),
+                bracket_location,
+                fallback,
+                fallback_location,
+            })),
+            location,
+        )?;
+        self.postfix(result)
+    }
+
     fn array_initializer_inner(
         &mut self,
         readonly: bool,
@@ -207,48 +319,7 @@ impl Parser<'_, '_> {
                         ),
                     ));
                 }
-                let mut axes = Vec::new();
-                if parser.token().kind != Kind::Symbol("=>") {
-                    loop {
-                        let axis_loc = parser.location();
-                        let Kind::Ident(axis_name) = parser.token().kind else {
-                            return Err(parser.error(
-                                ErrorKind::InvalidSource,
-                                crate::diagnostic!(
-                                    "array.bulk",
-                                    "bulk array axis must be an identifier"
-                                ),
-                            ));
-                        };
-                        super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
-                        parser.cursor += 1;
-                        let length = if parser.token().kind == Kind::Symbol(":") {
-                            parser.cursor += 1;
-                            Some(parser.expression()?)
-                        } else {
-                            None
-                        };
-                        axes.push(crate::ast::BulkInitAxis {
-                            name: axis_name.into(),
-                            location: axis_loc,
-                            length,
-                        });
-                        if parser.token().kind == Kind::Symbol(",") {
-                            parser.cursor += 1;
-                            if parser.token().kind == Kind::Symbol("=>") {
-                                return Err(parser.error(
-                                    ErrorKind::InvalidSource,
-                                    crate::diagnostic!(
-                                        "array.bulk",
-                                        "trailing comma is not allowed in bulk array axes"
-                                    ),
-                                ));
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                }
+                let axes = parser.parse_bulk_init_axes()?;
                 parser.expect(FixedToken::Symbol("=>"))?;
                 let value = parser.expression()?;
                 parser.expect(FixedToken::Symbol("]"))?;

@@ -18,6 +18,9 @@ pub(super) fn parts(
     ) {
         return super::arrays::read_parts(expr, context);
     }
+    if let Value::ArrayReduction(red) = &expr.value {
+        return super::arrays::emit_reduction_parts(red, expr.ty, context);
+    }
     let Value::Slice {
         target,
         start,

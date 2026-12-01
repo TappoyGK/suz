@@ -117,6 +117,9 @@ fn build<const DECLARED_OPERATIONS: bool>(
     let location = expr.location;
     let (kind, range) = match &expr.kind {
         ExpressionKind::Group(e) => return build::<DECLARED_OPERATIONS>(e, bindings),
+        ExpressionKind::ArrayReduction(_) => {
+            return super::arrays::reduction::build_exact(expr, bindings);
+        }
         ExpressionKind::Integer { digits, negative } => {
             let value = Int::new(*negative, digits.parse().map_err(|_| error(location))?);
             (ExactKind::Literal(value), Some(Range::point(value)))
@@ -307,9 +310,12 @@ pub(super) fn check(
         let mut known = None;
         let mut incompatible = false;
         exact.leaves(&mut |v| {
-            let leaf_ty = match v.ty {
-                Type::Range(r) => Type::Integer(r.base),
-                ty => ty,
+            let leaf_ty = match &v.value {
+                Value::ArrayReduction(r) => r.operand_ty,
+                _ => match v.ty {
+                    Type::Range(r) => Type::Integer(r.base),
+                    ty => ty,
+                },
             };
             known = match known {
                 None => Some(leaf_ty),

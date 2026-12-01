@@ -3,6 +3,7 @@ mod bulk;
 mod bulk_axes;
 mod bulk_init;
 mod constant;
+mod reduction;
 use super::{
     ExpressionContext,
     expressions::{c_string, expression},
@@ -15,6 +16,7 @@ pub(super) use bulk::emit_bulk_write;
 pub(super) use bulk_axes::emit_axis_bulk_write;
 pub(super) use bulk_init::allocate_bulk_init;
 pub(super) use constant::{constant, constant_element};
+pub(super) use reduction::{emit_reduction, emit_reduction_parts};
 use std::fmt::Write;
 
 pub(super) fn dim_length_expr(

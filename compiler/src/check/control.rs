@@ -111,6 +111,15 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                 }
                 visit(value, true, in_value)?;
             }
+            ExpressionKind::ArrayReduction(red) => {
+                for axis in &red.axes {
+                    if let Some(len) = &axis.length {
+                        visit(len, false, in_value)?;
+                    }
+                }
+                visit(&red.value, true, in_value)?;
+                visit_handler(&red.fallback, allowed, in_value)?;
+            }
             ExpressionKind::Slice {
                 target,
                 start,
@@ -366,6 +375,11 @@ fn has_return_handler(expr: &CheckedExpression) -> bool {
             handler: Some(CheckedHandler::Return { .. }),
             ..
         } => true,
+        Value::ArrayReduction(red)
+            if matches!(red.fallback, Some(CheckedHandler::Return { .. })) =>
+        {
+            true
+        }
         _ => false,
     }
 }
@@ -411,6 +425,9 @@ pub(super) fn lower_return_handler(
             handler: Some(CheckedHandler::Return { .. }),
             ..
         }
+    ) || matches!(
+        &expr.value,
+        Value::ArrayReduction(red) if matches!(red.fallback, Some(CheckedHandler::Return { .. }))
     ) {
         let id = *next_id;
         *next_id += 1;
@@ -420,6 +437,7 @@ pub(super) fn lower_return_handler(
             Value::ArrayView { handler, .. }
             | Value::Slice { handler, .. }
             | Value::ArrayRead { handler, .. } => (handler, true),
+            Value::ArrayReduction(red) => (&mut red.fallback, true),
             Value::IntegerArithmetic { handler, .. } => (handler, false),
             _ => unreachable!(),
         };
@@ -446,6 +464,15 @@ pub(super) fn lower_return_handler(
             }
         });
         return true;
+    }
+    if let Value::IntegerArithmetic {
+        operation: IntegerOperation::Exact(exact),
+        ..
+    } = &mut expr.value
+        && let super::exact::ExactKind::Leaf(leaf) = &mut exact.kind
+        && has_return_handler(leaf)
+    {
+        return lower_return_handler(leaf, statements, next_id, location);
     }
     if let Value::IntegerArithmetic {
         operation: IntegerOperation::Exact(exact),

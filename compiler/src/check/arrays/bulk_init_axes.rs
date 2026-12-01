@@ -24,28 +24,22 @@ use crate::{
     },
 };
 
-pub(super) fn check(
+pub(super) struct PreparedAxes {
+    pub lowered_rhs: Expression,
+    pub resolved_dims: Vec<Option<EnumType>>,
+    pub axis_affines: Vec<Option<super::facts::Affine>>,
+    pub checked_axes: Vec<CheckedBulkInitAxis>,
+    pub inputs: Vec<AxisBulkInput>,
+    pub pre_facts: Option<super::facts::Facts>,
+}
+
+pub(super) fn prepare_axes<'a>(
     location: Location,
     axes: &[BulkInitAxis],
     value: &Expression,
-    soa: bool,
-    expected_array: Option<(Type, Vec<Option<EnumType>>, bool)>,
-    scope: &Scope,
-) -> Result<CheckedExpression, Diagnostic> {
-    if let Some((_, exp_dims, _)) = &expected_array
-        && axes.len() != exp_dims.len()
-    {
-        return Err(location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "array.initializer-type",
-                "axis count ({}) does not match expected array rank ({})",
-                axes.len(),
-                exp_dims.len()
-            ),
-        ));
-    }
-
+    guard: &mut BulkLocalsGuard<'a>,
+    scope: &'a Scope,
+) -> Result<PreparedAxes, Diagnostic> {
     let mut axis_map: HashMap<String, usize> = HashMap::with_capacity(axes.len());
     for (idx, axis) in axes.iter().enumerate() {
         if axis_map.contains_key(&axis.name) {
@@ -118,12 +112,10 @@ pub(super) fn check(
         explicit_lengths[d] = Some((len_id, checked_len, len_expr.location));
     }
 
-    let mut guard = BulkLocalsGuard::new(scope);
-
     // 2. AST を走査し、準備評価対象の軸付きアクセスから軸の型・長さを推論・照合する。
     let mut lowerer = AxisInitLowerer {
         scope,
-        guard: &mut guard,
+        guard,
         axis_map,
         axis_dims,
         axis_affines,
@@ -156,19 +148,7 @@ pub(super) fn check(
         resolved_dims.push(dim_kind);
     }
 
-    if let Some((_, exp_dims, _)) = &expected_array
-        && *exp_dims != resolved_dims
-    {
-        return Err(location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "array.initializer-type",
-                "bulk array initialization shape or index kind does not match expected array type"
-            ),
-        ));
-    }
-
-    // 4. 軸変数を束縛し、[array.bounds-proof] を設定して要素式を型検査する。
+    // 4. 軸変数を束縛し、[array.bounds-proof] を設定する。
     let pre_facts = if scope.array_bounds.facts.borrow().is_empty() {
         None
     } else {
@@ -196,6 +176,65 @@ pub(super) fn check(
             explicit_length: explicit_lengths[d].take(),
             inferred_from: inferred_from[d],
         });
+    }
+
+    Ok(PreparedAxes {
+        lowered_rhs,
+        resolved_dims,
+        axis_affines,
+        checked_axes,
+        inputs,
+        pre_facts,
+    })
+}
+
+pub(super) fn check(
+    location: Location,
+    axes: &[BulkInitAxis],
+    value: &Expression,
+    soa: bool,
+    expected_array: Option<(Type, Vec<Option<EnumType>>, bool)>,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    if let Some((_, exp_dims, _)) = &expected_array
+        && axes.len() != exp_dims.len()
+    {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "array.initializer-type",
+                "axis count ({}) does not match expected array rank ({})",
+                axes.len(),
+                exp_dims.len()
+            ),
+        ));
+    }
+
+    let mut guard = BulkLocalsGuard::new(scope);
+    let PreparedAxes {
+        lowered_rhs,
+        resolved_dims,
+        checked_axes,
+        inputs,
+        pre_facts,
+        ..
+    } = prepare_axes(location, axes, value, &mut guard, scope)?;
+
+    if let Some((_, exp_dims, _)) = &expected_array
+        && *exp_dims != resolved_dims
+    {
+        if let Some(facts) = pre_facts {
+            *scope.array_bounds.facts.borrow_mut() = facts;
+        } else {
+            *scope.array_bounds.facts.borrow_mut() = super::facts::Facts::default();
+        }
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "array.initializer-type",
+                "bulk array initialization shape or index kind does not match expected array type"
+            ),
+        ));
     }
 
     scope.program_loops_used.set(true);
@@ -893,6 +932,30 @@ impl AxisInitLowerer<'_, '_> {
                 readonly: *readonly,
                 soa: *soa,
             },
+            ExpressionKind::ArrayReduction(red) => {
+                ExpressionKind::ArrayReduction(Box::new(crate::ast::ArrayReduction {
+                    kind: red.kind,
+                    axes: red
+                        .axes
+                        .iter()
+                        .map(|a| {
+                            Ok(BulkInitAxis {
+                                name: a.name.clone(),
+                                location: a.location,
+                                length: a
+                                    .length
+                                    .as_ref()
+                                    .map(|l| self.rewrite_expr(l, must_eval))
+                                    .transpose()?,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    value: Box::new(self.rewrite_expr(&red.value, false)?),
+                    bracket_location: red.bracket_location,
+                    fallback: self.rewrite_handler(&red.fallback)?,
+                    fallback_location: red.fallback_location,
+                }))
+            }
             ExpressionKind::New(inner) => {
                 ExpressionKind::New(Box::new(self.rewrite_expr(inner, must_eval)?))
             }

@@ -362,6 +362,61 @@ impl Walk<'_> {
         }
         id
     }
+    #[inline(never)]
+    fn visit_bulk_init_kind(&mut self, kind: &mut crate::check::ir::CheckedBulkInitKind) {
+        match kind {
+            crate::check::ir::CheckedBulkInitKind::Unindexed { inputs } => {
+                for input in inputs {
+                    match input {
+                        crate::check::ir::BulkInput::Array { expr, .. } => {
+                            self.expr(expr);
+                        }
+                        crate::check::ir::BulkInput::Scalar { local_id, expr } => {
+                            let vals = self.expr(expr);
+                            merge(self.locals.entry(*local_id).or_default(), vals);
+                        }
+                    }
+                }
+            }
+            crate::check::ir::CheckedBulkInitKind::Axes { axes, inputs } => {
+                for axis in axes {
+                    if let Some((_, expr, _)) = &mut axis.explicit_length {
+                        self.expr(expr);
+                    }
+                }
+                for input in inputs {
+                    self.expr(&mut input.expr);
+                    for slot in &mut input.slots {
+                        if let crate::check::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                            self.expr(expr);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn array_bulk_init(&mut self, bulk: &mut crate::check::ir::CheckedArrayBulkInit) -> Values {
+        self.visit_bulk_init_kind(&mut bulk.kind);
+        self.expr(&mut bulk.element_value)
+    }
+
+    #[inline(never)]
+    fn array_reduction(&mut self, red: &mut crate::check::ir::CheckedArrayReduction) -> Values {
+        self.visit_bulk_init_kind(&mut red.init_kind);
+        self.expr(&mut red.element_value);
+        if let Some(handler) = &mut red.fallback {
+            match handler {
+                crate::check::ir::CheckedHandler::Value(expr)
+                | crate::check::ir::CheckedHandler::Return { value: expr, .. } => {
+                    self.expr(expr);
+                }
+            }
+        }
+        Values::new()
+    }
+
     fn expr(&mut self, expr: &mut CheckedExpression) -> Values {
         let ty = expr.ty;
         let mut values = match &mut expr.value {
@@ -379,39 +434,8 @@ impl Walk<'_> {
                 }
                 result
             }
-            Value::ArrayBulkInit(bulk) => {
-                match &mut bulk.kind {
-                    crate::check::ir::CheckedBulkInitKind::Unindexed { inputs } => {
-                        for input in inputs {
-                            match input {
-                                crate::check::ir::BulkInput::Array { expr, .. } => {
-                                    self.expr(expr);
-                                }
-                                crate::check::ir::BulkInput::Scalar { local_id, expr } => {
-                                    let vals = self.expr(expr);
-                                    merge(self.locals.entry(*local_id).or_default(), vals);
-                                }
-                            }
-                        }
-                    }
-                    crate::check::ir::CheckedBulkInitKind::Axes { axes, inputs } => {
-                        for axis in axes {
-                            if let Some((_, expr, _)) = &mut axis.explicit_length {
-                                self.expr(expr);
-                            }
-                        }
-                        for input in inputs {
-                            self.expr(&mut input.expr);
-                            for slot in &mut input.slots {
-                                if let crate::check::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
-                                    self.expr(expr);
-                                }
-                            }
-                        }
-                    }
-                }
-                self.expr(&mut bulk.element_value)
-            }
+            Value::ArrayBulkInit(bulk) => self.array_bulk_init(bulk),
+            Value::ArrayReduction(red) => self.array_reduction(red),
             Value::ArrayElement { target, indices } => {
                 let result = self.expr(target);
                 for (index, _, _) in indices {

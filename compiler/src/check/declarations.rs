@@ -49,6 +49,15 @@ pub(super) fn dependencies(
                 ),
             ));
         }
+        ExpressionKind::ArrayReduction(_) => {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "const.expression",
+                    "array reduction is not a constant expression"
+                ),
+            ));
+        }
         ExpressionKind::TextBuffer { .. } => {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,

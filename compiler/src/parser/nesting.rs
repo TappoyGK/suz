@@ -215,6 +215,14 @@ fn kind_height(kind: &ExpressionKind) -> usize {
                 .max()
                 .unwrap_or(0),
         ),
+        ArrayReduction(red) => (red.value.height.max(
+            red.axes
+                .iter()
+                .filter_map(|a| a.length.as_ref().map(|e| e.height))
+                .max()
+                .unwrap_or(0),
+        ) + usize::from(red.fallback.is_some()))
+        .max(handler_height(&red.fallback)),
         Slice {
             target,
             start,

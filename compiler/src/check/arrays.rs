@@ -7,6 +7,7 @@ pub(in crate::check) mod bulk_init;
 mod bulk_init_axes;
 pub(super) mod dimensions;
 pub(super) mod facts;
+pub(in crate::check) mod reduction;
 
 use super::{
     constants, expression,

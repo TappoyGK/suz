@@ -15,6 +15,45 @@ use crate::{
     },
 };
 
+pub(super) fn infer_element_type(
+    axes: &[crate::ast::BulkInitAxis],
+    value: &Expression,
+    scope: &Scope,
+) -> Option<Type> {
+    if axes.is_empty() {
+        let (_, elem) = infer_unindexed_shape_and_elem(value, scope)?;
+        return (elem != Type::Void).then_some(elem);
+    }
+    let mut guard = BulkLocalsGuard::new(scope);
+    for axis in axes {
+        let enum_ty = axis.length.as_ref().and_then(|len_expr| {
+            if let ExpressionKind::Name(name) = &len_expr.kind
+                && crate::parser::names::is_type_spelling(name)
+            {
+                scope
+                    .enum_names
+                    .get(name.as_str())
+                    .map(|&id| &scope.enums[id])
+                    .filter(|d| !d.ty.is_error)
+                    .map(|d| d.ty)
+            } else {
+                None
+            }
+        });
+        let ty = enum_ty
+            .map(Type::Enum)
+            .unwrap_or(Type::Integer(crate::ast::IntegerType::Len));
+        guard.insert(
+            axis.name.clone(),
+            Binding::local(0, ty, false, true, axis.location),
+        );
+    }
+    let elem = expression::operand_type(value, scope)
+        .unwrap_or_else(|| expression::default_type(value, scope));
+    drop(guard);
+    (elem != Type::Void).then_some(elem)
+}
+
 pub(in crate::check) fn infer_type(
     axes: &[crate::ast::BulkInitAxis],
     value: &Expression,
@@ -106,12 +145,6 @@ fn infer_unindexed_shape_and_elem(
         }
     }
     fn elem_type(expr: &Expression, scope: &Scope) -> Option<Type> {
-        if let Some(ty) = expression::operand_type(expr, scope)
-            && !ty.is_nilable()
-            && let Some(id) = ty.array_id()
-        {
-            return Some(scope.structs.arrays.borrow().get(id).element);
-        }
         match &expr.kind {
             ExpressionKind::Group(inner)
             | ExpressionKind::Negate(inner)
@@ -121,10 +154,46 @@ fn infer_unindexed_shape_and_elem(
             | ExpressionKind::Not(inner)
             | ExpressionKind::ArithmeticHandler { operand: inner, .. } => elem_type(inner, scope),
             ExpressionKind::Cast { target, .. } => Some(*target),
-            ExpressionKind::Binary { left, right, .. } => {
-                elem_type(left, scope).or_else(|| elem_type(right, scope))
+            ExpressionKind::Binary {
+                operator,
+                left,
+                right,
+            } => {
+                let lt = elem_type(left, scope);
+                let rt = elem_type(right, scope);
+                if scope.has_operator_methods
+                    && let Some(owner) = lt
+                    && matches!(owner, Type::Struct(_))
+                {
+                    let prefix =
+                        format!("{}.{}@", scope.method_owner_name(owner), operator.symbol());
+                    let exact_name = rt.map(|r| format!("{prefix}{r:?}"));
+                    if let Some(sig) = exact_name
+                        .as_deref()
+                        .and_then(|n| scope.functions.get(n))
+                        .or_else(|| {
+                            scope
+                                .functions
+                                .iter()
+                                .find(|(n, f)| n.starts_with(&prefix) && f.parameters.len() == 2)
+                                .map(|(_, f)| f)
+                        })
+                    {
+                        return Some(sig.result);
+                    }
+                }
+                lt.or(rt)
             }
-            _ => expression::operand_type(expr, scope),
+            _ => {
+                let ty = expression::operand_type(expr, scope)?;
+                if !ty.is_nilable()
+                    && let Some(id) = ty.array_id()
+                {
+                    Some(scope.structs.arrays.borrow().get(id).element)
+                } else {
+                    Some(ty)
+                }
+            }
         }
     }
     let dims = first_array_dims(expr, scope)?;
@@ -217,6 +286,46 @@ impl Drop for BulkLocalsGuard<'_> {
     }
 }
 
+pub(super) struct LoweredUnindexed {
+    pub lowered: Expression,
+    pub dims: Vec<Option<EnumType>>,
+    pub inputs: Vec<BulkInput>,
+}
+
+pub(super) fn lower_unindexed<'a>(
+    location: Location,
+    value: &Expression,
+    expected_elem: Option<Type>,
+    allow_mask: bool,
+    guard: &mut BulkLocalsGuard<'a>,
+    scope: &'a Scope,
+) -> Result<LoweredUnindexed, Diagnostic> {
+    let mut lowerer = UnindexedInitLowerer {
+        scope,
+        guard,
+        allow_mask,
+        first_dims: None,
+        first_dims_affine: Vec::new(),
+        inputs: Vec::new(),
+    };
+    let lowered = lowerer.lower_expr(value, false, expected_elem)?;
+    let Some(dims) = lowerer.first_dims.take() else {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "array.bulk",
+                "bulk array operation without axes requires at least one array reference"
+            ),
+        ));
+    };
+    let inputs = std::mem::take(&mut lowerer.inputs);
+    Ok(LoweredUnindexed {
+        lowered,
+        dims,
+        inputs,
+    })
+}
+
 fn check_unindexed(
     location: Location,
     value: &Expression,
@@ -227,25 +336,11 @@ fn check_unindexed(
     let expected_elem = expected_array.as_ref().map(|(e, _, _)| *e);
     let mut guard = BulkLocalsGuard::new(scope);
 
-    let mut lowerer = UnindexedInitLowerer {
-        scope,
-        guard: &mut guard,
-        first_dims: None,
-        first_dims_affine: Vec::new(),
-        inputs: Vec::new(),
-    };
-
-    let lowered_rhs = lowerer.lower_expr(value, false, expected_elem)?;
-    let Some(dims) = lowerer.first_dims.take() else {
-        return Err(location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "array.bulk",
-                "bulk array initialization without axes requires at least one array reference"
-            ),
-        ));
-    };
-    let inputs = std::mem::take(&mut lowerer.inputs);
+    let LoweredUnindexed {
+        lowered: lowered_rhs,
+        dims,
+        inputs,
+    } = lower_unindexed(location, value, expected_elem, false, &mut guard, scope)?;
 
     if let Some((_, exp_dims, _)) = &expected_array
         && *exp_dims != dims
@@ -301,6 +396,7 @@ fn check_unindexed(
 struct UnindexedInitLowerer<'a, 'b> {
     scope: &'a Scope,
     guard: &'b mut BulkLocalsGuard<'a>,
+    allow_mask: bool,
     first_dims: Option<Vec<Option<EnumType>>>,
     first_dims_affine: Vec<Option<super::facts::Affine>>,
     inputs: Vec<BulkInput>,
@@ -378,6 +474,45 @@ impl UnindexedInitLowerer<'_, '_> {
                     height: inner.height + 1,
                     location: expr.location,
                     kind: ExpressionKind::Not(Box::new(inner)),
+                })
+            }
+            ExpressionKind::Logical {
+                operator,
+                left,
+                right,
+            } if self.allow_mask && has_array => {
+                let l = self.lower_expr(left, in_fallback, Some(Type::Bool))?;
+                let r = self.lower_expr(right, in_fallback, Some(Type::Bool))?;
+                Ok(Expression {
+                    height: l.height.max(r.height) + 1,
+                    location: expr.location,
+                    kind: ExpressionKind::Logical {
+                        operator: *operator,
+                        left: Box::new(l),
+                        right: Box::new(r),
+                    },
+                })
+            }
+            ExpressionKind::Comparison {
+                locations,
+                operators,
+                operands,
+            } if self.allow_mask && has_array => {
+                let mut lowered_ops = Vec::with_capacity(operands.len());
+                let mut max_h = 0;
+                for op in operands {
+                    let l = self.lower_expr(op, in_fallback, None)?;
+                    max_h = max_h.max(l.height);
+                    lowered_ops.push(l);
+                }
+                Ok(Expression {
+                    height: max_h + 1,
+                    location: expr.location,
+                    kind: ExpressionKind::Comparison {
+                        locations: locations.clone(),
+                        operators: operators.clone(),
+                        operands: lowered_ops,
+                    },
                 })
             }
             ExpressionKind::Cast {

@@ -122,7 +122,7 @@ impl Parser<'_, '_> {
         )
     }
 
-    fn failure_handler(&mut self) -> Result<FailureHandler, Diagnostic> {
+    pub(super) fn failure_handler(&mut self) -> Result<FailureHandler, Diagnostic> {
         if self.token().kind == Kind::Keyword("error") {
             return self.error_handler();
         }
@@ -604,6 +604,10 @@ impl Parser<'_, '_> {
                         enum_name: name.into(),
                         variant: variant.into(),
                     }
+                } else if let Some(red_kind) = crate::ast::ArrayReductionKind::from_name(name)
+                    && self.is_array_reduction()
+                {
+                    return self.array_reduction(red_kind, location);
                 } else if self.explicit_type_arguments(name) {
                     let type_arguments = self.delimited_list("[", "]", Self::type_argument)?;
                     if type_arguments.is_empty() {
@@ -678,7 +682,7 @@ impl Parser<'_, '_> {
     }
 
     // 後置式の一時値を、原子式の再帰解析中のスタックに積まない。
-    fn postfix(&mut self, mut result: Expression) -> Result<Expression, Diagnostic> {
+    pub(super) fn postfix(&mut self, mut result: Expression) -> Result<Expression, Diagnostic> {
         while matches!(
             self.token().kind,
             Kind::Symbol("." | "(") | Kind::Keyword("with")

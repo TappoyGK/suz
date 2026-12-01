@@ -82,6 +82,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
     match expr.value {
         Value::Array { .. } => super::arrays::constant(expr, context),
         Value::ArrayBulkInit(_) => unreachable!("ArrayBulkInit is allocated via Value::New"),
+        Value::ArrayReduction(ref red) => super::arrays::emit_reduction(red, expr.ty, context),
         Value::ArrayElement { .. } => super::arrays::address(expr, context),
         Value::ArrayView { ref handler, .. } | Value::ArrayRead { ref handler, .. } => {
             let (setup, condition, value) = super::arrays::read_parts(expr, context);

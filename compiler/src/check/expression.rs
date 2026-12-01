@@ -142,6 +142,9 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         ExpressionKind::ArrayBulkInit {
             axes, value, soa, ..
         } => super::arrays::bulk_init::infer_type(axes, value, *soa, bindings),
+        ExpressionKind::ArrayReduction(red) => {
+            super::arrays::reduction::infer_type(red.kind, &red.axes, &red.value, bindings)
+        }
         ExpressionKind::MultiIndex { target, .. } => operand_type(target, bindings)
             .and_then(Type::array_id)
             .map(|id| bindings.structs.arrays.borrow().get(id).element),
@@ -389,7 +392,10 @@ fn has_float_source_inner<const OPERATOR_METHODS: bool>(
         | ExpressionKind::Invoke { .. }
         | ExpressionKind::Name(_)
         | ExpressionKind::Field { .. }
-        | ExpressionKind::Cast { .. } => operand_type(expr, bindings).is_some_and(Type::is_float),
+        | ExpressionKind::Cast { .. }
+        | ExpressionKind::ArrayReduction(_) => {
+            operand_type(expr, bindings).is_some_and(Type::is_float)
+        }
         ExpressionKind::Call { name, .. } => {
             if bindings.contains_key(name) {
                 operand_type(expr, bindings).is_some_and(Type::is_float)
@@ -744,6 +750,9 @@ fn expression_checked(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.bulk", "bulk array initialization requires 'new'"),
                 ));
+            }
+            ExpressionKind::ArrayReduction(_) => {
+                return super::arrays::reduction::check(expr, required, bindings);
             }
             ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
             ExpressionKind::MultiIndex { .. } => {
