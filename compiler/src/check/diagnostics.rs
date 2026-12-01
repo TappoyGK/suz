@@ -160,16 +160,34 @@ pub(super) fn collect(expr: &CheckedExpression, locations: &mut Vec<Location>) {
             }
         }
         Value::New { value, .. } => collect(value, locations),
+        Value::Array {
+            values, lengths, ..
+        } => {
+            for v in values.iter().chain(lengths) {
+                collect(v, locations);
+            }
+        }
         Value::ArrayBulkInit(bulk) => {
             collect_bulk_init_kind(&bulk.kind, locations);
             collect(&bulk.element_value, locations);
         }
         Value::ArrayReduction(red) => {
             collect_bulk_init_kind(&red.init_kind, locations);
-            collect(&red.element_value, locations);
+            if let Value::Exact(e) = &red.element_value.value {
+                e.leaves(&mut |v| collect(v, locations));
+            } else {
+                collect(&red.element_value, locations);
+            }
             if let Some(handler) = &red.fallback {
                 match handler {
-                    CheckedHandler::Value(value) | CheckedHandler::Return { value, .. } => {
+                    CheckedHandler::Value(value) => {
+                        if let Value::Exact(e) = &value.value {
+                            e.leaves(&mut |v| collect(v, locations));
+                        } else {
+                            collect(value, locations);
+                        }
+                    }
+                    CheckedHandler::Return { value, .. } => {
                         collect(value, locations);
                     }
                 }

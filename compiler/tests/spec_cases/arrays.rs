@@ -3446,4 +3446,60 @@ fn main() -> u8 { return 0 }
         "expected related diagnostic on line 3, got: {:?}",
         warnings[0].related
     );
+
+    // 段階3指摘1: 集約に入る要素式の算術はリダクション全体で1件だけ数え、or 処理済みなら0件
+    let handled_nested_arith = r#"
+fn f(a: .[u8], n: len_t) -> u8 {
+    if n > len a { return 0 }
+    fix s3: u8 = sum[i: n => sum[j: n => a.[j] + 1]] or 0
+    fix s1: u8 = sum[=> a * 2] or 0
+    fix m1: u8 = (max[i: n => a.[i] + 1] or 0) or 0
+    return (s3 + s1 or 0) + m1 or 0
+}
+fn main() -> u8 { return f(.[200, 100], 2) }
+"#;
+    let warnings =
+        suz::check_source(handled_nested_arith.as_bytes(), suz::ArithmeticMode::Deny).unwrap();
+    assert!(
+        warnings.is_empty(),
+        "expected no arithmetic diagnostics when handled, got: {warnings:?}"
+    );
+
+    let unhandled_single_arith = r#"
+fn f(a: .[u8]) -> u8 {
+    fix s1: u8 = sum[=> a * 2]
+    return s1
+}
+fn main() -> u8 { return 0 }
+"#;
+    let warnings =
+        suz::check_source(unhandled_single_arith.as_bytes(), suz::ArithmeticMode::Warn).unwrap();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "expected exactly 1 arithmetic warning for sum[=> a * 2], got: {warnings:?}"
+    );
+    assert_eq!(warnings[0].rule(), "diagnostic.arithmetic");
+
+    // 段階3指摘2: 配列の列挙・反復初期化の要素と長さの算術も [diagnostic.arithmetic] の対象になる
+    let array_init_arith = r#"
+fn f(k: i64) -> i64 {
+    fix p = new #[k * 2, 3]
+    fix q = new #[k * 2; 2]
+    return (p.[0] or 0) + (q.[0] or 0) or 0
+}
+fn main() -> u8 { return 0 }
+"#;
+    let warnings =
+        suz::check_source(array_init_arith.as_bytes(), suz::ArithmeticMode::Warn).unwrap();
+    let lines: Vec<usize> = warnings
+        .iter()
+        .filter(|w| w.rule() == "diagnostic.arithmetic")
+        .map(|w| w.line)
+        .collect();
+    assert_eq!(
+        lines,
+        vec![3, 4],
+        "expected arithmetic warnings on lines 3 and 4, got: {warnings:?}"
+    );
 }
