@@ -209,6 +209,12 @@ fn kind_height(kind: &ExpressionKind) -> usize {
             .map(|v| v.height)
             .max()
             .unwrap_or(0),
+        ArrayBulkInit { axes, value, .. } => value.height.max(
+            axes.iter()
+                .filter_map(|a| a.length.as_ref().map(|e| e.height))
+                .max()
+                .unwrap_or(0),
+        ),
         Slice {
             target,
             start,

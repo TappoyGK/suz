@@ -379,6 +379,39 @@ impl Walk<'_> {
                 }
                 result
             }
+            Value::ArrayBulkInit(bulk) => {
+                match &mut bulk.kind {
+                    crate::check::ir::CheckedBulkInitKind::Unindexed { inputs } => {
+                        for input in inputs {
+                            match input {
+                                crate::check::ir::BulkInput::Array { expr, .. } => {
+                                    self.expr(expr);
+                                }
+                                crate::check::ir::BulkInput::Scalar { local_id, expr } => {
+                                    let vals = self.expr(expr);
+                                    merge(self.locals.entry(*local_id).or_default(), vals);
+                                }
+                            }
+                        }
+                    }
+                    crate::check::ir::CheckedBulkInitKind::Axes { axes, inputs } => {
+                        for axis in axes {
+                            if let Some((_, expr, _)) = &mut axis.explicit_length {
+                                self.expr(expr);
+                            }
+                        }
+                        for input in inputs {
+                            self.expr(&mut input.expr);
+                            for slot in &mut input.slots {
+                                if let crate::check::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                                    self.expr(expr);
+                                }
+                            }
+                        }
+                    }
+                }
+                self.expr(&mut bulk.element_value)
+            }
             Value::ArrayElement { target, indices } => {
                 let result = self.expr(target);
                 for (index, _, _) in indices {

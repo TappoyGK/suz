@@ -17,6 +17,9 @@ pub(super) fn allocate(
     if matches!(value.value, crate::check::Value::Array { .. }) {
         return super::arrays::allocate(value, ty, location, context);
     }
+    if matches!(value.value, crate::check::Value::ArrayBulkInit(_)) {
+        return super::arrays::allocate_bulk_init(value, ty, location, context);
+    }
     context.uses_arena = true;
     let initial = context.temporaries.len();
     context.temporaries.push(value.ty);

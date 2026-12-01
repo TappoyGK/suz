@@ -949,6 +949,14 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
                 }
             }
         }
+        ExpressionKind::ArrayBulkInit { axes, value, .. } => {
+            for axis in axes {
+                if let Some(len) = &mut axis.length {
+                    patch_expr(len, ranges);
+                }
+            }
+            patch_expr(value, ranges);
+        }
         ExpressionKind::TextBuffer { capacity, value } => {
             if let Some(c) = capacity {
                 patch_expr(c, ranges);
@@ -1302,6 +1310,14 @@ pub(crate) enum BulkSelector {
     Axes(Vec<(String, Location)>),
 }
 
+/// 一括生成配列（`new #[軸, ... => 式]`）の1つの軸指定。
+#[derive(Clone)]
+pub(crate) struct BulkInitAxis {
+    pub name: String,
+    pub location: Location,
+    pub length: Option<Expression>,
+}
+
 /// 代入文の読み出しと右辺を、算術またはtext追記として組み立てる。
 #[derive(Clone, Copy)]
 pub(crate) enum AssignmentOperator {
@@ -1627,6 +1643,13 @@ pub(crate) enum ExpressionKind {
         lengths: Vec<Expression>,
         key_groups: Vec<Option<Vec<Vec<Expression>>>>,
         repeated: bool,
+        readonly: bool,
+        soa: bool,
+    },
+    /// 一括演算による新しい配列の確保と初期化（`new #[=> 式]`、`new #[y, x => 式]` 等）。
+    ArrayBulkInit {
+        axes: Vec<BulkInitAxis>,
+        value: Box<Expression>,
         readonly: bool,
         soa: bool,
     },

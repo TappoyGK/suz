@@ -40,6 +40,15 @@ pub(super) fn dependencies(
                 dependencies(length, names)?;
             }
         }
+        ExpressionKind::ArrayBulkInit { .. } => {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "const.expression",
+                    "array allocation is not a constant expression"
+                ),
+            ));
+        }
         ExpressionKind::TextBuffer { .. } => {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
@@ -47,7 +56,10 @@ pub(super) fn dependencies(
             ));
         }
         ExpressionKind::New(inner) => {
-            let message = if matches!(inner.kind, ExpressionKind::ArrayInit { .. }) {
+            let message = if matches!(
+                inner.kind,
+                ExpressionKind::ArrayInit { .. } | ExpressionKind::ArrayBulkInit { .. }
+            ) {
                 crate::diagnostic!(
                     "const.expression",
                     "array allocation is not a constant expression"

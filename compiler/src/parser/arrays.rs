@@ -154,8 +154,36 @@ impl Parser<'_, '_> {
         &mut self,
         readonly: bool,
         soa: bool,
+        from_new: bool,
     ) -> Result<Expression, Diagnostic> {
-        self.array_initializer_inner(readonly, true, soa)
+        self.array_initializer_inner(readonly, true, soa, from_new)
+    }
+
+    fn has_top_level_fat_arrow(&self) -> bool {
+        let mut idx = self.cursor;
+        let mut depth = 0usize;
+        while let Some(tok) = self.tokens.get(idx) {
+            match tok.kind {
+                Kind::Symbol("(" | "[" | "{") => depth += 1,
+                Kind::Symbol(")" | "}") => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Kind::Symbol("]") => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Kind::Symbol("=>") if depth == 0 => return true,
+                Kind::End => return false,
+                _ => {}
+            }
+            idx += 1;
+        }
+        false
     }
 
     fn array_initializer_inner(
@@ -163,11 +191,85 @@ impl Parser<'_, '_> {
         readonly: bool,
         is_top_level: bool,
         soa: bool,
+        from_new: bool,
     ) -> Result<Expression, Diagnostic> {
         let location = self.location();
         self.nested(location, |parser| {
             let open = parser.location();
             parser.expect(FixedToken::Symbol("["))?;
+            if is_top_level && parser.has_top_level_fat_arrow() {
+                if !from_new {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "array.bulk",
+                            "bulk array initialization requires 'new'"
+                        ),
+                    ));
+                }
+                let mut axes = Vec::new();
+                if parser.token().kind != Kind::Symbol("=>") {
+                    loop {
+                        let axis_loc = parser.location();
+                        let Kind::Ident(axis_name) = parser.token().kind else {
+                            return Err(parser.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!(
+                                    "array.bulk",
+                                    "bulk array axis must be an identifier"
+                                ),
+                            ));
+                        };
+                        super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                        parser.cursor += 1;
+                        let length = if parser.token().kind == Kind::Symbol(":") {
+                            parser.cursor += 1;
+                            Some(parser.expression()?)
+                        } else {
+                            None
+                        };
+                        axes.push(crate::ast::BulkInitAxis {
+                            name: axis_name.into(),
+                            location: axis_loc,
+                            length,
+                        });
+                        if parser.token().kind == Kind::Symbol(",") {
+                            parser.cursor += 1;
+                            if parser.token().kind == Kind::Symbol("=>") {
+                                return Err(parser.error(
+                                    ErrorKind::InvalidSource,
+                                    crate::diagnostic!(
+                                        "array.bulk",
+                                        "trailing comma is not allowed in bulk array axes"
+                                    ),
+                                ));
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                parser.expect(FixedToken::Symbol("=>"))?;
+                let value = parser.expression()?;
+                parser.expect(FixedToken::Symbol("]"))?;
+                let height = 1 + value.height.max(
+                    axes.iter()
+                        .filter_map(|a| a.length.as_ref().map(|e| e.height))
+                        .max()
+                        .unwrap_or(0),
+                );
+                parser.check_height(height, location)?;
+                return Ok(Expression {
+                    kind: ExpressionKind::ArrayBulkInit {
+                        axes,
+                        value: Box::new(value),
+                        readonly,
+                        soa,
+                    },
+                    location,
+                    height,
+                });
+            }
             let mut items = Vec::new();
             let mut lengths = Vec::new();
             let mut keys = Vec::new();
@@ -400,7 +502,10 @@ impl Parser<'_, '_> {
     }
     fn array_item(&mut self) -> Result<(Expression, bool), Diagnostic> {
         if self.token().kind == Kind::Symbol("[") {
-            Ok((self.array_initializer_inner(false, false, false)?, true))
+            Ok((
+                self.array_initializer_inner(false, false, false, false)?,
+                true,
+            ))
         } else {
             Ok((self.expression()?, false))
         }

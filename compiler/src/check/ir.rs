@@ -280,6 +280,39 @@ pub(crate) enum AxisIndexSlot {
     },
 }
 
+/// 一括演算による新しい配列の確保と初期化（`new #[=> 式]`、`new #[y, x => 式]` 等）の検査済みIR。
+#[derive(Clone)]
+pub(crate) struct CheckedArrayBulkInit {
+    pub kind: CheckedBulkInitKind,
+    pub element_value: CheckedExpression,
+    pub location: Location,
+}
+
+/// 一括生成配列の軸なし形と軸指定形の分岐。
+#[derive(Clone)]
+pub(crate) enum CheckedBulkInitKind {
+    Unindexed {
+        inputs: Vec<BulkInput>,
+    },
+    #[expect(dead_code)]
+    Axes {
+        axes: Vec<CheckedBulkInitAxis>,
+        inputs: Vec<AxisBulkInput>,
+    },
+}
+
+/// 軸指定の一括生成における1つの軸の検査済み情報。
+#[derive(Clone)]
+pub(crate) struct CheckedBulkInitAxis {
+    pub local_id: usize,
+    pub ty: Type,
+    /// `軸: 長さ` の明示長式（列挙型次元や推論時は `None`）。
+    pub explicit_length: Option<(usize, CheckedExpression, Location)>,
+    /// 長さ推論元となる `inputs` 内の `(input_idx, dim_idx)`（明示長または列挙型次元のとき `None`）。
+    #[expect(dead_code)]
+    pub inferred_from: Option<(usize, usize)>,
+}
+
 /// [`crate::ast::Expression`] の検査結果。
 /// 推論・検査した型と、参照先を解決した [`Value`] を対にする。
 /// 汎用検査中は型が記号的な場合もあり、C生成に渡す前に具体化する。
@@ -375,6 +408,7 @@ pub(crate) enum Value {
         repeated: bool,
         metadata: Box<ArrayMetadata>,
     },
+    ArrayBulkInit(Box<CheckedArrayBulkInit>),
     /// 要素の住所。添字は書き込み先の確定時に一度だけ評価する。
     ArrayElement {
         target: Box<CheckedExpression>,
@@ -651,6 +685,35 @@ macro_rules! constant_children_visitor {
                     for v in values { visit(v); }
                     for v in lengths { visit(v); }
                     return true;
+                }
+                Self::ArrayBulkInit(bulk) => {
+                    match & $($mutable)? bulk.kind {
+                        CheckedBulkInitKind::Unindexed { inputs } => {
+                            for input in inputs {
+                                match input {
+                                    BulkInput::Array { expr, .. }
+                                    | BulkInput::Scalar { expr, .. } => visit(expr),
+                                }
+                            }
+                        }
+                        CheckedBulkInitKind::Axes { axes, inputs } => {
+                            for axis in axes {
+                                if let Some((_, expr, _)) = & $($mutable)? axis.explicit_length {
+                                    visit(expr);
+                                }
+                            }
+                            for input in inputs {
+                                visit(& $($mutable)? input.expr);
+                                for slot in & $($mutable)? input.slots {
+                                    if let AxisIndexSlot::Fixed { expr, .. } = slot {
+                                        visit(expr);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    visit(& $($mutable)? bulk.element_value);
+                    return false;
                 }
                 Self::ArrayDimensionGuard { left, right, .. } => { visit(left); visit(right); return true; }
                 Self::ArrayElement { target, indices } => {

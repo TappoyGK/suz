@@ -790,7 +790,7 @@ impl Lowerer<'_, '_> {
     }
 }
 
-fn check_no_return_handler(handler: Option<&FailureHandler>) -> Result<(), Diagnostic> {
+pub(super) fn check_no_return_handler(handler: Option<&FailureHandler>) -> Result<(), Diagnostic> {
     if let Some(FailureHandler::Return { location, .. }) = handler {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -804,7 +804,7 @@ fn check_no_return_handler(handler: Option<&FailureHandler>) -> Result<(), Diagn
 }
 
 /// 配列参照を直接または要素演算の内部に含むかを判定する。
-fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
+pub(super) fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
     match &expr.kind {
         ExpressionKind::Group(inner)
         | ExpressionKind::Negate(inner)
@@ -830,7 +830,7 @@ fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
 }
 
 /// 副作用がなく型未定のリテラルのみで構成される式か判定する。
-fn is_untyped_literal_expr(expr: &Expression) -> bool {
+pub(super) fn is_untyped_literal_expr(expr: &Expression) -> bool {
     match &expr.kind {
         ExpressionKind::Integer { .. }
         | ExpressionKind::Float(_)

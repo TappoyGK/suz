@@ -139,6 +139,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             };
             Some(bindings.function_types.borrow()[id].result)
         }
+        ExpressionKind::ArrayBulkInit { .. } => None,
         ExpressionKind::Slice { target, index, .. } => {
             let target_type = operand_type(target, bindings);
             if let Some(id) = target_type.and_then(Type::array_id) {
@@ -692,6 +693,12 @@ fn expression_checked(
             } => super::function_values::value(expr, name, type_arguments, required, bindings)?,
             ExpressionKind::Invoke { target, arguments } => {
                 super::function_values::invoke(expr, target, arguments, bindings, None)?
+            }
+            ExpressionKind::ArrayBulkInit { .. } => {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.bulk", "bulk array initialization requires 'new'"),
+                ));
             }
             ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
             ExpressionKind::MultiIndex { .. } => {

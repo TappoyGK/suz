@@ -16,7 +16,7 @@ use crate::{
 impl Parser<'_, '_> {
     // 再帰するunaryのフレームに配列の構築用一時値を置かない。
     fn constant_array(&mut self, soa: bool) -> Result<Expression, Diagnostic> {
-        let value = self.array_initializer(true, soa)?;
+        let value = self.array_initializer(true, soa, false)?;
         self.postfix(value)
     }
 
@@ -935,7 +935,7 @@ impl Parser<'_, '_> {
         {
             let readonly = self.tokens[self.cursor + 2].kind == Kind::Symbol(".");
             self.cursor += 3;
-            ExpressionKind::New(Box::new(self.array_initializer(readonly, true)?))
+            ExpressionKind::New(Box::new(self.array_initializer(readonly, true, true)?))
         } else if self
             .tokens
             .get(self.cursor + 1)
@@ -947,7 +947,7 @@ impl Parser<'_, '_> {
         {
             let readonly = self.tokens[self.cursor + 1].kind == Kind::Symbol(".");
             self.cursor += 2;
-            ExpressionKind::New(Box::new(self.array_initializer(readonly, false)?))
+            ExpressionKind::New(Box::new(self.array_initializer(readonly, false, true)?))
         } else {
             self.cursor += 1;
             ExpressionKind::New(Box::new(self.unary()?))

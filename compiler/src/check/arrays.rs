@@ -3,6 +3,7 @@
 pub(super) mod bounds;
 pub(super) mod bulk;
 mod bulk_axes;
+pub(in crate::check) mod bulk_init;
 pub(super) mod dimensions;
 pub(super) mod facts;
 
