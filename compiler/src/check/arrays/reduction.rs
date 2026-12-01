@@ -95,8 +95,15 @@ pub(in crate::check) fn build_exact(
     }
 
     let mut guard = BulkLocalsGuard::new(scope);
-    let (init_kind, dims, lowered_rhs, dim_ranges, all_axes_nonempty, pre_facts) =
-        prepare_reduction(*bracket_location, axes, value, false, &mut guard, scope)?;
+    let PreparedReduction {
+        init_kind,
+        dims,
+        lowered_rhs,
+        dim_ranges,
+        all_axes_nonempty,
+        proof_origins,
+        pre_facts,
+    } = prepare_reduction(*bracket_location, axes, value, false, &mut guard, scope)?;
 
     scope.program_loops_used.set(true);
     let elem_result = check_numeric_element(&lowered_rhs, true, scope);
@@ -144,6 +151,7 @@ pub(in crate::check) fn build_exact(
             fallback.as_ref(),
             *fallback_location,
             all_axes_nonempty,
+            &proof_origins,
             expr.location,
             None,
             scope,
@@ -245,8 +253,14 @@ fn check_boolean(
     let bracket_location = &red.bracket_location;
 
     let mut guard = BulkLocalsGuard::new(scope);
-    let (init_kind, dims, lowered_rhs, _, all_axes_nonempty, pre_facts) =
-        prepare_reduction(*bracket_location, axes, value, true, &mut guard, scope)?;
+    let PreparedReduction {
+        init_kind,
+        dims,
+        lowered_rhs,
+        all_axes_nonempty,
+        pre_facts,
+        ..
+    } = prepare_reduction(*bracket_location, axes, value, true, &mut guard, scope)?;
 
     scope.program_loops_used.set(true);
     let elem_result = expression::coerced(&lowered_rhs, Some(Type::Bool), scope);
@@ -297,8 +311,15 @@ fn check_float_or_reject(
     let fallback_location = &red.fallback_location;
 
     let mut guard = BulkLocalsGuard::new(scope);
-    let (init_kind, dims, lowered_rhs, _, all_axes_nonempty, pre_facts) =
-        prepare_reduction(*bracket_location, axes, value, false, &mut guard, scope)?;
+    let PreparedReduction {
+        init_kind,
+        dims,
+        lowered_rhs,
+        all_axes_nonempty,
+        proof_origins,
+        pre_facts,
+        ..
+    } = prepare_reduction(*bracket_location, axes, value, false, &mut guard, scope)?;
 
     scope.program_loops_used.set(true);
     let elem_result = check_numeric_element(&lowered_rhs, false, scope);
@@ -326,6 +347,7 @@ fn check_float_or_reject(
             fallback,
             *fallback_location,
             all_axes_nonempty,
+            &proof_origins,
             expr.location,
             Some(float_ty),
             scope,
@@ -350,7 +372,17 @@ fn check_float_or_reject(
     })
 }
 
-#[allow(clippy::type_complexity)]
+struct PreparedReduction {
+    init_kind: CheckedBulkInitKind,
+    dims: Vec<Option<EnumType>>,
+    lowered_rhs: Expression,
+    dim_ranges: Vec<Range>,
+    all_axes_nonempty: bool,
+    proof_origins: Vec<Location>,
+    /// 軸指定のときのみ `Some(saved_facts)` を持ち、要素式検査後に復元する。軸なしは `None`（事実を変更しない）。
+    pre_facts: Option<Option<super::facts::Facts>>,
+}
+
 fn prepare_reduction<'a>(
     bracket_location: Location,
     axes: &[BulkInitAxis],
@@ -358,17 +390,7 @@ fn prepare_reduction<'a>(
     allow_mask: bool,
     guard: &mut BulkLocalsGuard<'a>,
     scope: &'a Scope,
-) -> Result<
-    (
-        CheckedBulkInitKind,
-        Vec<Option<EnumType>>,
-        Expression,
-        Vec<Range>,
-        bool,
-        Option<super::facts::Facts>,
-    ),
-    Diagnostic,
-> {
+) -> Result<PreparedReduction, Diagnostic> {
     if axes.is_empty() {
         let LoweredUnindexed {
             lowered,
@@ -389,20 +411,27 @@ fn prepare_reduction<'a>(
         let facts = scope.array_bounds.facts.borrow();
         let mut dim_ranges = Vec::with_capacity(dims.len());
         let mut all_nonempty = true;
+        let mut proof_origins = Vec::new();
         for (d, dim_enum) in dims.iter().enumerate() {
-            let (r, ne) = unindexed_dim_range(*dim_enum, first_arr, d, &facts, scope);
+            let (r, ne, locs) = unindexed_dim_range(*dim_enum, first_arr, d, &facts, scope);
             dim_ranges.push(r);
             all_nonempty &= ne;
+            for loc in locs {
+                if !proof_origins.contains(&loc) {
+                    proof_origins.push(loc);
+                }
+            }
         }
         drop(facts);
-        Ok((
-            CheckedBulkInitKind::Unindexed { inputs },
+        Ok(PreparedReduction {
+            init_kind: CheckedBulkInitKind::Unindexed { inputs },
             dims,
-            lowered,
+            lowered_rhs: lowered,
             dim_ranges,
-            all_nonempty,
-            None,
-        ))
+            all_axes_nonempty: all_nonempty,
+            proof_origins,
+            pre_facts: None,
+        })
     } else {
         let PreparedAxes {
             lowered_rhs,
@@ -417,8 +446,9 @@ fn prepare_reduction<'a>(
         let outer_facts = pre_facts.as_ref().unwrap_or(&empty_facts);
         let mut dim_ranges = Vec::with_capacity(resolved_dims.len());
         let mut all_nonempty = true;
+        let mut proof_origins = Vec::new();
         for (d, dim_enum) in resolved_dims.iter().enumerate() {
-            let (r, ne) = axis_dim_range(
+            let (r, ne, locs) = axis_dim_range(
                 *dim_enum,
                 &checked_axes[d],
                 axis_affines[d].as_ref(),
@@ -428,18 +458,24 @@ fn prepare_reduction<'a>(
             )?;
             dim_ranges.push(r);
             all_nonempty &= ne;
+            for loc in locs {
+                if !proof_origins.contains(&loc) {
+                    proof_origins.push(loc);
+                }
+            }
         }
-        Ok((
-            CheckedBulkInitKind::Axes {
+        Ok(PreparedReduction {
+            init_kind: CheckedBulkInitKind::Axes {
                 axes: checked_axes,
                 inputs,
             },
-            resolved_dims,
+            dims: resolved_dims,
             lowered_rhs,
             dim_ranges,
-            all_nonempty,
-            pre_facts,
-        ))
+            all_axes_nonempty: all_nonempty,
+            proof_origins,
+            pre_facts: Some(pre_facts),
+        })
     }
 }
 
@@ -449,29 +485,29 @@ fn unindexed_dim_range(
     dim_idx: usize,
     facts: &super::facts::Facts,
     scope: &Scope,
-) -> (Range, bool) {
+) -> (Range, bool, Vec<Location>) {
     if let Some(enum_ty) = dim_enum {
         let count = enum_ty.count as i128;
-        return (Range::bounds(count, count), count >= 1);
+        return (Range::bounds(count, count), count >= 1, Vec::new());
     }
     if let Some(arr) = first_arr {
         let (known, affine) = bounds::target_dim_info(arr, dim_idx, scope);
         if let Some(k) = known
             && k >= 0
         {
-            return (Range::bounds(k, k), k >= 1);
+            return (Range::bounds(k, k), k >= 1, Vec::new());
         }
         if let Some(affine) = affine {
             if matches!(affine.term, super::facts::Term::Zero) && affine.offset >= 0 {
                 let k = affine.offset;
-                return (Range::bounds(k, k), k >= 1);
+                return (Range::bounds(k, k), k >= 1, Vec::new());
             }
-            if facts.proves_le(&Affine::constant(1), &affine).is_some() {
-                return (Range::bounds(1, i32::MAX as i128), true);
+            if let Some(origins) = facts.proves_le(&Affine::constant(1), &affine) {
+                return (Range::bounds(1, i32::MAX as i128), true, origins);
             }
         }
     }
-    (Range::bounds(0, i32::MAX as i128), false)
+    (Range::bounds(0, i32::MAX as i128), false, Vec::new())
 }
 
 fn axis_dim_range(
@@ -481,26 +517,28 @@ fn axis_dim_range(
     inputs: &[crate::check::ir::AxisBulkInput],
     facts: &super::facts::Facts,
     scope: &Scope,
-) -> Result<(Range, bool), Diagnostic> {
+) -> Result<(Range, bool, Vec<Location>), Diagnostic> {
     if let Some(enum_ty) = dim_enum {
         let count = enum_ty.count as i128;
-        return Ok((Range::bounds(count, count), count >= 1));
+        return Ok((Range::bounds(count, count), count >= 1, Vec::new()));
     }
     if let Some((_, len_expr, _)) = &axis.explicit_length {
         if let Some(k) = constants::constant_integer(len_expr)? {
-            return Ok((Range::bounds(k, k), k >= 1));
+            return Ok((Range::bounds(k, k), k >= 1, Vec::new()));
         }
         let (mut lo, mut hi) = (0_i128, i32::MAX as i128);
         if let Some((tlo, thi)) = len_expr.ty.integer_bounds() {
             lo = lo.max(tlo);
             hi = hi.min(thi);
         }
+        let mut origins = Vec::new();
         if let Some(affine) = axis_affine
-            && facts.proves_le(&Affine::constant(1), affine).is_some()
+            && let Some(locs) = facts.proves_le(&Affine::constant(1), affine)
         {
             lo = lo.max(1);
+            origins = locs;
         }
-        return Ok((Range::bounds(lo, hi.max(lo)), lo >= 1));
+        return Ok((Range::bounds(lo, hi.max(lo)), lo >= 1, origins));
     }
     if let Some((input_idx, dim_idx)) = axis.inferred_from {
         return Ok(unindexed_dim_range(
@@ -511,7 +549,7 @@ fn axis_dim_range(
             scope,
         ));
     }
-    Ok((Range::bounds(0, i32::MAX as i128), false))
+    Ok((Range::bounds(0, i32::MAX as i128), false, Vec::new()))
 }
 
 fn product_of_dim_ranges(dim_ranges: &[Range], location: Location) -> Result<Range, Diagnostic> {
@@ -555,8 +593,11 @@ fn check_no_return_in_element(
     Ok(())
 }
 
-fn restore_facts(pre_facts: Option<super::facts::Facts>, scope: &Scope) {
-    if let Some(facts) = pre_facts {
+fn restore_facts(pre_facts: Option<Option<super::facts::Facts>>, scope: &Scope) {
+    let Some(saved) = pre_facts else {
+        return;
+    };
+    if let Some(facts) = saved {
         *scope.array_bounds.facts.borrow_mut() = facts;
     } else {
         *scope.array_bounds.facts.borrow_mut() = super::facts::Facts::default();
@@ -565,11 +606,13 @@ fn restore_facts(pre_facts: Option<super::facts::Facts>, scope: &Scope) {
 
 type ExtremumHandlerResult = (Option<CheckedHandler>, Option<Range>, Option<Type>);
 
+#[allow(clippy::too_many_arguments)]
 fn check_extremum_handler(
     kind: ArrayReductionKind,
     fallback: Option<&FailureHandler>,
     fallback_location: Option<Location>,
     all_axes_nonempty: bool,
+    proof_origins: &[Location],
     location: Location,
     float_ty: Option<Type>,
     scope: &Scope,
@@ -636,12 +679,21 @@ fn check_extremum_handler(
     };
     if all_axes_nonempty {
         let warn_loc = fallback_location.unwrap_or(location);
+        let related: Vec<Diagnostic> = proof_origins
+            .iter()
+            .map(|loc| {
+                loc.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.bounds-proof", "proven by condition checked here"),
+                )
+            })
+            .collect();
         scope
             .outputs
             .redundant_array_handlers
             .borrow_mut()
             .entry((warn_loc.line, warn_loc.column))
-            .or_default();
+            .or_insert(related);
         return Ok((None, None, None));
     }
     Ok(checked)

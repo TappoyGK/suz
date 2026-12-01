@@ -3353,4 +3353,97 @@ fn main() -> u8 {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+
+    // 段階2指摘2: 軸なしリダクションの後ろで証明済み条件を失わない
+    let keep_facts_src = r#"
+fn g1(a: .[i64]) -> i64 {
+    if len a >= 1 { return max[=> a] + a.[0] }
+    return 0
+}
+fn g2(a: .[i64]) -> i64 {
+    if len a >= 1 { return max[=> a] + min[i => a.[i]] }
+    return 0
+}
+fn g3(a: .[i64]) -> i64 {
+    if len a >= 1 {
+        fix x: i64 = sum[=> a] or 0
+        return a.[0] + x
+    }
+    return 0
+}
+fn main() -> u8 {
+    fix a = .[10, 20, 5]
+    if g1(a) != 30 || g2(a) != 25 || g3(a) != 45 { return 1 }
+    return 0
+}
+"#;
+    let out = compile_and_run_c23(keep_facts_src, "array_reduction_keep_facts.suz");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 段階2指摘3: 固定添字を含むリダクションが C コンパイル通り、範囲外で [rt.array-bounds] パニックする
+    for (name, body) in [
+        ("sum_fixed_oob", "fix r: i64 = sum[y => m.[y, 5]] or 0"),
+        ("max_fixed_oob", "fix r: i64 = max[y => m.[y, 5]] or 0"),
+        ("all_fixed_oob", "fix r: bool = all[y => m.[y, 5] > 0]"),
+    ] {
+        let src = format!(
+            "fn g(m: .[i64; h, w]) -> void {{\n    {body}\n}}\nfn main() -> u8 {{\n    fix m = .[[1, 2], [3, 4]]\n    g(m)\n    return 0\n}}\n"
+        );
+        let out = compile_and_run_c23(&src, &format!("{name}.suz"));
+        assert_ne!(out.status.code(), Some(0), "{name}: expected panic");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("[rt.array-bounds]"),
+            "{name}: expected [rt.array-bounds], got: {stderr}"
+        );
+    }
+
+    // 段階2指摘4: 集約に入らない要素式の算術（sum/all/new #[...]）が [diagnostic.arithmetic] の対象になる
+    for (name, stmt) in [
+        ("sum_elem_arith", "fix s = sum[i: n => g(a.[i] * 2)]"),
+        ("all_elem_arith", "fix s = all[i: n => g(a.[i] * 2) > 0.0]"),
+        (
+            "bulk_init_elem_arith",
+            "fix s = new #[i: n => g(a.[i] * 2)]",
+        ),
+    ] {
+        let src = format!(
+            "fn g(x: u8) -> f64 {{ return 1.0 }}\nfn f(a: .[u8], n: len_t) -> void {{\n    if n > len a {{ return }}\n    {stmt}\n}}\nfn main() -> u8 {{ return 0 }}\n"
+        );
+        let warnings = suz::check_source(src.as_bytes(), suz::ArithmeticMode::Warn).unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.rule() == "diagnostic.arithmetic" && w.line == 4),
+            "{name}: expected diagnostic.arithmetic warning on line 4, got: {warnings:?}"
+        );
+    }
+
+    // 段階2指摘5: 冗長な or の警告に根拠条件の関連診断が付く
+    let redundant_note_src = r#"
+fn f(a: .[f64]) -> f64 {
+    if len a > 0 {
+        return max[=> a] or 0.0
+    }
+    return 0.0
+}
+fn main() -> u8 { return 0 }
+"#;
+    let warnings =
+        suz::check_source(redundant_note_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].rule(), "array.redundant-handler");
+    assert!(
+        warnings[0]
+            .related
+            .iter()
+            .any(|r| r.rule() == "array.bounds-proof" && r.line == 3),
+        "expected related diagnostic on line 3, got: {:?}",
+        warnings[0].related
+    );
 }

@@ -159,7 +159,51 @@ pub(super) fn collect(expr: &CheckedExpression, locations: &mut Vec<Location>) {
                 collect(operand, locations);
             }
         }
+        Value::New { value, .. } => collect(value, locations),
+        Value::ArrayBulkInit(bulk) => {
+            collect_bulk_init_kind(&bulk.kind, locations);
+            collect(&bulk.element_value, locations);
+        }
+        Value::ArrayReduction(red) => {
+            collect_bulk_init_kind(&red.init_kind, locations);
+            collect(&red.element_value, locations);
+            if let Some(handler) = &red.fallback {
+                match handler {
+                    CheckedHandler::Value(value) | CheckedHandler::Return { value, .. } => {
+                        collect(value, locations);
+                    }
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+fn collect_bulk_init_kind(kind: &super::ir::CheckedBulkInitKind, locations: &mut Vec<Location>) {
+    match kind {
+        super::ir::CheckedBulkInitKind::Unindexed { inputs } => {
+            for input in inputs {
+                match input {
+                    super::ir::BulkInput::Array { expr, .. }
+                    | super::ir::BulkInput::Scalar { expr, .. } => collect(expr, locations),
+                }
+            }
+        }
+        super::ir::CheckedBulkInitKind::Axes { axes, inputs } => {
+            for axis in axes {
+                if let Some((_, expr, _)) = &axis.explicit_length {
+                    collect(expr, locations);
+                }
+            }
+            for input in inputs {
+                collect(&input.expr, locations);
+                for slot in &input.slots {
+                    if let super::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                        collect(expr, locations);
+                    }
+                }
+            }
+        }
     }
 }
 fn collect_statements(statements: &[CheckedStatement], locations: &mut Vec<Location>) {

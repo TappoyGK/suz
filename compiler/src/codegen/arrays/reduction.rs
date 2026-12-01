@@ -513,6 +513,7 @@ fn emit_prepare_axes(
                     location,
                 } => {
                     if !*bounds_proven && in_arr.dims[dim_idx].is_none() {
+                        context.uses_arena = true;
                         let signed = expr.ty.integer_bounds().is_some_and(|(lo, _)| lo < 0);
                         let fvar = format!("suz_red_fix_{bid}_{local_id}");
                         let neg_expr = if signed {
