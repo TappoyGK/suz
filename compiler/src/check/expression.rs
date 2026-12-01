@@ -531,6 +531,37 @@ impl Drop for HintSession<'_> {
 }
 
 #[inline(never)]
+fn check_array_reduction(
+    expr: &Expression,
+    required: Option<Type>,
+    bindings: &Scope,
+    widen: Widening,
+    argument: Option<super::generic::Family>,
+) -> Result<CheckedExpression, Diagnostic> {
+    let checked = super::arrays::reduction::check(expr, required, bindings)?;
+    if let Some(to) = required
+        && to != checked.ty
+    {
+        if widen.accepts(checked.ty, to) {
+            return Ok(CheckedExpression {
+                ty: to,
+                value: Value::Cast(Box::new(checked)),
+            });
+        }
+        return Err(conversion_error(
+            expr.location,
+            checked.ty,
+            to,
+            argument,
+            false,
+            checked.ty.name(),
+            to.name(),
+        ));
+    }
+    Ok(checked)
+}
+
+#[inline(never)]
 fn check_name(
     name: &str,
     location: crate::ast::Location,
@@ -752,7 +783,7 @@ fn expression_checked(
                 ));
             }
             ExpressionKind::ArrayReduction(_) => {
-                return super::arrays::reduction::check(expr, required, bindings);
+                return check_array_reduction(expr, required, bindings, widen, argument);
             }
             ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
             ExpressionKind::MultiIndex { .. } => {

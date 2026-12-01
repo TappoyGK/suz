@@ -3178,13 +3178,15 @@ fn main() -> u8 {
     fix v2 = .[Vec2 { x: 5.0, y: 6.0 }, Vec2 { x: 7.0, y: 8.0 }]
     if sum[=> v1 * v2] != 70.0 { return 20 }
 
-    // 9. 通常変数名・汎用関数呼び出しとの非衝突
+    // 9. 通常変数名・汎用関数呼び出しとの非衝突・静的既知長 new #[...] の min/max（or 不要）
     fix min = 10
     fix max = 20
     fix all = true
     fix any = false
     if min + max != 30 || not all || any { return 21 }
     if sum[i64](99) != 99 { return 22 }
+    fix known_new = new #[1.0, 2.0]
+    if max[=> known_new] != 2.0 { return 23 }
     return 0
 }
 "#;
@@ -3196,7 +3198,7 @@ fn main() -> u8 {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 生成 C の契約 [runtime.array-reduction] を確認（8 要素ブロック加算・% 8 なし）
+    // 生成 C の契約 [runtime.array-reduction] を確認（128bit ベクトル累積・8 要素ブロック加算・% 8 なし）
     let c_sum = suz::compile(
         br#"
 fn f(a: .[f32]) -> f32 {
@@ -3207,20 +3209,75 @@ fn main() -> u8 { return 0 }
     )
     .expect("compile float sum");
     assert!(
+        c_sum.contains("suz_f32x4"),
+        "expected 128-bit vector type suz_f32x4 in C"
+    );
+    assert!(
         c_sum.contains("+ 8 <="),
         "expected 8-element block loop in C"
     );
-    assert!(
-        c_sum.contains("suz_red_l7_"),
-        "expected 8 lane accumulators"
-    );
     assert!(!c_sum.contains("% 8"), "must not use % 8 lane indexing");
+
+    // 64 ビット整数の sum は要素式が失敗しないとき _BitInt(128) で累積し suz_exact_add を呼ばない
+    let c_i64_sum = suz::compile(
+        br#"
+fn si(a: .[i64]) -> i64 {
+    return sum[=> a] or 0
+}
+fn main() -> u8 { return 0 }
+"#,
+    )
+    .expect("compile i64 sum");
+    assert!(
+        c_i64_sum.contains("signed _BitInt(128)"),
+        "expected signed _BitInt(128) accumulator for i64 sum"
+    );
+    assert!(
+        !c_i64_sum.contains("suz_exact_add"),
+        "must not call suz_exact_add per element when element cannot fail"
+    );
+
+    // 3 重入れ子の浮動小数点 sum でも生成 C が指数爆発しない
+    let c_nested3 = suz::compile(
+        br#"
+fn s3(a: .[f64; x, y, z]) -> f64 {
+    return sum[i: x => sum[j: y => sum[k: z => a.[i, j, k]]]]
+}
+fn main() -> u8 { return 0 }
+"#,
+    )
+    .expect("compile 3-level nested float sum");
+    assert!(
+        c_nested3.len() < 32_000,
+        "3-level nested float sum generated unexpectedly large C: {} bytes",
+        c_nested3.len()
+    );
+
+    // 非空保証済みの min/max に付いた冗長な or は警告 [array.redundant-handler]（コンパイルエラーではない）
+    for src in [
+        "fn main() -> u8 { fix a = .[1.0, 2.0]\n fix x = min[=> a] or 0.0\n return 0 }",
+        "fn main() -> u8 { fix a = new #[1.0, 2.0]\n fix x = max[=> a] or 0.0\n return 0 }",
+    ] {
+        let warnings = suz::check_source(src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+        assert_eq!(warnings.len(), 1, "{src}: {warnings:?}");
+        assert_eq!(warnings[0].rule(), "array.redundant-handler", "{src}");
+    }
 
     // 拒否されるべきケース
     for (name, src, rule) in [
         (
             "min_missing_or_1d",
             "fn f(a: .[f64]) -> f64 { return min[=> a] }\nfn main() -> u8 { return 0 }",
+            "array.access-handler",
+        ),
+        (
+            "max_missing_or_axis_explicit",
+            "fn f(n: len_t) -> len_t { return max[i: n => i] }\nfn main() -> u8 { return 0 }",
+            "array.access-handler",
+        ),
+        (
+            "max_missing_or_axis_inferred",
+            "fn f(b: .[f64]) -> f64 { return max[i => b.[i]] }\nfn main() -> u8 { return 0 }",
             "array.access-handler",
         ),
         (
@@ -3234,9 +3291,9 @@ fn main() -> u8 { return 0 }
             "array.access-handler",
         ),
         (
-            "min_redundant_or_const",
-            "fn main() -> u8 { fix a = .[1.0, 2.0]\n fix x = min[=> a] or 0.0\n return 0 }",
-            "array.redundant-handler",
+            "sum_f64_to_f32_type_mismatch",
+            "fn main() -> u8 { fix a: .[f64] = .[16777217.0, 0.0]\n fix t: f32 = sum[=> a]\n return 0 }",
+            "type.expected",
         ),
         (
             "sum_non_numeric_bool",
@@ -3277,4 +3334,23 @@ fn main() -> u8 { return 0 }
         let err = suz::compile(src.as_bytes()).unwrap_err();
         assert_eq!(err.rule(), rule, "{name}: {err}");
     }
+
+    // 空になりうる軸指定 sum[i: n => 1] は 0 を含み、10 / sum[i: n => 1] はゼロ除算検査が効く（or -1 で -1 を返す）
+    let div_zero_src = r#"
+fn f(n: len_t) -> i64 {
+    return 10 / sum[i: n => 1] or -1
+}
+fn main() -> u8 {
+    if f(0) != -1 { return 1 }
+    if f(2) != 5 { return 2 }
+    return 0
+}
+"#;
+    let out = compile_and_run_c23(div_zero_src, "array_reduction_div_zero.suz");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

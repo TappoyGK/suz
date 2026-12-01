@@ -386,13 +386,15 @@ fn prepare_reduction<'a>(
             BulkInput::Array { expr, .. } => Some(expr),
             BulkInput::Scalar { .. } => None,
         });
+        let facts = scope.array_bounds.facts.borrow();
         let mut dim_ranges = Vec::with_capacity(dims.len());
         let mut all_nonempty = true;
         for (d, dim_enum) in dims.iter().enumerate() {
-            let (r, ne) = unindexed_dim_range(*dim_enum, first_arr, d, scope);
+            let (r, ne) = unindexed_dim_range(*dim_enum, first_arr, d, &facts, scope);
             dim_ranges.push(r);
             all_nonempty &= ne;
         }
+        drop(facts);
         Ok((
             CheckedBulkInitKind::Unindexed { inputs },
             dims,
@@ -411,6 +413,8 @@ fn prepare_reduction<'a>(
             pre_facts,
         } = bulk_init_axes::prepare_axes(bracket_location, axes, value, guard, scope)?;
 
+        let empty_facts = super::facts::Facts::default();
+        let outer_facts = pre_facts.as_ref().unwrap_or(&empty_facts);
         let mut dim_ranges = Vec::with_capacity(resolved_dims.len());
         let mut all_nonempty = true;
         for (d, dim_enum) in resolved_dims.iter().enumerate() {
@@ -419,6 +423,7 @@ fn prepare_reduction<'a>(
                 &checked_axes[d],
                 axis_affines[d].as_ref(),
                 &inputs,
+                outer_facts,
                 scope,
             )?;
             dim_ranges.push(r);
@@ -442,27 +447,28 @@ fn unindexed_dim_range(
     dim_enum: Option<EnumType>,
     first_arr: Option<&CheckedExpression>,
     dim_idx: usize,
+    facts: &super::facts::Facts,
     scope: &Scope,
 ) -> (Range, bool) {
     if let Some(enum_ty) = dim_enum {
         let count = enum_ty.count as i128;
         return (Range::bounds(count, count), count >= 1);
     }
-    if let Some(arr) = first_arr
-        && let Some(affine) = bounds::target_dim_affine(arr, dim_idx, scope)
-    {
-        if matches!(affine.term, super::facts::Term::Zero) && affine.offset >= 0 {
-            let k = affine.offset;
+    if let Some(arr) = first_arr {
+        let (known, affine) = bounds::target_dim_info(arr, dim_idx, scope);
+        if let Some(k) = known
+            && k >= 0
+        {
             return (Range::bounds(k, k), k >= 1);
         }
-        if scope
-            .array_bounds
-            .facts
-            .borrow()
-            .proves_le(&Affine::constant(1), &affine)
-            .is_some()
-        {
-            return (Range::bounds(1, i32::MAX as i128), true);
+        if let Some(affine) = affine {
+            if matches!(affine.term, super::facts::Term::Zero) && affine.offset >= 0 {
+                let k = affine.offset;
+                return (Range::bounds(k, k), k >= 1);
+            }
+            if facts.proves_le(&Affine::constant(1), &affine).is_some() {
+                return (Range::bounds(1, i32::MAX as i128), true);
+            }
         }
     }
     (Range::bounds(0, i32::MAX as i128), false)
@@ -473,6 +479,7 @@ fn axis_dim_range(
     axis: &crate::check::ir::CheckedBulkInitAxis,
     axis_affine: Option<&Affine>,
     inputs: &[crate::check::ir::AxisBulkInput],
+    facts: &super::facts::Facts,
     scope: &Scope,
 ) -> Result<(Range, bool), Diagnostic> {
     if let Some(enum_ty) = dim_enum {
@@ -489,12 +496,7 @@ fn axis_dim_range(
             hi = hi.min(thi);
         }
         if let Some(affine) = axis_affine
-            && scope
-                .array_bounds
-                .facts
-                .borrow()
-                .proves_le(&Affine::constant(1), affine)
-                .is_some()
+            && facts.proves_le(&Affine::constant(1), affine).is_some()
         {
             lo = lo.max(1);
         }
@@ -505,6 +507,7 @@ fn axis_dim_range(
             None,
             Some(&inputs[input_idx].expr),
             dim_idx,
+            facts,
             scope,
         ));
     }
@@ -585,63 +588,63 @@ fn check_extremum_handler(
         return Ok((None, None, None));
     };
 
-    if all_axes_nonempty {
-        return Err(fallback_location.unwrap_or(location).error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "array.redundant-handler",
-                "{} is proven non-empty and cannot have a redundant or handler",
-                kind.name()
-            ),
-        ));
-    }
-
-    match handler {
+    let checked = match handler {
         FailureHandler::Value(fb_expr) => {
             if matches!(fb_expr.kind, ExpressionKind::Panic(_)) {
                 let checked = expression::expression(fb_expr, None, scope)?;
-                return Ok((Some(CheckedHandler::Value(Box::new(checked))), None, None));
-            }
-            if let Some(fty) = float_ty {
+                (Some(CheckedHandler::Value(Box::new(checked))), None, None)
+            } else if let Some(fty) = float_ty {
                 let checked = expression::coerced(fb_expr, Some(fty), scope)?;
-                return Ok((Some(CheckedHandler::Value(Box::new(checked))), None, None));
+                (Some(CheckedHandler::Value(Box::new(checked))), None, None)
+            } else {
+                let checked = exact::check(fb_expr, Some(Type::Exact), scope, false)?;
+                let (fb_range, fb_ty) = match &checked.value {
+                    Value::Exact(e) => (e.range, Some(infer_exact_operand_ty(e))),
+                    _ => (None, None),
+                };
+                (
+                    Some(CheckedHandler::Value(Box::new(checked))),
+                    fb_range,
+                    fb_ty,
+                )
             }
-            let checked = exact::check(fb_expr, Some(Type::Exact), scope, false)?;
-            let (fb_range, fb_ty) = match &checked.value {
-                Value::Exact(e) => (e.range, Some(infer_exact_operand_ty(e))),
-                _ => (None, None),
-            };
-            Ok((
-                Some(CheckedHandler::Value(Box::new(checked))),
-                fb_range,
-                fb_ty,
-            ))
         }
         FailureHandler::Return {
             value: ret_expr,
             location: ret_loc,
         } => {
             let checked = check_return_value(ret_expr, *ret_loc, scope)?;
-            Ok((
+            (
                 Some(CheckedHandler::Return {
                     value: Box::new(checked),
                     location: *ret_loc,
                 }),
                 None,
                 None,
-            ))
+            )
         }
         FailureHandler::Ignore(_) | FailureHandler::Errors(_) | FailureHandler::Fail { .. } => {
-            Err(fallback_location.unwrap_or(location).error(
+            return Err(fallback_location.unwrap_or(location).error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "array.access-handler",
                     "{} empty handler must be 'or value', 'or return', or 'or panic'",
                     kind.name()
                 ),
-            ))
+            ));
         }
+    };
+    if all_axes_nonempty {
+        let warn_loc = fallback_location.unwrap_or(location);
+        scope
+            .outputs
+            .redundant_array_handlers
+            .borrow_mut()
+            .entry((warn_loc.line, warn_loc.column))
+            .or_default();
+        return Ok((None, None, None));
     }
+    Ok(checked)
 }
 
 fn check_return_value(

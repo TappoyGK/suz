@@ -84,6 +84,7 @@ struct ExpressionContext {
     float_types: BTreeSet<crate::ast::FloatType>,
     uses_float_rem: bool,
     float_minmax: BTreeSet<(crate::ast::FloatType, bool)>,
+    float_sum_vec: BTreeSet<crate::ast::FloatType>,
     float_euclid: BTreeSet<crate::ast::FloatType>,
     temporaries: Vec<crate::ast::Type>,
 }

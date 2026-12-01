@@ -716,6 +716,10 @@ fn main() -> u8 {
 - 結果：正常終了
 
 ```suz
+fn min_or_zero(a: .[f64]) -> f64 {
+    return min[=> a] or 0.0
+}
+
 fn main() -> u8 {
     // 8レーン手順では L0=1.0e20, L1=1.0, L2=-1.0e20 となり、添字順の 0.0 ではなく 1.0 になる
     fix xs: .[f32] = .[1.0e20, 1.0, -1.0e20]
@@ -723,7 +727,7 @@ fn main() -> u8 {
 
     // min/max の NaN 伝播（空配列用 or は NaN では実行しない）
     fix with_nan = new #[1.0, nan, 2.0]
-    fix mn = min[=> with_nan] or 0.0
+    fix mn = min_or_zero(with_nan)
     if mn == mn { return 2 }
 
     // 集約の比較に限り -0.0 < +0.0 として扱う
@@ -762,6 +766,21 @@ fn main() -> u8 {
 ```suz
 fn peak(buf: .[f64]) -> f64 {
     return max[=> buf]
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
+### array-137 軸指定のmin・maxで空になりうる軸にorを省くと拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 2:12
+
+```suz
+fn peak_axis(n: len_t) -> len_t {
+    return max[i: n => i]
 }
 
 fn main() -> u8 {

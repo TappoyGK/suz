@@ -67,7 +67,13 @@ fn emit_body(
 
     // 2. 累積変数の宣言と走査本体
     let res_c_ty = result_ty.c_name();
-    let is_float_sum = red.kind == ArrayReductionKind::Sum && result_ty.is_float();
+    let float_sum_ty = match (red.kind, result_ty) {
+        (ArrayReductionKind::Sum, Type::Float(ft)) => {
+            context.float_sum_vec.insert(ft);
+            Some(ft)
+        }
+        _ => None,
+    };
     if red.kind.is_extremum()
         && let Type::Float(ft) = result_ty
     {
@@ -81,7 +87,20 @@ fn emit_body(
 
     let acc_c_ty = match red.kind {
         ArrayReductionKind::All | ArrayReductionKind::Any => "bool".to_string(),
-        ArrayReductionKind::Sum | ArrayReductionKind::Min | ArrayReductionKind::Max => {
+        ArrayReductionKind::Sum => {
+            if let Some(acc_ty) = red.integer_acc_ty {
+                if elem_can_fail {
+                    "suz_exact".to_string()
+                } else if acc_ty == Type::Exact {
+                    "signed _BitInt(128)".to_string()
+                } else {
+                    acc_ty.c_name()
+                }
+            } else {
+                res_c_ty.clone()
+            }
+        }
+        ArrayReductionKind::Min | ArrayReductionKind::Max => {
             if let Some(acc_ty) = red.integer_acc_ty {
                 if elem_can_fail {
                     "suz_exact".to_string()
@@ -94,14 +113,26 @@ fn emit_body(
         }
     };
 
-    if is_float_sum {
-        let zero = if result_ty == Type::Float(FloatType::F32) {
-            "0.0f"
-        } else {
-            "0.0"
-        };
-        for lane in 0..8 {
-            write!(c, "{res_c_ty} suz_red_l{lane}_{bid} = {zero}; ").unwrap();
+    if let Some(ft) = float_sum_ty {
+        match ft {
+            FloatType::F32 => {
+                write!(
+                    c,
+                    "suz_f32x4 suz_red_v0_{bid} = {{0.0f, 0.0f, 0.0f, 0.0f}}; \
+                     suz_f32x4 suz_red_v1_{bid} = {{0.0f, 0.0f, 0.0f, 0.0f}}; "
+                )
+                .unwrap();
+            }
+            FloatType::F64 => {
+                write!(
+                    c,
+                    "suz_f64x2 suz_red_v0_{bid} = {{0.0, 0.0}}; \
+                     suz_f64x2 suz_red_v1_{bid} = {{0.0, 0.0}}; \
+                     suz_f64x2 suz_red_v2_{bid} = {{0.0, 0.0}}; \
+                     suz_f64x2 suz_red_v3_{bid} = {{0.0, 0.0}}; "
+                )
+                .unwrap();
+            }
         }
         if rank >= 2 {
             write!(c, "int suz_red_lane_{bid} = 0; ").unwrap();
@@ -148,8 +179,8 @@ fn emit_body(
 
     // ループの生成
     let elem_c = emit_element_expr(red, &acc_c_ty, elem_can_fail, context);
-    if is_float_sum {
-        emit_float_sum_loops(c, bid, red, &elem_c, context);
+    if let Some(ft) = float_sum_ty {
+        emit_float_sum_loops(c, bid, red, ft, &elem_c, context);
     } else {
         emit_generic_loops(
             c,
@@ -173,18 +204,29 @@ fn emit_body(
     }
 
     // 3. 最終結果の組み立て
-    if is_float_sum {
-        write!(
-            c,
-            "const {res_c_ty} suz_red_t0_{bid} = suz_red_l0_{bid} + suz_red_l4_{bid}; \
-             const {res_c_ty} suz_red_t1_{bid} = suz_red_l1_{bid} + suz_red_l5_{bid}; \
-             const {res_c_ty} suz_red_t2_{bid} = suz_red_l2_{bid} + suz_red_l6_{bid}; \
-             const {res_c_ty} suz_red_t3_{bid} = suz_red_l3_{bid} + suz_red_l7_{bid}; \
-             const {res_c_ty} suz_red_u0_{bid} = suz_red_t0_{bid} + suz_red_t2_{bid}; \
-             const {res_c_ty} suz_red_u1_{bid} = suz_red_t1_{bid} + suz_red_t3_{bid}; \
-             const {res_c_ty} suz_red_res_{bid} = suz_red_u0_{bid} + suz_red_u1_{bid}; "
-        )
-        .unwrap();
+    if let Some(ft) = float_sum_ty {
+        match ft {
+            FloatType::F32 => {
+                write!(
+                    c,
+                    "const suz_f32x4 suz_red_t_{bid} = suz_red_v0_{bid} + suz_red_v1_{bid}; \
+                     const float suz_red_u0_{bid} = suz_red_t_{bid}[0] + suz_red_t_{bid}[2]; \
+                     const float suz_red_u1_{bid} = suz_red_t_{bid}[1] + suz_red_t_{bid}[3]; \
+                     const float suz_red_res_{bid} = suz_red_u0_{bid} + suz_red_u1_{bid}; "
+                )
+                .unwrap();
+            }
+            FloatType::F64 => {
+                write!(
+                    c,
+                    "const suz_f64x2 suz_red_t01_{bid} = suz_red_v0_{bid} + suz_red_v2_{bid}; \
+                     const suz_f64x2 suz_red_t23_{bid} = suz_red_v1_{bid} + suz_red_v3_{bid}; \
+                     const suz_f64x2 suz_red_u01_{bid} = suz_red_t01_{bid} + suz_red_t23_{bid}; \
+                     const double suz_red_res_{bid} = suz_red_u01_{bid}[0] + suz_red_u01_{bid}[1]; "
+                )
+                .unwrap();
+            }
+        }
     } else if red.kind.is_boolean() {
         write!(c, "const bool suz_red_res_{bid} = suz_red_acc_{bid}; ").unwrap();
     } else if red.kind == ArrayReductionKind::Sum {
@@ -231,6 +273,9 @@ fn lift_acc(acc_c_ty: &str, name: &str, result_ty: Type) -> String {
             "suz_exact" => name.to_string(),
             "int64_t" => format!("suz_exact_i64({name})"),
             "uint64_t" => format!("suz_exact_make(false, {name})"),
+            "signed _BitInt(128)" => format!(
+                "({{ const signed _BitInt(128) suz_a = {name}; suz_a < 0 ? suz_exact_make(true, (unsigned _BitInt(128))0 - (unsigned _BitInt(128))suz_a) : suz_exact_make(false, (unsigned _BitInt(128))suz_a); }})"
+            ),
             _ => unreachable!("unexpected integer acc type {acc_c_ty}"),
         }
     } else {
@@ -256,6 +301,11 @@ fn emit_element_expr(
         let ex_c = expression(&red.element_value, context);
         if acc_c_ty == "uint64_t" {
             return format!("((uint64_t)({ex_c}).magnitude)");
+        }
+        if acc_c_ty == "signed _BitInt(128)" {
+            return format!(
+                "({{ const suz_exact suz_ev = {ex_c}; suz_ev.negative ? (signed _BitInt(128))((unsigned _BitInt(128))0 - suz_ev.magnitude) : (signed _BitInt(128))suz_ev.magnitude; }})"
+            );
         }
         return format!(
             "({{ const suz_exact suz_ev = {ex_c}; suz_ev.negative ? (int64_t)(UINT64_C(0) - (uint64_t)suz_ev.magnitude) : (int64_t)(uint64_t)suz_ev.magnitude; }})"
@@ -494,16 +544,22 @@ fn emit_prepare_axes(
     let _ = rank;
 }
 
-/// 浮動小数点 `sum` の 8 レーン固定加算木 + 8 要素ブロック化ループを生成する。
+/// 浮動小数点 `sum` の 8 レーン固定加算木 + 8 要素ベクトルブロック化ループを生成する。
+/// 要素式の複製を抑えるため、ブロック内は `for (k = 0..8)` で 1 回、端数と行引継ぎもループ + `switch` で各 1 回だけ出力する。
 fn emit_float_sum_loops(
     c: &mut String,
     bid: usize,
     red: &CheckedArrayReduction,
+    ft: FloatType,
     elem_c: &str,
     context: &ExpressionContext,
 ) {
     let rank = red.dims.len();
     let last = rank - 1;
+    let f_c_ty = match ft {
+        FloatType::F32 => "float",
+        FloatType::F64 => "double",
+    };
 
     // 外側ループ (0 .. rank-1)
     for d in 0..last {
@@ -522,47 +578,90 @@ fn emit_float_sum_loops(
 
     // 多次元では先行行の端数レーン (1..=7) を合わせてから 8 要素ブロックに入る
     if rank >= 2 {
-        write!(c, "if (suz_red_lane_{bid} != 0) {{ ").unwrap();
+        write!(
+            c,
+            "while (suz_red_lane_{bid} != 0 && {inner_var} < {inner_len}) {{ "
+        )
+        .unwrap();
+        emit_axis_binding_with_expr(c, bid, red, last, &inner_var);
+        emit_input_loads(c, bid, red, last, &inner_var, context);
+        write!(
+            c,
+            "const {f_c_ty} suz_red_ev_{bid} = ({elem_c}); \
+             switch (suz_red_lane_{bid}) {{ "
+        )
+        .unwrap();
         for lane in 1..8 {
             let next_lane = if lane == 7 { 0 } else { lane + 1 };
+            let target = vec_lane_expr(ft, bid, lane);
             write!(
                 c,
-                "if (suz_red_lane_{bid} == {lane} && {inner_var} < {inner_len}) {{ "
+                "case {lane}: {target} += suz_red_ev_{bid}; suz_red_lane_{bid} = {next_lane}; break; "
             )
             .unwrap();
-            emit_one_float_sum_step(c, bid, red, &inner_var, lane, elem_c, context);
-            write!(c, "{inner_var}++; suz_red_lane_{bid} = {next_lane}; }} ").unwrap();
         }
-        c.push_str("} ");
+        write!(c, "default: break; }} {inner_var}++; }} ").unwrap();
     }
 
-    // 8 要素ブロックループ（SIMD ベクトル化対象）
+    // 8 要素ブロックループ（128bit ベクトル累積）
     write!(
         c,
-        "for (; {inner_var} + 8 <= {inner_len}; {inner_var} += 8) {{ "
+        "for (; {inner_var} + 8 <= {inner_len}; {inner_var} += 8) {{ \
+         {f_c_ty} suz_red_blk_{bid}[8]; \
+         for (int64_t suz_red_k_{bid} = 0; suz_red_k_{bid} < 8; suz_red_k_{bid}++) {{ "
     )
     .unwrap();
-    for lane in 0..8 {
-        let idx_expr = if lane == 0 {
-            inner_var.clone()
-        } else {
-            format!("({inner_var} + {lane})")
-        };
-        c.push_str("{ ");
-        emit_one_float_sum_step(c, bid, red, &idx_expr, lane, elem_c, context);
-        c.push_str("} ");
+    let blk_idx = format!("({inner_var} + suz_red_k_{bid})");
+    emit_axis_binding_with_expr(c, bid, red, last, &blk_idx);
+    emit_input_loads(c, bid, red, last, &blk_idx, context);
+    write!(c, "suz_red_blk_{bid}[suz_red_k_{bid}] = ({elem_c}); }} ").unwrap();
+    match ft {
+        FloatType::F32 => {
+            write!(
+                c,
+                "suz_red_v0_{bid} += (suz_f32x4){{ suz_red_blk_{bid}[0], suz_red_blk_{bid}[1], suz_red_blk_{bid}[2], suz_red_blk_{bid}[3] }}; \
+                 suz_red_v1_{bid} += (suz_f32x4){{ suz_red_blk_{bid}[4], suz_red_blk_{bid}[5], suz_red_blk_{bid}[6], suz_red_blk_{bid}[7] }}; }} "
+            )
+            .unwrap();
+        }
+        FloatType::F64 => {
+            write!(
+                c,
+                "suz_red_v0_{bid} += (suz_f64x2){{ suz_red_blk_{bid}[0], suz_red_blk_{bid}[1] }}; \
+                 suz_red_v1_{bid} += (suz_f64x2){{ suz_red_blk_{bid}[2], suz_red_blk_{bid}[3] }}; \
+                 suz_red_v2_{bid} += (suz_f64x2){{ suz_red_blk_{bid}[4], suz_red_blk_{bid}[5] }}; \
+                 suz_red_v3_{bid} += (suz_f64x2){{ suz_red_blk_{bid}[6], suz_red_blk_{bid}[7] }}; }} "
+            )
+            .unwrap();
+        }
     }
-    c.push_str("} ");
 
     // 末尾端数（0..=6 要素、先頭レーンから順に足す）
+    write!(
+        c,
+        "for (int suz_red_tail_{bid} = 0; {inner_var} < {inner_len}; {inner_var}++, suz_red_tail_{bid}++) {{ "
+    )
+    .unwrap();
+    emit_axis_binding_with_expr(c, bid, red, last, &inner_var);
+    emit_input_loads(c, bid, red, last, &inner_var, context);
+    write!(
+        c,
+        "const {f_c_ty} suz_red_ev_{bid} = ({elem_c}); \
+         switch (suz_red_tail_{bid}) {{ "
+    )
+    .unwrap();
     for lane in 0..7 {
-        write!(c, "if ({inner_var} < {inner_len}) {{ ").unwrap();
-        emit_one_float_sum_step(c, bid, red, &inner_var, lane, elem_c, context);
-        if rank >= 2 {
-            write!(c, "{inner_var}++; suz_red_lane_{bid} = {}; }} ", lane + 1).unwrap();
-        } else {
-            write!(c, "{inner_var}++; }} ").unwrap();
-        }
+        let target = vec_lane_expr(ft, bid, lane);
+        write!(c, "case {lane}: {target} += suz_red_ev_{bid}; break; ").unwrap();
+    }
+    if rank >= 2 {
+        write!(
+            c,
+            "default: break; }} suz_red_lane_{bid} = suz_red_tail_{bid} + 1; }} "
+        )
+        .unwrap();
+    } else {
+        c.push_str("default: break; } } ");
     }
 
     // 外側ループの閉じ括弧
@@ -571,19 +670,11 @@ fn emit_float_sum_loops(
     }
 }
 
-fn emit_one_float_sum_step(
-    c: &mut String,
-    bid: usize,
-    red: &CheckedArrayReduction,
-    last_idx_expr: &str,
-    lane: usize,
-    elem_c: &str,
-    context: &ExpressionContext,
-) {
-    let last = red.dims.len() - 1;
-    emit_axis_binding_with_expr(c, bid, red, last, last_idx_expr);
-    emit_input_loads(c, bid, red, last, last_idx_expr, context);
-    write!(c, "suz_red_l{lane}_{bid} += ({elem_c}); ").unwrap();
+fn vec_lane_expr(ft: FloatType, bid: usize, lane: usize) -> String {
+    match ft {
+        FloatType::F32 => format!("suz_red_v{}_{bid}[{}]", lane / 4, lane % 4),
+        FloatType::F64 => format!("suz_red_v{}_{bid}[{}]", lane / 2, lane % 2),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

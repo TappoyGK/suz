@@ -55,6 +55,16 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
     {
         c.push_str("#include <math.h>\n\n");
     }
+    for &ft in &context.float_sum_vec {
+        match ft {
+            crate::ast::FloatType::F32 => {
+                c.push_str("typedef float suz_f32x4 __attribute__((vector_size(16)));\n\n");
+            }
+            crate::ast::FloatType::F64 => {
+                c.push_str("typedef double suz_f64x2 __attribute__((vector_size(16)));\n\n");
+            }
+        }
+    }
     for &(ft, is_min) in &context.float_minmax {
         let (c_ty, suffix, zero) = match ft {
             crate::ast::FloatType::F32 => ("float", "f32", "0.0f"),
