@@ -706,7 +706,7 @@ fn expression_checked(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "array.index",
-                        "comma-separated array indexing is only allowed inside an axis-bound bulk write"
+                        "comma-separated array indexing is only allowed inside an axis-bound bulk write or bulk array initialization"
                     ),
                 ));
             }

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::{bounds, bulk};
+use super::{bounds, bulk, bulk_init::BulkLocalsGuard};
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
@@ -14,7 +14,7 @@ use crate::{
         visit::{Visitor, walk_expression},
     },
     check::{
-        expression,
+        constants, expression,
         ir::{
             AxisBulkInput, AxisIndexSlot, CheckedArrayBulkInit, CheckedBulkInitAxis,
             CheckedBulkInitKind, CheckedExpression, Value,
@@ -46,14 +46,6 @@ pub(super) fn check(
         ));
     }
 
-    let mut local_scope = scope.clone();
-    let mut next_id = local_scope
-        .locals
-        .values()
-        .map(|b| b.id + 1)
-        .max()
-        .unwrap_or(0);
-
     let mut axis_map: HashMap<String, usize> = HashMap::with_capacity(axes.len());
     for (idx, axis) in axes.iter().enumerate() {
         if axis_map.contains_key(&axis.name) {
@@ -62,9 +54,9 @@ pub(super) fn check(
                 crate::diagnostic!("decl.duplicate", "duplicate axis variable '{}'", axis.name),
             ));
         }
-        if local_scope.functions.contains_key(&axis.name)
-            || local_scope.is_type_name(&axis.name)
-            || local_scope.contains_key(&axis.name)
+        if scope.functions.contains_key(&axis.name)
+            || scope.is_type_name(&axis.name)
+            || scope.contains_key(&axis.name)
         {
             return Err(axis.location.error(
                 ErrorKind::InvalidSource,
@@ -74,7 +66,7 @@ pub(super) fn check(
         axis_map.insert(axis.name.clone(), idx);
     }
 
-    // 1. 明示長（`軸: 長さ` または `軸: 列挙型`）を左から右へ検査する。
+    // 1. 明示長（`軸: 長さ` または `軸: 列挙型`）を左から右へ検査する（[array.layout] に従い定数の不正を拒否）。
     let mut axis_dims: Vec<Option<Option<EnumType>>> = vec![None; axes.len()];
     let mut axis_affines: Vec<Option<super::facts::Affine>> = vec![None; axes.len()];
     let mut explicit_lengths: Vec<Option<(usize, CheckedExpression, Location)>> =
@@ -88,10 +80,10 @@ pub(super) fn check(
         if let ExpressionKind::Name(type_name) = &len_expr.kind
             && crate::parser::names::is_type_spelling(type_name)
         {
-            let Some(decl) = local_scope
+            let Some(decl) = scope
                 .enum_names
                 .get(type_name.as_str())
-                .map(|&id| &local_scope.enums[id])
+                .map(|&id| &scope.enums[id])
                 .filter(|decl| !decl.ty.is_error)
             else {
                 return Err(len_expr.location.error(
@@ -105,18 +97,33 @@ pub(super) fn check(
             axis_dims[d] = Some(Some(decl.ty));
             continue;
         }
-        let checked_len = super::bound(len_expr, &local_scope)?;
-        let len_id = next_id;
-        next_id += 1;
-        axis_affines[d] = bounds::affine(&checked_len, &local_scope);
+        let checked_len = expression::expression(len_expr, None, scope)?;
+        if !checked_len.ty.is_integer() {
+            return Err(len_expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("array.layout", "array dimensions require integers"),
+            ));
+        }
+        if constants::constant_integer(&checked_len)?
+            .is_some_and(|n| !(0..=i32::MAX as i128).contains(&n))
+        {
+            return Err(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("array.layout", "array dimension is outside len_t"),
+            ));
+        }
+        let len_id = scope.alloc_bulk_id();
+        axis_affines[d] = bounds::affine(&checked_len, scope);
         axis_dims[d] = Some(None);
         explicit_lengths[d] = Some((len_id, checked_len, len_expr.location));
     }
 
+    let mut guard = BulkLocalsGuard::new(scope);
+
     // 2. AST を走査し、準備評価対象の軸付きアクセスから軸の型・長さを推論・照合する。
     let mut lowerer = AxisInitLowerer {
-        scope: &mut local_scope,
-        next_id: &mut next_id,
+        scope,
+        guard: &mut guard,
         axis_map,
         axis_dims,
         axis_affines,
@@ -161,28 +168,27 @@ pub(super) fn check(
         ));
     }
 
-    // 4. 軸変数を束縛し、[array.bounds-proof] と loop_depth を設定して要素式を型検査する。
-    let pre_facts = if local_scope.array_bounds.facts.borrow().is_empty() {
+    // 4. 軸変数を束縛し、[array.bounds-proof] を設定して要素式を型検査する。
+    let pre_facts = if scope.array_bounds.facts.borrow().is_empty() {
         None
     } else {
-        Some(local_scope.array_bounds.facts.borrow().clone())
+        Some(scope.array_bounds.facts.borrow().clone())
     };
     let mut checked_axes = Vec::with_capacity(axes.len());
     for (d, axis) in axes.iter().enumerate() {
-        let local_id = next_id;
-        next_id += 1;
+        let local_id = scope.alloc_bulk_id();
         let ty = resolved_dims[d]
             .map(Type::Enum)
             .unwrap_or(Type::Integer(IntegerType::Len));
-        local_scope.locals.insert(
+        guard.insert(
             axis.name.clone(),
             Binding::local(local_id, ty, false, true, axis.location),
         );
-        bounds::register_nonneg(local_id, ty, &local_scope);
+        bounds::register_nonneg(local_id, ty, scope);
         if resolved_dims[d].is_none()
             && let Some(len_affine) = &axis_affines[d]
         {
-            bounds::axis_affine_bound(local_id, len_affine, axis.location, &mut local_scope);
+            bounds::axis_affine_bound(local_id, len_affine, axis.location, scope);
         }
         checked_axes.push(CheckedBulkInitAxis {
             local_id,
@@ -192,19 +198,18 @@ pub(super) fn check(
         });
     }
 
-    local_scope.program_loops_used.set(true);
-    let saved_loop_depth = local_scope.loop_depth;
-    local_scope.loop_depth = saved_loop_depth + 1;
+    scope.program_loops_used.set(true);
 
     let expected_elem = expected_array.as_ref().map(|(e, _, _)| *e);
-    let element_result = expression::coerced(&lowered_rhs, expected_elem, &local_scope);
+    let element_result = expression::coerced(&lowered_rhs, expected_elem, scope);
 
-    // 共有の array_bounds.facts を必ず復元する。
+    // 共有の array_bounds.facts と bulk_locals を必ず復元する。
     if let Some(facts) = pre_facts {
-        *local_scope.array_bounds.facts.borrow_mut() = facts;
+        *scope.array_bounds.facts.borrow_mut() = facts;
     } else {
-        *local_scope.array_bounds.facts.borrow_mut() = super::facts::Facts::default();
+        *scope.array_bounds.facts.borrow_mut() = super::facts::Facts::default();
     }
+    drop(guard);
 
     let element_value = element_result?;
     if element_value.ty == Type::Void {
@@ -229,6 +234,36 @@ pub(super) fn check(
         ));
     }
 
+    // 定数で判定できる内側次元積・バイトサイズあふれを [array.layout] で検査する。
+    let mut count = Some(1_u64);
+    let minimum = super::minimum_size(element_value.ty, scope);
+    for (d, axis) in checked_axes.iter().enumerate().rev() {
+        let dim_const = if let Some(enum_ty) = resolved_dims[d] {
+            Some(enum_ty.count as i128)
+        } else if let Some((_, expr, _)) = &axis.explicit_length {
+            constants::constant_integer(expr)?
+        } else {
+            None
+        };
+        count = match (count, dim_const) {
+            (Some(n), Some(m)) => Some(n.checked_mul(m as u64).ok_or_else(|| {
+                location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.layout", "array element count overflows size_t"),
+                )
+            })?),
+            _ => None,
+        };
+        if let Some(c) = count
+            && c.checked_mul(minimum).is_none()
+        {
+            return Err(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("array.layout", "array byte size overflows size_t"),
+            ));
+        }
+    }
+
     let array_ty =
         scope
             .structs
@@ -248,9 +283,9 @@ pub(super) fn check(
     })
 }
 
-struct AxisInitLowerer<'a> {
-    scope: &'a mut Scope,
-    next_id: &'a mut usize,
+struct AxisInitLowerer<'a, 'b> {
+    scope: &'a Scope,
+    guard: &'b mut BulkLocalsGuard<'a>,
     axis_map: HashMap<String, usize>,
     axis_dims: Vec<Option<Option<EnumType>>>,
     axis_affines: Vec<Option<super::facts::Affine>>,
@@ -258,7 +293,7 @@ struct AxisInitLowerer<'a> {
     inputs: Vec<AxisBulkInput>,
 }
 
-impl AxisInitLowerer<'_> {
+impl AxisInitLowerer<'_, '_> {
     fn bare_axis(&self, expr: &Expression) -> Option<usize> {
         match &expr.kind {
             ExpressionKind::Name(name) => self.axis_map.get(name).copied(),
@@ -394,8 +429,7 @@ impl AxisInitLowerer<'_> {
                         ),
                     ));
                 }
-                let local_id = *self.next_id;
-                *self.next_id += 1;
+                let local_id = self.scope.alloc_bulk_id();
                 slots.push(AxisIndexSlot::Fixed {
                     local_id,
                     expr: checked_idx,
@@ -426,8 +460,7 @@ impl AxisInitLowerer<'_> {
                 if bounds_proven {
                     bounds::narrow(&mut checked_idx, self.scope);
                 }
-                let local_id = *self.next_id;
-                *self.next_id += 1;
+                let local_id = self.scope.alloc_bulk_id();
                 slots.push(AxisIndexSlot::Fixed {
                     local_id,
                     expr: checked_idx,
@@ -437,12 +470,10 @@ impl AxisInitLowerer<'_> {
             }
         }
 
-        let array_id = *self.next_id;
-        *self.next_id += 1;
-        let elem_id = *self.next_id;
-        *self.next_id += 1;
+        let array_id = self.scope.alloc_bulk_id();
+        let elem_id = self.scope.alloc_bulk_id();
         let temp_name = format!("$axis_elem_{elem_id}");
-        self.scope.locals.insert(
+        self.guard.insert(
             temp_name.clone(),
             Binding::local(elem_id, in_elem_ty, false, true, location),
         );

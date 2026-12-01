@@ -63,6 +63,42 @@ pub(in crate::check) fn check(
     check_unindexed(expr.location, value, *soa, expected_array, scope)
 }
 
+pub(super) struct BulkLocalsGuard<'a> {
+    scope: &'a Scope,
+    saved: Vec<(String, Option<Binding>)>,
+}
+
+impl<'a> BulkLocalsGuard<'a> {
+    pub(super) fn new(scope: &'a Scope) -> Self {
+        Self {
+            scope,
+            saved: Vec::new(),
+        }
+    }
+
+    pub(super) fn insert(&mut self, name: String, binding: Binding) {
+        let prev = self
+            .scope
+            .bulk_locals
+            .borrow_mut()
+            .insert(name.clone(), binding);
+        self.saved.push((name, prev));
+    }
+}
+
+impl Drop for BulkLocalsGuard<'_> {
+    fn drop(&mut self) {
+        let mut map = self.scope.bulk_locals.borrow_mut();
+        for (name, prev) in self.saved.drain(..).rev() {
+            if let Some(binding) = prev {
+                map.insert(name, binding);
+            } else {
+                map.remove(&name);
+            }
+        }
+    }
+}
+
 fn check_unindexed(
     location: Location,
     value: &Expression,
@@ -70,19 +106,12 @@ fn check_unindexed(
     expected_array: Option<(Type, Vec<Option<EnumType>>, bool)>,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let mut local_scope = scope.clone();
-    let mut next_id = local_scope
-        .locals
-        .values()
-        .map(|b| b.id + 1)
-        .max()
-        .unwrap_or(0);
-
     let expected_elem = expected_array.as_ref().map(|(e, _, _)| *e);
+    let mut guard = BulkLocalsGuard::new(scope);
 
     let mut lowerer = UnindexedInitLowerer {
-        scope: &mut local_scope,
-        next_id: &mut next_id,
+        scope,
+        guard: &mut guard,
         first_dims: None,
         first_dims_affine: Vec::new(),
         inputs: Vec::new(),
@@ -112,7 +141,8 @@ fn check_unindexed(
         ));
     }
 
-    let element_value = expression::coerced(&lowered_rhs, expected_elem, &local_scope)?;
+    let element_value = expression::coerced(&lowered_rhs, expected_elem, scope)?;
+    drop(guard);
     if element_value.ty == Type::Void {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -150,15 +180,15 @@ fn check_unindexed(
     })
 }
 
-struct UnindexedInitLowerer<'a> {
-    scope: &'a mut Scope,
-    next_id: &'a mut usize,
+struct UnindexedInitLowerer<'a, 'b> {
+    scope: &'a Scope,
+    guard: &'b mut BulkLocalsGuard<'a>,
     first_dims: Option<Vec<Option<EnumType>>>,
     first_dims_affine: Vec<Option<super::facts::Affine>>,
     inputs: Vec<BulkInput>,
 }
 
-impl UnindexedInitLowerer<'_> {
+impl UnindexedInitLowerer<'_, '_> {
     fn lower_expr(
         &mut self,
         expr: &Expression,
@@ -356,12 +386,10 @@ impl UnindexedInitLowerer<'_> {
             vec![true; rank]
         };
 
-        let array_id = *self.next_id;
-        *self.next_id += 1;
-        let elem_id = *self.next_id;
-        *self.next_id += 1;
+        let array_id = self.scope.alloc_bulk_id();
+        let elem_id = self.scope.alloc_bulk_id();
         let name = format!("$bulk_elem_{elem_id}");
-        self.scope.locals.insert(
+        self.guard.insert(
             name.clone(),
             Binding::local(elem_id, elem_ty, false, true, expr.location),
         );
@@ -392,10 +420,9 @@ impl UnindexedInitLowerer<'_> {
         } else {
             expression::expression(expr, None, self.scope)?
         };
-        let local_id = *self.next_id;
-        *self.next_id += 1;
+        let local_id = self.scope.alloc_bulk_id();
         let name = format!("$bulk_scalar_{local_id}");
-        self.scope.locals.insert(
+        self.guard.insert(
             name.clone(),
             Binding::local(local_id, checked.ty, false, true, expr.location),
         );

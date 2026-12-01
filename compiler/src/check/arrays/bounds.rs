@@ -510,7 +510,7 @@ pub(in crate::check) fn axis_affine_bound(
     index_id: usize,
     len_affine: &Affine,
     location: Location,
-    scope: &mut Scope,
+    scope: &Scope,
 ) {
     let i_term = Affine::term(Term::Local(index_id));
     let mut facts = scope.array_bounds.facts.borrow_mut();

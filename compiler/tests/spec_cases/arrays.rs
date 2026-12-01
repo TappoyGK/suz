@@ -2951,6 +2951,11 @@ fn main() -> u8 {
             "array.initializer-type",
         ),
         (
+            "const_negative_explicit_len",
+            "fn main() -> u8 { fix a = new #[i: -1 => 0]\n return 0 }",
+            "array.layout",
+        ),
+        (
             "rank_mismatch",
             "fn main() -> u8 { fix a: #[i64; _, _] = new #[i: 2 => 0]\n return 0 }",
             "array.initializer-type",

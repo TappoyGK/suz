@@ -790,7 +790,7 @@ pub(super) fn write_target(
 }
 
 /// Cのパディングやポインタ幅によらず必要な最小バイト数。環境依存の配置は生成Cで追加検査する。
-fn minimum_size(ty: Type, scope: &Scope) -> u64 {
+pub(super) fn minimum_size(ty: Type, scope: &Scope) -> u64 {
     scope.structs.minimum_size(ty)
 }
 
