@@ -18,8 +18,18 @@ mod arithmetic;
 mod arithmetic_handlers;
 #[path = "spec_cases/array_bounds.rs"]
 mod array_bounds;
+#[path = "spec_cases/array_bulk.rs"]
+mod array_bulk;
+#[path = "spec_cases/array_bulk_init.rs"]
+mod array_bulk_init;
 #[path = "spec_cases/array_fuzz.rs"]
 mod array_fuzz;
+#[path = "spec_cases/array_index_types.rs"]
+mod array_index_types;
+#[path = "spec_cases/array_readonly.rs"]
+mod array_readonly;
+#[path = "spec_cases/array_reduction.rs"]
+mod array_reduction;
 #[path = "spec_cases/array_soa.rs"]
 mod array_soa;
 #[path = "spec_cases/arrays.rs"]
@@ -68,6 +78,8 @@ mod float_logs;
 mod floats;
 #[path = "spec_cases/format.rs"]
 mod format;
+#[path = "spec_cases/format_inventory.rs"]
+mod format_inventory;
 #[path = "spec_cases/function_values.rs"]
 mod function_values;
 #[path = "spec_cases/functions.rs"]
