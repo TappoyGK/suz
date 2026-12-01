@@ -957,6 +957,15 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
             }
             patch_expr(value, ranges);
         }
+        ExpressionKind::ArrayReduction(red) => {
+            for axis in &mut red.axes {
+                if let Some(len) = &mut axis.length {
+                    patch_expr(len, ranges);
+                }
+            }
+            patch_expr(&mut red.value, ranges);
+            patch_handler(&mut red.fallback, ranges);
+        }
         ExpressionKind::TextBuffer { capacity, value } => {
             if let Some(c) = capacity {
                 patch_expr(c, ranges);
@@ -1653,6 +1662,8 @@ pub(crate) enum ExpressionKind {
         readonly: bool,
         soa: bool,
     },
+    /// 配列のリダクション（`sum[=> 式]`、`min[i => 式] or 0`、`all[=> 式]` 等）。
+    ArrayReduction(Box<ArrayReduction>),
     New(Box<Expression>),
     /// 追記文の型検査用。ソースから値式として書くことはできない。
     TextAppend {
@@ -1768,6 +1779,58 @@ pub(crate) enum ExpressionKind {
     },
     Name(String),
     Group(Box<Expression>),
+}
+
+/// 配列のリダクション式本体（`ExpressionKind` のサイズ肥大を防ぐため Box 化）。
+#[derive(Clone)]
+pub(crate) struct ArrayReduction {
+    pub kind: ArrayReductionKind,
+    pub axes: Vec<BulkInitAxis>,
+    pub value: Box<Expression>,
+    pub bracket_location: Location,
+    pub fallback: Option<FailureHandler>,
+    pub fallback_location: Option<Location>,
+}
+
+/// 配列のリダクション種別。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrayReductionKind {
+    Sum,
+    Min,
+    Max,
+    All,
+    Any,
+}
+
+impl ArrayReductionKind {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "sum" => Some(Self::Sum),
+            "min" => Some(Self::Min),
+            "max" => Some(Self::Max),
+            "all" => Some(Self::All),
+            "any" => Some(Self::Any),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sum => "sum",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::All => "all",
+            Self::Any => "any",
+        }
+    }
+
+    pub fn is_boolean(self) -> bool {
+        matches!(self, Self::All | Self::Any)
+    }
+
+    pub fn is_extremum(self) -> bool {
+        matches!(self, Self::Min | Self::Max)
+    }
 }
 
 /// ignoreの実行位置と、補間・評価しない理由。記録を有効にした場合だけCへ出力する。

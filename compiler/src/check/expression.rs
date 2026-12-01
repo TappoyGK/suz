@@ -142,6 +142,9 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         ExpressionKind::ArrayBulkInit {
             axes, value, soa, ..
         } => super::arrays::bulk_init::infer_type(axes, value, *soa, bindings),
+        ExpressionKind::ArrayReduction(red) => {
+            super::arrays::reduction::infer_type(red.kind, &red.axes, &red.value, bindings)
+        }
         ExpressionKind::MultiIndex { target, .. } => operand_type(target, bindings)
             .and_then(Type::array_id)
             .map(|id| bindings.structs.arrays.borrow().get(id).element),
@@ -389,7 +392,10 @@ fn has_float_source_inner<const OPERATOR_METHODS: bool>(
         | ExpressionKind::Invoke { .. }
         | ExpressionKind::Name(_)
         | ExpressionKind::Field { .. }
-        | ExpressionKind::Cast { .. } => operand_type(expr, bindings).is_some_and(Type::is_float),
+        | ExpressionKind::Cast { .. }
+        | ExpressionKind::ArrayReduction(_) => {
+            operand_type(expr, bindings).is_some_and(Type::is_float)
+        }
         ExpressionKind::Call { name, .. } => {
             if bindings.contains_key(name) {
                 operand_type(expr, bindings).is_some_and(Type::is_float)
@@ -522,6 +528,37 @@ impl Drop for HintSession<'_> {
             self.0.float_hints.borrow_mut().clear();
         }
     }
+}
+
+#[inline(never)]
+fn check_array_reduction(
+    expr: &Expression,
+    required: Option<Type>,
+    bindings: &Scope,
+    widen: Widening,
+    argument: Option<super::generic::Family>,
+) -> Result<CheckedExpression, Diagnostic> {
+    let checked = super::arrays::reduction::check(expr, required, bindings)?;
+    if let Some(to) = required
+        && to != checked.ty
+    {
+        if widen.accepts(checked.ty, to) {
+            return Ok(CheckedExpression {
+                ty: to,
+                value: Value::Cast(Box::new(checked)),
+            });
+        }
+        return Err(conversion_error(
+            expr.location,
+            checked.ty,
+            to,
+            argument,
+            false,
+            checked.ty.name(),
+            to.name(),
+        ));
+    }
+    Ok(checked)
 }
 
 #[inline(never)]
@@ -744,6 +781,9 @@ fn expression_checked(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.bulk", "bulk array initialization requires 'new'"),
                 ));
+            }
+            ExpressionKind::ArrayReduction(_) => {
+                return check_array_reduction(expr, required, bindings, widen, argument);
             }
             ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
             ExpressionKind::MultiIndex { .. } => {

@@ -812,8 +812,12 @@ pub(super) fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
         | ExpressionKind::SaturatingNegate(inner)
         | ExpressionKind::BitNot(inner)
         | ExpressionKind::Not(inner) => contains_array_expr(inner, scope),
-        ExpressionKind::Binary { left, right, .. } => {
+        ExpressionKind::Binary { left, right, .. }
+        | ExpressionKind::Logical { left, right, .. } => {
             contains_array_expr(left, scope) || contains_array_expr(right, scope)
+        }
+        ExpressionKind::Comparison { operands, .. } => {
+            operands.iter().any(|op| contains_array_expr(op, scope))
         }
         ExpressionKind::Cast {
             operand, fallback, ..

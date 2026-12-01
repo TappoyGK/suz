@@ -841,6 +841,30 @@ impl AxisLowerer<'_, '_> {
                 readonly: *readonly,
                 soa: *soa,
             },
+            ExpressionKind::ArrayReduction(red) => {
+                ExpressionKind::ArrayReduction(Box::new(crate::ast::ArrayReduction {
+                    kind: red.kind,
+                    axes: red
+                        .axes
+                        .iter()
+                        .map(|a| {
+                            Ok(crate::ast::BulkInitAxis {
+                                name: a.name.clone(),
+                                location: a.location,
+                                length: a
+                                    .length
+                                    .as_ref()
+                                    .map(|l| self.rewrite_expr(l, must_eval))
+                                    .transpose()?,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    value: Box::new(self.rewrite_expr(&red.value, false)?),
+                    bracket_location: red.bracket_location,
+                    fallback: self.rewrite_handler(&red.fallback)?,
+                    fallback_location: red.fallback_location,
+                }))
+            }
             ExpressionKind::New(inner) => {
                 ExpressionKind::New(Box::new(self.rewrite_expr(inner, must_eval)?))
             }

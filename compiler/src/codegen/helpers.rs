@@ -49,8 +49,50 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
     }) {
         c.push_str("#include <stdckdint.h>\n\n");
     }
-    if context.uses_float_rem || !context.float_euclid.is_empty() {
+    if context.uses_float_rem
+        || !context.float_euclid.is_empty()
+        || !context.float_minmax.is_empty()
+    {
         c.push_str("#include <math.h>\n\n");
+    }
+    for &ft in &context.float_sum_vec {
+        match ft {
+            crate::ast::FloatType::F32 => {
+                c.push_str("typedef float suz_f32x4 __attribute__((vector_size(16)));\n\n");
+            }
+            crate::ast::FloatType::F64 => {
+                c.push_str("typedef double suz_f64x2 __attribute__((vector_size(16)));\n\n");
+            }
+        }
+    }
+    for &(ft, is_min) in &context.float_minmax {
+        let (c_ty, suffix, zero) = match ft {
+            crate::ast::FloatType::F32 => ("float", "f32", "0.0f"),
+            crate::ast::FloatType::F64 => ("double", "f64", "0.0"),
+        };
+        if is_min {
+            writeln!(
+                c,
+                "static inline {c_ty} suz_{suffix}_min({c_ty} a, {c_ty} b) {{\n\
+                 \x20   if (a != a) return a;\n\
+                 \x20   if (b != b) return b;\n\
+                 \x20   if (a == {zero} && b == {zero}) return signbit(a) ? a : b;\n\
+                 \x20   return b < a ? b : a;\n\
+                 }}\n"
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                c,
+                "static inline {c_ty} suz_{suffix}_max({c_ty} a, {c_ty} b) {{\n\
+                 \x20   if (a != a) return a;\n\
+                 \x20   if (b != b) return b;\n\
+                 \x20   if (a == {zero} && b == {zero}) return signbit(a) ? b : a;\n\
+                 \x20   return b > a ? b : a;\n\
+                 }}\n"
+            )
+            .unwrap();
+        }
     }
     for &(from, to) in &context.float_sat_casts {
         let c_from = from.c_name();

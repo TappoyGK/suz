@@ -662,6 +662,145 @@ fn main() -> u8 {
 }
 ```
 
+### array-132 配列リダクション（軸なし・軸指定・正確な和・短絡・空配列・入れ子）
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[arith.exact]`・`[arith.store]`・`[array.bulk-new]`
+- 結果：正常終了
+
+```suz
+fn bump(counter: mut i64, x: i64) -> bool {
+    #counter = .counter + 1
+    return x > 0
+}
+
+fn main() -> u8 {
+    // 整数 sum は正確な和として外側の算術式へ渡される
+    fix bytes: .[u8] = .[200, 200, 200]
+    fix avg: u8 = sum[=> bytes] / len bytes
+    if avg != 200 { return 1 }
+
+    // 軸なしの内積・all・any
+    fix a: .[f64] = .[1.0, 2.0, 3.0]
+    fix b: .[f64] = .[4.0, 5.0, 6.0]
+    if sum[=> a * b] != 32.0 { return 2 }
+    if all[=> a == b] { return 3 }
+    if not any[=> a * 2.0 == .[2.0, 4.0, 6.0]] { return 4 }
+
+    // 空配列の単位元と min/max の or ハンドラ
+    fix empty_i = new #[0; 0]
+    if sum[=> empty_i] != 0 { return 5 }
+    if not all[i: 0 => i > 0] { return 6 }
+    if any[i: 0 => i == 0] { return 7 }
+    fix empty_f: #[f64] = new #[0.0; 0]
+    if (max[=> empty_f] or -1.0) != -1.0 { return 8 }
+
+    // all/any は結果が確定した時点で走査を止める
+    fix c = new 0
+    fix xs = .[1, -2, 3, 4]
+    if all[i => bump(c, xs.[i])] { return 9 }
+    if .c != 2 { return 10 }
+
+    // 多次元と入れ子（外側の軸長を明示する）
+    fix m = .[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    fix rows = new #[y: len m => sum[x => m.[y, x]]]
+    if (rows.[0] or 0.0) != 6.0 || (rows.[1] or 0.0) != 15.0 { return 11 }
+    fix max_row = max[y: len m => sum[x => m.[y, x]]]
+    if max_row != 15.0 { return 12 }
+    return 0
+}
+```
+
+### array-133 浮動小数点リダクションの8レーン固定加算木とNaN・符号付きゼロ
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[runtime.array-reduction]`
+- 結果：正常終了
+
+```suz
+fn min_or_zero(a: .[f64]) -> f64 {
+    return min[=> a] or 0.0
+}
+
+fn main() -> u8 {
+    // 8レーン手順では L0=1.0e20, L1=1.0, L2=-1.0e20 となり、添字順の 0.0 ではなく 1.0 になる
+    fix xs: .[f32] = .[1.0e20, 1.0, -1.0e20]
+    if sum[=> xs] != 1.0 { return 1 }
+
+    // min/max の NaN 伝播（空配列用 or は NaN では実行しない）
+    fix with_nan = new #[1.0, nan, 2.0]
+    fix mn = min_or_zero(with_nan)
+    if mn == mn { return 2 }
+
+    // 集約の比較に限り -0.0 < +0.0 として扱う
+    fix zeros = .[0.0, -0.0]
+    fix zmin = min[=> zeros]
+    fix zmax = max[=> zeros]
+    if (1.0 / zmin) > 0.0 { return 3 }
+    if (1.0 / zmax) < 0.0 { return 4 }
+    return 0
+}
+```
+
+### array-134 リダクション名と通常の汎用関数呼び出しは構文上で区別される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[generic.call]`
+- 結果：正常終了
+
+```suz
+fn sum[T](x: T) -> T {
+    return x
+}
+
+fn main() -> u8 {
+    fix a = sum[i64](42)
+    fix b = sum[=> .[10, 20, 12]]
+    if a != 42 || b != 42 { return 1 }
+    return 0
+}
+```
+
+### array-135 空になりうる配列に対するmin・maxでorを省くと拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 2:12
+
+```suz
+fn peak(buf: .[f64]) -> f64 {
+    return max[=> buf]
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
+### array-137 軸指定のmin・maxで空になりうる軸にorを省くと拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 2:12
+
+```suz
+fn peak_axis(n: len_t) -> len_t {
+    return max[i: n => i]
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
+### array-136 入れ子のリダクションの内側アクセスから外側の軸長は推論できず拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.bulk-new]`・`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 3:21
+
+```suz
+fn main() -> u8 {
+    fix m = .[[1.0, 2.0], [3.0, 4.0]]
+    fix bad = new #[y => sum[x => m.[y, x]]]
+    return 0
+}
+```
+
 ### array-090 一括書き込みの要素算術に対する診断設定の比較
 - 主根拠：`[diagnostic.arithmetic-target]`
 - 補助根拠：`[array.bulk-handler]`

@@ -63,6 +63,15 @@ pub(crate) fn walk_expression<V: Visitor + ?Sized>(
             }
             visitor.expression(value)?;
         }
+        ExpressionKind::ArrayReduction(red) => {
+            for axis in &red.axes {
+                if let Some(len) = &axis.length {
+                    visitor.expression(len)?;
+                }
+            }
+            visitor.expression(&red.value)?;
+            walk_handler(visitor, &red.fallback)?;
+        }
         ExpressionKind::Slice {
             target,
             start,

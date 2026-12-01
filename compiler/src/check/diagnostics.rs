@@ -39,13 +39,36 @@ pub(super) fn collect(expr: &CheckedExpression, locations: &mut Vec<Location>) {
             end,
             handler,
             ..
+        }
+        | Value::ArrayView {
+            target,
+            start,
+            end,
+            handler,
+            ..
         } => {
             collect(target, locations);
             for bound in [start, end].into_iter().flatten() {
                 collect(bound, locations);
             }
-            if let Some(CheckedHandler::Value(value)) = handler {
+            if let Some(CheckedHandler::Value(value) | CheckedHandler::Return { value, .. }) =
+                handler
+            {
                 collect(value, locations);
+            }
+        }
+        Value::ArrayRead { address, handler } => {
+            collect(address, locations);
+            if let Some(CheckedHandler::Value(value) | CheckedHandler::Return { value, .. }) =
+                handler
+            {
+                collect(value, locations);
+            }
+        }
+        Value::ArrayElement { target, indices } => {
+            collect(target, locations);
+            for (index, _, _) in indices {
+                collect(index, locations);
             }
         }
         Value::Template { parts, .. } | Value::Panic { parts, .. } => {
@@ -159,7 +182,62 @@ pub(super) fn collect(expr: &CheckedExpression, locations: &mut Vec<Location>) {
                 collect(operand, locations);
             }
         }
+        Value::New { value, .. } => collect(value, locations),
+        Value::Array {
+            values, lengths, ..
+        } => {
+            for v in values.iter().chain(lengths) {
+                collect(v, locations);
+            }
+        }
+        Value::ArrayBulkInit(bulk) => {
+            collect_bulk_init_kind(&bulk.kind, locations);
+            collect(&bulk.element_value, locations);
+        }
+        Value::ArrayReduction(red) => {
+            collect_bulk_init_kind(&red.init_kind, locations);
+            if let Value::Exact(e) = &red.element_value.value {
+                e.leaves(&mut |v| collect(v, locations));
+            } else {
+                collect(&red.element_value, locations);
+            }
+            if let Some(handler) = &red.fallback {
+                match handler {
+                    CheckedHandler::Value(value) | CheckedHandler::Return { value, .. } => {
+                        collect(value, locations);
+                    }
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+fn collect_bulk_init_kind(kind: &super::ir::CheckedBulkInitKind, locations: &mut Vec<Location>) {
+    match kind {
+        super::ir::CheckedBulkInitKind::Unindexed { inputs } => {
+            for input in inputs {
+                match input {
+                    super::ir::BulkInput::Array { expr, .. }
+                    | super::ir::BulkInput::Scalar { expr, .. } => collect(expr, locations),
+                }
+            }
+        }
+        super::ir::CheckedBulkInitKind::Axes { axes, inputs } => {
+            for axis in axes {
+                if let Some((_, expr, _)) = &axis.explicit_length {
+                    collect(expr, locations);
+                }
+            }
+            for input in inputs {
+                collect(&input.expr, locations);
+                for slot in &input.slots {
+                    if let super::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                        collect(expr, locations);
+                    }
+                }
+            }
+        }
     }
 }
 fn collect_statements(statements: &[CheckedStatement], locations: &mut Vec<Location>) {
