@@ -108,6 +108,8 @@ impl ArrayType {
 pub(crate) struct Types {
     pub entries: Vec<ArrayType>,
     ids: BTreeMap<ArrayType, usize>,
+    /// 配列型構文の寸法位置に書かれた値域制限型 `(range_id, location)`。
+    pub range_dim_uses: Vec<(usize, super::Location)>,
 }
 impl Types {
     pub fn intern_dims(

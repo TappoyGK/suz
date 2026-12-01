@@ -53,6 +53,7 @@ impl Parser<'_, '_> {
             }
             let mut dimensions = Vec::new();
             let mut dims = vec![None];
+            let mut range_uses = Vec::new();
             if parser.token().kind == Kind::Symbol(";") {
                 parser.cursor += 1;
                 dims.clear();
@@ -72,6 +73,7 @@ impl Parser<'_, '_> {
                             } else if let Some(decl) =
                                 parser.range_names.get(name).map(|&id| &parser.ranges[id])
                             {
+                                range_uses.push((decl.ty.id, parser.location()));
                                 dims.push(Some(crate::ast::arrays::ArrayIndexType::Range(decl.ty)));
                             } else {
                                 return Err(parser.error(
@@ -136,12 +138,12 @@ impl Parser<'_, '_> {
                 }
                 parser.cursor += 1;
             }
-            let Type::Array(id) = parser
-                .applications
-                .borrow_mut()
-                .arrays
-                .intern_dims(element, dims, soa)
-            else {
+            let arr_ty = {
+                let mut apps = parser.applications.borrow_mut();
+                apps.arrays.range_dim_uses.extend(range_uses);
+                apps.arrays.intern_dims(element, dims, soa)
+            };
+            let Type::Array(id) = arr_ty else {
                 unreachable!()
             };
             Ok((

@@ -322,7 +322,22 @@ impl Resolver<'_> {
                         let resolved_dim =
                             crate::ast::arrays::ArrayIndexType::Range(self.ranges[r.id].ty);
                         if resolved_dim.count_len().is_none() {
-                            return Err(location.error(
+                            let dim_loc = self
+                                .bindings
+                                .structs
+                                .arrays
+                                .borrow()
+                                .range_dim_uses
+                                .iter()
+                                .find(|&&(rid, loc)| {
+                                    rid == r.id
+                                        && (loc.line > location.line
+                                            || (loc.line == location.line
+                                                && loc.column >= location.column))
+                                })
+                                .map(|&(_, loc)| loc)
+                                .unwrap_or(location);
+                            return Err(dim_loc.error(
                                 ErrorKind::InvalidSource,
                                 crate::diagnostic!(
                                     "array.layout",

@@ -3721,6 +3721,49 @@ fn range_indexed_array_rejections() {
         );
     }
 
+    // 要素数上限超の診断位置は宣言ではなく「添字の型として書いた寸法の位置」を指す
+    let dim_loc_cases: &[(&str, usize, usize)] = &[
+        (
+            "range Rr: i64 = -9223372036854775808..=9223372036854775807\nfn main() -> u8 {\n    fix a: #[u8; Rr]? = nil\n    return 0\n}\n",
+            3,
+            18,
+        ),
+        (
+            "range Huge: u64 = 0..=18446744073709551615\nfn f(a: .[u8; Huge]) -> void {}\nfn main() -> u8 { return 0 }\n",
+            2,
+            15,
+        ),
+        (
+            "range Huge: u64 = 0..=18446744073709551615\nfix A: .[u8; Huge]? = nil\nfn main() -> u8 { return 0 }\n",
+            2,
+            14,
+        ),
+    ];
+    for (idx, (src, line, col)) in dim_loc_cases.iter().enumerate() {
+        let err = suz::check_source(src.as_bytes(), suz::ArithmeticMode::Default).unwrap_err();
+        assert_eq!(err.rule(), "array.layout", "dim_loc #{idx}: {err:?}");
+        assert_eq!(
+            (err.line, err.column),
+            (*line, *col),
+            "dim_loc #{idx} expected {line}:{col}, got {}:{} ({err:?})",
+            err.line,
+            err.column
+        );
+    }
+
+    // 一括書き込みで別の値域制限型を混ぜた診断文は index-typed を使う
+    let mix_err = suz::check_source(
+        b"range Ma: u8 = 1..=3\nrange Mb: u8 = 1..=3\nfn main() -> u8 {\n    fix a = new #[0; Ma]\n    fix b = new #[0; Mb]\n    a#[] = b\n    return 0\n}\n",
+        suz::ArithmeticMode::Default,
+    )
+    .unwrap_err();
+    assert_eq!(mix_err.rule(), "array.bulk");
+    assert!(
+        mix_err.message().contains("index-typed") && !mix_err.message().contains("enum-indexed"),
+        "expected index-typed in message, got: {}",
+        mix_err.message()
+    );
+
     // 13. 不要な or に対する [array.redundant-handler] 警告
     let redundant_or = r#"
 range Month: u8 = 1..=12

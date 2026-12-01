@@ -624,7 +624,7 @@ impl UnindexedInitLowerer<'_, '_> {
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "array.bulk",
-                        "cannot mix enum-indexed arrays with integer-indexed or differently-indexed arrays in bulk initialization"
+                        "cannot mix index-typed arrays with integer-indexed or differently-indexed arrays in bulk initialization"
                     ),
                 ));
             }
