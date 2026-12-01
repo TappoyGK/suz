@@ -334,7 +334,7 @@ pub(in crate::check) fn check_mask(
     if target_rank != 1 {
         return Err(location.error(
             ErrorKind::InvalidSource,
-            crate::diagnostic!("array.write", "bulk write requires a 1D array"),
+            crate::diagnostic!("array.write", "masked bulk write requires a 1D array"),
         ));
     }
 

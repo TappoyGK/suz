@@ -2563,6 +2563,21 @@ fn main() -> u8 { return 0 }
         "expected runtime disjointness check for transpose:\n{c_disjoint}"
     );
 
+    let c_same_dst = suz::compile(
+        br#"
+fn k(out: #[f32; h, w], a: .[f32; h, w]) -> void {
+    out#[y, x] = a.[y, x] * 0.5 + out.[y, x]
+}
+fn main() -> u8 { return 0 }
+"#,
+    )
+    .unwrap();
+    assert!(
+        c_same_dst.contains("suz_bulk_dst_0[suz_bulk_out_i_0] =")
+            && c_same_dst.contains("+ (suz_bulk_dst_0[suz_bulk_out_i_0])"),
+        "expected same-order self read to reuse suz_bulk_out_i_0:\n{c_same_dst}"
+    );
+
     let c_with_call = suz::compile(
         br#"
 fn f(x: f32) -> f32 { return x }

@@ -62,6 +62,7 @@ pub(in crate::codegen) fn emit_axis_bulk_write(
             input.array_id
         )
         .unwrap();
+        writeln!(c, "{inner}(void)suz_bulk_arr_{};", input.array_id).unwrap();
         for slot in &input.slots {
             if let AxisIndexSlot::Fixed { local_id, expr, .. } = slot {
                 let fix_c = expression(expr, context);
@@ -164,7 +165,12 @@ pub(in crate::codegen) fn emit_axis_bulk_write(
     let mut input_index_exprs = Vec::with_capacity(bulk.inputs.len());
     let mut input_totals = Vec::with_capacity(bulk.inputs.len());
     for (idx, input) in bulk.inputs.iter().enumerate() {
-        let (in_array, _) = &input_arrays[idx];
+        let (in_array, is_identity_same) = &input_arrays[idx];
+        if *is_identity_same {
+            input_totals.push(String::new());
+            input_index_exprs.push(format!("suz_bulk_out_i_{bid}"));
+            continue;
+        }
         let arr_name = format!("suz_bulk_arr_{}", input.array_id);
         let k = input.slots.len();
         let mut dim_lens = Vec::with_capacity(k);
