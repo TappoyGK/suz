@@ -287,7 +287,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         ),
         ExpressionKind::Char(_) => Some(Type::Char),
         ExpressionKind::Integer { .. } | ExpressionKind::Float(_) => None,
-        ExpressionKind::Name(name) => bindings.get(name).map(|binding| binding.ty),
+        ExpressionKind::Name(name) => bindings.get_type(name),
         ExpressionKind::Negate(inner)
         | ExpressionKind::WrapNegate(inner)
         | ExpressionKind::SaturatingNegate(inner)
@@ -516,6 +516,45 @@ impl Drop for HintSession<'_> {
             self.0.float_hints.borrow_mut().clear();
         }
     }
+}
+
+#[inline(never)]
+fn check_name(
+    name: &str,
+    location: crate::ast::Location,
+    bindings: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let binding = bindings.get(name).ok_or_else(|| {
+        location.error(
+            ErrorKind::InvalidSource,
+            if bindings.uncaptured.contains(name) {
+                crate::diagnostic!(
+                    "closure.scope",
+                    "outer binding '{name}' must be listed in the capture list"
+                )
+            } else if name == "self" {
+                crate::diagnostic!(
+                    "method.self-keyword",
+                    "self is only available in a method or an explicit capture"
+                )
+            } else {
+                crate::diagnostic!("decl.local-scope", "binding '{name}' is not in scope")
+            },
+        )
+    })?;
+    if matches!(binding.ty, Type::Function(_)) {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "fn.call-only",
+                "call-only parameters can only be called or forwarded by name"
+            ),
+        ));
+    }
+    Ok(binding.constant.unwrap_or(CheckedExpression {
+        ty: binding.ty,
+        value: Value::Local(binding.id),
+    }))
 }
 
 pub(super) fn expression(
@@ -836,40 +875,7 @@ fn expression_checked(
                         ),
                     ));
                 }
-                let binding = bindings.get(name).ok_or_else(|| {
-                    expr.location.error(
-                        ErrorKind::InvalidSource,
-                        if bindings.uncaptured.contains(name) {
-                            crate::diagnostic!(
-                                "closure.scope",
-                                "outer binding '{name}' must be listed in the capture list"
-                            )
-                        } else if name == "self" {
-                            crate::diagnostic!(
-                                "method.self-keyword",
-                                "self is only available in a method or an explicit capture"
-                            )
-                        } else {
-                            crate::diagnostic!(
-                                "decl.local-scope",
-                                "binding '{name}' is not in scope"
-                            )
-                        },
-                    )
-                })?;
-                if matches!(binding.ty, Type::Function(_)) {
-                    return Err(expr.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "fn.call-only",
-                            "call-only parameters can only be called or forwarded by name"
-                        ),
-                    ));
-                }
-                binding.constant.clone().unwrap_or(CheckedExpression {
-                    ty: binding.ty,
-                    value: Value::Local(binding.id),
-                })
+                check_name(name, expr.location, bindings)?
             }
             // 括弧は引数の境界を保つ。新しい式の文脈や独立した変換を作らない。
             ExpressionKind::Group(inner) => {

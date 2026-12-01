@@ -164,10 +164,8 @@ pub(super) struct Scope {
     pub hint_depth: Rc<std::cell::Cell<usize>>,
     pub outputs: Outputs,
     pub locals: BTreeMap<String, Binding>,
-    /// 一括配列生成の検査中だけ一時的に束縛する軸変数・仮ローカル（`Scope::clone` を避ける）。
-    pub bulk_locals: Rc<std::cell::RefCell<BTreeMap<String, Binding>>>,
-    /// 一括配列生成の仮ローカル・軸変数に O(1) で一意な ID を割り当てるカウンタ。
-    pub bulk_next_id: Rc<std::cell::Cell<usize>>,
+    /// 一括配列生成の検査中だけ一時的に束縛する軸変数・仮ローカルと ID カウンタ（`Scope::clone` を避ける）。
+    pub bulk_scope: Rc<std::cell::RefCell<BulkScope>>,
     pub value_captures: std::collections::BTreeSet<String>,
     pub uncaptured: std::collections::BTreeSet<String>,
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
@@ -203,11 +201,30 @@ impl Scope {
             })
     }
 
-    pub fn get(&self, name: &str) -> Option<Binding> {
-        if !self.bulk_locals.borrow().is_empty()
-            && let Some(binding) = self.bulk_locals.borrow().get(name)
+    #[inline(never)]
+    pub fn get_type(&self, name: &str) -> Option<Type> {
         {
-            return Some(binding.clone());
+            let bulk = self.bulk_scope.borrow();
+            if !bulk.locals.is_empty()
+                && let Some(binding) = bulk.locals.get(name)
+            {
+                return Some(binding.ty);
+            }
+        }
+        self.locals
+            .get(name)
+            .or_else(|| self.constants.get(name))
+            .map(|b| b.ty)
+    }
+    #[inline(never)]
+    pub fn get(&self, name: &str) -> Option<Binding> {
+        {
+            let bulk = self.bulk_scope.borrow();
+            if !bulk.locals.is_empty()
+                && let Some(binding) = bulk.locals.get(name)
+            {
+                return Some(binding.clone());
+            }
         }
         self.locals
             .get(name)
@@ -215,14 +232,18 @@ impl Scope {
             .cloned()
     }
     pub fn contains_key(&self, name: &str) -> bool {
-        if !self.bulk_locals.borrow().is_empty() && self.bulk_locals.borrow().contains_key(name) {
-            return true;
+        {
+            let bulk = self.bulk_scope.borrow();
+            if !bulk.locals.is_empty() && bulk.locals.contains_key(name) {
+                return true;
+            }
         }
         self.locals.contains_key(name) || self.constants.contains_key(name)
     }
     pub fn alloc_bulk_id(&self) -> usize {
-        let id = self.bulk_next_id.get();
-        self.bulk_next_id.set(id + 1);
+        let mut bulk = self.bulk_scope.borrow_mut();
+        let id = bulk.next_id;
+        bulk.next_id = id + 1;
         id
     }
     pub fn substitute(
@@ -441,8 +462,7 @@ impl Default for Scope {
             float_hints: Rc::default(),
             outputs: Default::default(),
             locals: BTreeMap::new(),
-            bulk_locals: Default::default(),
-            bulk_next_id: Rc::new(std::cell::Cell::new(1 << 30)),
+            bulk_scope: Rc::new(std::cell::RefCell::new(BulkScope::default())),
             value_captures: Default::default(),
             uncaptured: Default::default(),
             constants: Rc::default(),
@@ -460,6 +480,19 @@ impl Default for Scope {
         }
     }
 }
+pub(super) struct BulkScope {
+    pub locals: BTreeMap<String, Binding>,
+    pub next_id: usize,
+}
+impl Default for BulkScope {
+    fn default() -> Self {
+        Self {
+            locals: BTreeMap::new(),
+            next_id: 1 << 30,
+        }
+    }
+}
+
 impl std::ops::Index<&str> for Scope {
     type Output = Binding;
     fn index(&self, name: &str) -> &Binding {

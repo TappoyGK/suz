@@ -79,8 +79,9 @@ impl<'a> BulkLocalsGuard<'a> {
     pub(super) fn insert(&mut self, name: String, binding: Binding) {
         let prev = self
             .scope
-            .bulk_locals
+            .bulk_scope
             .borrow_mut()
+            .locals
             .insert(name.clone(), binding);
         self.saved.push((name, prev));
     }
@@ -88,12 +89,12 @@ impl<'a> BulkLocalsGuard<'a> {
 
 impl Drop for BulkLocalsGuard<'_> {
     fn drop(&mut self) {
-        let mut map = self.scope.bulk_locals.borrow_mut();
+        let mut bulk = self.scope.bulk_scope.borrow_mut();
         for (name, prev) in self.saved.drain(..).rev() {
             if let Some(binding) = prev {
-                map.insert(name, binding);
+                bulk.locals.insert(name, binding);
             } else {
-                map.remove(&name);
+                bulk.locals.remove(&name);
             }
         }
     }
