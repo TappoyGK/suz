@@ -294,6 +294,143 @@ impl Resolver<'_> {
         std::rc::Rc::make_mut(&mut self.bindings.ranges)[id]
             .ty
             .set_bounds(min, max);
+        self.bindings
+            .structs
+            .arrays
+            .borrow_mut()
+            .patch_ranges(&self.ranges);
+        Ok(())
+    }
+
+    fn resolve_type_ranges(
+        &mut self,
+        ty: crate::ast::Type,
+        location: Location,
+    ) -> Result<(), Diagnostic> {
+        match ty.leaf() {
+            crate::ast::Type::Range(r) => self.resolve_range(r.id)?,
+            crate::ast::Type::Array(id) | crate::ast::Type::ArrayRef { id, .. } => {
+                let (element, dims) = {
+                    let arrays = self.bindings.structs.arrays.borrow();
+                    let arr = arrays.get(id);
+                    (arr.element, arr.dims.clone())
+                };
+                self.resolve_type_ranges(element, location)?;
+                for dim in dims.into_iter().flatten() {
+                    if let crate::ast::arrays::ArrayIndexType::Range(r) = dim {
+                        self.resolve_range(r.id)?;
+                        let resolved_dim =
+                            crate::ast::arrays::ArrayIndexType::Range(self.ranges[r.id].ty);
+                        if resolved_dim.count_len().is_none() {
+                            let dim_loc = self
+                                .bindings
+                                .structs
+                                .arrays
+                                .borrow()
+                                .range_dim_uses
+                                .iter()
+                                .find(|&&(rid, loc)| {
+                                    rid == r.id
+                                        && (loc.line > location.line
+                                            || (loc.line == location.line
+                                                && loc.column >= location.column))
+                                })
+                                .map(|&(_, loc)| loc)
+                                .unwrap_or(location);
+                            return Err(dim_loc.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!(
+                                    "array.layout",
+                                    "range type '{}' has too many elements for an array dimension",
+                                    self.ranges[r.id].name
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn resolve_expr_range_dims(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        match &expr.kind {
+            ExpressionKind::ArrayInit {
+                values,
+                lengths,
+                repeated,
+                ..
+            } => {
+                for value in values {
+                    self.resolve_expr_range_dims(value)?;
+                }
+                for length in lengths {
+                    if *repeated
+                        && let ExpressionKind::Name(name) = &length.kind
+                        && crate::parser::names::is_type_spelling(name)
+                        && let Some(&id) = self.bindings.range_names.get(name.as_str())
+                    {
+                        self.resolve_range(id)?;
+                        continue;
+                    }
+                    self.resolve_expr_range_dims(length)?;
+                }
+            }
+            ExpressionKind::Group(inner)
+            | ExpressionKind::Len(inner)
+            | ExpressionKind::Negate(inner)
+            | ExpressionKind::Not(inner)
+            | ExpressionKind::BitNot(inner)
+            | ExpressionKind::WrapNegate(inner)
+            | ExpressionKind::SaturatingNegate(inner)
+            | ExpressionKind::Deref(inner)
+            | ExpressionKind::CBytes(inner)
+            | ExpressionKind::CByteLen(inner) => self.resolve_expr_range_dims(inner)?,
+            ExpressionKind::Binary { left, right, .. }
+            | ExpressionKind::Logical { left, right, .. }
+            | ExpressionKind::TextAppend { left, right } => {
+                self.resolve_expr_range_dims(left)?;
+                self.resolve_expr_range_dims(right)?;
+            }
+            ExpressionKind::Slice {
+                target,
+                start,
+                end,
+                fallback,
+                ..
+            } => {
+                self.resolve_expr_range_dims(target)?;
+                for bound in [start, end].into_iter().flatten() {
+                    self.resolve_expr_range_dims(bound)?;
+                }
+                if let Some(FailureHandler::Value(v)) = fallback {
+                    self.resolve_expr_range_dims(v)?;
+                }
+            }
+            ExpressionKind::Field { target, .. } => self.resolve_expr_range_dims(target)?,
+            ExpressionKind::Struct { fields, .. } => {
+                for field in fields {
+                    self.resolve_expr_range_dims(&field.value)?;
+                }
+            }
+            ExpressionKind::With { target, fields } => {
+                self.resolve_expr_range_dims(target)?;
+                for field in fields {
+                    self.resolve_expr_range_dims(&field.value)?;
+                }
+            }
+            ExpressionKind::Cast {
+                operand, fallback, ..
+            }
+            | ExpressionKind::ArithmeticHandler { operand, fallback } => {
+                self.resolve_expr_range_dims(operand)?;
+                if let Some(FailureHandler::Value(v)) = fallback {
+                    self.resolve_expr_range_dims(v)?;
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -384,11 +521,10 @@ impl Resolver<'_> {
         for (dependency, location) in names {
             self.resolve(&dependency, location)?;
         }
-        if let Some(ty) = declaration.annotation
-            && let crate::ast::Type::Range(r) = ty.leaf()
-        {
-            self.resolve_range(r.id)?;
+        if let Some(ty) = declaration.annotation {
+            self.resolve_type_ranges(ty, declaration.location)?;
         }
+        self.resolve_expr_range_dims(&declaration.initializer)?;
         let mut scope = self.bindings.clone();
         scope.constant_initializer = true;
         let annotation = declaration

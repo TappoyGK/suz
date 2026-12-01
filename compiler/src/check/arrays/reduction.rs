@@ -12,8 +12,8 @@ use super::{
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
-        ArrayReductionKind, BinaryOperator, BulkInitAxis, EnumType, Expression, ExpressionKind,
-        FailureHandler, IntegerType, Location, Type,
+        ArrayReductionKind, BinaryOperator, BulkInitAxis, Expression, ExpressionKind,
+        FailureHandler, IntegerType, Location, Type, arrays::ArrayIndexType,
     },
     check::{
         constants, exact, expression,
@@ -374,7 +374,7 @@ fn check_float_or_reject(
 
 struct PreparedReduction {
     init_kind: CheckedBulkInitKind,
-    dims: Vec<Option<EnumType>>,
+    dims: Vec<Option<ArrayIndexType>>,
     lowered_rhs: Expression,
     dim_ranges: Vec<Range>,
     all_axes_nonempty: bool,
@@ -480,14 +480,14 @@ fn prepare_reduction<'a>(
 }
 
 fn unindexed_dim_range(
-    dim_enum: Option<EnumType>,
+    dim_ty: Option<ArrayIndexType>,
     first_arr: Option<&CheckedExpression>,
     dim_idx: usize,
     facts: &super::facts::Facts,
     scope: &Scope,
 ) -> (Range, bool, Vec<Location>) {
-    if let Some(enum_ty) = dim_enum {
-        let count = enum_ty.count as i128;
+    if let Some(dim_ty) = dim_ty {
+        let count = dim_ty.count_i128();
         return (Range::bounds(count, count), count >= 1, Vec::new());
     }
     if let Some(arr) = first_arr {
@@ -511,15 +511,15 @@ fn unindexed_dim_range(
 }
 
 fn axis_dim_range(
-    dim_enum: Option<EnumType>,
+    dim_ty: Option<ArrayIndexType>,
     axis: &crate::check::ir::CheckedBulkInitAxis,
     axis_affine: Option<&Affine>,
     inputs: &[crate::check::ir::AxisBulkInput],
     facts: &super::facts::Facts,
     scope: &Scope,
 ) -> Result<(Range, bool, Vec<Location>), Diagnostic> {
-    if let Some(enum_ty) = dim_enum {
-        let count = enum_ty.count as i128;
+    if let Some(dim_ty) = dim_ty {
+        let count = dim_ty.count_i128();
         return Ok((Range::bounds(count, count), count >= 1, Vec::new()));
     }
     if let Some((_, len_expr, _)) = &axis.explicit_length {

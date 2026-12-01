@@ -393,7 +393,7 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums))
+                    (array.element, array.format_dims(&self.enums, &self.ranges))
                 };
                 let element = self.name(element_ty);
                 if let Some(dims) = dims {
@@ -410,7 +410,7 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums))
+                    (array.element, array.format_dims(&self.enums, &self.ranges))
                 };
                 let element = self.name(element_ty);
                 let prefix = if mutable { "#" } else { "." };
@@ -458,7 +458,7 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums))
+                    (array.element, array.format_dims(&self.enums, &self.ranges))
                 };
                 let element = self.name_with_parameters(element_ty, parameters);
                 if let Some(dims) = dims {
@@ -475,7 +475,7 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums))
+                    (array.element, array.format_dims(&self.enums, &self.ranges))
                 };
                 let element = self.name_with_parameters(element_ty, parameters);
                 let prefix = if mutable { "#" } else { "." };

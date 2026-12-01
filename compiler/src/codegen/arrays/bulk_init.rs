@@ -136,8 +136,13 @@ fn emit_axes(
                 d + 1
             )
             .unwrap();
-        } else if let Some(enum_ty) = out_array.dims[d] {
-            write!(c, "const size_t suz_bi_n_{bid}_{d} = {}; ", enum_ty.count).unwrap();
+        } else if let Some(dim_ty) = out_array.dims[d] {
+            write!(
+                c,
+                "const size_t suz_bi_n_{bid}_{d} = {}; ",
+                dim_ty.count_i128()
+            )
+            .unwrap();
         } else {
             let (in_idx, dim_idx) = axis.inferred_from.expect("axis length inferred from input");
             let arr_name = format!("suz_bi_arr_{bid}_{}", inputs[in_idx].array_id);
@@ -329,13 +334,14 @@ fn emit_axes(
         for (d, slot) in input.slots.iter().enumerate() {
             match slot {
                 AxisIndexSlot::Fixed { local_id, .. } => {
+                    let fix_off = super::dim_offset_expr(
+                        in_arr.dims[d],
+                        &format!("suz_bi_fix_{bid}_{local_id}"),
+                    );
                     if d == k - 1 {
-                        fixed_terms.push(format!("(size_t)suz_bi_fix_{bid}_{local_id}"));
+                        fixed_terms.push(fix_off);
                     } else {
-                        fixed_terms.push(format!(
-                            "((size_t)suz_bi_fix_{bid}_{local_id} * {})",
-                            stride_vars[d]
-                        ));
+                        fixed_terms.push(format!("({fix_off} * {})", stride_vars[d]));
                     }
                 }
                 AxisIndexSlot::Axis { axis_index, .. } => {
@@ -431,10 +437,11 @@ fn emit_axes(
     write!(c, "size_t {out_idx_var} = 0; ").unwrap();
     for (d, axis) in axes.iter().enumerate() {
         let axis_c_ty = axis.ty.c_name();
+        let axis_val = super::dim_value_from_pos_expr(axis.ty, &format!("suz_bi_i_{bid}_{d}"));
         write!(
             c,
             "for (size_t suz_bi_i_{bid}_{d} = 0; suz_bi_i_{bid}_{d} < suz_bi_n_{bid}_{d}; ++suz_bi_i_{bid}_{d}) {{ \
-             const {axis_c_ty} suz_local_{} = ({axis_c_ty})suz_bi_i_{bid}_{d}; (void)suz_local_{}; ",
+             const {axis_c_ty} suz_local_{} = {axis_val}; (void)suz_local_{}; ",
             axis.local_id, axis.local_id
         )
         .unwrap();

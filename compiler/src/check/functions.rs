@@ -217,6 +217,35 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     let program = if !resolved_ranges.is_empty() {
         let mut cloned = program.clone();
         cloned.patch_ranges(&resolved_ranges);
+        for &(range_id, loc) in &cloned.arrays.range_dim_uses {
+            let dim = crate::ast::arrays::ArrayIndexType::Range(resolved_ranges[range_id].ty);
+            if dim.count_len().is_none() {
+                return Err(loc.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "array.layout",
+                        "range type '{}' has too many elements for an array dimension",
+                        resolved_ranges[range_id].name
+                    ),
+                ));
+            }
+        }
+        for array in &cloned.arrays.entries {
+            for dim in array.dims.iter().flatten() {
+                if let crate::ast::arrays::ArrayIndexType::Range(r) = dim
+                    && dim.count_len().is_none()
+                {
+                    return Err(resolved_ranges[r.id].location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "array.layout",
+                            "range type '{}' has too many elements for an array dimension",
+                            resolved_ranges[r.id].name
+                        ),
+                    ));
+                }
+            }
+        }
         let structs = Rc::new(super::type_parameters::structs::Structs::new(&cloned));
         structs.prepare()?;
         let (signatures, functions_by_id, operator_methods_by_owner) =

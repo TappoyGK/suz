@@ -217,18 +217,20 @@ pub(in crate::codegen) fn emit_axis_bulk_write(
         writeln!(c, "{guard_indent}(void){total_var};").unwrap();
         input_totals.push(total_var);
 
+        let (in_array, _) = &input_arrays[idx];
         let mut fixed_terms = Vec::new();
         let mut axis_terms = Vec::new();
         for (d, slot) in input.slots.iter().enumerate() {
             match slot {
                 AxisIndexSlot::Fixed { local_id, .. } => {
+                    let fix_off = super::dim_offset_expr(
+                        in_array.dims[d],
+                        &format!("suz_bulk_fix_{local_id}"),
+                    );
                     if d == k - 1 {
-                        fixed_terms.push(format!("(size_t)suz_bulk_fix_{local_id}"));
+                        fixed_terms.push(fix_off);
                     } else {
-                        fixed_terms.push(format!(
-                            "((size_t)suz_bulk_fix_{local_id} * {})",
-                            stride_vars[d]
-                        ));
+                        fixed_terms.push(format!("({fix_off} * {})", stride_vars[d]));
                     }
                 }
                 AxisIndexSlot::Axis { axis_index, .. } => {
@@ -278,9 +280,11 @@ pub(in crate::codegen) fn emit_axis_bulk_write(
                 "{loop_indent}for (size_t suz_bulk_i_{bid}_{d} = 0; suz_bulk_i_{bid}_{d} < suz_bulk_n_{bid}_{d}; ++suz_bulk_i_{bid}_{d}) {{"
             )
             .unwrap();
+            let axis_val =
+                super::dim_value_from_pos_expr(axis.ty, &format!("suz_bulk_i_{bid}_{d}"));
             writeln!(
                 c,
-                "{var_indent}const {axis_c_ty} suz_local_{} = ({axis_c_ty})suz_bulk_i_{bid}_{d};",
+                "{var_indent}const {axis_c_ty} suz_local_{} = {axis_val};",
                 axis.local_id
             )
             .unwrap();

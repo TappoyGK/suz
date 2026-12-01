@@ -9,8 +9,9 @@ use super::bounds;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
-        ArrayBulkWrite, AssignmentOperator, EnumType, Expression, ExpressionKind, FailureHandler,
+        ArrayBulkWrite, AssignmentOperator, Expression, ExpressionKind, FailureHandler,
         FieldInitializer, IntegerType, Location, MatchArm, Statement, TemplatePart, Type,
+        arrays::ArrayIndexType,
         visit::{Visitor, walk_expression},
     },
     check::{
@@ -28,7 +29,7 @@ pub(super) fn check(
     bulk: &ArrayBulkWrite,
     axes: &[(String, Location)],
     mut target: CheckedExpression,
-    target_dims: Vec<Option<EnumType>>,
+    target_dims: Vec<Option<ArrayIndexType>>,
     out_elem_ty: Type,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
@@ -86,16 +87,16 @@ pub(super) fn check(
     for (d, (name, loc)) in axes.iter().enumerate() {
         let local_id = *context.next_id;
         *context.next_id += 1;
-        let is_enum = target_dims[d].is_some();
+        let is_typed = target_dims[d].is_some();
         let ty = target_dims[d]
-            .map(Type::Enum)
+            .map(ArrayIndexType::ty)
             .unwrap_or(Type::Integer(IntegerType::Len));
         context.bindings.locals.insert(
             name.clone(),
             Binding::local(local_id, ty, false, true, *loc),
         );
         bounds::register_nonneg(local_id, ty, context.bindings);
-        if !is_enum {
+        if !is_typed {
             bounds::axis_index_bound(local_id, &target, d, *loc, context.bindings);
         }
         checked_axes.push(CheckedBulkAxis { local_id, ty });
@@ -210,7 +211,7 @@ struct AxisLowerer<'a, 'b> {
     context: &'a mut StatementContext<'b>,
     axis_map: HashMap<String, usize>,
     out_dims_affine: Vec<Option<super::facts::Affine>>,
-    target_dims: Vec<Option<EnumType>>,
+    target_dims: Vec<Option<ArrayIndexType>>,
     inputs: Vec<AxisBulkInput>,
     temp_names: Vec<String>,
 }
@@ -354,19 +355,8 @@ impl AxisLowerer<'_, '_> {
                     axis_index,
                     length_proven,
                 });
-            } else if let Some(enum_ty) = in_dims[dim] {
-                let checked_idx =
-                    expression::expression(idx, Some(Type::Enum(enum_ty)), self.context.bindings)?;
-                if checked_idx.ty != Type::Enum(enum_ty) {
-                    return Err(idx.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "array.enum-index",
-                            "enum-indexed array requires an index of type '{}'",
-                            self.context.bindings.enums[enum_ty.id].name
-                        ),
-                    ));
-                }
+            } else if let Some(dim_ty) = in_dims[dim] {
+                let checked_idx = super::check_typed_index(idx, dim_ty, self.context.bindings)?;
                 let local_id = *self.context.next_id;
                 *self.context.next_id += 1;
                 slots.push(AxisIndexSlot::Fixed {

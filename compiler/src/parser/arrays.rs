@@ -53,6 +53,7 @@ impl Parser<'_, '_> {
             }
             let mut dimensions = Vec::new();
             let mut dims = vec![None];
+            let mut range_uses = Vec::new();
             if parser.token().kind == Kind::Symbol(";") {
                 parser.cursor += 1;
                 dims.clear();
@@ -62,21 +63,27 @@ impl Parser<'_, '_> {
                             dims.push(None);
                         }
                         Kind::Ident(name) if super::names::is_type_spelling(name) => {
-                            let Some(decl) = parser
+                            if let Some(decl) = parser
                                 .enum_names
                                 .get(name)
                                 .map(|&id| &parser.enums[id])
                                 .filter(|d| !d.ty.is_error)
-                            else {
+                            {
+                                dims.push(Some(crate::ast::arrays::ArrayIndexType::Enum(decl.ty)));
+                            } else if let Some(decl) =
+                                parser.range_names.get(name).map(|&id| &parser.ranges[id])
+                            {
+                                range_uses.push((decl.ty.id, parser.location()));
+                                dims.push(Some(crate::ast::arrays::ArrayIndexType::Range(decl.ty)));
+                            } else {
                                 return Err(parser.error(
                                     ErrorKind::InvalidSource,
                                     crate::diagnostic!(
                                         "array.enum-dimension",
-                                        "unknown enum type '{name}' in array dimension"
+                                        "unknown index type '{name}' in array dimension"
                                     ),
                                 ));
-                            };
-                            dims.push(Some(decl.ty));
+                            }
                         }
                         Kind::Ident(name) if names => {
                             let location = parser.location();
@@ -131,12 +138,12 @@ impl Parser<'_, '_> {
                 }
                 parser.cursor += 1;
             }
-            let Type::Array(id) = parser
-                .applications
-                .borrow_mut()
-                .arrays
-                .intern_dims(element, dims, soa)
-            else {
+            let arr_ty = {
+                let mut apps = parser.applications.borrow_mut();
+                apps.arrays.range_dim_uses.extend(range_uses);
+                apps.arrays.intern_dims(element, dims, soa)
+            };
+            let Type::Array(id) = arr_ty else {
                 unreachable!()
             };
             Ok((

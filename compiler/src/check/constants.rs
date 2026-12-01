@@ -677,10 +677,17 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
             .map(evaluate_raw)
             .collect::<Option<Vec<_>>>()?;
         let mut origins = metadata.origins.clone();
+        let mut dim_offsets = metadata.dim_offsets.clone();
         let length = constant_integer_raw(&lengths[0])?;
+        let first_offset = if *index {
+            dim_offsets.first().copied().unwrap_or(0)
+        } else {
+            0
+        };
         let first = start
             .as_ref()
-            .map_or(Some(0), |v| constant_integer_raw(v))?;
+            .map_or(Some(0), |v| constant_integer_raw(v))?
+            .checked_sub(first_offset)?;
         let last = if *index {
             first.checked_add(1)?
         } else {
@@ -705,6 +712,9 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
         if *index {
             origins.remove(0);
             lengths.remove(0);
+            if !dim_offsets.is_empty() {
+                dim_offsets.remove(0);
+            }
         } else {
             if start.is_some() || end.is_some() {
                 origins[0] = (*location, 0);
@@ -730,6 +740,7 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
                     origins,
                     constant_counts,
                     slots: Vec::new(),
+                    dim_offsets,
                 }),
                 values,
                 lengths,
@@ -752,17 +763,18 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
             &owned
         };
         let Value::Array {
+            metadata,
             values,
             lengths,
             repeated,
-            ..
         } = &array.value
         else {
             return None;
         };
         let mut offset = 0usize;
-        for ((index, _, _), length) in indices.iter().zip(lengths) {
-            let index = constant_integer_raw(index)?;
+        for (axis, ((index, _, _), length)) in indices.iter().zip(lengths).enumerate() {
+            let dim_offset = metadata.dim_offsets.get(axis).copied().unwrap_or(0);
+            let index = constant_integer_raw(index)?.checked_sub(dim_offset)?;
             let length = constant_integer_raw(&evaluate_raw(length)?)?;
             if !(0..length).contains(&index) {
                 return chain_fallback(handler);
