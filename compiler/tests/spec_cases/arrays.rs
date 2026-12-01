@@ -575,8 +575,6 @@ fn array_views_reject_missing_or_redundant_handlers_and_whole_view_writes() {
         ("fix row = a.[2]", "array.access-handler"),
         ("fix slice = a.[0:3]", "array.access-handler"),
         ("a#[0] = a.[0]", "array.write"),
-        ("a#[0:1] = a", "array.write"),
-        ("a#[:] = a", "array.write"),
         ("a.[:] = a", "array.write"),
         ("a.[0:1] = a", "array.write"),
         ("(a.[:]) = a", "array.write"),

@@ -116,6 +116,18 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                 }
                 visit_handler(fallback, allowed, in_value)?;
             }
+            ExpressionKind::MultiIndex {
+                target,
+                indices,
+                fallback,
+                ..
+            } => {
+                visit(target, false, in_value)?;
+                for index in indices {
+                    visit(index, false, in_value)?;
+                }
+                visit_handler(fallback, allowed, in_value)?;
+            }
             ExpressionKind::Template(parts) | ExpressionKind::Panic(parts) => {
                 for part in parts {
                     if let crate::ast::TemplatePart::Value(value) = part {

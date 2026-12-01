@@ -733,6 +733,39 @@ impl Parser<'_, '_> {
                 } else {
                     Some(Box::new(self.slice_bound()?))
                 };
+                if self.token().kind == Kind::Symbol(",")
+                    && let Some(first) = start
+                {
+                    let mut indices = vec![*first];
+                    while self.token().kind == Kind::Symbol(",") {
+                        self.cursor += 1;
+                        indices.push(self.slice_bound()?);
+                    }
+                    self.expect(FixedToken::Symbol("]"))?;
+                    let (fallback, fallback_location) = if self.token().kind == Kind::Keyword("or")
+                    {
+                        let or_location = self.location();
+                        let max_idx_h = indices.iter().map(|i| i.height).max().unwrap_or(0);
+                        let height = result.height.max(max_idx_h);
+                        self.check_height(height + 1, or_location)?;
+                        self.limit_location = Some(or_location);
+                        self.cursor += 1;
+                        (Some(self.failure_handler()?), Some(or_location))
+                    } else {
+                        (None, None)
+                    };
+                    self.limit_location = previous_limit;
+                    result = self.primary_node(
+                        ExpressionKind::MultiIndex {
+                            target: Box::new(result),
+                            indices,
+                            fallback,
+                            fallback_location,
+                        },
+                        location,
+                    )?;
+                    continue;
+                }
                 let index = self.token().kind != Kind::Symbol(":");
                 let end = if !index {
                     self.cursor += 1;

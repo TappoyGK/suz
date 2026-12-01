@@ -221,7 +221,7 @@ pub(crate) enum BulkInput {
         array_id: usize,
         elem_id: usize,
         expr: CheckedExpression,
-        length_proven: bool,
+        lengths_proven: Vec<bool>,
         location: Location,
     },
     Scalar {

@@ -91,6 +91,18 @@ pub(super) fn dependencies(
             }
             handler_dependencies(fallback, names)?;
         }
+        ExpressionKind::MultiIndex {
+            target,
+            indices,
+            fallback,
+            ..
+        } => {
+            dependencies(target, names)?;
+            for index in indices {
+                dependencies(index, names)?;
+            }
+            handler_dependencies(fallback, names)?;
+        }
         ExpressionKind::Template(parts) => {
             for part in parts {
                 if let crate::ast::TemplatePart::Value(value) = part {

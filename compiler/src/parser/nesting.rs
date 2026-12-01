@@ -240,6 +240,15 @@ fn kind_height(kind: &ExpressionKind) -> usize {
         } => target
             .height
             .max(arguments.iter().map(|v| v.height).max().unwrap_or(0)),
+        MultiIndex {
+            target,
+            indices,
+            fallback,
+            ..
+        } => target
+            .height
+            .max(indices.iter().map(|v| v.height).max().unwrap_or(0))
+            .max(handler_height(fallback)),
         Closure(closure) => block_height(&closure.function.statements),
         FunctionValue { .. } => 0,
         Call { arguments, .. } => arguments.iter().map(|v| v.height).max().unwrap_or(0),

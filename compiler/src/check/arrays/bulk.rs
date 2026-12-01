@@ -55,19 +55,19 @@ pub(in crate::check) fn check(
             ),
         ));
     }
-    let (target_rank, target_enum, out_elem_ty) = {
+    let (target_dims, target_enum, out_elem_ty) = {
         let arrays = context.bindings.structs.arrays.borrow();
         let target_array = arrays.get(target_array_id);
         (
-            target_array.rank(),
+            target_array.dims.clone(),
             target_array.first_enum(),
             target_array.element,
         )
     };
-    if target_rank != 1 {
+    if matches!(bulk.selector, BulkSelector::Axes(_)) {
         return Err(bulk.location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!("array.write", "bulk write requires a 1D array"),
+            ErrorKind::Unsupported,
+            crate::diagnostic!("array.bulk", "axis-bound bulk write is not yet implemented"),
         ));
     }
     if target_enum.is_some() && matches!(bulk.selector, BulkSelector::Slice { .. }) {
@@ -86,6 +86,7 @@ pub(in crate::check) fn check(
 
     let (slice, mut start, mut end, slice_proven, slice_location) = match &bulk.selector {
         BulkSelector::All => (false, None, None, true, bulk.location),
+        BulkSelector::Axes(_) => unreachable!(),
         BulkSelector::Slice { start, end } => {
             let checked_start = if let Some(s) = start {
                 let mut v = expression::expression(s, None, context.bindings)?;
@@ -124,16 +125,20 @@ pub(in crate::check) fn check(
         }
     };
 
-    let out_len_affine = if slice {
+    let mut out_dims_affine = Vec::with_capacity(target_dims.len());
+    out_dims_affine.push(if slice {
         bounds::slice_length_affine(&target, start.as_ref(), end.as_ref(), context.bindings)
     } else {
         bounds::target_dim_affine(&target, 0, context.bindings)
-    };
+    });
+    for axis in 1..target_dims.len() {
+        out_dims_affine.push(bounds::target_dim_affine(&target, axis, context.bindings));
+    }
 
     let mut lowerer = Lowerer {
         context,
-        out_len_affine,
-        target_enum,
+        out_dims_affine,
+        target_dims,
         inputs: Vec::new(),
         temp_names: Vec::new(),
     };
@@ -347,8 +352,8 @@ pub(in crate::check) fn check_mask(
 
     let mut lowerer = Lowerer {
         context,
-        out_len_affine,
-        target_enum,
+        out_dims_affine: vec![out_len_affine],
+        target_dims: vec![target_enum],
         inputs: Vec::new(),
         temp_names: Vec::new(),
     };
@@ -461,8 +466,8 @@ pub(in crate::check) fn check_mask(
 
 struct Lowerer<'a, 'b> {
     context: &'a mut StatementContext<'b>,
-    out_len_affine: Option<super::facts::Affine>,
-    target_enum: Option<crate::ast::EnumType>,
+    out_dims_affine: Vec<Option<super::facts::Affine>>,
+    target_dims: Vec<Option<crate::ast::EnumType>>,
     inputs: Vec<BulkInput>,
     temp_names: Vec<String>,
 }
@@ -694,18 +699,21 @@ impl Lowerer<'_, '_> {
                 crate::diagnostic!("array.value", "use let before reading a possibly nil array"),
             ));
         }
-        let (rank, first_enum, elem_ty) = {
+        let (in_dims, elem_ty) = {
             let arrays = self.context.bindings.structs.arrays.borrow();
             let array = arrays.get(array_id_ty);
-            (array.rank(), array.first_enum(), array.element)
+            (array.dims.clone(), array.element)
         };
-        if rank != 1 {
+        if in_dims.len() != self.target_dims.len() {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
-                crate::diagnostic!("array.bulk", "bulk write requires 1D arrays"),
+                crate::diagnostic!(
+                    "array.bulk",
+                    "bulk write arrays must have the same number of dimensions"
+                ),
             ));
         }
-        if first_enum != self.target_enum {
+        if in_dims != self.target_dims {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
@@ -714,10 +722,19 @@ impl Lowerer<'_, '_> {
                 ),
             ));
         }
-        let length_proven = self.target_enum.is_some()
-            || self.out_len_affine.as_ref().is_some_and(|out_len| {
-                bounds::proves_same_length(out_len, &checked, self.context.bindings)
-            });
+        let lengths_proven: Vec<bool> = (0..in_dims.len())
+            .map(|axis| {
+                self.target_dims[axis].is_some()
+                    || self.out_dims_affine[axis].as_ref().is_some_and(|out_len| {
+                        bounds::proves_same_dim_length(
+                            out_len,
+                            &checked,
+                            axis,
+                            self.context.bindings,
+                        )
+                    })
+            })
+            .collect();
 
         let array_id = *self.context.next_id;
         *self.context.next_id += 1;
@@ -733,7 +750,7 @@ impl Lowerer<'_, '_> {
             array_id,
             elem_id,
             expr: checked,
-            length_proven,
+            lengths_proven,
             location: expr.location,
         });
         Ok(Expression {

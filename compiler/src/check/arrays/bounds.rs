@@ -396,12 +396,13 @@ pub(super) fn slice_length_affine(
 }
 
 /// 書き込み先の対象長さ `out_len` と入力配列 `input` の長さが等しいことを静的に証明できるか判定する。
-pub(super) fn proves_same_length(
+pub(super) fn proves_same_dim_length(
     out_len: &Affine,
     input: &CheckedExpression,
+    axis: usize,
     scope: &Scope,
 ) -> bool {
-    let Some(input_len) = target_dim_affine(input, 0, scope) else {
+    let Some(input_len) = target_dim_affine(input, axis, scope) else {
         return false;
     };
     if out_len == &input_len {

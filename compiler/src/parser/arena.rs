@@ -97,6 +97,41 @@ impl Parser<'_, '_> {
                             end,
                         });
                         write_target = true;
+                    } else if self.token().kind == Kind::Symbol(",") {
+                        let ExpressionKind::Name(first_name) = first.kind else {
+                            return Err(first.location.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!(
+                                    "array.bulk",
+                                    "bulk write axis must be an identifier"
+                                ),
+                            ));
+                        };
+                        super::names::check(
+                            super::names::Shape::Value,
+                            &first_name,
+                            first.location,
+                        )?;
+                        let mut axes = vec![(first_name, first.location)];
+                        while self.token().kind == Kind::Symbol(",") {
+                            self.cursor += 1;
+                            let axis_loc = self.location();
+                            let Kind::Ident(axis_name) = self.token().kind else {
+                                return Err(self.error(
+                                    ErrorKind::InvalidSource,
+                                    crate::diagnostic!(
+                                        "array.bulk",
+                                        "bulk write axis must be an identifier"
+                                    ),
+                                ));
+                            };
+                            super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                            self.cursor += 1;
+                            axes.push((axis_name.into(), axis_loc));
+                        }
+                        self.expect(FixedToken::Symbol("]"))?;
+                        bulk_selector = Some(crate::ast::BulkSelector::Axes(axes));
+                        write_target = true;
                     } else {
                         self.expect(FixedToken::Symbol("]"))?;
                         target = self.node(
