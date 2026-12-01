@@ -1140,7 +1140,7 @@ C固有型の比較は [ffi.c-integer]・[ffi.literal-range] に従う。ラッ�
 
 **[expr.cast-return]** `値 as 型 or return 式` は、変換に失敗した場合だけ `return` の式を評価し、その値を返して関数から戻る。この式には関数の戻り値型を要求する。戻り値型が `void` の関数では `or return` と書く。成功した場合は変換後の値を結果として処理を続ける。複数の文で戻り値を作る場合は `or return expr { ... }` と書く。
 
-**[expr.or-return-position]** `or return` は、`fix`・`var` の初期値、または代入・複合代入の右辺全体をなす変換、整数演算、textまたは配列の切り出し・添字による読み取り、失敗する関数の呼び出しに付ける。成功型が `void` の失敗する関数の呼び出しを式文全体として書く場合にも付けられる（`save() or return`、`save() or fail`）。これらの全体を囲む丸括弧は、この位置の判定に影響しない。演算のオペランド、関数の実引数、構造体のフィールドの初期値、条件、`or` の代替値など、式の一部分に埋め込むとコンパイルエラーである。`return` に渡す式の内部にも `or return` を書けない。`ifexpr`・`matchexpr`・`expr` 内部では、右辺全体であっても [expr.jump-prohibited] を適用する。配列の一括書き込みの要素式内では、[array.bulk-handler] により `or return` を認めない。
+**[expr.or-return-position]** `or return` は、`fix`・`var` の初期値、または代入・複合代入の右辺全体をなす変換、整数演算、textまたは配列の切り出し・添字による読み取り、失敗する関数の呼び出しに付ける。成功型が `void` の失敗する関数の呼び出しを式文全体として書く場合にも付けられる（`save() or return`、`save() or fail`）。これらの全体を囲む丸括弧は、この位置の判定に影響しない。演算のオペランド、関数の実引数、構造体のフィールドの初期値、条件、`or` の代替値など、式の一部分に埋め込むとコンパイルエラーである。`return` に渡す式の内部にも `or return` を書けない。`ifexpr`・`matchexpr`・`expr` 内部では、右辺全体であっても [expr.jump-prohibited] を適用する。配列の一括書き込み（[array.bulk]）および一括配列生成（[array.bulk-new]）の要素式内では、[array.bulk-handler] により `or return` を認めない。
 
 ```suz
 fix x = a as u8 or return 1
@@ -1695,9 +1695,9 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 
 覚える条件は、次の項についての比較（`<`・`<=`・`>`・`>=`・`==` とその連鎖）および一般の `bool` 条件とする。
 
-- 項は、整数型の`fix`・`var`・仮引数・ループ変数・軸束縛の一括書き込みの軸の変数、`len a`、`a`の寸法名、軸束縛の一括書き込みの左辺の各次元の長さ、整数の定数式、およびそれぞれに整数の定数を足し引きしたもの（`i + 1`、`len a - 2` など。`or`付きの算術は含めない）とする。寸法名と`len a`（および左辺の対応する次元の長さ）は [array.dimension-bind]・[array.dimension-origin] が対応づける次元について同じ値として扱う。
+- 項は、整数型の`fix`・`var`・仮引数・ループ変数・軸束縛の一括書き込みおよび軸指定の一括配列生成（[array.bulk-new]）の軸の変数、`len a`、`a`の寸法名、軸束縛の一括書き込みの左辺および軸指定の一括配列生成の各次元の長さ、整数の定数式、およびそれぞれに整数の定数を足し引きしたもの（`i + 1`、`len a - 2` など。`or`付きの算術は含めない）とする。寸法名と`len a`（および対応する次元の長さ）は [array.dimension-bind]・[array.dimension-origin] が対応づける次元について同じ値として扱う。
 - `a`は、`fix`・`var`の名前、仮引数、メソッドの`self`、ループ変数、定数式（[const.expression]）である配列参照、およびこれらの名前から構造体の値フィールドをたどった配列参照とする。定数式である配列参照（定数配列の名前とリテラル、定数の添字で読み出した要素と部分配列、定数の境界による切り出し、定数の構造体のフィールド）では、各次元の長さを整数の定数式として扱う。途中でポインタ（`mut`・`ref`）の参照先をたどる配列参照、および定数式でない配列の要素として読み出した配列参照は含めない。
-- `if`・`elif`・`ifexpr`・`while`の本体ではその条件を、`else`・`elif`の後ろ、`while`を条件で抜けた後ろ、および`return`・`fail`・`break`・`continue`・`panic`で抜ける腕の後ろではそれまでの条件の否定を覚える。比較の否定を反対向きの比較へ置き換えるのは整数の単独比較に限る。項の比較でない `bool` 条件のうち、変数の読み出しと [contract.expr] が許す操作だけからなるもの（フィールドの `bool`、浮動小数点数の比較、`!=` など）や、比較の連鎖・`&&`・浮動小数点数の比較の否定（[expr.nan-comparison]）は、否定を覚える各位置でもその形のまま（`not (...)` の形で）一般の `bool` 条件として覚える。関数の入口では `@expects`（[contract.expects]）の条件を、呼び出しの束縛の後では `@ensures`（[contract.ensures-propagate]）の条件を覚える。`for i in s..<e`・`..=`・`rev`の本体では`s <= i < e`（`..=`では`s <= i <= e`）を、通常の配列を対象とする2変数反復`for i, x in a`・`rev i, x in a`（[array.iteration]）で対象式が上記の項`a`であるときは`0 <= i < len a`を、軸束縛の一括書き込みの要素式（[array.bulk-axes]）で左辺が上記の項`a`であるときは各軸の変数`v`について`0 <= v <`左辺の対応する次元の長さを、整数の`match`・`matchexpr`で定数パターンに一致した腕では`対象 == パターン`を覚える。`a.[i] or return …`・`a.[i] or panic …`のように範囲外で抜ける読み出し・切り出しの後ろでは`0 <= i < len a`（切り出しでは`0 <= s <= e <= len a`）を覚える。符号なし整数型と`len_t`の値については常に`0 <= 値`を覚え、値域制限型の値については常に`LO <= 値 <= HI`を覚える。
+- `if`・`elif`・`ifexpr`・`while`の本体ではその条件を、`else`・`elif`の後ろ、`while`を条件で抜けた後ろ、および`return`・`fail`・`break`・`continue`・`panic`で抜ける腕の後ろではそれまでの条件の否定を覚える。比較の否定を反対向きの比較へ置き換えるのは整数の単独比較に限る。項の比較でない `bool` 条件のうち、変数の読み出しと [contract.expr] が許す操作だけからなるもの（フィールドの `bool`、浮動小数点数の比較、`!=` など）や、比較の連鎖・`&&`・浮動小数点数の比較の否定（[expr.nan-comparison]）は、否定を覚える各位置でもその形のまま（`not (...)` の形で）一般の `bool` 条件として覚える。関数の入口では `@expects`（[contract.expects]）の条件を、呼び出しの束縛の後では `@ensures`（[contract.ensures-propagate]）の条件を覚える。`for i in s..<e`・`..=`・`rev`の本体では`s <= i < e`（`..=`では`s <= i <= e`）を、通常の配列を対象とする2変数反復`for i, x in a`・`rev i, x in a`（[array.iteration]）で対象式が上記の項`a`であるときは`0 <= i < len a`を、軸束縛の一括書き込みの要素式（[array.bulk-axes]）で左辺が上記の項`a`であるときは各軸の変数`v`について`0 <= v <`左辺の対応する次元の長さを、軸指定の一括配列生成の要素式（[array.bulk-new]）で各軸の明示長または推論元次元が上記の項であるときは`0 <= v <`その軸の長さを、整数の`match`・`matchexpr`で定数パターンに一致した腕では`対象 == パターン`を覚える。`a.[i] or return …`・`a.[i] or panic …`のように範囲外で抜ける読み出し・切り出しの後ろでは`0 <= i < len a`（切り出しでは`0 <= s <= e <= len a`）を覚える。符号なし整数型と`len_t`の値については常に`0 <= 値`を覚え、値域制限型の値については常に`LO <= 値 <= HI`を覚える。
 - 条件は短絡評価と比較の連鎖を含む評価の順に1つずつ覚える。`&&`で分けて覚え、`not`は否定として扱う。`||`の真の側では両辺を分解して覚えず式全体を一般の `bool` 条件として覚え、偽の側（および `not (a || b)`）では両辺の否定に分けて覚える。
 - 条件に出てくる項が変わりうる場所（`var`の変数・配列参照・構造体フィールドへの代入および複合代入、参照でキャプチャーされている`var`に対するどの関数の呼び出し、`var`やそのフィールドを受け手にした`#`メソッドの呼び出し）では、その条件を忘れる（条件式の評価途中や式の中の代入にも同じ規則を適用する）。共有された参照先や配列要素に依存する一般の `bool` 条件は、書き込みまたは関数・メソッドの呼び出しをまたぐと忘れる（配列要素の更新で配列参照の`len`の保証は失わない）。
 - 制御の流れが合流する場所（`if`・`match`の後ろ、ループの先頭、ループの後ろ）では、すべての経路から導ける条件のみを残す。関数とメソッドの本体は`@expects`（[contract.expects]）で宣言された条件を記憶した状態（契約がなければ空の状態）から始め、クロージャの本体は作成時点で覚えている条件のうち値キャプチャーされた項（と定数・`len`・寸法名）だけからなる条件を引き継ぐ。
@@ -1775,7 +1775,26 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 - 軸束縛の形では、準備評価の対象となる軸付きアクセスについて、軸を使う次元は対応する出力軸との長さ一致を、固定の添字を使う整数の次元は範囲内であることを検査する（同じ列挙型の固定添字は範囲検査がいらない）。
 - 共通の寸法名や同じ列挙型の次元など静的に保証できる場合は検査を省略してよい。範囲外または長さ不一致は、要素へ書き込む前に [rt.array-bounds] でパニックする（文全体や準備評価の固定添字に対する`or`は設けない）。パニックの位置は、左辺切り出しの範囲外では代入演算子の位置、長さ不一致では長さの合わない配列オペランドの位置、固定添字の範囲外ではその添字の式の位置とし、診断に理由を示す。右辺の切り出し（`a.[s:e]`）はループ前に評価する通常の式として [array.access-handler] を適用する。
 
-**[array.bulk-handler]** 一括書き込みの要素ごとの演算では、失敗しない演算はそのまま書ける。失敗しうる整数算術には代替値`or 式`または`or panic テンプレート`を書け（省略時は通常どおりパニック）、失敗しうる`as`には [expr.cast-handler] に従って`or 式`または`or panic テンプレート`を要求する。代替値は該当要素で失敗したときだけ評価する。要素式の中の`or return`はコンパイルエラーとする。
+**[array.bulk-handler]** 一括書き込みおよび一括配列生成（[array.bulk-new]）の要素ごとの演算では、失敗しない演算はそのまま書ける。失敗しうる整数算術には代替値`or 式`または`or panic テンプレート`を書け（省略時は通常どおりパニック）、失敗しうる`as`には [expr.cast-handler] に従って`or 式`または`or panic テンプレート`を要求する。代替値は該当要素で失敗したときだけ評価する。要素式の中の`or return`はコンパイルエラーとする。
+
+**[array.bulk-new]** `new soa? (# | .) [ => 式 ]`（軸なし）および `new soa? (# | .) [ 軸, ... => 式 ]`（軸指定、軸は1個以上、末尾のカンマは認めず [array.bulk] で拒否する）により、作業領域に新しい配列を確保しながら1回の走査で要素を計算して初期化できる。`new` を付けない定数配列の形（`.[=> 式]` 等）は [array.bulk] で拒否する。作業領域の要件は [arena.new] に従う。
+- **軸なし（`new #[=> 式]` 等）**：右辺には [array.bulk-ops] の配列演算を書き、非nil配列参照を1つ以上含めなければならない（配列参照がない場合は [array.bulk] で拒否する）。すべての配列参照は同じ次元数・同じ添字の種類でなければならず（不一致は [array.bulk] で拒否する）、確保の前に全次元の長さ一致を検査する（不一致は [rt.array-bounds] でパニックする）。
+- **軸指定（`new #[軸, ... => 式]` 等）**：各軸は [name.value] に従う識別子とし、重複は [decl.duplicate]、既存名との衝突は [decl.shadowing] で拒否する。各軸には `軸: 長さ`（整数の式）または `軸: 列挙型`（[array.enum-dimension]）で長さと添字種別を明示できる。明示しない軸は、構文上「必ず評価される位置」にある準備評価対象の軸付きアクセス（[array.bulk-axes]）から長さと添字種別を推論する。明示長も準備評価対象のアクセスもない軸（条件付き位置のアクセスのみの軸を含む）は [array.bulk] で拒否する。同じ軸を使う準備評価対象の配列どうし、または明示長と準備評価対象の配列の間で添字種別が異なれば [array.enum-index] で拒否し、長さが一致しなければ確保の前に [rt.array-bounds] でパニックする。カンマ区切りの添字・固定添字・条件付きアクセス・`[array.bounds-proof]`・`[arena.loop-allocation]` の規則は [array.bulk-axes] と共有する。
+- **要素型と要求型**：`#`・`.` で結果参照の権限を決め、要求型には [type.expected]・[array.readonly-conversion] を適用する（最外側の権限を狭める・nil許容性を広げる変換を認め、読み取り専用から書き込み可能への変換やSoAと通常配列の変換、次元数・添字種別の不一致は [array.initializer-type] で拒否する）。要求型の要素型を要素式に要求し、要求型がない場合は通常の型推論（[type.literal-default]）で要素型を決める。要素型が`void`なら [array.type]、`soa` で要素型が構造体でない場合は [array.soa-type] で拒否する。
+- **評価と確保の順**：(1) 軸の明示長（左から右）、続いて準備評価対象の配列参照と固定添字（軸なしでは配列参照とブロードキャストするスカラー）をソースの左から右へ1回ずつ評価する。(2) 明示整数長の範囲（[rt.array-size]）と、準備評価対象（軸なしでは全配列）の長さ一致・固定添字の範囲（[rt.array-bounds]）を確保前に検査する。(3) サイズ検査（[rt.array-size]）と作業領域からの1回の確保（[rt.arena-allocation]、ゼロ初期化は行わない）を行う。(4) いずれかの次元が0なら終了し、そうでなければ軸の左から右への昇順で1回の走査により各要素を計算して直接書き込む（要素式本体は軸指定形では要素ごとに1回評価する）。
+
+アラインメントの余白を含む要求が現在のブロックに収まる場合：
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 一括演算による配列の確保と初期化。オペランドの評価と、利用者が書いた演算子メソッド内部の処理・確保は含めない |
+| 内部の計算量 | 次元数 d、要素数 N、要素の格納サイズ s に対して O(d + N·s + 1)。中間配列を確保せず、1 回の走査で計算する |
+| 外部処理 | なし |
+| 利用者の制御 | 配列の長さ・要素型と、作業領域の初期容量を指定できる |
+
+現在のブロックに収まらない場合の外部処理と処理量は、[array.new] に従う（処理量の上限を定めない）。
 
 **[array.lifetime]** 定数配列とその部分配列・切り出しはプログラム終了まで利用できる。作業領域に確保した配列については、配列参照・部分配列参照・切り出しの利用期間と所属領域には、[arena.exit]・[arena.store] の規則を適用する。部分参照の取得で利用期間を延長しない。要素から読んだ参照にも、その由来と利用期間を引き継ぐ。参照を含む要素の初期化・全体更新・フィールド更新は、配列の実体を保存先として [arena.store] を検査する。別名の宣言位置を保存先の寿命としてはならない。
 
@@ -3472,7 +3491,9 @@ Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_
 Postfix          ::= Primary ( "." IDENT | "#" IDENT "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
                              | "with" "{" NL* Initializers "}" )*
-ArrayInitializer ::= "[" ( Expression ";" ArrayLengths | EnumArrayItems | ArrayItems? ) "]"
+ArrayInitializer ::= "[" ( BulkInitAxes? "=>" Expression | Expression ";" ArrayLengths | EnumArrayItems | ArrayItems? ) "]"
+BulkInitAxes     ::= BulkInitAxis ( "," BulkInitAxis )*
+BulkInitAxis     ::= IDENT ( ":" Expression )?
 ArrayLengths     ::= Expression ( "," Expression )* ","?
 EnumArrayItems   ::= EnumArrayItem ( "," EnumArrayItem )* ","?
 EnumArrayItem    ::= Expression ":" ArrayItem
@@ -3501,7 +3522,7 @@ Initializer      ::= IDENT ":" Expression | IDENT
 
 `Index` と `IndexHandler` には、対象が文字列なら [text.slice]・[text.index]・[text.slice-handler]、配列参照なら [array.index]・[array.enum-index]・[array.slice]・[array.access-handler]・[array.bulk-axes] を適用する。連続する配列アクセスへの失敗処理の範囲は [array.access-handler] に従う。
 
-`ArrayInitializer`はnewの直後では領域確保の初期値、それ以外では [array.constant] の定数配列である。`ArrayLengths` の各寸法位置には長さの式のほか [array.enum-dimension] に従って列挙型名（[name.type] のつづりの `IDENT`）を書ける。列挙の形状には [array.enumeration]、列挙子キーや列挙型指定の初期化には [array.enum-init]・[array.enum-init-order]、空の列挙には [array.initializer-type] を適用する。寸法・長さ・要素のリストには [src.trailing-comma] を適用する。配列初期化の各角括弧を入れ子1段として [src.nesting-depth] に数え、各初期値・長さの式をその下に置く。型のArrayTypeは型の入れ子として扱う。
+`ArrayInitializer`はnewの直後では領域確保の初期値、それ以外では [array.constant] の定数配列である。`BulkInitAxes? "=>" Expression` の形は [array.bulk-new] に従い、`new` の直後に限り書け、末尾のカンマは認めない。`ArrayLengths` の各寸法位置には長さの式のほか [array.enum-dimension] に従って列挙型名（[name.type] のつづりの `IDENT`）を書ける。列挙の形状には [array.enumeration]、列挙子キーや列挙型指定の初期化には [array.enum-init]・[array.enum-init-order]、空の列挙には [array.initializer-type] を適用する。寸法・長さ・要素のリストには [src.trailing-comma] を適用する。配列初期化の各角括弧を入れ子1段として [src.nesting-depth] に数え、各初期値・長さの式をその下に置く。型のArrayTypeは型の入れ子として扱う。
 
 `"fn" IDENT TypeArguments?` には [generic.function-value]・[fn.value-from-name] と [fn.value-mark]、後置の呼び出しには [fn.value-call] を適用する。名前の直後の `(` は `FunctionCall` として読む。
 

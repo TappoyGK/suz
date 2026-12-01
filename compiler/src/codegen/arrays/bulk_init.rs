@@ -24,10 +24,8 @@ pub(in crate::codegen) fn allocate_bulk_init(
         unreachable!("expected ArrayBulkInit")
     };
     context.uses_arena = true;
-    let bid = context.temporaries.len();
-    context
-        .temporaries
-        .push(Type::Integer(crate::ast::IntegerType::I8));
+    let bid = context.next_bulk_init_id;
+    context.next_bulk_init_id += 1;
 
     let out_array_id = ty.array_id().expect("bulk init result is array");
     let out_array = context.arrays.get(out_array_id).clone();
