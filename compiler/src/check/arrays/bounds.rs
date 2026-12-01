@@ -502,6 +502,16 @@ pub(in crate::check) fn axis_index_bound(
     let Some(len_affine) = target_dim_affine(array_expr, axis, scope) else {
         return;
     };
+    axis_affine_bound(index_id, &len_affine, location, scope);
+}
+
+/// 既知の長さ式 `len_affine` について、`0 <= index_id < len_affine` を覚える。
+pub(in crate::check) fn axis_affine_bound(
+    index_id: usize,
+    len_affine: &Affine,
+    location: Location,
+    scope: &Scope,
+) {
     let i_term = Affine::term(Term::Local(index_id));
     let mut facts = scope.array_bounds.facts.borrow_mut();
     facts.add_comparison(
@@ -514,7 +524,7 @@ pub(in crate::check) fn axis_index_bound(
     facts.add_comparison(
         &i_term,
         ComparisonOperator::Less,
-        &len_affine,
+        len_affine,
         false,
         location,
     );

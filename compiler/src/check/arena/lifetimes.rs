@@ -328,6 +328,102 @@ impl Analysis {
                 }
                 result
             }
+            Value::ArrayBulkInit(bulk) => {
+                let mut saved_locals = Vec::new();
+                let mut eval_region = region;
+                let mut previous_loop = None;
+                match &bulk.kind {
+                    crate::check::ir::CheckedBulkInitKind::Unindexed { inputs } => {
+                        for input in inputs {
+                            match input {
+                                crate::check::ir::BulkInput::Array {
+                                    elem_id,
+                                    expr,
+                                    location,
+                                    ..
+                                } => {
+                                    let arr_vals = self.expr(expr, region, arena);
+                                    let elem_ty = self
+                                        .structs
+                                        .arrays
+                                        .borrow()
+                                        .get(expr.ty.array_id().unwrap())
+                                        .element;
+                                    let elem_cell = self.cell(region, *location, elem_ty);
+                                    if let Some(&ptr) = arr_vals.get(&vec![]) {
+                                        let read = self.read(elem_ty, Place::Indirect(ptr, vec![]));
+                                        self.write(Place::Direct(elem_cell), read, *location);
+                                    }
+                                    saved_locals
+                                        .push((*elem_id, self.locals.insert(*elem_id, elem_cell)));
+                                }
+                                crate::check::ir::BulkInput::Scalar { local_id, expr } => {
+                                    let val = self.expr(expr, region, arena);
+                                    let cell = self.cell(region, bulk.location, expr.ty);
+                                    self.write(Place::Direct(cell), val, bulk.location);
+                                    saved_locals
+                                        .push((*local_id, self.locals.insert(*local_id, cell)));
+                                }
+                            }
+                        }
+                    }
+                    crate::check::ir::CheckedBulkInitKind::Axes { axes, inputs } => {
+                        for axis in axes {
+                            if let Some((_, expr, _)) = &axis.explicit_length {
+                                let _ = self.expr(expr, region, arena);
+                            }
+                        }
+                        for input in inputs {
+                            let arr_vals = self.expr(&input.expr, region, arena);
+                            for slot in &input.slots {
+                                if let crate::check::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                                    let _ = self.expr(expr, region, arena);
+                                }
+                            }
+                            let elem_ty = self
+                                .structs
+                                .arrays
+                                .borrow()
+                                .get(input.expr.ty.array_id().unwrap())
+                                .element;
+                            let elem_cell = self.cell(region, input.location, elem_ty);
+                            if let Some(&ptr) = arr_vals.get(&vec![]) {
+                                let read = self.read(elem_ty, Place::Indirect(ptr, vec![]));
+                                self.write(Place::Direct(elem_cell), read, input.location);
+                            }
+                            saved_locals.push((
+                                input.elem_id,
+                                self.locals.insert(input.elem_id, elem_cell),
+                            ));
+                        }
+                        let iteration = self.region(region, self.regions[region].end);
+                        previous_loop = Some(self.active_loop);
+                        self.active_loop = self.active_loop.or(Some(iteration));
+                        eval_region = iteration;
+                        for axis in axes {
+                            let axis_cell = self.cell(iteration, bulk.location, axis.ty);
+                            saved_locals.push((
+                                axis.local_id,
+                                self.locals.insert(axis.local_id, axis_cell),
+                            ));
+                        }
+                    }
+                }
+                let result = self.shape(value.ty);
+                let elem_shape = self.expr(&bulk.element_value, eval_region, arena);
+                self.join(&result, elem_shape);
+                if let Some(prev) = previous_loop {
+                    self.active_loop = prev;
+                }
+                for (id, prev) in saved_locals.into_iter().rev() {
+                    if let Some(prev) = prev {
+                        self.locals.insert(id, prev);
+                    } else {
+                        self.locals.remove(&id);
+                    }
+                }
+                result
+            }
             Value::ArrayElement { target, indices } => {
                 let result = self.expr(target, region, arena);
                 for (index, _, _) in indices {

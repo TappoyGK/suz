@@ -161,6 +161,16 @@ pub(super) fn expression(
                     },
                 });
             }
+            if let ExpressionKind::ArrayBulkInit { readonly, .. } = &inner.kind {
+                let value = super::arrays::bulk_init::check(inner, expected, scope)?;
+                return Ok(CheckedExpression {
+                    ty: value.ty.array_reference(*readonly),
+                    value: Value::New {
+                        value: Box::new(value),
+                        location: expr.location,
+                    },
+                });
+            }
             let value = expression::coerced(inner, expected.and_then(Type::pointee), scope)?;
             if value.ty == Type::Void || matches!(value.ty, Type::Function(_)) {
                 return Err(expr.location.error(

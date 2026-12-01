@@ -103,6 +103,14 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                     visit(v, false, in_value)?;
                 }
             }
+            ExpressionKind::ArrayBulkInit { axes, value, .. } => {
+                for axis in axes {
+                    if let Some(len) = &axis.length {
+                        visit(len, false, in_value)?;
+                    }
+                }
+                visit(value, true, in_value)?;
+            }
             ExpressionKind::Slice {
                 target,
                 start,

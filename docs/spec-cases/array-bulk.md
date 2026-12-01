@@ -560,6 +560,108 @@ fn main() -> u8 {
 }
 ```
 
+### array-127 一括演算による新しい配列の生成（軸なし・軸指定・明示長・列挙型次元・条件付きパディング・SoA・読み取り専用変換）
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk-axes]`・`[array.bounds-proof]`・`[array.readonly-conversion]`
+- 結果：正常終了
+
+```suz
+enum Wave: u8 { Saw, Square }
+struct Pt { x: i32, y: i32 }
+
+fn gain_of(w: Wave) -> f32 {
+    return matchexpr w {
+        Wave.Saw => 2.0
+        Wave.Square => 3.0
+    }
+}
+
+fn main() -> u8 {
+    // 軸なしの一括生成と読み取り専用への暗黙変換
+    fix a: .[f32] = .[2.0, 4.0, 6.0]
+    fix b: .[f32] = .[1.0, 1.0, 1.0]
+    fix scaled = new #[=> a * 0.5 + b]
+    if (scaled.[0] or -1.0) != 2.0 || (scaled.[2] or -1.0) != 4.0 { return 1 }
+    fix ro: .[f32] = new #[=> a * 0.5]
+    if (ro.[1] or -1.0) != 2.0 { return 2 }
+
+    // 1次元軸・多次元ブロードキャスト・転置
+    fix windowed = new #[i => a.[i] * (i as f32)]
+    if (windowed.[0] or -1.0) != 0.0 || (windowed.[1] or -1.0) != 4.0 || (windowed.[2] or -1.0) != 12.0 { return 3 }
+    fix m: .[i64; _, _] = .[[1, 2, 3], [4, 5, 6]]
+    fix tr = new .[x, y => m.[y, x]]
+    if (tr.[0].[1] or -1) != 4 || (tr.[2].[0] or -1) != 3 || (tr.[2].[1] or -1) != 6 { return 4 }
+
+    // 明示長・列挙型次元・条件付きパディング（or 不要）
+    fix n: len_t = 4
+    fix table = new #[y: 2, x: 3 => (y * 3 + x) as i32]
+    if (table.[0].[2] or -1) != 2 || (table.[1].[1] or -1) != 4 { return 5 }
+    fix gains = new #[w: Wave => gain_of(w)]
+    if gains.[Wave.Saw] != 2.0 || gains.[Wave.Square] != 3.0 { return 6 }
+    fix padded = new #[i: n => ifexpr i < len a { a.[i] } else { 0.0 }]
+    if (padded.[2] or -1.0) != 6.0 || (padded.[3] or -1.0) != 0.0 { return 7 }
+
+    // SoA 配列の一括生成
+    fix pts = new soa #[i: 3 => Pt { x: i as i32, y: (i * 2) as i32 }]
+    fix p2 = pts.[2] or Pt { x: -1, y: -1 }
+    if p2.x != 2 || p2.y != 4 { return 8 }
+    return 0
+}
+```
+
+### array-128 一括配列生成の形状不一致は確保前にパニックする
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk-bounds]`・`[rt.array-bounds]`
+- 結果：パニック `[rt.array-bounds]` 4:26
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1, 2]
+    fix b = new #[1, 2, 3]
+    fix c = new #[=> a + b]
+    return 0
+}
+```
+
+### array-129 newを付けない定数配列の形の一括生成は拒否される
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 3:14
+
+```suz
+fn main() -> u8 {
+    fix a = .[1.0, 2.0]
+    fix b = .[=> a * 0.5]
+    return 0
+}
+```
+
+### array-130 軸なしの一括配列生成に配列参照がない場合は拒否される
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 2:18
+
+```suz
+fn main() -> u8 {
+    fix a = new #[=> 0.0]
+    return 0
+}
+```
+
+### array-131 明示長も準備評価アクセスもない軸は長さが決まらず拒否される
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 4:19
+
+```suz
+fn main() -> u8 {
+    fix a = .[1.0, 2.0]
+    fix flag = true
+    fix b = new #[i => ifexpr flag { a.[i] or 0.0 } else { 0.0 }]
+    return 0
+}
+```
+
 ### array-090 一括書き込みの要素算術に対する診断設定の比較
 - 主根拠：`[diagnostic.arithmetic-target]`
 - 補助根拠：`[array.bulk-handler]`

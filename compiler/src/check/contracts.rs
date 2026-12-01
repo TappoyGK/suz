@@ -399,11 +399,11 @@ impl<'a> SubstEnv<'a> {
         }
     }
 
-    fn lookup_scope<'s>(&self, name: &str, scope: &'s Scope) -> Option<&'s Binding> {
+    fn lookup_scope(&self, name: &str, scope: &Scope) -> Option<Binding> {
         if self.allow_locals {
             scope.get(name)
         } else {
-            scope.constants.get(name)
+            scope.constants.get(name).cloned()
         }
     }
 }

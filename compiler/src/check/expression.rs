@@ -139,6 +139,12 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             };
             Some(bindings.function_types.borrow()[id].result)
         }
+        ExpressionKind::ArrayBulkInit {
+            axes, value, soa, ..
+        } => super::arrays::bulk_init::infer_type(axes, value, *soa, bindings),
+        ExpressionKind::MultiIndex { target, .. } => operand_type(target, bindings)
+            .and_then(Type::array_id)
+            .map(|id| bindings.structs.arrays.borrow().get(id).element),
         ExpressionKind::Slice { target, index, .. } => {
             let target_type = operand_type(target, bindings);
             if let Some(id) = target_type.and_then(Type::array_id) {
@@ -169,7 +175,9 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             Some(if *index { Type::Char } else { Type::Text })
         }
         ExpressionKind::New(value) => operand_type(value, bindings).map(|ty| {
-            if let ExpressionKind::ArrayInit { readonly, .. } = &value.kind {
+            if let ExpressionKind::ArrayInit { readonly, .. }
+            | ExpressionKind::ArrayBulkInit { readonly, .. } = &value.kind
+            {
                 Type::Array(ty.array_id().unwrap()).array_reference(*readonly)
             } else {
                 ty.pointer()
@@ -286,7 +294,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         ),
         ExpressionKind::Char(_) => Some(Type::Char),
         ExpressionKind::Integer { .. } | ExpressionKind::Float(_) => None,
-        ExpressionKind::Name(name) => bindings.get(name).map(|binding| binding.ty),
+        ExpressionKind::Name(name) => bindings.get_type(name),
         ExpressionKind::Negate(inner)
         | ExpressionKind::WrapNegate(inner)
         | ExpressionKind::SaturatingNegate(inner)
@@ -342,7 +350,6 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         | ExpressionKind::Not(_)
         | ExpressionKind::Logical { .. }
         | ExpressionKind::Comparison { .. } => Some(Type::Bool),
-        ExpressionKind::MultiIndex { .. } => None,
     }
 }
 
@@ -447,7 +454,7 @@ fn has_float_source_inner<const OPERATOR_METHODS: bool>(
         _ => false,
     }
 }
-fn default_type(expr: &Expression, bindings: &Scope) -> Type {
+pub(super) fn default_type(expr: &Expression, bindings: &Scope) -> Type {
     if has_float_source(expr, bindings) {
         Type::Float(FloatType::F64)
     } else {
@@ -515,6 +522,45 @@ impl Drop for HintSession<'_> {
             self.0.float_hints.borrow_mut().clear();
         }
     }
+}
+
+#[inline(never)]
+fn check_name(
+    name: &str,
+    location: crate::ast::Location,
+    bindings: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let binding = bindings.get(name).ok_or_else(|| {
+        location.error(
+            ErrorKind::InvalidSource,
+            if bindings.uncaptured.contains(name) {
+                crate::diagnostic!(
+                    "closure.scope",
+                    "outer binding '{name}' must be listed in the capture list"
+                )
+            } else if name == "self" {
+                crate::diagnostic!(
+                    "method.self-keyword",
+                    "self is only available in a method or an explicit capture"
+                )
+            } else {
+                crate::diagnostic!("decl.local-scope", "binding '{name}' is not in scope")
+            },
+        )
+    })?;
+    if matches!(binding.ty, Type::Function(_)) {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "fn.call-only",
+                "call-only parameters can only be called or forwarded by name"
+            ),
+        ));
+    }
+    Ok(binding.constant.unwrap_or(CheckedExpression {
+        ty: binding.ty,
+        value: Value::Local(binding.id),
+    }))
 }
 
 pub(super) fn expression(
@@ -693,13 +739,19 @@ fn expression_checked(
             ExpressionKind::Invoke { target, arguments } => {
                 super::function_values::invoke(expr, target, arguments, bindings, None)?
             }
+            ExpressionKind::ArrayBulkInit { .. } => {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.bulk", "bulk array initialization requires 'new'"),
+                ));
+            }
             ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
             ExpressionKind::MultiIndex { .. } => {
                 return Err(expr.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "array.index",
-                        "comma-separated array indexing is only allowed inside an axis-bound bulk write"
+                        "comma-separated array indexing is only allowed inside an axis-bound bulk write or bulk array initialization"
                     ),
                 ));
             }
@@ -829,40 +881,7 @@ fn expression_checked(
                         ),
                     ));
                 }
-                let binding = bindings.get(name).ok_or_else(|| {
-                    expr.location.error(
-                        ErrorKind::InvalidSource,
-                        if bindings.uncaptured.contains(name) {
-                            crate::diagnostic!(
-                                "closure.scope",
-                                "outer binding '{name}' must be listed in the capture list"
-                            )
-                        } else if name == "self" {
-                            crate::diagnostic!(
-                                "method.self-keyword",
-                                "self is only available in a method or an explicit capture"
-                            )
-                        } else {
-                            crate::diagnostic!(
-                                "decl.local-scope",
-                                "binding '{name}' is not in scope"
-                            )
-                        },
-                    )
-                })?;
-                if matches!(binding.ty, Type::Function(_)) {
-                    return Err(expr.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "fn.call-only",
-                            "call-only parameters can only be called or forwarded by name"
-                        ),
-                    ));
-                }
-                binding.constant.clone().unwrap_or(CheckedExpression {
-                    ty: binding.ty,
-                    value: Value::Local(binding.id),
-                })
+                check_name(name, expr.location, bindings)?
             }
             // 括弧は引数の境界を保つ。新しい式の文脈や独立した変換を作らない。
             ExpressionKind::Group(inner) => {

@@ -72,6 +72,7 @@ struct ExpressionContext {
     references: BTreeSet<usize>,
     immutable_locals: BTreeSet<usize>,
     bulk_bindings: BTreeMap<usize, String>,
+    next_bulk_init_id: usize,
     helpers: BTreeSet<bool>,
     source_name: String,
     narrow_float: bool,

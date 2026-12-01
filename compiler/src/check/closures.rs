@@ -57,15 +57,20 @@ pub(super) fn check(
                 ),
             ));
         }
-        let binding = outer.locals.get(&capture.name).ok_or_else(|| {
-            capture.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "closure.capture-list",
-                    "capture must name a local binding visible here"
-                ),
-            )
-        })?;
+        let binding = outer
+            .locals
+            .get(&capture.name)
+            .cloned()
+            .or_else(|| outer.bulk_scope.borrow().locals.get(&capture.name).cloned())
+            .ok_or_else(|| {
+                capture.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "closure.capture-list",
+                        "capture must name a local binding visible here"
+                    ),
+                )
+            })?;
         if capture.by_reference {
             if !binding.mutable {
                 return Err(capture.location.error(
@@ -95,7 +100,14 @@ pub(super) fn check(
     }
     let mut scope = outer.clone();
     scope.uncaptured.extend(scope.locals.keys().cloned());
+    scope
+        .uncaptured
+        .extend(outer.bulk_scope.borrow().locals.keys().cloned());
     scope.locals.clear();
+    scope.bulk_scope = std::rc::Rc::new(std::cell::RefCell::new(super::scope::BulkScope {
+        locals: std::collections::BTreeMap::new(),
+        next_id: outer.bulk_scope.borrow().next_id.clone(),
+    }));
     scope.array_bounds =
         super::arrays::bounds::captures(&captures, closure.function.parameters.len(), outer);
     scope.ref_captured = Default::default();
