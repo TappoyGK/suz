@@ -921,6 +921,65 @@ impl Analysis {
                         }
                     }
                 }
+                CheckedStatement::ArrayAxisBulkWrite(bulk) => {
+                    let target_vals = self.expr(&bulk.target, region, arena);
+                    let mut saved_locals = Vec::new();
+                    for input in &bulk.inputs {
+                        let arr_vals = self.expr(&input.expr, region, arena);
+                        for slot in &input.slots {
+                            if let crate::check::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                                let _ = self.expr(expr, region, arena);
+                            }
+                        }
+                        let elem_ty = self
+                            .structs
+                            .arrays
+                            .borrow()
+                            .get(input.expr.ty.array_id().unwrap())
+                            .element;
+                        let elem_cell = self.cell(region, input.location, elem_ty);
+                        if let Some(&ptr) = arr_vals.get(&vec![]) {
+                            let read = self.read(elem_ty, Place::Indirect(ptr, vec![]));
+                            self.write(Place::Direct(elem_cell), read, input.location);
+                        }
+                        saved_locals
+                            .push((input.elem_id, self.locals.insert(input.elem_id, elem_cell)));
+                    }
+                    let iteration = self.region(region, self.regions[region].end);
+                    let previous_loop = self.active_loop;
+                    self.active_loop = previous_loop.or(Some(iteration));
+                    for axis in &bulk.axes {
+                        let axis_cell = self.cell(iteration, bulk.location, axis.ty);
+                        saved_locals
+                            .push((axis.local_id, self.locals.insert(axis.local_id, axis_cell)));
+                    }
+                    if let Some(out_id) = bulk.out_elem_id {
+                        let elem_ty = self
+                            .structs
+                            .arrays
+                            .borrow()
+                            .get(bulk.target.ty.array_id().unwrap())
+                            .element;
+                        let out_cell = self.cell(iteration, bulk.location, elem_ty);
+                        if let Some(&ptr) = target_vals.get(&vec![]) {
+                            let read = self.read(elem_ty, Place::Indirect(ptr, vec![]));
+                            self.write(Place::Direct(out_cell), read, bulk.location);
+                        }
+                        saved_locals.push((out_id, self.locals.insert(out_id, out_cell)));
+                    }
+                    let elem_val = self.expr(&bulk.element_value, iteration, arena);
+                    if let Some(&ptr) = target_vals.get(&vec![]) {
+                        self.write(Place::Indirect(ptr, vec![]), elem_val, bulk.location);
+                    }
+                    self.active_loop = previous_loop;
+                    for (id, prev) in saved_locals.into_iter().rev() {
+                        if let Some(prev) = prev {
+                            self.locals.insert(id, prev);
+                        } else {
+                            self.locals.remove(&id);
+                        }
+                    }
+                }
                 CheckedStatement::Objection(body) => {
                     let saved = self.objection;
                     self.objection = true;

@@ -485,10 +485,21 @@ pub(in crate::check) fn loop_array_index_bound(
     location: Location,
     scope: &mut Scope,
 ) {
+    axis_index_bound(index_id, array_expr, 0, location, scope);
+}
+
+/// 配列 `array_expr` の第 `axis` 次元について、`0 <= index_id < len(array_expr, axis)` を覚える。
+pub(in crate::check) fn axis_index_bound(
+    index_id: usize,
+    array_expr: &CheckedExpression,
+    axis: usize,
+    location: Location,
+    scope: &mut Scope,
+) {
     if !is_bounds_proof_array_term(array_expr, scope) {
         return;
     }
-    let Some(len_affine) = target_dim_affine(array_expr, 0, scope) else {
+    let Some(len_affine) = target_dim_affine(array_expr, axis, scope) else {
         return;
     };
     let i_term = Affine::term(Term::Local(index_id));

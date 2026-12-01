@@ -293,6 +293,18 @@ fn collect_statements(statements: &[CheckedStatement], locations: &mut Vec<Locat
                 }
                 collect(&bulk.element_value, locations);
             }
+            CheckedStatement::ArrayAxisBulkWrite(bulk) => {
+                collect(&bulk.target, locations);
+                for input in &bulk.inputs {
+                    collect(&input.expr, locations);
+                    for slot in &input.slots {
+                        if let super::ir::AxisIndexSlot::Fixed { expr, .. } = slot {
+                            collect(expr, locations);
+                        }
+                    }
+                }
+                collect(&bulk.element_value, locations);
+            }
             CheckedStatement::Binding { initializer, .. } => collect(initializer, locations),
             CheckedStatement::Assign { value, .. } => collect(value, locations),
             CheckedStatement::Return { value, .. } => collect(value, locations),

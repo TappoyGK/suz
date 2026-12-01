@@ -2,6 +2,7 @@
 //! 利用元: 式・代入の意味検査。定数配列は[array.constant]、書き込み可否は[array.readonly]に従う。
 pub(super) mod bounds;
 pub(super) mod bulk;
+mod bulk_axes;
 pub(super) mod dimensions;
 pub(super) mod facts;
 
@@ -405,7 +406,7 @@ fn constant_field(expr: CheckedExpression) -> CheckedExpression {
     }
 }
 
-fn bound(expr: &Expression, scope: &Scope) -> Result<CheckedExpression, Diagnostic> {
+pub(super) fn bound(expr: &Expression, scope: &Scope) -> Result<CheckedExpression, Diagnostic> {
     let value = expression::expression(expr, None, scope)?;
     if !value.ty.is_integer() {
         return Err(expr.location.error(

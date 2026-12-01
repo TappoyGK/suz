@@ -64,11 +64,8 @@ pub(in crate::check) fn check(
             target_array.element,
         )
     };
-    if matches!(bulk.selector, BulkSelector::Axes(_)) {
-        return Err(bulk.location.error(
-            ErrorKind::Unsupported,
-            crate::diagnostic!("array.bulk", "axis-bound bulk write is not yet implemented"),
-        ));
+    if let BulkSelector::Axes(axes) = &bulk.selector {
+        return super::bulk_axes::check(bulk, axes, target, target_dims, out_elem_ty, context);
     }
     if target_enum.is_some() && matches!(bulk.selector, BulkSelector::Slice { .. }) {
         return Err(bulk.location.error(
@@ -869,7 +866,7 @@ fn mask_contains_return_handler_ir(mask: &CheckedMask) -> bool {
     }
 }
 
-fn contains_return_handler_ir(expr: &CheckedExpression) -> bool {
+pub(super) fn contains_return_handler_ir(expr: &CheckedExpression) -> bool {
     use crate::check::ir::{CheckedHandler, Value};
     match &expr.value {
         Value::CastReturn { .. } => true,

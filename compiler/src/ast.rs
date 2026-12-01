@@ -1299,7 +1299,6 @@ pub(crate) enum BulkSelector {
         start: Option<Box<Expression>>,
         end: Option<Box<Expression>>,
     },
-    #[expect(dead_code)]
     Axes(Vec<(String, Location)>),
 }
 
@@ -1667,7 +1666,6 @@ pub(crate) enum ExpressionKind {
         target: Box<Expression>,
         indices: Vec<Expression>,
         fallback: Option<FailureHandler>,
-        #[expect(dead_code)]
         fallback_location: Option<Location>,
     },
     Char(u32),
