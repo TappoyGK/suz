@@ -2811,6 +2811,13 @@ fn main() -> u8 {
     fix s2 = new soa #[=> s1]
     fix p1 = s2.[1] or Pt { x: -1, y: -1 }
     if p1.x != 2 || p1.y != 11 { return 7 }
+
+    // 丸括弧で囲んだ一括配列生成をその場で添字で読む（軸指定・軸なし・二項演算内）
+    fix base = .[1, 2, 3]
+    fix w1 = (new #[j => base.[j]]).[0] or 0
+    fix w2 = (new #[=> base + 1]).[0] or 0
+    fix w3 = 1 + ((new #[j => base.[j]]).[1] or 0)
+    if w1 != 1 || w2 != 2 || w3 != 3 { return 8 }
     return 0
 }
 "#;
@@ -2821,6 +2828,42 @@ fn main() -> u8 {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+
+    // 2b. クロージャによる軸変数の明示捕捉（受理）と未捕捉の拒否（[closure.scope]）
+    let closure_capture_ok = r#"
+fnshape Get() -> len_t
+fn call(f: fn Get) -> len_t {
+    return f()
+}
+fn main() -> u8 {
+    fix a = .[1, 2, 3]
+    fix r = new #[i => a.[i] + (call(fn [i]() -> len_t { return i }) as i64)]
+    if (r.[2] or 0) != 5 { return 1 }
+    return 0
+}
+"#;
+    let out = compile_and_run_c23(closure_capture_ok, "bulk_init_closure_capture.suz");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "closure capture stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = suz::compile(
+        br#"
+fnshape Get() -> len_t
+fn call(f: fn Get) -> len_t {
+    return f()
+}
+fn main() -> u8 {
+    fix a = .[1, 2, 3]
+    fix r = new #[i => a.[i] + (call(fn []() -> len_t { return i }) as i64)]
+    return 0
+}
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.rule(), "closure.scope", "uncaptured axis: {err}");
 
     // 3. [arena.loop-allocation]: 配列要素に保存する new は警告なし、破棄する一時 new は警告あり
     let no_warn = suz::check_source(

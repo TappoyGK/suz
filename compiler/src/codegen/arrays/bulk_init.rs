@@ -117,9 +117,9 @@ fn emit_axes(
         input_arrays.push(in_arr);
     }
 
-    // 3. 各軸の長さを確定（明示整数長は [rt.array-size] で検査）。
+    // 3. 各軸の長さを確定（明示整数長は [rt.array-size] で new の位置に検査）。
     for (d, axis) in axes.iter().enumerate() {
-        if let Some((_, len_expr, len_loc)) = &axis.explicit_length {
+        if let Some((_, len_expr, _)) = &axis.explicit_length {
             let can_be_neg = len_expr.ty.integer_bounds().is_some_and(|(lo, _)| lo < 0);
             let neg_cond = if can_be_neg {
                 format!("suz_bi_elen_{bid}_{d} < 0 || ")
@@ -131,8 +131,8 @@ fn emit_axes(
                 "if ({neg_cond}(uint64_t)suz_bi_elen_{bid}_{d} > INT32_MAX) suz_panic({}, {}, {}, \"array dimension {} is outside len_t [rt.array-size]\"); \
                  const size_t suz_bi_n_{bid}_{d} = (size_t)suz_bi_elen_{bid}_{d}; ",
                 c_string(&context.source_name),
-                len_loc.line,
-                len_loc.column,
+                location.line,
+                location.column,
                 d + 1
             )
             .unwrap();

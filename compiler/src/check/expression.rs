@@ -139,7 +139,12 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             };
             Some(bindings.function_types.borrow()[id].result)
         }
-        ExpressionKind::ArrayBulkInit { .. } => None,
+        ExpressionKind::ArrayBulkInit {
+            axes, value, soa, ..
+        } => super::arrays::bulk_init::infer_type(axes, value, *soa, bindings),
+        ExpressionKind::MultiIndex { target, .. } => operand_type(target, bindings)
+            .and_then(Type::array_id)
+            .map(|id| bindings.structs.arrays.borrow().get(id).element),
         ExpressionKind::Slice { target, index, .. } => {
             let target_type = operand_type(target, bindings);
             if let Some(id) = target_type.and_then(Type::array_id) {
@@ -170,7 +175,9 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             Some(if *index { Type::Char } else { Type::Text })
         }
         ExpressionKind::New(value) => operand_type(value, bindings).map(|ty| {
-            if let ExpressionKind::ArrayInit { readonly, .. } = &value.kind {
+            if let ExpressionKind::ArrayInit { readonly, .. }
+            | ExpressionKind::ArrayBulkInit { readonly, .. } = &value.kind
+            {
                 Type::Array(ty.array_id().unwrap()).array_reference(*readonly)
             } else {
                 ty.pointer()
@@ -343,7 +350,6 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         | ExpressionKind::Not(_)
         | ExpressionKind::Logical { .. }
         | ExpressionKind::Comparison { .. } => Some(Type::Bool),
-        ExpressionKind::MultiIndex { .. } => None,
     }
 }
 
@@ -448,7 +454,7 @@ fn has_float_source_inner<const OPERATOR_METHODS: bool>(
         _ => false,
     }
 }
-fn default_type(expr: &Expression, bindings: &Scope) -> Type {
+pub(super) fn default_type(expr: &Expression, bindings: &Scope) -> Type {
     if has_float_source(expr, bindings) {
         Type::Float(FloatType::F64)
     } else {

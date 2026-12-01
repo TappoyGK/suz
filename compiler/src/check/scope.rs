@@ -241,9 +241,9 @@ impl Scope {
         self.locals.contains_key(name) || self.constants.contains_key(name)
     }
     pub fn alloc_bulk_id(&self) -> usize {
-        let mut bulk = self.bulk_scope.borrow_mut();
-        let id = bulk.next_id;
-        bulk.next_id = id + 1;
+        let next_id = &self.bulk_scope.borrow().next_id;
+        let id = next_id.get();
+        next_id.set(id + 1);
         id
     }
     pub fn substitute(
@@ -482,13 +482,13 @@ impl Default for Scope {
 }
 pub(super) struct BulkScope {
     pub locals: BTreeMap<String, Binding>,
-    pub next_id: usize,
+    pub next_id: Rc<std::cell::Cell<usize>>,
 }
 impl Default for BulkScope {
     fn default() -> Self {
         Self {
             locals: BTreeMap::new(),
-            next_id: 1 << 30,
+            next_id: Rc::new(std::cell::Cell::new(1 << 30)),
         }
     }
 }

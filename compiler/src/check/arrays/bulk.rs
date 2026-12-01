@@ -194,7 +194,7 @@ pub(in crate::check) fn check(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }
@@ -417,7 +417,7 @@ pub(in crate::check) fn check_mask(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }
@@ -796,7 +796,7 @@ pub(super) fn check_no_return_handler(handler: Option<&FailureHandler>) -> Resul
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }

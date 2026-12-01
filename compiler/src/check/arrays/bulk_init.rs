@@ -15,6 +15,123 @@ use crate::{
     },
 };
 
+pub(in crate::check) fn infer_type(
+    axes: &[crate::ast::BulkInitAxis],
+    value: &Expression,
+    soa: bool,
+    scope: &Scope,
+) -> Option<Type> {
+    if axes.is_empty() {
+        let (dims, elem) = infer_unindexed_shape_and_elem(value, scope)?;
+        if elem == Type::Void {
+            return None;
+        }
+        return Some(
+            scope
+                .structs
+                .arrays
+                .borrow_mut()
+                .intern_dims(elem, dims, soa)
+                .array_reference(true),
+        );
+    }
+    let mut dims: Vec<Option<EnumType>> = Vec::with_capacity(axes.len());
+    let mut guard = BulkLocalsGuard::new(scope);
+    for axis in axes {
+        let enum_ty = axis.length.as_ref().and_then(|len_expr| {
+            if let ExpressionKind::Name(name) = &len_expr.kind
+                && crate::parser::names::is_type_spelling(name)
+            {
+                scope
+                    .enum_names
+                    .get(name.as_str())
+                    .map(|&id| &scope.enums[id])
+                    .filter(|d| !d.ty.is_error)
+                    .map(|d| d.ty)
+            } else {
+                None
+            }
+        });
+        dims.push(enum_ty);
+        let ty = enum_ty
+            .map(Type::Enum)
+            .unwrap_or(Type::Integer(crate::ast::IntegerType::Len));
+        guard.insert(
+            axis.name.clone(),
+            Binding::local(0, ty, false, true, axis.location),
+        );
+    }
+    let elem = expression::operand_type(value, scope)
+        .unwrap_or_else(|| expression::default_type(value, scope));
+    drop(guard);
+    if elem == Type::Void {
+        return None;
+    }
+    Some(
+        scope
+            .structs
+            .arrays
+            .borrow_mut()
+            .intern_dims(elem, dims, soa)
+            .array_reference(true),
+    )
+}
+
+fn infer_unindexed_shape_and_elem(
+    expr: &Expression,
+    scope: &Scope,
+) -> Option<(Vec<Option<EnumType>>, Type)> {
+    fn first_array_dims(expr: &Expression, scope: &Scope) -> Option<Vec<Option<EnumType>>> {
+        if let Some(ty) = expression::operand_type(expr, scope)
+            && !ty.is_nilable()
+            && let Some(id) = ty.array_id()
+        {
+            return Some(scope.structs.arrays.borrow().get(id).dims.clone());
+        }
+        match &expr.kind {
+            ExpressionKind::Group(inner)
+            | ExpressionKind::Negate(inner)
+            | ExpressionKind::WrapNegate(inner)
+            | ExpressionKind::SaturatingNegate(inner)
+            | ExpressionKind::BitNot(inner)
+            | ExpressionKind::Not(inner)
+            | ExpressionKind::Cast { operand: inner, .. }
+            | ExpressionKind::ArithmeticHandler { operand: inner, .. } => {
+                first_array_dims(inner, scope)
+            }
+            ExpressionKind::Binary { left, right, .. } => {
+                first_array_dims(left, scope).or_else(|| first_array_dims(right, scope))
+            }
+            _ => None,
+        }
+    }
+    fn elem_type(expr: &Expression, scope: &Scope) -> Option<Type> {
+        if let Some(ty) = expression::operand_type(expr, scope)
+            && !ty.is_nilable()
+            && let Some(id) = ty.array_id()
+        {
+            return Some(scope.structs.arrays.borrow().get(id).element);
+        }
+        match &expr.kind {
+            ExpressionKind::Group(inner)
+            | ExpressionKind::Negate(inner)
+            | ExpressionKind::WrapNegate(inner)
+            | ExpressionKind::SaturatingNegate(inner)
+            | ExpressionKind::BitNot(inner)
+            | ExpressionKind::Not(inner)
+            | ExpressionKind::ArithmeticHandler { operand: inner, .. } => elem_type(inner, scope),
+            ExpressionKind::Cast { target, .. } => Some(*target),
+            ExpressionKind::Binary { left, right, .. } => {
+                elem_type(left, scope).or_else(|| elem_type(right, scope))
+            }
+            _ => expression::operand_type(expr, scope),
+        }
+    }
+    let dims = first_array_dims(expr, scope)?;
+    let elem = elem_type(expr, scope)?;
+    Some((dims, elem))
+}
+
 pub(in crate::check) fn check(
     expr: &Expression,
     expected: Option<Type>,
@@ -161,7 +278,7 @@ fn check_unindexed(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }
