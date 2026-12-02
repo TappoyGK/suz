@@ -826,7 +826,6 @@ pub(in crate::check) fn captures(
     }
     let projected = outer.array_bounds.facts.borrow().project_captures(
         &local_map.keys().copied().collect::<Vec<_>>(),
-        &dim_map.keys().copied().collect::<Vec<_>>(),
         |term| match term {
             Term::Zero => Some(Term::Zero),
             Term::Local(old) => local_map.get(old).map(|&new_id| Term::Local(new_id)),

@@ -98,29 +98,20 @@ pub(super) fn check(
             location: capture.location,
         });
     }
-    let mut scope = outer.clone();
-    scope.uncaptured.extend(scope.locals.keys().cloned());
-    scope
-        .uncaptured
-        .extend(outer.bulk_scope.borrow().locals.keys().cloned());
-    scope.locals.clear();
+    let mut scope = outer.for_closure();
+    scope.uncaptured = referenced_outer_names(&closure.function, outer)?;
     scope.bulk_scope = std::rc::Rc::new(std::cell::RefCell::new(super::scope::BulkScope {
         locals: std::collections::BTreeMap::new(),
         next_id: outer.bulk_scope.borrow().next_id.clone(),
     }));
     scope.array_bounds =
         super::arrays::bounds::captures(&captures, closure.function.parameters.len(), outer);
-    scope.ref_captured = Default::default();
     scope.value_captures = closure
         .captures
         .iter()
         .filter(|c| !c.by_reference)
         .map(|c| c.name.clone())
         .collect();
-    // 外側の式の型ヒントは、独立したローカル番号を持つ本体では使わない。
-    scope.type_hints = Default::default();
-    scope.float_hints = Default::default();
-    scope.hint_depth = Default::default();
     let (function, _) = functions::check_with_captures(&function, scope, 0, &references)?;
     for (name, binding) in references {
         if binding.assigned.get() {
@@ -131,4 +122,45 @@ pub(super) fn check(
         ty: Type::Function(shape),
         value: Value::Closure(Box::new(CheckedClosure { function, captures })),
     })
+}
+
+/// 捕捉漏れの診断に必要な名前だけを本体から引く。外側の束縛数ではなく本体の大きさに比例する。
+fn referenced_outer_names(
+    function: &crate::ast::Function,
+    outer: &Scope,
+) -> Result<BTreeSet<String>, Diagnostic> {
+    use crate::ast::{
+        Expression, ExpressionKind,
+        visit::{self, Visitor},
+    };
+    struct Names<'a> {
+        outer: &'a Scope,
+        names: BTreeSet<String>,
+    }
+    impl Visitor for Names<'_> {
+        fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+            if let ExpressionKind::Name(name) | ExpressionKind::Call { name, .. } = &expr.kind
+                && (self.outer.locals.contains_key(name)
+                    || self.outer.bulk_scope.borrow().locals.contains_key(name)
+                    || self.outer.uncaptured.contains(name))
+            {
+                self.names.insert(name.clone());
+            }
+            if let ExpressionKind::Closure(closure) = &expr.kind {
+                for contract in &closure.function.contracts {
+                    self.expression(&contract.condition)?;
+                }
+            }
+            visit::walk_expression(self, expr)
+        }
+    }
+    let mut names = Names {
+        outer,
+        names: BTreeSet::new(),
+    };
+    for contract in &function.contracts {
+        names.expression(&contract.condition)?;
+    }
+    names.scope(&function.statements, None)?;
+    Ok(names.names)
 }

@@ -168,14 +168,11 @@ pub(in crate::check) fn record_binding_equality(
     ) {
         return;
     }
-    let lhs = Affine::term(Term::Local(id));
-    scope.array_bounds.facts.borrow_mut().add_comparison(
-        &lhs,
-        ComparisonOperator::Equal,
-        &rhs,
-        false,
-        location,
-    );
+    scope
+        .array_bounds
+        .facts
+        .borrow_mut()
+        .record_binding(id, rhs, location);
 }
 
 /// `fix idx = x % len a` のように剰余を束縛したとき、`0 <= idx < len a` を覚える。

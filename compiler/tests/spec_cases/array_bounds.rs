@@ -834,7 +834,7 @@ fn main() -> u8 {
 }
 
 #[test]
-fn many_integer_bindings_preserve_proofs_across_joins_and_captures() {
+fn many_integer_bindings_scale_linearly() {
     // 時間は比の確認用に表示し、機械速度によるしきい値では合否を決めない。
     // 探索量の上限は facts の単体テストで検査する。
     for kind in [
@@ -845,6 +845,8 @@ fn many_integer_bindings_preserve_proofs_across_joins_and_captures() {
         "assign_if",
         "store_if",
         "match",
+        "match_different",
+        "nested_if",
         "closure",
     ] {
         let mut previous = None;
@@ -870,7 +872,9 @@ fn integer_binding_scale_source(kind: &str, count: usize) -> String {
         "closure" => String::from(
             "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\nvar s: i64 = 0\n",
         ),
-        "store_if" => String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = 0\n"),
+        "nested_if" | "match_different" | "store_if" => {
+            String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = 0\n")
+        }
         "match" => String::from("fn f(a: i64, c: u8) -> i64 {\nvar s: i64 = 0\n"),
         _ => String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = a\n"),
     };
@@ -889,6 +893,12 @@ fn integer_binding_scale_source(kind: &str, count: usize) -> String {
             "match" => format!(
                 "fix x{i} = a\nmatch c {{\n0 => {{ s = x{i} }}\n1 => {{ s = x{i} }}\n_ => {{ s = x{i} }}\n}}\n"
             ),
+            "match_different" => format!(
+                "fix x{i} = a\nmatch a {{\n0 => {{ s = x{i} }}\n1 => {{ s = a }}\n_ => {{}}\n}}\n"
+            ),
+            "nested_if" => {
+                format!("fix x{i} = a\nif c {{ if a > {i} {{ s = x{i} }} else {{ s = a }} }}\n")
+            }
             "closure" => format!("fix x{i} = a\ns +%= run(fn [x{i}]() -> i64 {{ return x{i} }})\n"),
             _ => unreachable!(),
         };
@@ -924,5 +934,29 @@ fn redundant_handler_keeps_every_condition_in_long_proof() {
     assert_eq!(
         warning.related.iter().map(|d| d.line).collect::<Vec<_>>(),
         (2..=22).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn equal_assignment_forgets_predicates_and_records_new_proof_origins() {
+    let source = b"@expects(k != 3)\nfn g(k: i64) -> i64 {\n    return k\n}\nfn f(a: i64) -> i64 {\n    var x: i64 = a\n    fix y = x\n    if x != 3 {\n        x = y\n        return g(x)\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n";
+    let error = suz::check_source(source, suz::ArithmeticMode::Default).unwrap_err();
+    assert_eq!(error.rule(), "contract.expects");
+    assert_eq!((error.line, error.column), (10, 16));
+    let warnings = suz::check_source(
+        b"fn f(t: .[i32], a: i64) -> i32 {\n    var x = a\n    fix y = x\n    if 0 <= x && x < len t {\n        x = y\n        return t.[x] or 0\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+        suz::ArithmeticMode::Default,
+    ).unwrap();
+    let warning = warnings
+        .iter()
+        .find(|w| w.rule() == "array.redundant-handler")
+        .unwrap();
+    assert_eq!(
+        warning
+            .related
+            .iter()
+            .map(|d| (d.line, d.column))
+            .collect::<Vec<_>>(),
+        vec![(2, 9), (3, 9), (4, 10), (4, 20), (5, 9)]
     );
 }

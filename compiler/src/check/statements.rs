@@ -863,23 +863,13 @@ fn check_assign(
         .flatten();
     lower_return_handler(&mut value, &mut context.output, context.next_id, *location);
     context.bindings[name].assigned.set(true);
-    let unchanged = assign_rhs.as_ref().is_some_and(|rhs| {
-        context
-            .bindings
-            .array_bounds
-            .facts
-            .borrow()
-            .has_binding_equality(id, rhs)
-    });
-    if !unchanged {
-        context
-            .bindings
-            .array_bounds
-            .facts
-            .borrow_mut()
-            .forget_path(id, &indices);
-        super::arrays::bounds::record_binding_equality(id, assign_rhs, *location, context.bindings);
-    }
+    context
+        .bindings
+        .array_bounds
+        .facts
+        .borrow_mut()
+        .forget_path(id, &indices);
+    super::arrays::bounds::record_binding_equality(id, assign_rhs, *location, context.bindings);
     context.output.push(CheckedStatement::Assign {
         root_type: binding.ty,
         location: *location,

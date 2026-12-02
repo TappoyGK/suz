@@ -49,76 +49,96 @@ fn shared_pending_join_isolates_added_predicates_and_shares_base() {
     assert_eq!(joined_b.proven_bounds(&Term::Local(1)).0, Some(3));
 }
 
-thread_local! {
-    static SEARCH_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-pub(super) fn record_search_visit() {
-    SEARCH_VISITS.with(|visits| visits.set(visits.get() + 1));
+fn loc(line: usize) -> Location {
+    Location { line, column: 1 }
 }
 
 #[test]
-fn joins_and_capture_queries_do_not_expand_unrelated_aliases() {
+fn binding_tables_stay_flat_without_growing_the_graph() {
     for count in [2000, 4000] {
         let mut facts = Facts::default();
         for id in 1..=count {
-            facts.add_diff(Term::Local(id), Term::Dim(0, 0), 0, Origins::Empty);
-            facts.add_diff(Term::Dim(0, 0), Term::Local(id), 0, Origins::Empty);
-            facts.mark_nonneg(id);
+            facts.record_binding(id, Affine::term(Term::Local(id - 1)), loc(id));
         }
-        let mut yes = facts.clone();
-        yes.add_diff(Term::Zero, Term::Local(count), -1, Origins::Empty);
-        let mut no = facts.clone();
-        no.add_diff(Term::Local(count), Term::Zero, 0, Origins::Empty);
-        SEARCH_VISITS.with(|visits| visits.set(0));
-        let joined = Facts::join_all_eager(&[yes, no]);
-        assert_eq!(joined.proven_bounds(&Term::Local(count)), (Some(0), None));
-        // 訪問数は別名の個数によらず一定。時間のしきい値を使わない。
-        SEARCH_VISITS.with(|visits| {
-            assert!(
-                visits.get() <= 10,
-                "{} visits for {count} aliases",
-                visits.get()
-            )
-        });
-
-        let mut signed = Facts::default();
+        assert!(facts.edges.is_empty());
         for id in 1..=count {
-            signed.add_diff(Term::Local(id), Term::Local(0), 0, Origins::Empty);
-            signed.add_diff(Term::Local(0), Term::Local(id), 0, Origins::Empty);
+            assert_eq!(
+                facts.normalize(&Affine::term(Term::Local(id))).unwrap().0,
+                Affine::term(Term::Local(0))
+            );
         }
-        SEARCH_VISITS.with(|visits| visits.set(0));
-        let captured = signed.project_captures(&[count], &[], |term| match term {
-            Term::Zero => Some(Term::Zero),
-            Term::Local(id) if *id == count => Some(Term::Local(1)),
-            _ => None,
-        });
-        assert_eq!(captured.proven_bounds(&Term::Local(1)), (None, None));
-        SEARCH_VISITS.with(|visits| {
-            assert!(
-                visits.get() <= 2,
-                "{} visits for {count} captures",
-                visits.get()
-            )
-        });
+        let mut other = facts.clone();
+        other.forget_local(count);
+        other.record_binding(count, Affine::term(Term::Local(0)), loc(count + 1));
+        let joined = Facts::join_all_eager(&[facts, other]);
+        assert!(joined.edges.is_empty());
+        assert_eq!(
+            joined
+                .normalize(&Affine::term(Term::Local(count)))
+                .unwrap()
+                .0,
+            Affine::term(Term::Local(0))
+        );
     }
 }
 
 #[test]
-fn negative_edge_summary_survives_replacement_forgetting_and_overflow() {
+fn forgetting_a_representative_moves_offsets_bounds_and_origins() {
     let mut facts = Facts::default();
-    facts.mark_nonneg(1);
-    facts.add_diff(Term::Zero, Term::Local(1), -1, Origins::Empty);
-    facts.add_diff(Term::Zero, Term::Local(1), -2, Origins::Empty);
-    let indices = facts.indices.as_ref().unwrap();
-    assert_eq!((indices.negative_edges, indices.negative_total), (1, -2));
-    facts.add_diff(Term::Zero, Term::Local(2), i128::MIN, Origins::Empty);
-    assert!(facts.indices.as_ref().unwrap().negative_overflow);
-    facts.forget_local(2);
-    facts.forget_local(1);
-    let indices = facts.indices.as_ref().unwrap();
-    assert_eq!((indices.negative_edges, indices.negative_total), (0, 0));
-    assert!(!indices.negative_overflow);
+    facts.record_binding(
+        1,
+        Affine {
+            term: Term::Local(0),
+            offset: 2,
+        },
+        loc(1),
+    );
+    facts.record_binding(
+        2,
+        Affine {
+            term: Term::Local(0),
+            offset: 5,
+        },
+        loc(2),
+    );
+    facts.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::Equal,
+        &Affine::constant(10),
+        false,
+        loc(3),
+    );
+    facts.forget_local(0);
+    assert_eq!(
+        facts.normalize(&Affine::term(Term::Local(2))).unwrap().0,
+        Affine {
+            term: Term::Local(1),
+            offset: 3
+        }
+    );
+    assert_eq!(facts.proven_bounds(&Term::Local(1)), (Some(12), Some(12)));
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (Some(15), Some(15)));
+    facts.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::Equal,
+        &Affine::constant(99),
+        false,
+        loc(4),
+    );
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (Some(15), Some(15)));
+}
+
+#[test]
+fn different_bindings_join_as_graph_constraints() {
+    let mut first = Facts::default();
+    first.record_binding(1, Affine::constant(2), loc(1));
+    let mut second = Facts::default();
+    second.record_binding(1, Affine::constant(3), loc(2));
+    let mut third = Facts::default();
+    third.record_binding(1, Affine::constant(1), loc(3));
+    let joined = Facts::join_all_eager(&[first, second, third]);
+    assert!(joined.bindings.names.is_empty());
+    assert_eq!(joined.proven_bounds(&Term::Local(1)), (Some(1), Some(3)));
 }
 
 #[test]
@@ -142,79 +162,24 @@ fn three_way_join_uses_shortest_bounds_including_indirect_paths() {
 }
 
 #[test]
-fn local_search_matches_dense_shortest_paths_with_implicit_bounds() {
-    let mut seed = 245_u64;
-    let mut next = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        seed
-    };
-    for _ in 0..80 {
-        let terms = [
-            Term::Zero,
-            Term::Local(1),
-            Term::Local(2),
-            Term::Local(3),
-            Term::Local(4),
-            Term::Dim(5, 0),
-        ];
-        let values = [0_i128, -3, 2, 7, 0, 4];
-        let mut facts = Facts::default();
-        let mut dist = [[None::<i128>; 6]; 6];
-        for (i, row) in dist.iter_mut().enumerate() {
-            row[i] = Some(0);
-        }
-        facts.mark_nonneg(2);
-        dist[0][2] = Some(0);
-        dist[0][5] = Some(0);
-        facts.mark_range(3, 5, 9);
-        dist[0][3] = Some(-5);
-        dist[3][0] = Some(9);
-        for i in 0..6 {
-            for j in 0..6 {
-                if i == j || next() % 3 != 0 {
-                    continue;
-                }
-                // 同じ値の組を満たす辺から作り、負閉路のないグラフにする。
-                let bound = values[i] - values[j] + (next() % 5) as i128;
-                facts.add_diff(terms[i].clone(), terms[j].clone(), bound, Origins::Empty);
-                dist[i][j] = Some(dist[i][j].map_or(bound, |old| old.min(bound)));
-            }
-        }
-        for k in 0..6 {
-            for i in 0..6 {
-                for j in 0..6 {
-                    if let (Some(a), Some(b)) = (dist[i][k], dist[k][j]) {
-                        let bound = a + b;
-                        dist[i][j] = Some(dist[i][j].map_or(bound, |old| old.min(bound)));
-                    }
-                }
-            }
-        }
-        for i in 0..6 {
-            for j in 0..6 {
-                if i == j {
-                    continue;
-                }
-                assert_eq!(
-                    facts
-                        .local_shortest(&terms[i], &terms[j], None)
-                        .map(|edge| edge.bound),
-                    dist[i][j],
-                    "{i} -> {j}"
-                );
-                for limit in [-4, 0, 4] {
-                    let got = facts
-                        .local_shortest(&terms[i], &terms[j], Some(limit))
-                        .map(|edge| edge.bound);
-                    assert_eq!(
-                        got.is_some_and(|bound| bound <= limit),
-                        dist[i][j].is_some_and(|bound| bound <= limit)
-                    );
-                    if let (Some(got), Some(best)) = (got, dist[i][j]) {
-                        assert!(got >= best);
-                    }
-                }
-            }
-        }
-    }
+fn captured_range_aliases_keep_only_representative_vertices() {
+    let mut facts = Facts::default();
+    facts.mark_range(1, 0, 9);
+    facts.record_binding(1, Affine::term(Term::Local(0)), loc(1));
+    let captured = facts.project_captures(&[0, 1], |term| match term {
+        Term::Zero => Some(Term::Zero),
+        Term::Local(id) if *id <= 1 => Some(Term::Local(id + 10)),
+        _ => None,
+    });
+    assert_eq!(captured.proven_bounds(&Term::Local(11)), (Some(0), Some(9)));
+    captured.edges.for_each(&mut |(u, v), _| {
+        assert_ne!(u, &Term::Local(11));
+        assert_ne!(v, &Term::Local(11));
+    });
+    let detached = facts.project_captures(&[1], |term| match term {
+        Term::Zero => Some(Term::Zero),
+        Term::Local(1) => Some(Term::Local(10)),
+        _ => None,
+    });
+    assert_eq!(detached.proven_bounds(&Term::Local(10)), (Some(0), Some(9)));
 }
