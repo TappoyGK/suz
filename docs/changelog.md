@@ -4,6 +4,7 @@
 
 ## v0.3.10
 
+- Homebrew配布の既定CコンパイラをLLVM Clang 23系に揃え、`--cc`・`SUZ_CC`・PATHの順で選択できるようにした。macOS SDKを事前検査・コンパイル・リンクへ一貫して渡し、生成Cとランタイムを並列コンパイルするようにした。`emit-c`の出力スクリプトも同じビルド方式に対応した。（[#306](https://github.com/TappoyGK/suz/issues/306)・[#310](https://github.com/TappoyGK/suz/pull/310)）
 - 多次元配列の一括書き込みに、軸の束縛・無添字の演算・転置を追加した。（[#205](https://github.com/TappoyGK/suz/issues/205)・[#268](https://github.com/TappoyGK/suz/pull/268)）
 - 一括演算の結果から新しい配列を1パスで確保・初期化する構文を追加し、軸の指定・推論とSoA配列に対応した。（[#206](https://github.com/TappoyGK/suz/issues/206)・[#282](https://github.com/TappoyGK/suz/pull/282)）
 - 配列のリダクション（`sum`・`min`・`max`・`all`・`any`）を追加した。浮動小数点の総和は8レーンで集約し、`all`・`any`は結果が確定した時点で走査を止めるようにした。（[#207](https://github.com/TappoyGK/suz/issues/207)・[#284](https://github.com/TappoyGK/suz/pull/284)）
