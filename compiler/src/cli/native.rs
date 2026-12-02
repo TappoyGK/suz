@@ -1,7 +1,7 @@
 //! Clangと実行環境を確認し、生成Cのビルドと実行ファイルの公開を行う。
 //!
 //! 利用元: [`crate::cli`]。
-//! 主な対象規則: `[tool.build-settings]`、`[tool.extra-flags]`、`[tool.c-compiler]`、`[tool.environment]`、`[tool.messages]`、`[tool.output]`、`[tool.prerequisites]`。
+//! 主な対象規則: `[tool.build-settings]`、`[tool.extra-flags]`、`[tool.c-compiler]`、`[tool.environment]`、`[tool.messages]`、`[tool.output]`、`[tool.prerequisites]`、`[tool.sdk]`。
 
 use super::{
     Failure, Result,
@@ -88,13 +88,18 @@ impl Build {
         Ok(build)
     }
 
-    fn command(&self, extra_flags: &[String]) -> Command {
+    fn base_command(&self, extra_flags: &[String]) -> Command {
         let mut command = Command::new(&self.cc);
         command.env("TMPDIR", self.directory.path());
         command.args(extra_flags);
         if let Some(sdk) = &self.sdk {
             command.arg("-isysroot").arg(sdk);
         }
+        command
+    }
+
+    fn command(&self, extra_flags: &[String]) -> Command {
+        let mut command = self.base_command(extra_flags);
         command.args([
             "-std=c23",
             "-Wall",
@@ -131,9 +136,7 @@ _BitInt(128) suz_compiler_probe;
             .args(["-Wno-unused-command-line-argument", "-fsyntax-only"])
             .arg(&source)
             .output()
-            .map_err(|e| {
-                prerequisite(format!("cannot start {}: {e}", self.compiler_description()))
-            })?;
+            .map_err(|e| self.compiler_unavailable(e))?;
         if !result.status.success() {
             compiler_output(&result)?;
             return Err(error(
@@ -160,9 +163,7 @@ _BitInt(128) suz_compiler_probe;
                     .arg("-o")
                     .arg(&object);
             }
-            let result = command.output().map_err(|e| {
-                prerequisite(format!("cannot start {}: {e}", self.compiler_description()))
-            })?;
+            let result = command.output().map_err(|e| self.compiler_unavailable(e))?;
             if !result.status.success() {
                 compiler_output(&result)?;
                 let requirement = if link {
@@ -176,7 +177,26 @@ _BitInt(128) suz_compiler_probe;
                 )));
             }
         }
+        if !root.join("probe").is_file() {
+            return Err(error(
+                "tool.c-compiler",
+                format!(
+                    "{} did not produce the probe executable; C23-capable Clang is required",
+                    self.compiler_description()
+                ),
+            ));
+        }
         Ok(())
+    }
+
+    fn compiler_unavailable(&self, cause: impl std::fmt::Display) -> Failure {
+        error(
+            "tool.prerequisites",
+            format!(
+                "cannot start {}: {cause}\nInstall LLVM Clang: brew install llvm@23; select it with SUZ_CC or --cc",
+                self.compiler_description()
+            ),
+        )
     }
 
     fn compiler_description(&self) -> String {
@@ -199,15 +219,8 @@ _BitInt(128) suz_compiler_probe;
         let root = self.directory.path();
         emit::unpack(c, root, environment.as_deref()).map_err(|e| error("tool.temporary", e))?;
         let executable = root.join("program");
-        let mut command = self.command(&self.extra_flags);
-        // 内部ヘッダーは引用符のincludeだけに公開し、externの<...>からは探索させない。
-        command
-            .arg(&options.optimization)
-            .arg("-iquote")
-            .arg(root.join("runtime"))
-            .arg("-iquote")
-            .arg(root.join("runtime/third_party/ryu"));
-        for path in [
+        let (include_args, link_args) = options.foreign.split_args();
+        let mut sources = vec![
             "program.c",
             "runtime/suz_runtime.c",
             "runtime/suz_arena.c",
@@ -220,30 +233,90 @@ _BitInt(128) suz_compiler_probe;
             "runtime/suz_format_float.c",
             "runtime/third_party/ryu/ryu/f2s.c",
             "runtime/third_party/ryu/ryu/d2s.c",
-        ] {
-            command.arg(root.join(path));
-        }
+        ];
         if c.contains("#define SUZ_LOG_ARENA 1\n") {
-            command.arg(root.join("runtime/suz_arena_report.c"));
+            sources.push("runtime/suz_arena_report.c");
         }
-        let result = command
-            .args(&options.foreign.args)
+        let objects: Vec<_> = (0..sources.len())
+            .map(|i| root.join(format!("unit-{i}.o")))
+            .collect();
+        let jobs = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut failed = false;
+        for (batch, paths) in sources.chunks(jobs).zip(objects.chunks(jobs)) {
+            let results = std::thread::scope(|scope| {
+                let workers: Vec<_> = batch
+                    .iter()
+                    .zip(paths)
+                    .map(|(source, object)| {
+                        let mut command = self.command(&self.extra_flags);
+                        // 内部ヘッダーは引用符のincludeだけに公開する。
+                        command
+                            .arg(&options.optimization)
+                            .arg("-iquote")
+                            .arg(root.join("runtime"))
+                            .arg("-iquote")
+                            .arg(root.join("runtime/third_party/ryu"))
+                            .args(&include_args)
+                            .arg("-c")
+                            .arg(root.join(source))
+                            .arg("-o")
+                            .arg(object);
+                        scope.spawn(move || command.output())
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .map(|worker| {
+                        worker
+                            .join()
+                            .unwrap_or_else(|_| Err(io::Error::other("C compiler worker panicked")))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            // 全子プロセスを回収してから、起動順に診断を出す。
+            for result in results {
+                match result {
+                    Ok(output) => {
+                        compiler_output(&output)?;
+                        failed |= !output.status.success();
+                    }
+                    Err(cause) => {
+                        writeln!(
+                            io::stderr().lock(),
+                            "cannot start {}: {cause}",
+                            self.compiler_description()
+                        )
+                        .map_err(|e| error("tool.messages", e))?;
+                        failed = true;
+                    }
+                }
+            }
+        }
+        if failed {
+            return Err(Failure::tool(
+                4,
+                "tool.c-compiler",
+                "Clang compilation failed",
+            ));
+        }
+        let result = self
+            .base_command(&self.extra_flags)
+            .arg(&options.optimization)
+            .args(&objects)
+            .args(&link_args)
             .args(["-lm", "-o"])
             .arg(&executable)
             .output()
             .map_err(|e| {
-                error(
+                Failure::tool(
+                    4,
                     "tool.c-compiler",
                     format!("cannot start {}: {e}", self.compiler_description()),
                 )
             })?;
         compiler_output(&result)?;
         if !result.status.success() {
-            return Err(Failure::tool(
-                4,
-                "tool.c-compiler",
-                "Clang compilation or linking failed",
-            ));
+            return Err(Failure::tool(4, "tool.c-compiler", "Clang linking failed"));
         }
         Ok(executable)
     }

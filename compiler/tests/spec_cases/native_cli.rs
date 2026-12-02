@@ -134,7 +134,12 @@ fn native_settings_and_input_aliases_are_rejected_before_compilation() {
             .unwrap(),
         2,
     );
-    assert!(String::from_utf8_lossy(&result.stderr).contains("xcode-select --install"));
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(diagnostic.contains("brew install llvm@23"), "{diagnostic}");
+    assert!(
+        !diagnostic.contains("xcode-select --install"),
+        "{diagnostic}"
+    );
     assert_eq!(
         fs::read_to_string(directory.0.join("input.suz")).unwrap(),
         "fn main() -> u8 { return 7 }"
@@ -487,8 +492,8 @@ fn native_compiler_selection_preserves_paths_and_never_falls_back() {
             cmd.env("SUZ_CC", value);
         }
         code(cmd.output().unwrap(), 7);
-        // 能力・ヘッダー・リンクの検査と本ビルドが、すべて選んだコンパイラへ届く。
-        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 4);
+        // 能力検査3回と翻訳単位12個・リンクが、すべて選んだコンパイラへ届く。
+        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 16);
         clean(&directory.0);
     }
     for value in ["./missing", "   ", "clang -O2", "~/clang", "$REAL_CC"] {
@@ -568,7 +573,7 @@ fn native_and_exported_builds_use_selected_sdk_for_compile_and_link() {
     );
     executable_script(
         &bin.join("compiler"),
-        "#!/bin/sh\nprintf 'CALL\\n' >> \"$CC_LOG\"\nprintf '%s\\n' \"$@\" >> \"$CC_LOG\"\nunset DEVELOPER_DIR\nexec \"$REAL_CC\" \"$@\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CC_LOG.$$\"\nunset DEVELOPER_DIR\nexec \"$REAL_CC\" \"$@\"\n",
     );
     let path =
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
@@ -613,10 +618,20 @@ fn native_and_exported_builds_use_selected_sdk_for_compile_and_link() {
                     std::env::var_os("CC").unwrap_or_else(|| "/usr/bin/clang".into()),
                 );
             code(cmd.output().unwrap(), if exported { 0 } else { 7 });
-            let args = fs::read_to_string(&log).unwrap();
-            let calls: Vec<_> = args.split("CALL\n").skip(1).collect();
-            assert_eq!(calls.len(), if exported { 1 } else { 4 });
-            for call in calls {
+            let logs: Vec<_> = fs::read_dir(&directory.0)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("args.log.")
+                })
+                .collect();
+            assert_eq!(logs.len(), if exported { 13 } else { 16 });
+            for log in logs {
+                let call = fs::read_to_string(&log).unwrap();
+                fs::remove_file(log).unwrap();
                 let args: Vec<_> = call.lines().collect();
                 assert_eq!(args.iter().filter(|arg| **arg == "-isysroot").count(), 1);
                 let position = args.iter().position(|arg| *arg == "-isysroot").unwrap();
@@ -657,6 +672,248 @@ fn native_and_exported_builds_use_selected_sdk_for_compile_and_link() {
             "{error}"
         );
         assert!(fs::read_to_string(&log).unwrap().is_empty());
+        clean(&directory.0);
+    }
+}
+
+#[test]
+fn native_probe_rejects_success_without_a_linked_executable() {
+    let directory = setup();
+    for verb in ["build", "run"] {
+        for explicit in [false, true] {
+            let mut cmd = command(&directory.0);
+            cmd.args([verb, "input.suz"]);
+            if verb == "build" {
+                cmd.args(["-o", "program"]);
+            }
+            if explicit {
+                cmd.args(["--cc", "/usr/bin/true"]);
+            } else {
+                cmd.env("SUZ_CC", "/usr/bin/true");
+            }
+            let output = code(cmd.output().unwrap(), 2);
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                diagnostic.contains("[tool.c-compiler]") && diagnostic.contains("/usr/bin/true"),
+                "{diagnostic}"
+            );
+            assert!(
+                diagnostic.contains(if explicit { "--cc" } else { "SUZ_CC" }),
+                "{diagnostic}"
+            );
+            assert!(
+                !diagnostic.contains("[tool.publish-output]"),
+                "{diagnostic}"
+            );
+            assert!(!directory.0.join("program").exists());
+            clean(&directory.0);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn parallel_builds_keep_ffi_flags_sanitizers_and_lto_on_the_right_steps() {
+    let directory = setup();
+    fs::write(directory.0.join("vendor.h"), "int twice(int value);\n").unwrap();
+    fs::write(
+        directory.0.join("vendor.c"),
+        "int twice(int value) { return value * 2; }\n",
+    )
+    .unwrap();
+    fs::write(directory.0.join("input.suz"), "extern \"vendor.h\" { fn twice(value: _int) -> _int }\nfn main() -> u8 { fix p = new (3 as u8)\ntrusted { if twice(.p as _int or 0) != 6 { return 1 } }\nreturn 0 }\n").unwrap();
+    let cc = std::env::var_os("CC").unwrap_or_else(|| "clang".into());
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    assert!(sdk.status.success());
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    code(
+        Command::new(&cc)
+            .current_dir(&directory.0)
+            .args([
+                "-isysroot",
+                sdk.trim_end(),
+                "-c",
+                "vendor.c",
+                "-o",
+                "vendor.o",
+            ])
+            .output()
+            .unwrap(),
+        0,
+    );
+    let wrapper = directory.0.join("compiler");
+    executable_script(
+        &wrapper,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CC_LOG/$$\"\nexec \"$REAL_CC\" \"$@\"\n",
+    );
+    let log = directory.0.join("calls");
+    fs::create_dir(&log).unwrap();
+    let ffi = [
+        "--include-dir",
+        ".",
+        "--library-dir",
+        ".",
+        "--link-object",
+        "vendor.o",
+        "--link-library",
+        "m",
+    ];
+    code(
+        command(&directory.0)
+            .args(["emit-c", "input.suz", "-o", "emitted", "--log-arena"])
+            .args(ffi)
+            .output()
+            .unwrap(),
+        0,
+    );
+    for flag in ["-flto", "-fsanitize=address,undefined"] {
+        for exported in [false, true] {
+            let executable = directory.0.join("program");
+            let mut cmd = if exported {
+                let mut cmd = Command::new("/bin/bash");
+                cmd.current_dir(directory.0.join("emitted"))
+                    .args(["scripts/build-c.sh", "program.c", "-O2", "-o"])
+                    .arg(&executable);
+                for key in ["CFLAGS", "CPPFLAGS", "LDFLAGS"] {
+                    cmd.env_remove(key);
+                }
+                cmd
+            } else {
+                let mut cmd = command(&directory.0);
+                cmd.args(["build", "input.suz", "-o", "program", "-O2", "--log-arena"])
+                    .args(ffi);
+                cmd
+            };
+            cmd.env("SUZ_CC", &wrapper)
+                .env("CC", &wrapper)
+                .env("REAL_CC", &cc)
+                .env("CC_LOG", &log)
+                .env("SUZ_CFLAGS", flag);
+            code(cmd.output().unwrap(), 0);
+            code(Command::new(&executable).output().unwrap(), 0);
+            fs::remove_file(executable).unwrap();
+            let mut compilations = 0;
+            let mut links = 0;
+            let mut arena_report = false;
+            for entry in fs::read_dir(&log).unwrap() {
+                let path = entry.unwrap().path();
+                let recorded = fs::read_to_string(&path).unwrap();
+                fs::remove_file(path).unwrap();
+                let args: Vec<_> = recorded.lines().collect();
+                if !args.contains(&flag) {
+                    continue;
+                } // 追加フラグを使わない能力検査を除く。
+                assert!(args.contains(&"-isysroot"));
+                if args.contains(&"-c") {
+                    compilations += 1;
+                    assert!(args.contains(&"-I") && args.contains(&"-iquote"));
+                    assert!(
+                        !args.contains(&"-L")
+                            && !args.contains(&"-Xlinker")
+                            && !args.contains(&"-lm")
+                    );
+                    arena_report |= args.iter().any(|a| a.ends_with("/suz_arena_report.c"));
+                } else {
+                    links += 1;
+                    assert!(
+                        args.contains(&"-L") && args.contains(&"-Xlinker") && args.contains(&"-lm")
+                    );
+                    assert!(!args.contains(&"-I") && !args.contains(&"-iquote"));
+                }
+            }
+            assert_eq!((compilations, links, arena_report), (13, 1, true));
+            clean(&directory.0);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn parallel_compile_failures_report_in_source_order_without_linking() {
+    let directory = setup();
+    let wrapper = directory.0.join("compiler");
+    executable_script(
+        &wrapper,
+        r#"#!/bin/bash
+for arg in "$@"; do
+    case "$arg" in
+        */program.c)
+            if [[ "$EXPECT_PARALLEL" == yes ]]; then
+                # 時間で性能を判定せず、他の翻訳単位が開始できたことを確認する。
+                for ((i=0; i<1000; i++)); do
+                    [[ -f "$MARKER" ]] && break
+                    sleep 0.01
+                done
+                [[ -f "$MARKER" ]] || { echo 'no concurrent compiler' >&2; exit 88; }
+            fi
+            echo 'first-unit-error' >&2; exit 1 ;;
+        */suz_runtime.c) touch "$MARKER"; echo 'second-unit-error' >&2; exit 1 ;;
+        */unit-0.o) touch "$LINK_MARKER" ;;
+    esac
+done
+exec "$REAL_CC" "$@"
+"#,
+    );
+    code(
+        command(&directory.0)
+            .args(["emit-c", "input.suz", "-o", "emitted"])
+            .output()
+            .unwrap(),
+        0,
+    );
+    for exported in [false, true] {
+        let marker = directory.0.join("started");
+        let link = directory.0.join("linked");
+        let mut cmd = if exported {
+            let mut cmd = Command::new("/bin/bash");
+            cmd.current_dir(directory.0.join("emitted")).args([
+                "scripts/build-c.sh",
+                "program.c",
+                "-o",
+                "program",
+            ]);
+            for key in ["CFLAGS", "CPPFLAGS", "LDFLAGS", "SUZ_CFLAGS"] {
+                cmd.env_remove(key);
+            }
+            cmd
+        } else {
+            let mut cmd = command(&directory.0);
+            cmd.args(["build", "input.suz", "-o", "program"]);
+            cmd
+        };
+        cmd.env("CC", &wrapper)
+            .env("SUZ_CC", &wrapper)
+            .env(
+                "REAL_CC",
+                std::env::var_os("CC").unwrap_or_else(|| "clang".into()),
+            )
+            .env("MARKER", &marker)
+            .env("LINK_MARKER", &link)
+            .env(
+                "EXPECT_PARALLEL",
+                if std::thread::available_parallelism().unwrap().get() > 1 {
+                    "yes"
+                } else {
+                    "no"
+                },
+            );
+        let output = code(cmd.output().unwrap(), 4);
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        let first = diagnostic
+            .find("first-unit-error")
+            .expect("first unit diagnostic");
+        let second = diagnostic
+            .find("second-unit-error")
+            .expect("second unit diagnostic");
+        assert!(
+            first < second && diagnostic.contains("[tool.c-compiler]"),
+            "{diagnostic}"
+        );
+        assert!(!link.exists());
+        fs::remove_file(marker).unwrap();
         clean(&directory.0);
     }
 }
