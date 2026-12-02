@@ -94,8 +94,15 @@ report_sources=()
 if grep -q '^#define SUZ_LOG_ARENA 1$' "$source_file"; then
     report_sources+=("$runtime/suz_arena_report.c")
 fi
+# Clangの既定設定に依存せず、選択中の開発環境のSDKをコンパイルとリンクに使う。
+sdk_args=()
+if [[ "$(uname -s)" == Darwin ]]; then
+    sdk_path="$(xcrun --sdk macosx --show-sdk-path)" || fail 'Cannot locate macOS SDK using xcrun; install Xcode Command Line Tools: xcode-select --install [tool.prerequisites]'
+    [[ "$sdk_path" == /* && -d "$sdk_path" ]] || fail "Invalid macOS SDK path: $sdk_path [tool.prerequisites]"
+    sdk_args=(-isysroot "$sdk_path")
+fi
 # externの<...>には内部ヘッダーを公開せず、引用符のincludeだけで探索する。
-exec "${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" -std=c23 -Wall -Wextra -Werror "$optimization" \
+exec "${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" "${sdk_args[@]+"${sdk_args[@]}"}" -std=c23 -Wall -Wextra -Werror "$optimization" \
     -fhonor-nans -fhonor-infinities -ffp-contract=off \
     -fdenormal-fp-math=ieee \
     -iquote "$runtime" -iquote "$runtime/third_party/ryu" \

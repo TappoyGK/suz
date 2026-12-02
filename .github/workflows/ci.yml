@@ -16,7 +16,6 @@ concurrency:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-  CC: clang
   SUZ_JOBS: '3'
   RUST_TEST_THREADS: '3'
 
@@ -70,8 +69,14 @@ jobs:
           sw_vers
           uname -m
           xcodebuild -version
-          clang --version
-          xcrun --show-sdk-version
+          brew install llvm@23
+          suz_clang="$(brew --prefix llvm@23)/bin/clang"
+          echo "CC=$suz_clang" >> "$GITHUB_ENV"
+          echo "SUZ_CC=$suz_clang" >> "$GITHUB_ENV"
+          printf 'Clang: %s\n' "$suz_clang"
+          "$suz_clang" --version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Check formatting and lint
         if: github.event_name == 'pull_request'
@@ -119,8 +124,14 @@ jobs:
           sw_vers
           uname -m
           xcodebuild -version
-          clang --version
-          xcrun --show-sdk-version
+          brew install llvm@23
+          suz_clang="$(brew --prefix llvm@23)/bin/clang"
+          echo "CC=$suz_clang" >> "$GITHUB_ENV"
+          echo "SUZ_CC=$suz_clang" >> "$GITHUB_ENV"
+          printf 'Clang: %s\n' "$suz_clang"
+          "$suz_clang" --version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Run release checks
         run: ./scripts/test-release.sh --locked
@@ -128,7 +139,7 @@ jobs:
       - name: Build and verify distribution
         run: |
           cargo build --release --locked -p suz
-          python3 scripts/test-distribution.py target/release/suz
+          python3 scripts/test-distribution.py target/release/suz --cc "$SUZ_CC"
 
       - name: Package verified main binary
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'

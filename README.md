@@ -89,7 +89,9 @@ suz --version
 
 対象はmacOS・Apple Siliconである。対応するOS・Cコンパイラ・SDKは[ツール仕様](docs/tool.md#1-配布と外部ツール)で定める。
 
-プログラムのビルドと実行には、外部のClang・リンカー・macOS SDKを使う。Xcode Command Line Toolsで用意する場合は、次を実行する。
+プログラムのビルドと実行には、外部のLLVM Clang 23系・リンカー・macOS SDKを使う。Clangは `brew install llvm@23` で導入でき、約1.8 GBのディスク領域を使う。単体バイナリでは `SUZ_CC="$(brew --prefix llvm@23)/bin/clang"` を設定するか、`--cc` で指定する。`--cc`、空でない `SUZ_CC`、`PATH` 上の `clang` の順に選択する。
+
+リンカーとSDKはXcodeまたはCommand Line Toolsで用意する。SDKは `xcrun` で選択中の開発環境から取得する。Command Line Toolsを導入する場合は、次を実行する。
 
 ```sh
 xcode-select --install

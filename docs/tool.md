@@ -8,13 +8,15 @@
 
 **[tool.distribution]** 配布物は、対象OS・CPU向けの実行ファイル `suz` 1つである。コンパイラ、ランタイム本体、標準環境層、Ryu、そのライセンス表示に必要なデータを内包する。実行ファイルを移動した後も、その場所や元のソースツリーに依存せず動作する。
 
-**[tool.c-compiler]** 実行ファイルの生成には、外部のClangと対象環境のSDKを使う。`--cc PATH` を指定した場合はその実行ファイルを使い、省略した場合は `PATH` 上の `clang` を使う。指定できるのはC23に対応したClangだけである。指定値は1つの実行ファイルのパスとして扱う。Clangの引数はSuzが構成し、シェルを介さず起動する。対応環境は `[tool.platform]` で定める。
+**[tool.c-compiler]** 実行ファイルの生成には、外部のClangと対象環境のSDKを使う。`--cc PATH`、空でない環境変数 `SUZ_CC`、`PATH` 上の `clang` の順で選ぶ。`SUZ_CC` は空文字列だけを未設定として扱い、`--cc` があれば `SUZ_CC` を参照しない。指定できるのはC23に対応したClangだけである。指定値は1つの実行ファイル名またはパスとして扱い、シェル展開・引数分割・前後の空白除去をしない。起動や能力検査に失敗しても別のコンパイラへ戻らず、選択元と指定値を診断に含め、終了コード2で終了する。Clangの引数はSuzが構成し、シェルを介さず起動する。対応環境は `[tool.platform]` で定める。
 
 **[tool.prerequisites]** `build` と `run` は、処理の開始時にClang・リンカー・SDKが利用できることを確認する。指定コンパイラがC23と128ビットの `_BitInt` に対応したClangでない場合は、[tool.c-compiler] の英語の診断を表示し、終了コード2で終了する。
 
 Clang・リンカー・SDKが不足する場合は、不足しているものと導入方法を標準エラーに表示し、終了コード2で終了する。macOSではXcode Command Line Toolsの導入方法として `xcode-select --install` を案内する。コンパイラが見つからない場合とSDKが見つからない場合は、診断を区別する。外部ツールのインストールは利用者が行う。
 
-`check` と `emit-c` は、外部ツールを用意せず実行できる。
+macOSのSDKは `xcrun --sdk macosx --show-sdk-path` で取得し、同じパスを `-isysroot` で能力検査・標準ヘッダー検査・リンク検査・本ビルドへ渡す。SDKの選択には `xcode-select` と `DEVELOPER_DIR` による開発環境の選択が反映される。Clangの既定設定ファイルは無効化しない。SDKの取得失敗や空・存在しないパスは [tool.prerequisites] の診断と終了コード2で報告する。
+
+`check` と `emit-c` は、外部ツールを用意せず実行でき、`SUZ_CC` の参照やClang・SDKの存在検査を行わない。
 
 **[tool.platform]** 対象環境は次のとおりである。OSとClangのバージョンは、コンパイラ・ランタイムを実際に検証した値である。
 
@@ -22,10 +24,10 @@ Clang・リンカー・SDKが不足する場合は、不足しているものと
 |---|---|
 | OS | macOS 26.5（25F71） |
 | CPU | Apple Silicon（arm64） |
-| Cコンパイラ | Apple Clang 21.0.0（clang-2100.1.1.101） |
-| SDK | 上記Clangで対象のmacOS実行ファイルをリンクできるmacOS SDK |
+| Cコンパイラ | LLVM Clang 23系（検証版: Homebrew clang 23.1.4） |
+| SDK | macOS 26.5 SDK（Xcode 26.5） |
 
-macOSではXcodeまたはCommand Line ToolsでClang・リンカー・SDKを用意する。
+ClangはHomebrewの `llvm@23` で用意できる。リンカー・SDKはXcodeまたはCommand Line Toolsで用意する。
 
 ## 2. コマンド
 
@@ -74,7 +76,7 @@ suz check program.suz
 
 ### 2.4 emit-c
 
-**[tool.emit-c]** 生成したCの調査や、独自の環境層とのリンクに必要な一式を `DIRECTORY` に出力する。ビルドスクリプトは `-std=c23` を使う。`CC` に指定できるのはC23に対応したClangだけであり、必要な機能は [runtime.c-check] で検査する。出力内容は次のとおりである。
+**[tool.emit-c]** 生成したCの調査や、独自の環境層とのリンクに必要な一式を `DIRECTORY` に出力する。ビルドスクリプトは `-std=c23` を使う。ビルドスクリプトは空でない `CC`、`PATH` 上の `clang` の順で選び、`SUZ_CC` は参照しない。`CC` は1つの実行ファイル名またはパスとして扱い、引数分割やシェル展開をしない。macOSでは [tool.prerequisites] と同じく `xcrun` で選んだSDKを `-isysroot` でコンパイル・リンクへ渡す。`CC` に指定できるのはC23に対応したClangだけであり、必要な機能は [runtime.c-check] で検査する。出力内容は次のとおりである。
 
 | パス | 内容 |
 |---|---|

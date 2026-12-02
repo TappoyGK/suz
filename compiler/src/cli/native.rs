@@ -19,6 +19,8 @@ use std::{
 pub struct Build {
     directory: StagedDirectory,
     cc: PathBuf,
+    cc_source: &'static str,
+    sdk: Option<PathBuf>,
     extra_flags: Vec<String>,
 }
 
@@ -67,10 +69,20 @@ impl Build {
         };
         let parent = fs::canonicalize(parent).map_err(|e| error("tool.temporary", e))?;
         let directory = StagedDirectory::new(&parent).map_err(|e| error("tool.temporary", e))?;
+        let (cc, cc_source) = if let Some(cc) = &options.cc {
+            (cc.clone(), "--cc")
+        } else if let Some(cc) = std::env::var_os("SUZ_CC").filter(|cc| !cc.is_empty()) {
+            (cc.into(), "SUZ_CC")
+        } else {
+            ("clang".into(), "PATH")
+        };
+        let sdk = macos_sdk(directory.path())?;
         let build = Self {
             directory,
             extra_flags,
-            cc: options.cc.clone().unwrap_or_else(|| "clang".into()),
+            cc,
+            cc_source,
+            sdk,
         };
         build.probe()?;
         Ok(build)
@@ -80,6 +92,9 @@ impl Build {
         let mut command = Command::new(&self.cc);
         command.env("TMPDIR", self.directory.path());
         command.args(extra_flags);
+        if let Some(sdk) = &self.sdk {
+            command.arg("-isysroot").arg(sdk);
+        }
         command.args([
             "-std=c23",
             "-Wall",
@@ -117,13 +132,16 @@ _BitInt(128) suz_compiler_probe;
             .arg(&source)
             .output()
             .map_err(|e| {
-                prerequisite(format!("cannot start Clang '{}': {e}", self.cc.display()))
+                prerequisite(format!("cannot start {}: {e}", self.compiler_description()))
             })?;
         if !result.status.success() {
             compiler_output(&result)?;
             return Err(error(
                 "tool.c-compiler",
-                "C23-capable Clang with 128-bit _BitInt support is required",
+                format!(
+                    "C23-capable Clang with 128-bit _BitInt support is required: {}",
+                    self.compiler_description()
+                ),
             ));
         }
         fs::write(&source, "#include <stdio.h>\n#include <stdlib.h>\n#include <fenv.h>\nint main(void) { return fesetenv(FE_DFL_ENV); }\n")
@@ -143,7 +161,7 @@ _BitInt(128) suz_compiler_probe;
                     .arg(&object);
             }
             let result = command.output().map_err(|e| {
-                prerequisite(format!("cannot start Clang '{}': {e}", self.cc.display()))
+                prerequisite(format!("cannot start {}: {e}", self.compiler_description()))
             })?;
             if !result.status.success() {
                 compiler_output(&result)?;
@@ -153,11 +171,20 @@ _BitInt(128) suz_compiler_probe;
                     "C compiler or SDK headers"
                 };
                 return Err(prerequisite(format!(
-                    "{requirement} are unavailable or unusable"
+                    "{requirement} are unavailable or unusable: {}",
+                    self.compiler_description()
                 )));
             }
         }
         Ok(())
+    }
+
+    fn compiler_description(&self) -> String {
+        format!(
+            "Clang '{}' selected by {}",
+            self.cc.display(),
+            self.cc_source
+        )
     }
 
     pub fn compile(&self, options: &Options, c: &str) -> Result<PathBuf> {
@@ -204,7 +231,12 @@ _BitInt(128) suz_compiler_probe;
             .args(["-lm", "-o"])
             .arg(&executable)
             .output()
-            .map_err(|e| error("tool.c-compiler", e))?;
+            .map_err(|e| {
+                error(
+                    "tool.c-compiler",
+                    format!("cannot start {}: {e}", self.compiler_description()),
+                )
+            })?;
         compiler_output(&result)?;
         if !result.status.success() {
             return Err(Failure::tool(
@@ -230,6 +262,33 @@ _BitInt(128) suz_compiler_probe;
             )
         })
     }
+}
+
+// Homebrewの設定ファイルにあるSDKより、選択中の開発環境のSDKを優先する。
+// ビルド中に選択が変わらないよう、事前検査と本ビルドで同じパスを使う。
+fn macos_sdk(temporary: &Path) -> Result<Option<PathBuf>> {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    let output = Command::new("xcrun")
+        .env("TMPDIR", temporary)
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .map_err(|e| prerequisite(format!("cannot locate macOS SDK using xcrun: {e}")))?;
+    if !output.status.success() {
+        compiler_output(&output)?;
+        return Err(prerequisite("cannot locate macOS SDK using xcrun"));
+    }
+    let path = String::from_utf8(output.stdout)
+        .map_err(|_| prerequisite("xcrun returned a non-UTF-8 macOS SDK path"))?;
+    let path = PathBuf::from(path.trim_end_matches(['\r', '\n']));
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(prerequisite(format!(
+            "xcrun returned an invalid macOS SDK path: {}",
+            path.display()
+        )));
+    }
+    Ok(Some(path))
 }
 
 fn validate_output(options: &Options, output: &Path) -> Result<()> {

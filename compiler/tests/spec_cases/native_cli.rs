@@ -445,3 +445,218 @@ fn ffi_headers_cannot_search_private_runtime_directories() {
     );
     clean(&directory.0);
 }
+
+#[cfg(target_os = "macos")]
+fn executable_script(path: &Path, source: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, source).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_compiler_selection_preserves_paths_and_never_falls_back() {
+    let directory = setup();
+    let bin = directory.0.join("tools");
+    fs::create_dir(&bin).unwrap();
+    let compiler = bin.join("compiler with spaces");
+    let wrapper = "#!/bin/sh\nprintf 'selected\\n' >> \"$CC_LOG\"\nexec \"$REAL_CC\" \"$@\"\n";
+    executable_script(&compiler, wrapper);
+    executable_script(&bin.join("clang"), wrapper);
+    let path =
+        std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let log = directory.0.join("compiler.log");
+    let real_cc = std::env::var_os("CC").unwrap_or_else(|| "/usr/bin/clang".into());
+    for (explicit, environment) in [
+        (true, Some("./missing")),
+        (false, Some(compiler.to_str().unwrap())),
+        (false, Some("")),
+        (false, None),
+    ] {
+        fs::write(&log, "").unwrap();
+        let mut cmd = command(&directory.0);
+        cmd.env("PATH", &path)
+            .env("REAL_CC", &real_cc)
+            .env("CC_LOG", &log)
+            .env_remove("SUZ_CC")
+            .args(["run", "input.suz"]);
+        if explicit {
+            cmd.arg("--cc").arg(&compiler);
+        }
+        if let Some(value) = environment {
+            cmd.env("SUZ_CC", value);
+        }
+        code(cmd.output().unwrap(), 7);
+        // 能力・ヘッダー・リンクの検査と本ビルドが、すべて選んだコンパイラへ届く。
+        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 4);
+        clean(&directory.0);
+    }
+    for value in ["./missing", "   ", "clang -O2", "~/clang", "$REAL_CC"] {
+        fs::write(&log, "").unwrap();
+        let result = code(
+            command(&directory.0)
+                .env("PATH", &path)
+                .env("CC_LOG", &log)
+                .env("REAL_CC", &real_cc)
+                .env("SUZ_CC", value)
+                .args(["run", "input.suz"])
+                .output()
+                .unwrap(),
+            2,
+        );
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("SUZ_CC") && error.contains(value), "{error}");
+        assert!(error.contains("[tool.prerequisites]"), "{error}");
+        assert!(fs::read_to_string(&log).unwrap().is_empty());
+        clean(&directory.0);
+    }
+    executable_script(&compiler, "#!/bin/sh\nexit 1\n");
+    let result = code(
+        command(&directory.0)
+            .env("PATH", &path)
+            .env("SUZ_CC", &compiler)
+            .args(["run", "input.suz"])
+            .output()
+            .unwrap(),
+        2,
+    );
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("SUZ_CC") && error.contains("compiler with spaces"),
+        "{error}"
+    );
+    assert!(error.contains("[tool.c-compiler]"), "{error}");
+    clean(&directory.0);
+}
+
+#[test]
+fn check_and_emit_c_ignore_native_compiler_and_sdk_settings() {
+    let directory = setup();
+    let empty = directory.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    for verb in ["check", "emit-c"] {
+        let mut cmd = command(&directory.0);
+        cmd.env("PATH", &empty)
+            .env("SUZ_CC", "missing compiler")
+            .env("DEVELOPER_DIR", "missing SDK")
+            .args([verb, "input.suz"]);
+        if verb == "emit-c" {
+            cmd.args(["-o", "emitted"]);
+        }
+        code(cmd.output().unwrap(), 0);
+        clean(&directory.0);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_and_exported_builds_use_selected_sdk_for_compile_and_link() {
+    use std::os::unix::fs::symlink;
+    let directory = setup();
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    assert!(sdk.status.success());
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let bin = directory.0.join("tools");
+    fs::create_dir(&bin).unwrap();
+    // SDKの選択は子プロセスの環境だけで切り替え、他の並列テストへ影響させない。
+    executable_script(
+        &bin.join("xcrun"),
+        "#!/bin/sh\n[ \"$*\" = '--sdk macosx --show-sdk-path' ] || exit 9\nprintf '%s\\n' \"$DEVELOPER_DIR/sdk\"\n",
+    );
+    executable_script(
+        &bin.join("compiler"),
+        "#!/bin/sh\nprintf 'CALL\\n' >> \"$CC_LOG\"\nprintf '%s\\n' \"$@\" >> \"$CC_LOG\"\nunset DEVELOPER_DIR\nexec \"$REAL_CC\" \"$@\"\n",
+    );
+    let path =
+        std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let log = directory.0.join("args.log");
+    code(
+        command(&directory.0)
+            .args(["emit-c", "input.suz", "-o", "emitted"])
+            .output()
+            .unwrap(),
+        0,
+    );
+    for name in ["Xcode SDK", "CLT SDK"] {
+        let developer = directory.0.join(name);
+        fs::create_dir(&developer).unwrap();
+        symlink(sdk.trim_end(), developer.join("sdk")).unwrap();
+        for exported in [false, true] {
+            fs::write(&log, "").unwrap();
+            let mut cmd = if exported {
+                let mut cmd = Command::new("/bin/bash");
+                cmd.current_dir(directory.0.join("emitted")).args([
+                    "scripts/build-c.sh",
+                    "program.c",
+                    "-o",
+                    name,
+                ]);
+                for key in ["CFLAGS", "CPPFLAGS", "LDFLAGS", "SUZ_CFLAGS"] {
+                    cmd.env_remove(key);
+                }
+                cmd
+            } else {
+                let mut cmd = command(&directory.0);
+                cmd.args(["run", "input.suz"]);
+                cmd
+            };
+            cmd.env("PATH", &path)
+                .env("DEVELOPER_DIR", &developer)
+                .env("CC_LOG", &log)
+                .env("CC", bin.join("compiler"))
+                .env("SUZ_CC", bin.join("compiler"))
+                .env(
+                    "REAL_CC",
+                    std::env::var_os("CC").unwrap_or_else(|| "/usr/bin/clang".into()),
+                );
+            code(cmd.output().unwrap(), if exported { 0 } else { 7 });
+            let args = fs::read_to_string(&log).unwrap();
+            let calls: Vec<_> = args.split("CALL\n").skip(1).collect();
+            assert_eq!(calls.len(), if exported { 1 } else { 4 });
+            for call in calls {
+                let args: Vec<_> = call.lines().collect();
+                assert_eq!(args.iter().filter(|arg| **arg == "-isysroot").count(), 1);
+                let position = args.iter().position(|arg| *arg == "-isysroot").unwrap();
+                assert_eq!(args[position + 1], developer.join("sdk").to_str().unwrap());
+                assert!(!args.contains(&"--no-default-config"));
+            }
+            if exported {
+                code(
+                    Command::new(directory.0.join("emitted").join(name))
+                        .output()
+                        .unwrap(),
+                    7,
+                );
+            }
+            clean(&directory.0);
+        }
+    }
+    for script in [
+        "#!/bin/sh\nexit 1\n",
+        "#!/bin/sh\nprintf '\\n'\n",
+        "#!/bin/sh\nprintf '/missing/sdk\\n'\n",
+    ] {
+        executable_script(&bin.join("xcrun"), script);
+        fs::write(&log, "").unwrap();
+        let result = code(
+            command(&directory.0)
+                .env("PATH", &path)
+                .env("CC_LOG", &log)
+                .env("SUZ_CC", bin.join("compiler"))
+                .args(["run", "input.suz"])
+                .output()
+                .unwrap(),
+            2,
+        );
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("SDK") && error.contains("[tool.prerequisites]"),
+            "{error}"
+        );
+        assert!(fs::read_to_string(&log).unwrap().is_empty());
+        clean(&directory.0);
+    }
+}
