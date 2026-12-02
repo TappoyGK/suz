@@ -91,6 +91,8 @@ suz --version
 
 プログラムのビルドと実行には、外部のLLVM Clang 23系・リンカー・macOS SDKを使う。Clangは `brew install llvm@23` で導入でき、約1.8 GBのディスク領域を使う。単体バイナリでは `SUZ_CC="$(brew --prefix llvm@23)/bin/clang"` を設定するか、`--cc` で指定する。`--cc`、空でない `SUZ_CC`、`PATH` 上の `clang` の順に選択する。
 
+Homebrewでは `brew install tappoygk/tap/suz` でSuzと `llvm@23` を導入する。Homebrew版のラッパーは、`SUZ_CC` が未設定・空文字列なら依存するLLVM Clangを選び、利用者が設定した空でない値は保持する。`--cc` による指定はその値より優先される。
+
 リンカーとSDKはXcodeまたはCommand Line Toolsで用意する。SDKは `xcrun` で選択中の開発環境から取得する。Command Line Toolsを導入する場合は、次を実行する。
 
 ```sh
