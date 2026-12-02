@@ -124,7 +124,7 @@ cd generated
 
 **[tool.environment]** `--env` のCソースは、ランタイム仕様の環境関数を実装する。`build` と `run` はそのファイルを標準環境層の代わりにリンクする。`emit-c` はその内容を出力先の `runtime/suz_env.c` に収録する。環境層のコンパイルには同梱の `suz_env.h` を使う。
 
-**[tool.c-build]** `build`・`run` と、`emit-c` が出力する `scripts/build-c.sh` は、環境変数 `SUZ_BUILD_JOBS` でCコンパイラの同時起動数を指定する。省略・空文字列の場合は利用可能な論理CPU数とし、取得できなければ1とする。値は1以上のASCIIの十進整数とし、先頭の0は許す。不正な値は、その値を含む診断と終了コード2で報告する。空白除去や符号の解釈はしない。1の場合は生成Cとランタイムのコンパイル・リンクを1回のClang呼び出しで行う。2以上の場合は翻訳単位ごとに指定数を上限として並列コンパイルし、すべて成功した後にまとめてリンクする。コンパイルの診断は翻訳単位の並び順で表示する。
+**[tool.c-build]** `build`・`run` と、`emit-c` が出力する `scripts/build-c.sh` は、生成Cとランタイムを翻訳単位ごとに並列コンパイルし、すべて成功した後にまとめてリンクする。同時起動数は利用可能な論理CPU数を上限とし、取得できなければ1とする。コンパイルの診断は翻訳単位の並び順で表示する。
 
 **[tool.build-settings]** C23と厳密な浮動小数点演算を使い、積和の縮約を停止し、非正規化数をIEEEの規則で扱う。Clangへの数値関連オプションはSuzが固定する。具体的には `-fhonor-nans`、`-fhonor-infinities`、`-ffp-contract=off`、`-fdenormal-fp-math=ieee` を指定する。`CFLAGS`、`CPPFLAGS`、`LDFLAGS` に空でない値がある場合、`build` と `run` はツールエラーにする。追加のフラグは [tool.extra-flags] で渡す。
 

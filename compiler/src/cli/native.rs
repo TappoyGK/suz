@@ -22,7 +22,6 @@ pub struct Build {
     cc_source: &'static str,
     sdk: Option<PathBuf>,
     extra_flags: Vec<String>,
-    jobs: usize,
 }
 
 fn error(rule: &str, error: impl std::fmt::Display) -> Failure {
@@ -56,7 +55,6 @@ impl Build {
             }
         }
         let extra_flags = extra_flags()?;
-        let jobs = build_jobs()?;
         if let Some(output) = &options.output {
             validate_output(options, output)?;
         }
@@ -82,7 +80,6 @@ impl Build {
         let build = Self {
             directory,
             extra_flags,
-            jobs,
             cc,
             cc_source,
             sdk,
@@ -241,36 +238,10 @@ _BitInt(128) suz_compiler_probe;
         if c.contains("#define SUZ_LOG_ARENA 1\n") {
             sources.push("runtime/suz_arena_report.c");
         }
-        if self.jobs == 1 {
-            // テスト等がビルド自体を並列化する場合は、Clang起動の増加を避ける。
-            let result = self
-                .command(&self.extra_flags)
-                .arg(&options.optimization)
-                .arg("-iquote")
-                .arg(root.join("runtime"))
-                .arg("-iquote")
-                .arg(root.join("runtime/third_party/ryu"))
-                .args(&include_args)
-                .args(sources.iter().map(|source| root.join(source)))
-                .args(&link_args)
-                .args(["-lm", "-o"])
-                .arg(&executable)
-                .output()
-                .map_err(|e| self.compiler_unavailable(e))?;
-            compiler_output(&result)?;
-            if !result.status.success() {
-                return Err(Failure::tool(
-                    4,
-                    "tool.c-compiler",
-                    "Clang compilation or linking failed",
-                ));
-            }
-            return Ok(executable);
-        }
         let objects: Vec<_> = (0..sources.len())
             .map(|i| root.join(format!("unit-{i}.o")))
             .collect();
-        let jobs = self.jobs;
+        let jobs = std::thread::available_parallelism().map_or(1, usize::from);
         let mut failed = false;
         let mut start_error = None;
         for (batch, paths) in sources.chunks(jobs).zip(objects.chunks(jobs)) {
@@ -358,28 +329,6 @@ _BitInt(128) suz_compiler_probe;
             )
         })
     }
-}
-
-// 正の十進整数は翻訳単位数より大きくても有効とし、計算だけを飽和させる。
-fn build_jobs() -> Result<usize> {
-    let Some(value) = std::env::var_os("SUZ_BUILD_JOBS").filter(|v| !v.is_empty()) else {
-        return Ok(std::thread::available_parallelism().map_or(1, usize::from));
-    };
-    if let Some(text) = value.to_str()
-        && text.bytes().all(|b| b.is_ascii_digit())
-        && text.bytes().any(|b| b != b'0')
-    {
-        return Ok(text.bytes().fold(0usize, |n, b| {
-            n.saturating_mul(10).saturating_add(usize::from(b - b'0'))
-        }));
-    }
-    Err(error(
-        "tool.c-build",
-        format!(
-            "invalid SUZ_BUILD_JOBS '{}': expected a positive decimal integer",
-            value.to_string_lossy()
-        ),
-    ))
 }
 
 // Homebrewの設定ファイルにあるSDKより、選択中の開発環境のSDKを優先する。

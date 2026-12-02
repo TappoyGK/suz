@@ -17,7 +17,6 @@ concurrency:
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
   SUZ_JOBS: '3'
-  SUZ_BUILD_JOBS: '1'
   RUST_TEST_THREADS: '3'
 
 jobs:

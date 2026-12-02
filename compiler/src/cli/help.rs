@@ -52,8 +52,5 @@ pub fn text(command: Option<Command>) -> String {
     if command.is_none() {
         text.push_str("  --version                      Display the version\n  --licenses                     Display copyright and license notices\n");
     }
-    if command.is_none() || matches!(command, Some(Command::Build | Command::Run)) {
-        text.push_str("\nEnvironment:\n  SUZ_BUILD_JOBS                 C build concurrency (positive decimal integer; default: logical CPUs)\n                                 1 compiles and links in one Clang invocation\n");
-    }
     text
 }
