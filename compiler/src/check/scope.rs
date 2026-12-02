@@ -41,6 +41,7 @@ type RedundantHandlers = BTreeMap<(usize, usize), Vec<crate::Diagnostic>>;
 // 診断とランタイム定数の出力先を、字句スコープ間で共有する。
 #[derive(Clone, Default)]
 pub(super) struct Outputs {
+    pub folded_arithmetic: Rc<std::cell::RefCell<Vec<crate::ast::Location>>>,
     pub divisions: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub float_sat_nans: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub comparisons: Rc<std::cell::RefCell<BTreeMap<(usize, usize), bool>>>,

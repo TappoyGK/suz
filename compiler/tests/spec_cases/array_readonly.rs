@@ -712,6 +712,9 @@ fix RANGED = .[19; Slot]
 fix NESTED = .[.[23, 29]]
 fix BOXES = .[Box[i32] { value: 31 }]
 fix WRAPPED = Box[.[i32]] { value: .[37, 41] }
+fix WRAPPED_ALIAS = WRAPPED.value
+fix WRAPPED_LEN = len WRAPPED.value
+fix WRAPPED_SECOND = WRAPPED.value.[1]
 fix LABEL = "kept"
 fn main() -> u8 {
     if POINTS.[0].y != 9 { return 1 }
@@ -722,6 +725,7 @@ fn main() -> u8 {
     if NESTED.[0].[1] != 29 { return 5 }
     if BOXES.[0].value != 31 { return 6 }
     if WRAPPED.value.[1] != 41 { return 7 }
+    if WRAPPED_ALIAS.[0] != 37 || WRAPPED_LEN != 2 || WRAPPED_SECOND != 41 { return 8 }
     log info "${LABEL}"
     return 0
 }
@@ -734,4 +738,46 @@ fn main() -> u8 {
         String::from_utf8_lossy(&output.stderr).ends_with(": kept\n"),
         "{output:?}"
     );
+}
+
+#[test]
+fn constant_array_arithmetic_warnings_survive_folding_once() {
+    let source = "fix N: i32 = 9\nfix U: i64 = (N - 1) as i64\nfix T: .[i32] = .[4, N - 1]\nfn main() -> u8 {\n    fix t = T.[1]\n    return 0\n}\n";
+    for suffix in ["", "range Band: u8 = 0..<16\n"] {
+        let source = format!("{source}{suffix}");
+        assert!(
+            suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default)
+                .unwrap()
+                .is_empty()
+        );
+        let warnings = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Warn).unwrap();
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|w| (w.rule(), w.line, w.column))
+                .collect::<Vec<_>>(),
+            [
+                ("diagnostic.arithmetic", 2, 17),
+                ("diagnostic.arithmetic", 3, 24)
+            ]
+        );
+        let error = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Deny).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("diagnostic.arithmetic", 2, 17)
+        );
+        let handled = source.replace("N - 1", "(N - 1 or 0)");
+        assert!(
+            suz::check_source(handled.as_bytes(), suz::ArithmeticMode::Deny)
+                .unwrap()
+                .is_empty()
+        );
+        let array_only = source.replace("(N - 1) as i64", "8");
+        let error =
+            suz::check_source(array_only.as_bytes(), suz::ArithmeticMode::Deny).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("diagnostic.arithmetic", 3, 24)
+        );
+    }
 }

@@ -220,10 +220,14 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     );
     let scope = declaration_scope(program, &enum_names, &range_names, &binding_names)?;
     let main_id = scope.functions["main"].id;
-    let (mut globals, resolved_ranges, mut warnings) =
-        declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
     let patched_program;
-    let program = if !resolved_ranges.is_empty() {
+    let (program, scope) = if !program.ranges.is_empty() {
+        let resolved_ranges = declarations::resolve_ranges(
+            &program.bindings,
+            &program.enums,
+            &program.ranges,
+            scope,
+        )?;
         let mut cloned = program.clone();
         cloned.patch_ranges(&resolved_ranges);
         for &(range_id, loc) in &cloned.arrays.range_dim_uses {
@@ -258,13 +262,13 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         // 定数評価が追加した配列・構造体・関数型の番号は、元の型表に属する。
         // 値域を確定した型表と同じスコープで定数を再評価し、古い番号を持ち越さない。
         let scope = declaration_scope(&cloned, &enum_names, &range_names, &binding_names)?;
-        (globals, _, warnings) =
-            declarations::resolve(&cloned.bindings, &cloned.enums, &cloned.ranges, scope)?;
         patched_program = cloned;
-        &patched_program
+        (&patched_program, scope)
     } else {
-        program
+        (program, scope)
     };
+    let (globals, _, mut warnings) =
+        declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
     for group in &program.need_groups {
         definition_scope(
             &globals,
@@ -373,6 +377,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         }
         Vec::new()
     };
+    warnings.extend(globals.outputs.folded_arithmetic.borrow().iter().copied());
     warnings.sort_by_key(|l| (l.line, l.column));
     // 整数演算の箇所は汎用検査と具体化の両方で集まるため、ソースの演算ごとに一度だけ報告する。
     // 比較・除算の候補は汎用検査からだけ集まる。

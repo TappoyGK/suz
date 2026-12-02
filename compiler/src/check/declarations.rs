@@ -493,7 +493,9 @@ impl Resolver<'_> {
             ));
         }
         let value = self.initializer(declaration)?;
-        self.bindings.locals.insert(
+        // initializer の一時スコープは戻り時に破棄済み。共有表の全件コピーを起こさない。
+        debug_assert_eq!(std::rc::Rc::strong_count(&self.bindings.constants), 1);
+        std::rc::Rc::make_mut(&mut self.bindings.constants).insert(
             name.to_owned(),
             Binding {
                 loop_variable: false,
@@ -556,12 +558,12 @@ impl Resolver<'_> {
     }
 }
 
-pub(super) fn resolve(
-    declarations: &[TopLevelBinding],
+fn prepare_ranges<'a>(
+    declarations: &'a [TopLevelBinding],
     enums: &[crate::ast::EnumDeclaration],
     ranges: &[crate::ast::RangeDeclaration],
     scope: Scope,
-) -> Result<(Scope, Vec<crate::ast::RangeDeclaration>, Vec<Location>), Diagnostic> {
+) -> Result<Resolver<'a>, Diagnostic> {
     let mut resolver = Resolver {
         declarations: BTreeMap::new(),
         ranges: ranges.to_vec(),
@@ -596,10 +598,31 @@ pub(super) fn resolve(
     for id in 0..ranges.len() {
         resolver.resolve_range(id)?;
     }
+    Ok(resolver)
+}
+
+/// 値域の確定前には、その上下限から参照される定数だけを評価する。
+pub(super) fn resolve_ranges(
+    declarations: &[TopLevelBinding],
+    enums: &[crate::ast::EnumDeclaration],
+    ranges: &[crate::ast::RangeDeclaration],
+    scope: Scope,
+) -> Result<Vec<crate::ast::RangeDeclaration>, Diagnostic> {
+    Ok(prepare_ranges(declarations, enums, ranges, scope)?.ranges)
+}
+
+pub(super) fn resolve(
+    declarations: &[TopLevelBinding],
+    enums: &[crate::ast::EnumDeclaration],
+    ranges: &[crate::ast::RangeDeclaration],
+    scope: Scope,
+) -> Result<(Scope, Vec<crate::ast::RangeDeclaration>, Vec<Location>), Diagnostic> {
+    let mut resolver = prepare_ranges(declarations, enums, ranges, scope)?;
     for declaration in declarations {
         resolver.resolve(&declaration.name, declaration.location)?;
     }
-    // 定数は不変であり、すべての関数スコープと型の代入で共有する。
-    resolver.bindings.constants = std::rc::Rc::new(std::mem::take(&mut resolver.bindings.locals));
     Ok((resolver.bindings, resolver.ranges, resolver.warnings))
 }
+
+#[cfg(test)]
+mod tests;

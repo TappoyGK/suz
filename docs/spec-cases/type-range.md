@@ -696,19 +696,3 @@ fn main() -> u8 {
     return 0
 }
 ```
-
-### type-074 値域制限型とトップレベルの定数配列を併用する
-- 主根拠：`[const.expression]`
-- 補助根拠：`[range.decl]`、`[array.type]`
-- 結果：正常終了 202
-
-値域制限型の宣言があっても、トップレベルの定数配列の参照・添字アクセスは使える。配列の要素型がその値域制限型である必要はない。
-
-```suz
-range Band: u8 = 0..<16
-fix HUES = .[196, 202]
-
-fn main() -> u8 {
-    return HUES.[1] as u8 or 0
-}
-```

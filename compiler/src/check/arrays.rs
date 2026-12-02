@@ -882,6 +882,8 @@ pub(super) fn constant_initializer(
         mutable: false,
         nilable: false,
     };
+    // 定数化で演算の節が消える前に、要素と寸法の算術診断を保存する。
+    super::diagnostics::collect(&value, &mut scope.outputs.folded_arithmetic.borrow_mut());
     constants::evaluate(&value)?.ok_or_else(|| {
         expr.location.error(
             ErrorKind::InvalidSource,
