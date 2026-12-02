@@ -192,11 +192,11 @@ impl Analysis {
             Value::Block {
                 statements, value, ..
             } => {
-                let locals = self.locals.clone();
+                let locals = self.locals.enter();
                 let inner = self.region(region, self.regions[region].end);
                 self.statements(statements, inner, arena);
                 let value = self.expr(value, inner, arena);
-                self.locals = locals;
+                self.locals.leave(locals);
                 value
             }
             Value::If {
@@ -524,10 +524,10 @@ impl Analysis {
         }
     }
     fn block(&mut self, body: &[CheckedStatement], region: usize, arena: Option<usize>) {
-        let locals = self.locals.clone();
+        let locals = self.locals.enter();
         let inner = self.region(region, self.regions[region].end);
         self.statements(body, inner, arena);
-        self.locals = locals;
+        self.locals.leave(locals);
     }
     pub(super) fn statements(
         &mut self,
@@ -538,12 +538,12 @@ impl Analysis {
         for statement in statements {
             match statement {
                 CheckedStatement::Arena { body, end, .. } => {
-                    let locals = self.locals.clone();
+                    let locals = self.locals.enter();
                     let inner = self.region(region, *end);
                     let active_loop = self.active_loop.take();
                     self.statements(body, inner, Some(inner));
                     self.active_loop = active_loop;
-                    self.locals = locals;
+                    self.locals.leave(locals);
                 }
                 CheckedStatement::Binding {
                     id,
@@ -764,7 +764,7 @@ impl Analysis {
                         }
                         crate::check::ir::CheckedForTarget::TypeRange { .. } => None,
                     };
-                    let locals = self.locals.clone();
+                    let locals = self.locals.enter();
                     let location = self.regions[region].end;
                     if let Some((index_id, index_type)) = index {
                         let index_cell = self.cell(region, location, *index_type);
@@ -784,7 +784,7 @@ impl Analysis {
                         self.write(Place::Direct(cell), value, location);
                     }
                     self.loop_body(body, None, region, arena);
-                    self.locals = locals;
+                    self.locals.leave(locals);
                 }
                 CheckedStatement::Match {
                     id, target, arms, ..

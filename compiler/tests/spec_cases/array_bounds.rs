@@ -943,20 +943,24 @@ fn equal_assignment_forgets_predicates_and_records_new_proof_origins() {
     let error = suz::check_source(source, suz::ArithmeticMode::Default).unwrap_err();
     assert_eq!(error.rule(), "contract.expects");
     assert_eq!((error.line, error.column), (10, 16));
-    let warnings = suz::check_source(
-        b"fn f(t: .[i32], a: i64) -> i32 {\n    var x = a\n    fix y = x\n    if 0 <= x && x < len t {\n        x = y\n        return t.[x] or 0\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
-        suz::ArithmeticMode::Default,
-    ).unwrap();
-    let warning = warnings
-        .iter()
-        .find(|w| w.rule() == "array.redundant-handler")
+    let source = "fn f(t: .[i32], a: i64) -> i32 {\n    var x: i64 = a\n    fix y = x\n    if 0 <= NAME && NAME < len t {\n        x = y\n        return t.[x] or 0\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n";
+    for name in ["x", "y"] {
+        let warnings = suz::check_source(
+            source.replace("NAME", name).as_bytes(),
+            suz::ArithmeticMode::Default,
+        )
         .unwrap();
-    assert_eq!(
-        warning
-            .related
+        let warning = warnings
             .iter()
-            .map(|d| (d.line, d.column))
-            .collect::<Vec<_>>(),
-        vec![(2, 9), (3, 9), (4, 10), (4, 20), (5, 9)]
-    );
+            .find(|w| w.rule() == "array.redundant-handler")
+            .unwrap();
+        assert_eq!(
+            warning
+                .related
+                .iter()
+                .map(|d| (d.line, d.column))
+                .collect::<Vec<_>>(),
+            vec![(2, 9), (3, 9), (4, 10), (4, 20), (5, 9)]
+        );
+    }
 }

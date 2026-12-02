@@ -235,7 +235,7 @@ impl Analysis {
         region: usize,
         arena: Option<usize>,
     ) {
-        let locals = self.locals.clone();
+        let locals = self.locals.enter();
         let iteration = self.region(region, self.regions[region].end);
         let previous = self.active_loop;
         self.active_loop = previous.or(Some(iteration));
@@ -244,7 +244,7 @@ impl Analysis {
         }
         self.statements(body, iteration, arena);
         self.active_loop = previous;
-        self.locals = locals;
+        self.locals.leave(locals);
     }
 
     pub(super) fn discarded_allocation(&self) -> Option<Trace> {
