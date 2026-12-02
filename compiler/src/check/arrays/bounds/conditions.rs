@@ -49,8 +49,9 @@ pub(in crate::check) fn record_match_arm(
             start,
             end,
             inclusive,
+            ..
         } => {
-            if let Some(s) = start.as_deref().and_then(constant) {
+            if let Some(s) = constant(start) {
                 scope.array_bounds.facts.borrow_mut().add_comparison(
                     &t,
                     ComparisonOperator::GreaterEqual,
@@ -59,7 +60,7 @@ pub(in crate::check) fn record_match_arm(
                     location,
                 );
             }
-            if let Some(e) = end.as_deref().and_then(constant) {
+            if let Some(e) = constant(end) {
                 let op = if *inclusive {
                     ComparisonOperator::LessEqual
                 } else {

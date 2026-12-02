@@ -469,12 +469,8 @@ impl Walk<'_> {
                             self.expr(p);
                         }
                         crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
-                            if let Some(s) = start {
-                                self.expr(s);
-                            }
-                            if let Some(e) = end {
-                                self.expr(e);
-                            }
+                            self.expr(start);
+                            self.expr(end);
                         }
                     }
                     merge(&mut values, self.expr(value));
@@ -756,12 +752,8 @@ impl Walk<'_> {
                                 self.expr(p);
                             }
                             crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
-                                if let Some(s) = start {
-                                    self.expr(s);
-                                }
-                                if let Some(e) = end {
-                                    self.expr(e);
-                                }
+                                self.expr(start);
+                                self.expr(end);
                             }
                         }
                         self.statements(body);

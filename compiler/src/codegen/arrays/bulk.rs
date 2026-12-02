@@ -812,9 +812,15 @@ fn bulk_is_pure_infallible(expr: &CheckedExpression) -> bool {
                     let pat_pure = match pat {
                         CheckedMatchPattern::Wildcard => true,
                         CheckedMatchPattern::Value(p) => bulk_is_pure_infallible(p),
-                        CheckedMatchPattern::Range { start, end, .. } => {
-                            start.as_deref().is_none_or(bulk_is_pure_infallible)
-                                && end.as_deref().is_none_or(bulk_is_pure_infallible)
+                        CheckedMatchPattern::Range {
+                            start,
+                            end,
+                            omit_start,
+                            omit_end,
+                            ..
+                        } => {
+                            (*omit_start || bulk_is_pure_infallible(start))
+                                && (*omit_end || bulk_is_pure_infallible(end))
                         }
                     };
                     pat_pure && bulk_is_pure_infallible(value)

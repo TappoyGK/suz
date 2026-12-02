@@ -139,15 +139,13 @@ fn check_char_range(
     let pattern = if lo == hi {
         CheckedMatchPattern::Value(char_expr(lo))
     } else {
-        let start_expr = (lo != 0).then(|| Box::new(char_expr(lo)));
-        let end_expr = (hi != 0x10_FFFF).then(|| {
-            let bound = if inclusive { hi } else { hi_raw };
-            Box::new(char_expr(bound))
-        });
+        let bound = if inclusive { hi } else { hi_raw };
         CheckedMatchPattern::Range {
-            start: start_expr,
-            end: end_expr,
+            start: Box::new(char_expr(lo)),
+            end: Box::new(char_expr(bound)),
             inclusive,
+            omit_start: lo == 0,
+            omit_end: hi == 0x10_FFFF,
         }
     };
     Ok((
@@ -201,9 +199,11 @@ fn check_c_int_range(
         CheckedMatchPattern::Value(c_int_expr(ty, lo, arm_location))
     } else {
         CheckedMatchPattern::Range {
-            start: Some(Box::new(c_int_expr(ty, lo, start.location))),
-            end: Some(Box::new(c_int_expr(ty, hi, end.location))),
+            start: Box::new(c_int_expr(ty, lo, start.location)),
+            end: Box::new(c_int_expr(ty, hi, end.location)),
             inclusive: true,
+            omit_start: false,
+            omit_end: false,
         }
     };
     Ok((
@@ -231,9 +231,11 @@ fn check_exact_range(
         CheckedMatchPattern::Value(exact_expr(lo, arm_location))
     } else {
         CheckedMatchPattern::Range {
-            start: Some(Box::new(exact_expr(lo, start.location))),
-            end: Some(Box::new(exact_expr(hi, end.location))),
+            start: Box::new(exact_expr(lo, start.location)),
+            end: Box::new(exact_expr(hi, end.location)),
             inclusive: true,
+            omit_start: false,
+            omit_end: false,
         }
     };
     Ok((
@@ -312,15 +314,13 @@ fn check_finite_int_range(
     let pattern = if lo == hi {
         CheckedMatchPattern::Value(int_expr(ty, lo))
     } else {
-        let start_expr = (lo > dom_lo).then(|| Box::new(int_expr(ty, lo)));
-        let end_expr = (hi < dom_hi).then(|| {
-            let bound = if inclusive { hi } else { hi_raw };
-            Box::new(int_expr(ty, bound))
-        });
+        let bound = if inclusive { hi } else { hi_raw };
         CheckedMatchPattern::Range {
-            start: start_expr,
-            end: end_expr,
+            start: Box::new(int_expr(ty, lo)),
+            end: Box::new(int_expr(ty, bound)),
             inclusive,
+            omit_start: lo <= dom_lo,
+            omit_end: hi >= dom_hi,
         }
     };
     Ok((
@@ -635,8 +635,8 @@ pub(super) fn omit_covered_lower_bounds(
             break;
         };
         if iv.lo == cur {
-            if let CheckedMatchPattern::Range { start, .. } = pattern {
-                *start = None;
+            if let CheckedMatchPattern::Range { omit_start, .. } = pattern {
+                *omit_start = true;
             }
             covered_until = if ty == Type::Char {
                 char_next(iv.hi.magnitude as u32).map(|v| Int::from_i128(v as i128))

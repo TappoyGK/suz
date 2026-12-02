@@ -93,15 +93,17 @@ pub(crate) struct CheckedFor {
 }
 
 /// メモリ効率を高めるため、大きな列挙子の式をBoxに置き、全ての文の格納サイズを抑える。
-/// 検査済みmatchのパターン。範囲パターンの省略可能な端（宣言値域の端に一致する側）はNone。
+/// 検査済みmatchのパターン。範囲パターンは境界証明のため両端を保持し、生成Cで省略できる端をフラグで示す。
 #[derive(Clone)]
 pub(crate) enum CheckedMatchPattern {
     Wildcard,
     Value(CheckedExpression),
     Range {
-        start: Option<Box<CheckedExpression>>,
-        end: Option<Box<CheckedExpression>>,
+        start: Box<CheckedExpression>,
+        end: Box<CheckedExpression>,
         inclusive: bool,
+        omit_start: bool,
+        omit_end: bool,
     },
 }
 

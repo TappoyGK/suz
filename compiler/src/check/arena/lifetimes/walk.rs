@@ -221,12 +221,8 @@ impl Analysis {
                             self.expr(p, region, arena);
                         }
                         crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
-                            if let Some(s) = start {
-                                self.expr(s, region, arena);
-                            }
-                            if let Some(e) = end {
-                                self.expr(e, region, arena);
-                            }
+                            self.expr(start, region, arena);
+                            self.expr(end, region, arena);
                         }
                     }
                     alternatives.push(self.expr(arm, region, arena));
@@ -805,12 +801,8 @@ impl Analysis {
                                 self.expr(p, region, arena);
                             }
                             crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
-                                if let Some(s) = start {
-                                    self.expr(s, region, arena);
-                                }
-                                if let Some(e) = end {
-                                    self.expr(e, region, arena);
-                                }
+                                self.expr(start, region, arena);
+                                self.expr(end, region, arena);
                             }
                         }
                         self.block(b, region, arena);

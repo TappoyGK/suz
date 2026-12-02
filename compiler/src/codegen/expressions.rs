@@ -623,17 +623,19 @@ pub(super) fn match_condition(
             start,
             end,
             inclusive,
+            omit_start,
+            omit_end,
         } => {
-            let lo = start.as_ref().map(|s| {
-                let s = expression(s, context);
+            let lo = (!*omit_start).then(|| {
+                let s = expression(start, context);
                 if ty == Type::Exact {
                     format!("suz_exact_compare({target}, {s}) >= 0")
                 } else {
                     format!("{target} >= {s}")
                 }
             });
-            let hi = end.as_ref().map(|e| {
-                let e = expression(e, context);
+            let hi = (!*omit_end).then(|| {
+                let e = expression(end, context);
                 let op = if *inclusive { "<=" } else { "<" };
                 if ty == Type::Exact {
                     format!("suz_exact_compare({target}, {e}) {op} 0")

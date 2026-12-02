@@ -692,4 +692,26 @@ fn main() -> u8 {
         !chain_c.contains(">= 60"),
         "unexpected redundant >= 60 comparison:\n{chain_c}"
     );
+
+    // 前の腕が続けて覆って生成Cで下端比較を省く腕でも、[array.bounds-proof] は下端を記憶する。
+    let bounds_c = suz::compile(
+        br#"fn g(a: .[u8], i: i32) -> u8 {
+    if len a < 4 { return 0 }
+    match i {
+        -2147483648..<0 => { return 0 }
+        0..<4 => { return a.[i] }
+        _ => { return 9 }
+    }
+}
+fn main() -> u8 {
+    fix a: #[u8] = new #[10, 20, 30, 40]
+    return g(a, 2)
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        bounds_c.contains("else if (suz_match_2 < 4)"),
+        "expected lower bound >= 0 to be omitted in C while still proving a.[i]:\n{bounds_c}"
+    );
 }
