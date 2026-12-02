@@ -745,17 +745,38 @@ fn main() -> u8 {
 }
 ```
 
+### expr-094 束縛で確定した値の積は128ビット超過にならず除算失敗を処理できる
+- 主根拠：`[arith.width]`
+- 補助根拠：`[array.bounds-proof]`・`[arith.div-zero-always]`
+- 結果：正常終了
+
+`fix value: u64 = 1` の束縛で `value == 1` を記憶するため、`value * value * value` は 128 ビットに収まり、後続の `/ 0` は `or 0` で処理されて `0` になる。
+
+```suz
+fn main() -> u8 {
+    fix value: u64 = 1
+    fix result: u64 = (value * value * value / 0) or 0
+    if result == 0 {
+        return 0
+    }
+    return 1
+}
+```
+
 ### expr-076 型の範囲から必ずゼロで割る式を拒否する
 - 主根拠：`[arith.div-zero-always]`
-- 結果：コンパイルエラー `[arith.div-zero-always]` 3:24
+- 結果：コンパイルエラー `[arith.div-zero-always]` 2:24
 
 valueの実際の値を使わなくても、value % 1の範囲は0だけになる。失敗処理がないため拒否する。
 
 ```suz
-fn main() -> u8 {
-    fix value: u8 = 7
+fn divide(value: u8) -> u8 {
     fix result = value / (value % 1)
-    return 0
+    return result
+}
+
+fn main() -> u8 {
+    return divide(7)
 }
 ```
 

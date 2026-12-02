@@ -227,6 +227,33 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
         }
         walk(self.root.as_ref(), f);
     }
+
+    /// `cmp(k) == Equal` となる連続範囲の要素だけを O(log n + k) で走査する。
+    pub(super) fn for_each_matching(
+        &self,
+        cmp: &mut impl FnMut(&K) -> std::cmp::Ordering,
+        f: &mut impl FnMut(&K, &V),
+    ) {
+        fn walk<K, V>(
+            node: Option<&Rc<PMapNode<K, V>>>,
+            cmp: &mut impl FnMut(&K) -> std::cmp::Ordering,
+            f: &mut impl FnMut(&K, &V),
+        ) {
+            let Some(n) = node else {
+                return;
+            };
+            match cmp(&n.key) {
+                std::cmp::Ordering::Less => walk(n.right.as_ref(), cmp, f),
+                std::cmp::Ordering::Greater => walk(n.left.as_ref(), cmp, f),
+                std::cmp::Ordering::Equal => {
+                    walk(n.left.as_ref(), cmp, f);
+                    f(&n.key, &n.val);
+                    walk(n.right.as_ref(), cmp, f);
+                }
+            }
+        }
+        walk(self.root.as_ref(), cmp, f);
+    }
 }
 
 #[cfg(test)]

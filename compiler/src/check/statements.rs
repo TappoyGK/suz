@@ -883,31 +883,31 @@ fn check_assign(
 }
 
 pub(super) fn finish_scope(bindings: &mut Scope, declared: Vec<String>) -> Result<(), Diagnostic> {
+    let mut removed = Vec::with_capacity(declared.len());
+    let mut first_unused = None;
     for name in declared {
         let binding = bindings.locals.remove(&name).unwrap();
-        bindings.array_bounds.arrays.remove(&binding.id);
-        bindings.array_bounds.names.remove(&binding.id);
-        bindings.array_bounds.loops.remove(&binding.id);
-        bindings
-            .array_bounds
-            .facts
-            .borrow_mut()
-            .forget_local(binding.id);
-        bindings
-            .array_bounds
-            .facts
-            .borrow_mut()
-            .unmark_nonneg(binding.id);
-        if binding.mutable && !binding.assigned.get() {
-            let error = binding.location.error(
+        if binding.mutable && !binding.assigned.get() && first_unused.is_none() {
+            first_unused = Some(binding.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "var.never-reassigned",
                     "var binding '{name}' is never reassigned; declare it with fix"
                 ),
-            );
-            return Err(error);
+            ));
         }
+        removed.push(binding.id);
+    }
+    // 宣言の逆順に忘れることで、同じ値から多数束縛した関数で消去時の補完辺が爆発するのを防ぐ。
+    for id in removed.into_iter().rev() {
+        bindings.array_bounds.arrays.remove(&id);
+        bindings.array_bounds.names.remove(&id);
+        bindings.array_bounds.loops.remove(&id);
+        bindings.array_bounds.facts.borrow_mut().forget_local(id);
+        bindings.array_bounds.facts.borrow_mut().unmark_nonneg(id);
+    }
+    if let Some(error) = first_unused {
+        return Err(error);
     }
     Ok(())
 }

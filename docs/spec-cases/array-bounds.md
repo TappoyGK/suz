@@ -476,12 +476,12 @@ fn main() -> u8 {
 - 補助根拠：`[array.access-handler]`
 - 結果：コンパイルエラー `[array.access-handler]` 5:17
 
-`k +% 0` は `[array.bounds-proof]` の項ではないため等式を記憶せず、`t.[n - 1]` は拒否する。
+掛け算は `[array.bounds-proof]` の項ではないため等式を記憶せず、`t.[n - 1]` は拒否する。
 
 ```suz
 fn bad(t: .[i32]) -> i32 {
     fix k: i64 = len t
-    fix n = k +% 0
+    fix n = k * 1
     if n > 0 {
         return t.[n - 1]
     }

@@ -835,14 +835,50 @@ fn main() -> u8 {
 
 #[test]
 fn many_integer_bindings_scale_linearly() {
-    let mut source = String::from("fn main() -> u8 {\n");
-    for i in 0..2000 {
-        source.push_str(&format!("    fix x{i}: u64 = {i}\n"));
+    // 1. 同じ仮引数からの多数束縛（逆順忘却 + 局所消去で O(n log n)）
+    let mut same_src = String::from("fn f(a: i64) -> i64 {\n");
+    for i in 0..1000 {
+        same_src.push_str(&format!("    fix x{i} = a\n"));
     }
-    source.push_str("    var v: i64 = 0\n");
-    for i in 0..500 {
-        source.push_str(&format!("    v = {i}\n"));
+    same_src.push_str("    return x0\n}\nfn main() -> u8 { return 0 }\n");
+    suz::check_source(same_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+
+    // 2. 束縛の連鎖
+    let mut chain_src = String::from("fn f(a: i64) -> i64 {\n    fix x0 = a\n");
+    for i in 1..2000 {
+        chain_src.push_str(&format!("    fix x{i} = x{}\n", i - 1));
     }
-    source.push_str("    if x1999 == 1999 && v == 499 { return 0 }\n    return 1\n}\n");
-    suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    chain_src.push_str("    return x1999\n}\nfn main() -> u8 { return 0 }\n");
+    suz::check_source(chain_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+
+    // 3. len 束縛と添字参照
+    let mut len_src =
+        String::from("fn f(t: .[i32]) -> i32 {\n    var total: i32 = 0\n    if len t > 0 {\n");
+    for i in 0..1000 {
+        len_src.push_str(&format!(
+            "        fix n{i} = len t\n        total +%= t.[n{i} - 1]\n"
+        ));
+    }
+    len_src.push_str("    }\n    return total\n}\nfn main() -> u8 { return 0 }\n");
+    suz::check_source(len_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+
+    // 4. 束縛と if 合流
+    let mut join_src = String::from("fn f(a: i64, flag: bool) -> i64 {\n");
+    for i in 0..1000 {
+        join_src.push_str(&format!("    fix x{i} = a\n"));
+    }
+    join_src.push_str("    var r: i64 = 0\n    if flag { r = x0 } else { r = x999 }\n    return r\n}\nfn main() -> u8 { return 0 }\n");
+    suz::check_source(join_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+
+    // 5. 束縛とクロージャ捕捉
+    let mut closure_src = String::from(
+        "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\n",
+    );
+    for i in 0..1000 {
+        closure_src.push_str(&format!("    fix x{i} = a\n"));
+    }
+    closure_src.push_str(
+        "    return run(fn [x0]() -> i64 { return x0 })\n}\nfn main() -> u8 { return 0 }\n",
+    );
+    suz::check_source(closure_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
 }

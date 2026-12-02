@@ -177,15 +177,18 @@ fn main() -> u8 {
 
 ### diag-013 範囲だけで決まる比較を通常設定で警告する
 - 主根拠：`[diagnostic.constant-comparison]`
-- 結果：正常終了 / 警告：`[diagnostic.constant-comparison]` 3:28
+- 結果：正常終了 / 警告：`[diagnostic.constant-comparison]` 2:28
 
 左側の範囲は1以上256以下なので常に真となる。整数演算の警告オプションを指定しなくても、比較演算子に警告する。
 
 ```suz
-fn main() -> u8 {
-    fix value: u8 = 7
+fn check(value: u8) -> u8 {
     fix result = value + 1 < 1000
     return ifexpr result { 0 } else { 1 }
+}
+
+fn main() -> u8 {
+    return check(7)
 }
 ```
 
