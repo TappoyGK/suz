@@ -141,6 +141,21 @@ jobs:
           cargo build --release --locked -p suz
           python3 scripts/test-distribution.py target/release/suz --cc "$SUZ_CC"
 
+      - name: Verify Homebrew formula with this binary
+        run: |
+          brew tap-new tappoygk/tap
+          suz_archive="$RUNNER_TEMP/suz-macos-arm64.tar.gz"
+          tar -C target/release -czf "$suz_archive" suz
+          suz_version="$(target/release/suz --version | sed 's/^suz v//')"
+          suz_sha256="$(shasum -a 256 "$suz_archive" | cut -d ' ' -f 1)"
+          python3 scripts/homebrew/render-formula.py \
+            --version "$suz_version" --sha256 "$suz_sha256" \
+            --url "file://$suz_archive" \
+            --output "$(brew --repository tappoygk/tap)/Formula/suz.rb"
+          brew audit --strict tappoygk/tap/suz
+          brew install tappoygk/tap/suz
+          brew test tappoygk/tap/suz
+
       - name: Package verified main binary
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
