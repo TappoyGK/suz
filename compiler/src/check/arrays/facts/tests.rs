@@ -48,3 +48,138 @@ fn shared_pending_join_isolates_added_predicates_and_shares_base() {
     assert!(base_a.resolved.get().is_some());
     assert_eq!(joined_b.proven_bounds(&Term::Local(1)).0, Some(3));
 }
+
+fn loc(line: usize) -> Location {
+    Location { line, column: 1 }
+}
+
+#[test]
+fn binding_tables_stay_flat_without_growing_the_graph() {
+    for count in [2000, 4000] {
+        let mut facts = Facts::default();
+        for id in 1..=count {
+            facts.record_binding(id, Affine::term(Term::Local(id - 1)), loc(id));
+        }
+        assert!(facts.edges.is_empty());
+        for id in 1..=count {
+            assert_eq!(
+                facts.normalize(&Affine::term(Term::Local(id))).unwrap().0,
+                Affine::term(Term::Local(0))
+            );
+        }
+        let mut other = facts.clone();
+        other.forget_local(count);
+        other.record_binding(count, Affine::term(Term::Local(0)), loc(count + 1));
+        let joined = Facts::join_all_eager(&[facts, other]);
+        assert!(joined.edges.is_empty());
+        assert_eq!(
+            joined
+                .normalize(&Affine::term(Term::Local(count)))
+                .unwrap()
+                .0,
+            Affine::term(Term::Local(0))
+        );
+    }
+}
+
+#[test]
+fn forgetting_a_representative_moves_offsets_bounds_and_origins() {
+    let mut facts = Facts::default();
+    facts.record_binding(
+        1,
+        Affine {
+            term: Term::Local(0),
+            offset: 2,
+        },
+        loc(1),
+    );
+    facts.record_binding(
+        2,
+        Affine {
+            term: Term::Local(0),
+            offset: 5,
+        },
+        loc(2),
+    );
+    facts.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::Equal,
+        &Affine::constant(10),
+        false,
+        loc(3),
+    );
+    facts.forget_local(0);
+    assert_eq!(
+        facts.normalize(&Affine::term(Term::Local(2))).unwrap().0,
+        Affine {
+            term: Term::Local(1),
+            offset: 3
+        }
+    );
+    assert_eq!(facts.proven_bounds(&Term::Local(1)), (Some(12), Some(12)));
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (Some(15), Some(15)));
+    facts.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::Equal,
+        &Affine::constant(99),
+        false,
+        loc(4),
+    );
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (Some(15), Some(15)));
+}
+
+#[test]
+fn different_bindings_join_as_graph_constraints() {
+    let mut first = Facts::default();
+    first.record_binding(1, Affine::constant(2), loc(1));
+    let mut second = Facts::default();
+    second.record_binding(1, Affine::constant(3), loc(2));
+    let mut third = Facts::default();
+    third.record_binding(1, Affine::constant(1), loc(3));
+    let joined = Facts::join_all_eager(&[first, second, third]);
+    assert!(joined.bindings.names.is_empty());
+    assert_eq!(joined.proven_bounds(&Term::Local(1)), (Some(1), Some(3)));
+}
+
+#[test]
+fn three_way_join_uses_shortest_bounds_including_indirect_paths() {
+    let mut first = Facts::default();
+    first.add_diff(Term::Local(1), Term::Local(2), 10, Origins::Empty);
+    first.add_diff(Term::Local(1), Term::Local(3), 1, Origins::Empty);
+    first.add_diff(Term::Local(3), Term::Local(2), 1, Origins::Empty);
+    let mut second = Facts::default();
+    second.add_diff(Term::Local(1), Term::Local(2), 3, Origins::Empty);
+    let mut third = Facts::default();
+    third.add_diff(Term::Local(1), Term::Local(2), 1, Origins::Empty);
+    let joined = Facts::join_all_eager(&[first, second, third]);
+    assert_eq!(
+        joined
+            .get_edge(&Term::Local(1), &Term::Local(2))
+            .unwrap()
+            .bound,
+        3
+    );
+}
+
+#[test]
+fn captured_range_aliases_keep_only_representative_vertices() {
+    let mut facts = Facts::default();
+    facts.mark_range(1, 0, 9);
+    facts.record_binding(1, Affine::term(Term::Local(0)), loc(1));
+    let captured = facts.project_captures(&[0, 1], |term| match term {
+        Term::Zero => Some(Term::Zero),
+        Term::Local(id) if *id <= 1 => Some(Term::Local(id + 10)),
+        _ => None,
+    });
+    assert_eq!(captured.proven_bounds(&Term::Local(11)), (Some(0), Some(9)));
+    captured.edges.for_each(&mut |(u, v), _| {
+        assert_ne!(u, &Term::Local(11));
+        assert_ne!(v, &Term::Local(11));
+    });
+    let detached = facts.project_captures(&[1], |term| match term {
+        Term::Zero => Some(Term::Zero),
+        Term::Local(1) => Some(Term::Local(10)),
+        _ => None,
+    });
+    assert_eq!(detached.proven_bounds(&Term::Local(10)), (Some(0), Some(9)));
+}

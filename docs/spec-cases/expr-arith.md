@@ -286,12 +286,30 @@ fn main() -> u8 {
 }
 ```
 
-### expr-046 値が小さくてもfixからの縮小変換にはorが必要
+### expr-046 型で判定するので、範囲の分からない値の縮小変換にはorが必要
 - 主根拠：`[expr.cast-risk]`
-- 補助根拠：`[const.expression]`、`[expr.cast-handler]`
-- 結果：コンパイルエラー `[expr.cast-handler]` 3:21
+- 補助根拠：`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 2:21
 
-rawはconstではなく、変換は型で判定すると失敗しうる。
+範囲の分からない仮引数rawからu8への縮小変換は失敗しうるため、orが必要。
+
+```suz
+fn convert(raw: i64) -> u8 {
+    fix value = raw as u8
+    return value
+}
+
+fn main() -> u8 {
+    return convert(1)
+}
+```
+
+### expr-092 束縛で確定した整数の縮小変換ではorを省略できる
+- 主根拠：`[expr.cast-risk]`
+- 補助根拠：`[array.bounds-proof]`
+- 結果：正常終了 1
+
+`fix raw: i64 = 1` の束縛で `raw == 1` を記憶するため、`raw as u8` は `or` なしで受理される。
 
 ```suz
 fn main() -> u8 {
@@ -682,15 +700,22 @@ fn main() -> u8 {
 
 ### expr-075 ゼロ除算より前の128ビット超過を拒否する
 - 主根拠：`[arith.width]`
-- 結果：コンパイルエラー `[arith.width]` 3:38
+- 結果：コンパイルエラー `[arith.width]` 2:38
 
-最初の積は符号なし128ビットで表せるが、次の積の見積もりは収まらない。実際の変数の値と後続のゼロ除算は、この検査を省略する理由にならない。
+最初の積は符号なし128ビットで表せるが、次の積の見積もりは収まらない。範囲の分からない仮引数に対しては、後続のゼロ除算や呼び出し側の実引数の値は、この検査を省略する理由にならない。
 
 ```suz
-fn main() -> u8 {
-    fix value: u64 = 1
+fn compute(value: u64) -> u64 {
     fix result: u64 = (value * value * value / 0) or 0
-    return 0
+    return result
+}
+
+fn main() -> u8 {
+    fix res = compute(1)
+    if res == 0 {
+        return 0
+    }
+    return 1
 }
 ```
 
@@ -720,17 +745,53 @@ fn main() -> u8 {
 }
 ```
 
+### expr-094 束縛で確定した値の積は128ビット超過にならず除算失敗を処理できる
+- 主根拠：`[arith.width]`
+- 補助根拠：`[array.bounds-proof]`・`[arith.div-zero-always]`
+- 結果：正常終了
+
+`fix value: u64 = 1` の束縛で `value == 1` を記憶するため、`value * value * value` は 128 ビットに収まり、後続の `/ 0` は `or 0` で処理されて `0` になる。
+
+```suz
+fn main() -> u8 {
+    fix value: u64 = 1
+    fix result: u64 = (value * value * value / 0) or 0
+    if result == 0 {
+        return 0
+    }
+    return 1
+}
+```
+
 ### expr-076 型の範囲から必ずゼロで割る式を拒否する
 - 主根拠：`[arith.div-zero-always]`
-- 結果：コンパイルエラー `[arith.div-zero-always]` 3:24
+- 結果：コンパイルエラー `[arith.div-zero-always]` 2:24
 
 valueの実際の値を使わなくても、value % 1の範囲は0だけになる。失敗処理がないため拒否する。
 
 ```suz
-fn main() -> u8 {
-    fix value: u8 = 7
+fn divide(value: u8) -> u8 {
     fix result = value / (value % 1)
-    return 0
+    return result
+}
+
+fn main() -> u8 {
+    return divide(7)
+}
+```
+
+### expr-093 束縛で0と確定した除数での除算は選ばれない分岐でも拒否する
+- 主根拠：`[arith.div-zero-always]`
+- 補助根拠：`[array.bounds-proof]`
+- 結果：コンパイルエラー `[arith.div-zero-always]` 3:49
+
+`fix divisor: u8 = 0` で `divisor == 0` を記憶するため、`ifexpr` の選ばれない分岐にある `1 / divisor` も `[arith.div-zero-always]` で拒否する。
+
+```suz
+fn main() -> u8 {
+    fix divisor: u8 = 0
+    fix result: u8 = ifexpr true { 7 } else { 1 / divisor }
+    return result
 }
 ```
 

@@ -8,6 +8,7 @@ mod accumulation;
 mod boundaries;
 mod bulk;
 mod callables;
+mod locals;
 mod solver;
 mod summaries;
 mod walk;
@@ -119,7 +120,7 @@ pub(crate) struct Analysis {
     projections: BTreeMap<(Node, Vec<usize>), Node>,
     regions: Vec<Region>,
     constraints: Vec<Constraint>,
-    locals: BTreeMap<usize, Node>,
+    locals: locals::Locals,
 }
 
 impl Analysis {
@@ -160,7 +161,7 @@ impl Analysis {
                 end: Location { line: 1, column: 1 },
             }],
             constraints: vec![],
-            locals: BTreeMap::new(),
+            locals: locals::Locals::default(),
         }
     }
 

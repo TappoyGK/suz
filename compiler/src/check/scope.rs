@@ -184,6 +184,51 @@ pub(super) struct Scope {
     pub current_ensures: Rc<Vec<crate::ast::Contract>>,
 }
 impl Scope {
+    /// 独立したクロージャー本体へ宣言と出力先だけを引き継ぐ。外側の全ローカルは複製しない。
+    pub fn for_closure(&self) -> Self {
+        Self {
+            array_bounds: Default::default(),
+            ref_captured: Default::default(),
+            named: self.named.clone(),
+            has_operator_methods: self.has_operator_methods,
+            constant_initializer: self.constant_initializer,
+            arena_depth: self.arena_depth,
+            lifetime_used: self.lifetime_used.clone(),
+            calls_used: self.calls_used.clone(),
+            program_loops_used: self.program_loops_used.clone(),
+            program_references_used: self.program_references_used.clone(),
+            callables_used: self.callables_used.clone(),
+            trusted_block: self.trusted_block,
+            recovery: self.recovery,
+            loop_depth: self.loop_depth,
+            function_types: self.function_types.clone(),
+            mode: self.mode,
+            deferred: self.deferred.clone(),
+            generic_calls: self.generic_calls.clone(),
+            instances: self.instances.clone(),
+            type_hints: Default::default(),
+            float_hints: Default::default(),
+            hint_depth: Default::default(),
+            outputs: self.outputs.clone(),
+            locals: Default::default(),
+            bulk_scope: self.bulk_scope.clone(),
+            value_captures: Default::default(),
+            uncaptured: Default::default(),
+            constants: self.constants.clone(),
+            enums: self.enums.clone(),
+            enum_names: self.enum_names.clone(),
+            ranges: self.ranges.clone(),
+            range_names: self.range_names.clone(),
+            structs: self.structs.clone(),
+            functions: self.functions.clone(),
+            functions_by_id: self.functions_by_id.clone(),
+            operator_methods_by_owner: self.operator_methods_by_owner.clone(),
+            result: self.result,
+            errors: self.errors.clone(),
+            current_ensures: self.current_ensures.clone(),
+        }
+    }
+
     pub fn contains_function(&self, ty: Type) -> bool {
         self.structs.contains_function(ty)
     }

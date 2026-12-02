@@ -156,25 +156,36 @@ fn checked_integer_casts_cover_type_boundaries() {
 
 #[test]
 fn checked_casts_require_handlers_and_check_unselected_expressions() {
-    for (body, rule) in [
-        ("fix x: i8 = 1\nreturn x as u8", "expr.cast-handler"),
-        ("fix x: u16 = 1\nreturn x as u8", "expr.cast-handler"),
-        ("return 256 as u8", "const.cast-check"),
+    for (source, rule) in [
         (
-            "fix x = true || ((300 as u8) == 0)\nreturn 0",
+            "fn f(x: i8) -> u8 { return x as u8 }\nfn main() -> u8 { return f(1) }",
+            "expr.cast-handler",
+        ),
+        (
+            "fn f(x: u16) -> u8 { return x as u8 }\nfn main() -> u8 { return f(1) }",
+            "expr.cast-handler",
+        ),
+        ("fn main() -> u8 { return 256 as u8 }", "const.cast-check"),
+        (
+            "fn main() -> u8 { fix x = true || ((300 as u8) == 0)\nreturn 0 }",
             "const.cast-check",
         ),
-        ("return 1 as u8 or false", "type.expected"),
-        ("return 1 as u8 or (300 as u8)", "const.cast-check"),
         (
-            "fix fallback: u8 = 0\nreturn (1 as u8 or fallback) as i8",
+            "fn main() -> u8 { return 1 as u8 or false }",
+            "type.expected",
+        ),
+        (
+            "fn main() -> u8 { return 1 as u8 or (300 as u8) }",
+            "const.cast-check",
+        ),
+        (
+            "fn f(fallback: u8) -> i8 { return (1 as u8 or fallback) as i8 }\nfn main() -> u8 { fix r = f(0)\nreturn r as u8 or 0 }",
             "expr.cast-handler",
         ),
     ] {
-        let source = format!("fn main() -> u8 {{\n{body}\n}}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert_eq!(error.kind, suz::ErrorKind::InvalidSource);
-        assert!(error.message().contains(rule), "{body}: {error:?}");
+        assert!(error.message().contains(rule), "{source}: {error:?}");
     }
     suz::compile(b"fn main() -> u8 { fix x = true || ((300 as u8 or 0) == 0)\nreturn 0 }").unwrap();
 }

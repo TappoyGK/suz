@@ -404,7 +404,7 @@ fn condition_bounds_forget_on_writes_calls_methods_pointers_and_joins() {
         ),
         (
             "closure does not inherit ref captured var condition",
-            "fnshape Read() -> i32\nfn run(g: fn Read) -> i32 { return g() }\nfn f(a: .[i32]) -> i32 {\n    var i: i64 = 0\n    if 0 <= i < len a {\n        return run(fn [a, var i]() -> i32 { i = 0\nreturn a.[i] })\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }",
+            "fnshape Read() -> i32\nfn run(g: fn Read) -> i32 { return g() }\nfn f(a: .[i32], start: i64) -> i32 {\n    var i: i64 = start\n    if 0 <= i < len a {\n        fix v = run(fn [a, var i]() -> i32 { return a.[i] })\n        i = 0\n        return v\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }",
         ),
     ] {
         let error = suz::compile(source.as_bytes()).unwrap_err();
@@ -718,4 +718,249 @@ fn main() -> u8 { return 0 }
         !c_trans.contains("suz_array_bounds"),
         "expected joined logical facts to eliminate bounds check:\n{c_trans}"
     );
+}
+
+#[test]
+fn binding_and_simple_assign_equality_proves_bounds_contracts_and_arith() {
+    let source = r#"
+@expects(n != 0)
+fn gcd(m: int, n: int) -> int {
+    fix r = m % n
+    if r == 0 {
+        return n
+    }
+    return gcd(n, r)
+}
+
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t {
+    return k
+}
+
+@ensures(return <= len a)
+fn len_via_binding(a: .[i32]) -> len_t {
+    fix n = len a
+    return n
+}
+
+@ensures(return == x)
+fn copy_via_binding(x: i32) -> i32 {
+    fix y = x
+    return y
+}
+
+fn all_eight_forms(t: .[i32], i: len_t, k: len_t) -> i32 {
+    fix n = len t
+    var acc: i32 = 0
+    if n > 0 { acc +%= t.[n - 1] }
+    fix s = t.[0:n]
+    for idx in 0..<n { acc +%= t.[idx] }
+    fix tk = take(t, n)
+    fix j = i
+    if i < len t { acc +%= t.[j] }
+    fix jk = k
+    if k <= len t { acc +%= take(t, jk) as i32 }
+    var m: len_t = 0
+    m = len t
+    if m > 0 { acc +%= t.[m - 1] }
+    if len s == tk { return acc }
+    return -1
+}
+
+fn main() -> u8 {
+    fix m = 100
+    fix n = 24
+    fix ans = gcd(m, n)
+    log info "gcd(${m}, ${n}) = ${ans}"
+    fix t: .[i32] = .[10, 20, 30]
+    if all_eight_forms(t, 1, 2) != 142 { return 1 }
+    if len_via_binding(t) != 3 { return 2 }
+    if copy_via_binding(42) != 42 { return 3 }
+    fix value: u64 = 1
+    fix res: u64 = (value * value * value / 0) or 0
+    if res != 0 { return 4 }
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(source, "binding-equality-245.suz");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("gcd(100, 24) = 4\n"), "{stderr}");
+
+    // 束縛の等式で証明できるようになった読み出しに or を付けると [array.redundant-handler] 警告が出る。
+    let redundant = suz::check_source(
+        b"fn f(t: .[i32]) -> i32 {\n    fix n = len t\n    if n > 0 { return t.[n - 1] or 0 }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+        suz::ArithmeticMode::Default,
+    )
+    .unwrap();
+    assert!(
+        redundant
+            .iter()
+            .any(|w| w.rule() == "array.redundant-handler"),
+        "{redundant:?}"
+    );
+
+    // 誤った証明が通らないこと。
+    for (label, bad_src, rule) in [
+        (
+            "gcd with zero binding",
+            "@expects(n != 0)\nfn gcd(m: int, n: int) -> int { return m % n }\nfn main() -> u8 {\n    fix m = 100\n    fix n = 0\n    fix a = gcd(m, n)\n    return a as u8 or 0\n}\n",
+            "contract.expects",
+        ),
+        (
+            "reassigned var forgets old len equality",
+            "fn f(t: .[i32]) -> i32 {\n    var n: i64 = len t\n    n = len t + 1\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+        (
+            "self-referential simple assign does not record equality",
+            "fn f(t: .[i32]) -> i32 {\n    var n: i64 = len t\n    n = n + 1\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+        (
+            "reassigned var array invalidates binding len equality",
+            "fn f(a: .[i32], b: .[i32]) -> i32 {\n    var t = a\n    fix n = len t\n    t = b\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+        (
+            "call without ensures does not record equality",
+            "fn count(t: .[i32]) -> len_t { return len t }\nfn f(t: .[i32]) -> i32 {\n    fix n = count(t)\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+    ] {
+        let err = suz::compile(bad_src.as_bytes()).unwrap_err();
+        assert_eq!(err.rule(), rule, "{label}: {err}");
+    }
+}
+
+#[test]
+fn many_integer_bindings_scale_linearly() {
+    // 時間は比の確認用に表示し、機械速度によるしきい値では合否を決めない。
+    // 探索量の上限は facts の単体テストで検査する。
+    for kind in [
+        "same",
+        "chain",
+        "len",
+        "len_if",
+        "assign_if",
+        "store_if",
+        "match",
+        "match_different",
+        "nested_if",
+        "closure",
+    ] {
+        let mut previous = None;
+        for count in [2000, 4000] {
+            let source = integer_binding_scale_source(kind, count);
+            let start = std::time::Instant::now();
+            suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+            let elapsed = start.elapsed().as_secs_f64();
+            if let Some(previous) = previous {
+                eprintln!(
+                    "{kind}: {count} bindings, {elapsed:.3}s, ratio {:.2}",
+                    elapsed / previous
+                );
+            }
+            previous = Some(elapsed);
+        }
+    }
+}
+
+fn integer_binding_scale_source(kind: &str, count: usize) -> String {
+    let mut source = match kind {
+        "len" | "len_if" => String::from("fn f(t: .[i32]) -> i32 {\nvar s: i32 = 0\n"),
+        "closure" => String::from(
+            "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\nvar s: i64 = 0\n",
+        ),
+        "nested_if" | "match_different" | "store_if" => {
+            String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = 0\n")
+        }
+        "match" => String::from("fn f(a: i64, c: u8) -> i64 {\nvar s: i64 = 0\n"),
+        _ => String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = a\n"),
+    };
+    if kind == "len" {
+        source.push_str("if len t > 0 {\n");
+    }
+    for i in 0..count {
+        let statement = match kind {
+            "same" => format!("fix x{i} = a\n"),
+            "chain" if i == 0 => String::from("fix x0 = a\n"),
+            "chain" => format!("fix x{i} = x{}\n", i - 1),
+            "len" => format!("fix n{i} = len t\ns +%= t.[n{i} - 1]\n"),
+            "len_if" => format!("fix n{i} = len t\nif n{i} > 0 {{ s +%= t.[n{i} - 1] }}\n"),
+            "assign_if" => format!("fix x{i} = s\nif c {{ s = x{i} }}\n"),
+            "store_if" => format!("fix x{i} = a\nif c {{ s = x{i} }}\n"),
+            "match" => format!(
+                "fix x{i} = a\nmatch c {{\n0 => {{ s = x{i} }}\n1 => {{ s = x{i} }}\n_ => {{ s = x{i} }}\n}}\n"
+            ),
+            "match_different" => format!(
+                "fix x{i} = a\nmatch a {{\n0 => {{ s = x{i} }}\n1 => {{ s = a }}\n_ => {{}}\n}}\n"
+            ),
+            "nested_if" => {
+                format!("fix x{i} = a\nif c {{ if a > {i} {{ s = x{i} }} else {{ s = a }} }}\n")
+            }
+            "closure" => format!("fix x{i} = a\ns +%= run(fn [x{i}]() -> i64 {{ return x{i} }})\n"),
+            _ => unreachable!(),
+        };
+        source.push_str(&statement);
+    }
+    if kind == "len" {
+        source.push_str("}\n");
+    }
+    if kind == "chain" || kind == "same" {
+        source.push_str(&format!("s = x{}\n", count - 1));
+    }
+    source.push_str("return s\n}\nfn main() -> u8 { return 0 }\n");
+    source
+}
+
+#[test]
+fn redundant_handler_keeps_every_condition_in_long_proof() {
+    let mut source = String::from("fn f(t: .[i32]");
+    for i in 0..20 {
+        source.push_str(&format!(", a{i}: i64"));
+    }
+    source.push_str(") -> i32 {\n    if a0 < 0 { return 0 }\n");
+    for i in 0..19 {
+        source.push_str(&format!("    if a{i} >= a{} {{ return 0 }}\n", i + 1));
+    }
+    source.push_str("    if a19 >= len t { return 0 }\n    return t.[a0] or 0\n}\nfn main() -> u8 { return 0 }\n");
+    let warnings = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    let warning = warnings
+        .iter()
+        .find(|w| w.rule() == "array.redundant-handler")
+        .unwrap();
+    assert_eq!(warning.line, 23);
+    assert_eq!(
+        warning.related.iter().map(|d| d.line).collect::<Vec<_>>(),
+        (2..=22).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn equal_assignment_forgets_predicates_and_records_new_proof_origins() {
+    let source = b"@expects(k != 3)\nfn g(k: i64) -> i64 {\n    return k\n}\nfn f(a: i64) -> i64 {\n    var x: i64 = a\n    fix y = x\n    if x != 3 {\n        x = y\n        return g(x)\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n";
+    let error = suz::check_source(source, suz::ArithmeticMode::Default).unwrap_err();
+    assert_eq!(error.rule(), "contract.expects");
+    assert_eq!((error.line, error.column), (10, 16));
+    let source = "fn f(t: .[i32], a: i64) -> i32 {\n    var x: i64 = a\n    fix y = x\n    if 0 <= NAME && NAME < len t {\n        x = y\n        return t.[x] or 0\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n";
+    for name in ["x", "y"] {
+        let warnings = suz::check_source(
+            source.replace("NAME", name).as_bytes(),
+            suz::ArithmeticMode::Default,
+        )
+        .unwrap();
+        let warning = warnings
+            .iter()
+            .find(|w| w.rule() == "array.redundant-handler")
+            .unwrap();
+        assert_eq!(
+            warning
+                .related
+                .iter()
+                .map(|d| (d.line, d.column))
+                .collect::<Vec<_>>(),
+            vec![(2, 9), (3, 9), (4, 10), (4, 20), (5, 9)]
+        );
+    }
 }

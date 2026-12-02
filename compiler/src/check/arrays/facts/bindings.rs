@@ -1,0 +1,295 @@
+//! 束縛の等式を平坦な代表項の表で保持し、忘却・合流・捕捉で表とグラフを接続する。
+//! 利用元: [`super::Facts`]。主要規則: `[array.bounds-proof]`。
+
+use super::*;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Binding {
+    value: Affine,
+    origins: Origins,
+}
+
+#[derive(Clone, Default, Debug)]
+pub(super) struct Bindings {
+    pub(super) names: PMap<usize, Binding>,
+    /// 代表の変更時は、その代表に属する名前だけを引く。
+    representatives: PMap<(Term, usize), ()>,
+}
+
+impl Bindings {
+    fn insert(&mut self, id: usize, binding: Binding) {
+        self.remove(id);
+        self.representatives = self
+            .representatives
+            .insert((binding.value.term.clone(), id), ());
+        self.names = self.names.insert(id, binding);
+    }
+
+    fn remove(&mut self, id: usize) -> Option<Binding> {
+        let binding = self.names.get(&id)?.clone();
+        self.names = self.names.remove(&id);
+        self.representatives = self
+            .representatives
+            .remove(&(binding.value.term.clone(), id));
+        Some(binding)
+    }
+}
+
+impl Facts {
+    pub(super) fn normalize(&self, value: &Affine) -> Option<(Affine, Origins)> {
+        if let Term::Local(id) = value.term
+            && let Some(binding) = self.bindings.names.get(&id)
+        {
+            return Some((
+                binding.value.clone().shifted(value.offset)?,
+                binding.origins.clone(),
+            ));
+        }
+        Some((value.clone(), Origins::Empty))
+    }
+
+    /// 束縛・単純代入の直後だけ呼び、代表まで正規化した等式を記録する。
+    pub fn record_binding(&mut self, id: usize, value: Affine, location: Location) {
+        self.materialize_mut();
+        let Some((value, origins)) = self.normalize(&value) else {
+            return;
+        };
+        if value.term == Term::Local(id) {
+            return;
+        }
+        let binding = Binding {
+            value,
+            origins: origins.merge(&Origins::One(location)),
+        };
+        Rc::make_mut(&mut self.bindings).insert(id, binding);
+        // 格納先の型が保証する範囲も代表の範囲へ移す。既に導ける制約は追加しない。
+        let term = Term::Local(id);
+        let (lo, hi) = self.range_of(&term).map_or_else(
+            || (self.is_implicit_nonneg(&term).then_some(0), None),
+            |(lo, hi)| (Some(lo), Some(hi)),
+        );
+        let (known_lo, known_hi) = self.proven_bounds(&term);
+        if let Some(lo) = lo
+            && known_lo.is_none_or(|known| known < lo)
+            && let Some(bound) = lo.checked_neg()
+        {
+            self.add_diff(Term::Zero, term.clone(), bound, Origins::Empty);
+        }
+        if let Some(hi) = hi
+            && known_hi.is_none_or(|known| known > hi)
+        {
+            self.add_diff(term, Term::Zero, hi, Origins::Empty);
+        }
+    }
+
+    /// 経路で異なる記録と、代表を捕捉できない名前だけをグラフに戻す。
+    fn materialize_binding(&mut self, id: usize) {
+        let Some(binding) = Rc::make_mut(&mut self.bindings).remove(id) else {
+            return;
+        };
+        self.add_raw_diff(
+            Term::Local(id),
+            binding.value.term.clone(),
+            binding.value.offset,
+            binding.origins.clone(),
+        );
+        if let Some(bound) = binding.value.offset.checked_neg() {
+            self.add_raw_diff(binding.value.term, Term::Local(id), bound, binding.origins);
+        }
+    }
+
+    /// 代表を忘れる際は、残る名前の一つへ座標と根拠を移す。
+    fn forget_representative(&mut self, term: &Term) {
+        let mut names = Vec::new();
+        self.bindings
+            .representatives
+            .for_each_matching(&mut |(root, _)| root.cmp(term), &mut |(_, id), _| {
+                names.push(*id)
+            });
+        let Some(&chosen) = names.first() else {
+            return;
+        };
+        let representative = self.bindings.names.get(&chosen).unwrap().clone();
+        let offset = representative.value.offset;
+        if names.iter().any(|id| {
+            self.bindings
+                .names
+                .get(id)
+                .unwrap()
+                .value
+                .offset
+                .checked_sub(offset)
+                .is_none()
+        }) {
+            // オフセット差が表せないときは片方向の制約を含めて従来の消去に任せる。
+            for id in names {
+                self.materialize_binding(id);
+            }
+            return;
+        }
+        let new_term = Term::Local(chosen);
+        let mut edges = Vec::new();
+        self.edges
+            .for_each_matching(&mut |(u, _)| u.cmp(term), &mut |(u, v), edge| {
+                edges.push((u.clone(), v.clone(), edge.clone()));
+            });
+        self.reverse_edges
+            .for_each_matching(&mut |(v, _)| v.cmp(term), &mut |(v, u), edge| {
+                edges.push((u.clone(), v.clone(), edge.clone()));
+            });
+        for (u, v, _) in &edges {
+            self.edges = self.edges.remove(&(u.clone(), v.clone()));
+            self.reverse_edges = self.reverse_edges.remove(&(v.clone(), u.clone()));
+        }
+        self.invalidate_bounds_cache();
+        let (lo, hi) = self.range_of(term).map_or_else(
+            || (self.is_implicit_nonneg(term).then_some(0), None),
+            |(lo, hi)| (Some(lo), Some(hi)),
+        );
+        if let Some(bound) = lo.and_then(i128::checked_neg) {
+            edges.push((
+                Term::Zero,
+                term.clone(),
+                Edge {
+                    bound,
+                    origins: Origins::Empty,
+                },
+            ));
+        }
+        if let Some(bound) = hi {
+            edges.push((
+                term.clone(),
+                Term::Zero,
+                Edge {
+                    bound,
+                    origins: Origins::Empty,
+                },
+            ));
+        }
+        let bindings = Rc::make_mut(&mut self.bindings);
+        bindings.remove(chosen);
+        for id in names.into_iter().filter(|&id| id != chosen) {
+            let old = bindings.names.get(&id).unwrap().clone();
+            bindings.insert(
+                id,
+                Binding {
+                    value: Affine {
+                        term: new_term.clone(),
+                        offset: old.value.offset.checked_sub(offset).unwrap(),
+                    },
+                    origins: old.origins.merge(&representative.origins),
+                },
+            );
+        }
+        for (mut u, mut v, edge) in edges {
+            let bound = if u == *term {
+                u = new_term.clone();
+                edge.bound.checked_add(offset)
+            } else {
+                v = new_term.clone();
+                edge.bound.checked_sub(offset)
+            };
+            if let Some(bound) = bound {
+                self.add_raw_diff(u, v, bound, edge.origins.merge(&representative.origins));
+            }
+        }
+    }
+
+    pub(super) fn forget_binding_path(&mut self, root: usize, fields: &[usize]) {
+        if fields.is_empty() && Rc::make_mut(&mut self.bindings).remove(root).is_none() {
+            self.forget_representative(&Term::Local(root));
+        }
+        let mut dimensions = BTreeSet::new();
+        self.bindings.representatives.for_each_matching(
+            &mut |(term, _)| match term {
+                Term::PathDim(id, ..) => id.cmp(&root),
+                _ => std::cmp::Ordering::Less,
+            },
+            &mut |(term, _), _| {
+                if let Term::PathDim(_, path, _) = term
+                    && (path.starts_with(fields) || fields.starts_with(path))
+                {
+                    dimensions.insert(term.clone());
+                }
+            },
+        );
+        for term in dimensions {
+            self.forget_representative(&term);
+        }
+    }
+
+    pub(super) fn prepare_binding_join(paths: &[Facts]) -> (Vec<Facts>, Rc<Bindings>) {
+        let mut paths: Vec<Facts> = paths.iter().map(|p| p.resolved().clone()).collect();
+        let Some(first) = paths.first() else {
+            return (paths, Rc::default());
+        };
+        let mut common = first.bindings.clone();
+        let mut changed = BTreeSet::new();
+        for path in &paths[1..] {
+            common.names.diff_keys(&path.bindings.names, &mut changed);
+        }
+        for id in changed {
+            let records: Vec<_> = paths
+                .iter()
+                .map(|p| p.bindings.names.get(&id).cloned())
+                .collect();
+            if let Some(Some(first)) = records.first()
+                && records
+                    .iter()
+                    .all(|r| r.as_ref().is_some_and(|r| r.value == first.value))
+            {
+                let origins = records
+                    .iter()
+                    .flatten()
+                    .fold(Origins::Empty, |origins, r| origins.merge(&r.origins));
+                Rc::make_mut(&mut common).insert(
+                    id,
+                    Binding {
+                        value: first.value.clone(),
+                        origins,
+                    },
+                );
+            } else {
+                Rc::make_mut(&mut common).remove(id);
+                for path in &mut paths {
+                    path.materialize_binding(id);
+                }
+            }
+        }
+        (paths, common)
+    }
+
+    pub fn project_captures(
+        &self,
+        locals: &[usize],
+        mut map_term: impl FnMut(&Term) -> Option<Term>,
+    ) -> Facts {
+        let mut source = self.resolved().clone();
+        let mut kept = Bindings::default();
+        for &id in locals {
+            let Some(binding) = source.bindings.names.get(&id).cloned() else {
+                continue;
+            };
+            if let (Some(Term::Local(new_id)), Some(term)) =
+                (map_term(&Term::Local(id)), map_term(&binding.value.term))
+            {
+                kept.insert(
+                    new_id,
+                    Binding {
+                        value: Affine {
+                            term,
+                            offset: binding.value.offset,
+                        },
+                        origins: binding.origins,
+                    },
+                );
+            } else {
+                source.materialize_binding(id);
+            }
+        }
+        let mut out = source.project_graph_captures(locals, map_term);
+        out.bindings = Rc::new(kept);
+        out
+    }
+}

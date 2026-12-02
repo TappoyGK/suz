@@ -1,6 +1,7 @@
 //! 差分制約グラフの頂点・アフィン式・根拠位置群。
 
 use crate::ast::Location;
+use std::rc::Rc;
 
 /// 差分制約グラフの頂点。
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -42,13 +43,13 @@ impl Affine {
     }
 }
 
-/// 制約の根拠となった条件のソース位置群。0〜1 件ではヒープ確保を避ける。
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+/// 制約の根拠位置群。和の節点を共有して O(1) で結合し、診断の取得時にだけ整列・重複排除する。
+#[derive(Clone, Debug, Default)]
 pub(in crate::check) enum Origins {
     #[default]
     Empty,
     One(Location),
-    Many(Vec<Location>),
+    Many(Rc<(Origins, Origins)>),
 }
 
 impl Origins {
@@ -58,7 +59,10 @@ impl Origins {
         match v.len() {
             0 => Self::Empty,
             1 => Self::One(v[0]),
-            _ => Self::Many(v),
+            _ => {
+                let right = v.split_off(v.len() / 2);
+                Self::Many(Rc::new((Self::from_vec(v), Self::from_vec(right))))
+            }
         }
     }
 
@@ -67,11 +71,23 @@ impl Origins {
     }
 
     pub fn to_vec(&self) -> Vec<Location> {
-        match self {
-            Self::Empty => Vec::new(),
-            Self::One(l) => vec![*l],
-            Self::Many(v) => v.clone(),
+        let mut out = Vec::new();
+        let mut pending = vec![self];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(node) = pending.pop() {
+            match node {
+                Self::Empty => {}
+                Self::One(location) => out.push(*location),
+                Self::Many(pair) if seen.insert(Rc::as_ptr(pair)) => {
+                    pending.push(&pair.0);
+                    pending.push(&pair.1);
+                }
+                Self::Many(_) => {}
+            }
         }
+        out.sort_by_key(|l| (l.line, l.column));
+        out.dedup();
+        out
     }
 
     pub(super) fn merge(&self, other: &Self) -> Self {
@@ -79,18 +95,21 @@ impl Origins {
             (Self::Empty, b) => b.clone(),
             (a, Self::Empty) => a.clone(),
             (Self::One(a), Self::One(b)) if a == b => Self::One(*a),
-            (Self::One(a), Self::One(b)) => {
-                if (a.line, a.column) <= (b.line, b.column) {
-                    Self::Many(vec![*a, *b])
-                } else {
-                    Self::Many(vec![*b, *a])
-                }
-            }
-            _ => {
-                let mut out = self.to_vec();
-                out.extend(other.to_vec());
-                Self::from_vec(out)
-            }
+            (Self::Many(a), Self::Many(b)) if Rc::ptr_eq(a, b) => self.clone(),
+            _ => Self::Many(Rc::new((self.clone(), other.clone()))),
         }
     }
 }
+
+// 合流の差分検出では共有した由来を同一とみなし、別の木は保守的に差分として扱う。
+impl PartialEq for Origins {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Empty, Self::Empty) => true,
+            (Self::One(a), Self::One(b)) => a == b,
+            (Self::Many(a), Self::Many(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+impl Eq for Origins {}

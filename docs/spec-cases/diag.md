@@ -141,17 +141,20 @@ fn main() -> u8 {
 ### diag-009 キャストのor必須ルールは診断設定で変わらない
 - 主根拠：`[diagnostic.arithmetic-target]`
 - 補助根拠：`[expr.cast-handler]`
-- 結果（通常）：コンパイルエラー `[expr.cast-handler]` 3:21
-- 結果（警告）：コンパイルエラー `[expr.cast-handler]` 3:21
-- 結果（強制）：コンパイルエラー `[expr.cast-handler]` 3:21
+- 結果（通常）：コンパイルエラー `[expr.cast-handler]` 2:21
+- 結果（警告）：コンパイルエラー `[expr.cast-handler]` 2:21
+- 結果（強制）：コンパイルエラー `[expr.cast-handler]` 2:21
 
-rawは定数式ではなく、i64からu8への変換にはorが必要。警告設定でもエラーを警告には変更しない。
+範囲の分からない仮引数rawからu8への変換にはorが必要。警告設定でもエラーを警告には変更しない。
 
 ```suz
-fn main() -> u8 {
-    fix raw: i64 = 1
+fn convert(raw: i64) -> u8 {
     fix value = raw as u8
     return value
+}
+
+fn main() -> u8 {
+    return convert(1)
 }
 ```
 
@@ -174,15 +177,18 @@ fn main() -> u8 {
 
 ### diag-013 範囲だけで決まる比較を通常設定で警告する
 - 主根拠：`[diagnostic.constant-comparison]`
-- 結果：正常終了 / 警告：`[diagnostic.constant-comparison]` 3:28
+- 結果：正常終了 / 警告：`[diagnostic.constant-comparison]` 2:28
 
 左側の範囲は1以上256以下なので常に真となる。整数演算の警告オプションを指定しなくても、比較演算子に警告する。
 
 ```suz
-fn main() -> u8 {
-    fix value: u8 = 7
+fn check(value: u8) -> u8 {
     fix result = value + 1 < 1000
     return ifexpr result { 0 } else { 1 }
+}
+
+fn main() -> u8 {
+    return check(7)
 }
 ```
 
