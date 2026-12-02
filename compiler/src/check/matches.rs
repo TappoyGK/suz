@@ -58,6 +58,7 @@ pub(super) fn patterns<T>(
             .insert(location);
     }
     let use_intervals = ranges::supports_range(ty);
+    let symbolic_generic = bindings.generic_check() && ty.symbolic();
     let mut seen = vec![
         BTreeSet::new();
         if bindings.generic_check() {
@@ -66,7 +67,13 @@ pub(super) fn patterns<T>(
             1
         }
     ];
+    let mut generic_intervals = if symbolic_generic {
+        vec![Vec::new(); domain::NUMERIC_COMBINATIONS]
+    } else {
+        Vec::new()
+    };
     let mut intervals = Vec::new();
+    let mut arm_intervals = Vec::with_capacity(arms.len());
     let mut wildcard = None;
     let mut values = Vec::new();
     let mut warnings = Vec::new();
@@ -90,6 +97,7 @@ pub(super) fn patterns<T>(
                     ));
                 }
                 wildcard = Some(arm.location);
+                arm_intervals.push(None);
                 values.push(CheckedMatchPattern::Wildcard);
             }
             MatchPattern::Range {
@@ -107,8 +115,17 @@ pub(super) fn patterns<T>(
                     &mut warnings,
                 )?;
                 if let Some(interval) = interval {
-                    intervals.push(interval);
+                    if symbolic_generic {
+                        for (i, list) in generic_intervals.iter_mut().enumerate() {
+                            if domain::at(ty, i).is_some() {
+                                list.push(interval);
+                            }
+                        }
+                    } else {
+                        intervals.push(interval);
+                    }
                 }
+                arm_intervals.push(interval);
                 values.push(checked);
             }
             MatchPattern::Value(pattern) => {
@@ -125,11 +142,13 @@ pub(super) fn patterns<T>(
                             ),
                         ));
                     };
-                    intervals.push(ranges::Interval {
+                    let iv = ranges::Interval {
                         lo: value,
                         hi: value,
                         location: arm.location,
-                    });
+                    };
+                    intervals.push(iv);
+                    arm_intervals.push(Some(iv));
                     values.push(CheckedMatchPattern::Value(checked));
                     continue;
                 }
@@ -205,16 +224,27 @@ pub(super) fn patterns<T>(
                     };
                     match evaluated {
                         Ok(Some(value)) => {
-                            let duplicate = !seen.insert(pattern_key(&value));
-                            all_duplicate &= duplicate;
-                            if duplicate && (!use_intervals || bindings.generic_check()) {
-                                deferred_errors[i] = Some(arm.location.error(
-                                    ErrorKind::InvalidSource,
-                                    crate::diagnostic!(
-                                        "match.pattern",
-                                        "duplicate evaluated pattern"
-                                    ),
-                                ));
+                            if symbolic_generic {
+                                if let Some(n) = constant_int_value(&value) {
+                                    generic_intervals[i].push(ranges::Interval {
+                                        lo: n,
+                                        hi: n,
+                                        location: arm.location,
+                                    });
+                                }
+                                all_duplicate = false;
+                            } else {
+                                let duplicate = !seen.insert(pattern_key(&value));
+                                all_duplicate &= duplicate;
+                                if duplicate && !use_intervals {
+                                    deferred_errors[i] = Some(arm.location.error(
+                                        ErrorKind::InvalidSource,
+                                        crate::diagnostic!(
+                                            "match.pattern",
+                                            "duplicate evaluated pattern"
+                                        ),
+                                    ));
+                                }
                             }
                             representative.get_or_insert(value);
                         }
@@ -239,7 +269,7 @@ pub(super) fn patterns<T>(
                         )
                     })
                 })?;
-                if all_duplicate && (!use_intervals || bindings.generic_check()) {
+                if all_duplicate && !use_intervals {
                     return Err(arm.location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("match.pattern", "duplicate evaluated pattern"),
@@ -264,21 +294,50 @@ pub(super) fn patterns<T>(
                     value.ty = Type::Symbol;
                     super::text::register_constants(&value, bindings);
                 }
-                if use_intervals
-                    && (!bindings.generic_check() || !constants::depends_on_generic(&checked))
-                    && let Some(n) = constant_int_value(&value)
-                {
-                    intervals.push(ranges::Interval {
+                let iv = if use_intervals && !symbolic_generic {
+                    constant_int_value(&value).map(|n| ranges::Interval {
                         lo: n,
                         hi: n,
                         location: arm.location,
-                    });
+                    })
+                } else {
+                    None
+                };
+                if let Some(iv) = iv {
+                    intervals.push(iv);
                 }
+                arm_intervals.push(iv);
                 values.push(CheckedMatchPattern::Value(value));
             }
         }
     }
-    if use_intervals {
+    if symbolic_generic {
+        let mut overlap_errors = vec![None; domain::NUMERIC_COMBINATIONS];
+        let mut all_overlap = true;
+        let mut first_overlap = None;
+        for (i, list) in generic_intervals.iter().enumerate() {
+            let Some(concrete_ty) = domain::at(ty, i) else {
+                continue;
+            };
+            match ranges::check_overlap(concrete_ty, list) {
+                Ok(_) => all_overlap = false,
+                Err(err) => {
+                    first_overlap.get_or_insert_with(|| err.clone());
+                    overlap_errors[i] = Some(err);
+                }
+            }
+        }
+        if all_overlap && let Some(err) = first_overlap {
+            return Err(err);
+        }
+        bindings.defer_rule(|i| overlap_errors[i].clone());
+        if wildcard.is_none() {
+            return Err(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("match.exhaustive", "match must cover every value"),
+            ));
+        }
+    } else if use_intervals {
         let allow_redundant_wildcard = bindings.instance()
             && bindings
                 .instances
@@ -292,6 +351,7 @@ pub(super) fn patterns<T>(
             location,
             allow_redundant_wildcard,
         )?;
+        ranges::omit_covered_lower_bounds(ty, &mut values, &arm_intervals);
     } else {
         let exhaustive = match ty {
             Type::Bool => seen.iter().any(|seen| seen.len() == 2),

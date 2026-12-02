@@ -1,7 +1,7 @@
 //! matchの範囲パターン端点検査、区間重複検査、および宣言値域に対する網羅性検査を担う。
 //!
 //! 利用元: [`super`]。
-//! 主な対象規則: `[arith.match]`、`[char.range]`、`[const.expression]`、`[lit.range]`、`[match.exhaustive]`、`[match.pattern]`、`[range.match]`。
+//! 主な対象規則: `[arith.match]`、`[char.range]`、`[const.expression]`、`[match.exhaustive]`、`[match.pattern]`、`[range.match]`。
 
 use super::super::{
     constants, declarations, diagnostics, exact,
@@ -258,17 +258,30 @@ fn check_generic_int_range(
     let lo = eval_int_endpoint(start, ty, bindings, warnings)?;
     let hi_raw = eval_int_endpoint(end, ty, bindings, warnings)?;
     let hi = inclusive_int_upper(lo, hi_raw, inclusive, arm_location)?;
-    let fits = domain::judge_one(ty, |t| Range { min: lo, max: hi }.fits_type(t));
-    if !fits.possible() {
+    let mut deferred_bounds = vec![None; domain::NUMERIC_COMBINATIONS];
+    let mut any_valid = false;
+    for (i, slot) in deferred_bounds.iter_mut().enumerate() {
+        let Some(concrete_ty) = domain::at(ty, i) else {
+            continue;
+        };
+        match check_finite_int_bounds(concrete_ty, lo, hi, arm_location, bindings) {
+            Ok(()) => any_valid = true,
+            Err(err) => *slot = Some(err),
+        }
+    }
+    if !any_valid {
         return Err(arm_location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
-                "lit.range",
+                "match.pattern",
                 "range pattern {}..={} is out of range for int",
                 lo,
                 hi
             ),
         ));
+    }
+    if bindings.generic_check() {
+        bindings.defer_rule(|i| deferred_bounds[i].clone());
     }
     Ok((
         CheckedMatchPattern::Wildcard,
@@ -292,39 +305,10 @@ fn check_finite_int_range(
     let lo = eval_int_endpoint(start, ty, bindings, warnings)?;
     let hi_raw = eval_int_endpoint(end, ty, bindings, warnings)?;
     let hi = inclusive_int_upper(lo, hi_raw, inclusive, arm_location)?;
+    check_finite_int_bounds(ty, lo, hi, arm_location, bindings)?;
     let (dom_lo_raw, dom_hi_raw) = ty.integer_bounds().expect("finite integer type has bounds");
     let dom_lo = Int::from_i128(dom_lo_raw);
     let dom_hi = Int::from_i128(dom_hi_raw);
-    if lo < dom_lo || hi > dom_hi {
-        let outside = if lo < dom_lo && hi > dom_hi {
-            format!("{lo}..={hi}")
-        } else if lo < dom_lo {
-            let max_out = if hi < dom_lo {
-                hi
-            } else {
-                dom_lo.sub(Int::new(false, 1)).unwrap()
-            };
-            format_int_interval(lo, max_out)
-        } else {
-            let min_out = if lo > dom_hi {
-                lo
-            } else {
-                dom_hi.add(Int::new(false, 1)).unwrap()
-            };
-            format_int_interval(min_out, hi)
-        };
-        return Err(arm_location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "lit.range",
-                "range pattern {} is outside {} ({}..={})",
-                outside,
-                bindings.type_name(ty),
-                dom_lo,
-                dom_hi
-            ),
-        ));
-    }
     let pattern = if lo == hi {
         CheckedMatchPattern::Value(int_expr(ty, lo))
     } else {
@@ -349,6 +333,49 @@ fn check_finite_int_range(
     ))
 }
 
+pub(super) fn check_finite_int_bounds(
+    ty: Type,
+    lo: Int,
+    hi: Int,
+    arm_location: Location,
+    bindings: &Scope,
+) -> Result<(), Diagnostic> {
+    let (dom_lo_raw, dom_hi_raw) = ty.integer_bounds().expect("finite integer type has bounds");
+    let dom_lo = Int::from_i128(dom_lo_raw);
+    let dom_hi = Int::from_i128(dom_hi_raw);
+    if lo < dom_lo || hi > dom_hi {
+        let outside = if lo < dom_lo && hi > dom_hi {
+            format!("{lo}..={hi}")
+        } else if lo < dom_lo {
+            let max_out = if hi < dom_lo {
+                hi
+            } else {
+                dom_lo.sub(Int::new(false, 1)).unwrap()
+            };
+            format_int_interval(lo, max_out)
+        } else {
+            let min_out = if lo > dom_hi {
+                lo
+            } else {
+                dom_hi.add(Int::new(false, 1)).unwrap()
+            };
+            format_int_interval(min_out, hi)
+        };
+        return Err(arm_location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "match.pattern",
+                "range pattern {} is outside {} ({}..={})",
+                outside,
+                bindings.type_name(ty),
+                dom_lo,
+                dom_hi
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn eval_int_endpoint(
     expr: &Expression,
     target: Type,
@@ -369,7 +396,7 @@ fn eval_int_endpoint(
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
-                    "type.expected",
+                    "match.pattern",
                     "expected {}, found {}",
                     bindings.type_name(target),
                     bindings.type_name(checked.ty)
@@ -404,8 +431,18 @@ fn eval_c_int_endpoint(
     }
     let checked = exact::comparison_value(expr, bindings)?;
     diagnostics::collect(&checked, warnings);
-    if matches!(checked.ty, Type::Range(_))
-        || (matches!(checked.ty, Type::CInteger(_)) && checked.ty != target)
+    if matches!(checked.ty, Type::Range(_)) {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "match.pattern",
+                "expected {}, found {}",
+                bindings.type_name(target),
+                bindings.type_name(checked.ty)
+            ),
+        ));
+    }
+    if (matches!(checked.ty, Type::CInteger(_)) && checked.ty != target)
         || !matches!(
             checked.ty,
             Type::Exact | Type::Integer(_) | Type::CInteger(_)
@@ -485,13 +522,7 @@ fn inclusive_int_upper(
     }
 }
 
-pub(super) fn check_intervals_and_exhaustiveness(
-    ty: Type,
-    intervals: &[Interval],
-    wildcard: Option<Location>,
-    match_location: Location,
-    allow_redundant_wildcard: bool,
-) -> Result<(), Diagnostic> {
+pub(super) fn check_overlap(ty: Type, intervals: &[Interval]) -> Result<Vec<Interval>, Diagnostic> {
     let mut sorted = intervals.to_vec();
     sorted.sort_by(|a, b| {
         a.lo.cmp(&b.lo)
@@ -532,6 +563,17 @@ pub(super) fn check_intervals_and_exhaustiveness(
             return Err(diag);
         }
     }
+    Ok(sorted)
+}
+
+pub(super) fn check_intervals_and_exhaustiveness(
+    ty: Type,
+    intervals: &[Interval],
+    wildcard: Option<Location>,
+    match_location: Location,
+    allow_redundant_wildcard: bool,
+) -> Result<(), Diagnostic> {
+    let sorted = check_overlap(ty, intervals)?;
 
     if !has_finite_domain(ty) {
         if wildcard.is_none() {
@@ -567,6 +609,47 @@ pub(super) fn check_intervals_and_exhaustiveness(
             ),
         )),
         _ => Ok(()),
+    }
+}
+
+pub(super) fn omit_covered_lower_bounds(
+    ty: Type,
+    patterns: &mut [CheckedMatchPattern],
+    arm_intervals: &[Option<Interval>],
+) {
+    if !has_finite_domain(ty) {
+        return;
+    }
+    let mut covered_until = if ty == Type::Char {
+        Some(Int::ZERO)
+    } else {
+        let (dom_lo, _) = ty.integer_bounds().expect("finite integer domain");
+        Some(Int::from_i128(dom_lo))
+    };
+    let one = Int::new(false, 1);
+    for (pattern, interval) in patterns.iter_mut().zip(arm_intervals.iter()) {
+        let Some(iv) = interval else {
+            continue;
+        };
+        let Some(cur) = covered_until else {
+            break;
+        };
+        if iv.lo == cur {
+            if let CheckedMatchPattern::Range { start, .. } = pattern {
+                *start = None;
+            }
+            covered_until = if ty == Type::Char {
+                char_next(iv.hi.magnitude as u32).map(|v| Int::from_i128(v as i128))
+            } else {
+                let (_, dom_hi) = ty.integer_bounds().expect("finite integer domain");
+                let dom_hi = Int::from_i128(dom_hi);
+                if iv.hi >= dom_hi {
+                    None
+                } else {
+                    iv.hi.add(one)
+                }
+            };
+        }
     }
 }
 

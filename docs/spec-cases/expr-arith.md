@@ -761,3 +761,44 @@ fn main() -> u8 {
     return ifexpr y == x { 0 } else { 1 }
 }
 ```
+
+### expr-090 正確な整数算術式を対象とするmatchで範囲パターンを使う
+- 主根拠：`[arith.match]`
+- 補助根拠：`[match.pattern]`、`[match.exhaustive]`
+- 結果：正常終了
+
+正確な整数算術式を対象とする `matchexpr` でも範囲パターンで照合でき、末尾に `_` を置く。
+
+```suz
+fn main() -> u8 {
+    fix a: u8 = 200
+    fix b: u8 = 100
+    fix res = matchexpr a + b {
+        0..<300 => 1
+        300..=510 => 2
+        _ => 3
+    }
+    if res == 2 {
+        return 0
+    }
+    return 1
+}
+```
+
+### expr-091 正確な整数算術式を対象とするmatchで末尾の_がないと拒否する
+- 主根拠：`[arith.match]`
+- 補助根拠：`[match.exhaustive]`
+- 結果：コンパイルエラー `[match.exhaustive]` 4:5
+
+正確な整数算術式には宣言された型がないため、範囲パターンで算術結果の取り得る範囲を覆っても末尾の `_` が必須である。
+
+```suz
+fn main() -> u8 {
+    fix a: u8 = 1
+    fix b: u8 = 2
+    match a + b {
+        0..=510 => {}
+    }
+    return 0
+}
+```

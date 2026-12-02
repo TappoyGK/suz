@@ -395,3 +395,25 @@ fn main() -> u8 {
     return 1
 }
 ```
+
+### array-148 matchの範囲パターンで記憶した境界により添字範囲を保証する
+- 主根拠：`[array.bounds-proof]`
+- 補助根拠：`[match.pattern]`
+- 結果：正常終了
+
+整数の `match` で範囲パターン `0..<3` に一致した腕では `0 <= i < 3` を記憶するため、長さ 3 の配列へ `or` なしでアクセスできる。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[0; 3]
+    fix i: i32 = 1
+    match i {
+        0..<3 => { a#[i] = 5 }
+        _ => {}
+    }
+    if a.[1] == 5 {
+        return 0
+    }
+    return 1
+}
+```

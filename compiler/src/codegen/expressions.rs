@@ -490,25 +490,33 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             let name = format!("suz_cmp_{index}");
             let ty = target.ty;
             let target = expression(target, context);
-            let mut result = expression(&arms.last().unwrap().1, context);
-            for (pattern, value) in arms[..arms.len() - 1].iter().rev() {
+            let mut result = String::new();
+            write!(result, "({name} = {target}, ").unwrap();
+            for (pattern, value) in &arms[..arms.len() - 1] {
                 let condition = match_condition(ty, &name, pattern, context);
-                result = format!("({condition} ? {} : {result})", expression(value, context));
+                let arm_value = expression(value, context);
+                write!(result, "({condition} ? {arm_value} : ").unwrap();
             }
-            format!("({name} = {target}, {result})")
+            result.push_str(&expression(&arms.last().unwrap().1, context));
+            for _ in 0..arms.len() - 1 {
+                result.push(')');
+            }
+            result.push(')');
+            result
         }
         Value::If {
             ref branches,
             ref otherwise,
         } => {
-            let mut result = expression(otherwise, context);
-            for (condition, value) in branches.iter().rev() {
-                result = format!(
-                    "({} ? {} : {})",
-                    expression(condition, context),
-                    expression(value, context),
-                    result
-                );
+            let mut result = String::new();
+            for (condition, value) in branches {
+                let cond = expression(condition, context);
+                let val = expression(value, context);
+                write!(result, "({cond} ? {val} : ").unwrap();
+            }
+            result.push_str(&expression(otherwise, context));
+            for _ in 0..branches.len() {
+                result.push(')');
             }
             result
         }

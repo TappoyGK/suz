@@ -492,13 +492,13 @@ fn match_range_patterns_diagnostics_and_rejections() {
         (
             "out of domain int range reports domain and excess",
             "range Note: u8 = 0..=127\nfn main() -> u8 {\n    fix n: Note = 0\n    match n {\n        100..=128 => {}\n        _ => {}\n    }\n    return 0\n}\n",
-            "lit.range",
+            "match.pattern",
             "0..=127",
         ),
         (
             "different named range constant endpoint",
             "range NoteA: u8 = 0..=10\nrange NoteB: u8 = 0..=10\nfix BV: NoteB = 5\nfn main() -> u8 {\n    fix a: NoteA = 0\n    match a {\n        BV..=10 => {}\n        _ => {}\n    }\n    return 0\n}\n",
-            "type.expected",
+            "match.pattern",
             "expected NoteA, found NoteB",
         ),
         (
@@ -666,5 +666,30 @@ fn main() -> u8 {
     assert!(
         !cint_c.contains("UINT64_C(10)"),
         "half-open _int 0..<10 must not check exclusive bound 10:\n{cint_c}"
+    );
+
+    let chain_c = suz::compile(
+        br#"range Note: u8 = 0..=127
+fn classify(n: Note) -> u8 {
+    return matchexpr n {
+        0..<60 => 1
+        60..<100 => 2
+        100..=127 => 3
+    }
+}
+fn main() -> u8 {
+    fix n: Note = 70
+    return classify(n)
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        chain_c.contains("< 60 ? 1 : (suz_cmp_0 < 100 ? 2 : 3)"),
+        "expected lower bound >= 60 to be omitted when covered by preceding arm:\n{chain_c}"
+    );
+    assert!(
+        !chain_c.contains(">= 60"),
+        "unexpected redundant >= 60 comparison:\n{chain_c}"
     );
 }
