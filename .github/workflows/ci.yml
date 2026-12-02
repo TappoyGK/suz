@@ -140,6 +140,13 @@ jobs:
 
       - name: Verify Homebrew formula with this binary
         run: |
+          # LLVMを導入済みで、別名のoptリンクだけがない環境を再現する。
+          suz_llvm_name="$(brew info --json=v2 llvm@23 | python3 -c 'import json, sys; print(json.load(sys.stdin)["formulae"][0]["name"])')"
+          suz_llvm_alias="$(brew --prefix)/opt/llvm@23"
+          if [[ "$suz_llvm_name" != llvm@23 ]]; then
+            if [[ -L "$suz_llvm_alias" ]]; then unlink "$suz_llvm_alias"; fi
+            test ! -e "$suz_llvm_alias"
+          fi
           brew tap-new tappoygk/tap
           suz_version="$(target/release/suz --version | sed 's/^suz v//')"
           mkdir -p "$RUNNER_TEMP/v$suz_version"
@@ -154,6 +161,9 @@ jobs:
           brew audit --strict tappoygk/tap/suz
           brew install tappoygk/tap/suz
           brew test tappoygk/tap/suz
+          if [[ "$suz_llvm_name" != llvm@23 ]]; then
+            test ! -e "$suz_llvm_alias"
+          fi
 
       - name: Run release checks
         run: ./scripts/test-release.sh --locked

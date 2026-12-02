@@ -13,10 +13,16 @@ class Suz < Formula
     depends_on macos: :tahoe
   end
 
+  # 別名のoptリンクがない既存インストールでも、正式な依存名から参照する。
+  def llvm_clang
+    llvm_name = deps.find { |dependency| dependency.name == "llvm@23" }.to_formula.name
+    formula_opt_bin(llvm_name)/"clang"
+  end
+
   def install
     libexec.install "suz"
     (bin/"suz").write_env_script libexec/"suz",
-      SUZ_CC: "${SUZ_CC:-#{formula_opt_bin("llvm@23")}/clang}"
+      SUZ_CC: "${SUZ_CC:-#{llvm_clang}}"
   end
 
   test do
@@ -26,7 +32,9 @@ class Suz < Formula
     # CPATH経由ではSDKヘッダーまで-Werrorの対象になってしまう。
     ENV.delete("CPATH")
     ENV.delete("SDKROOT")
-    system formula_opt_bin("llvm@23")/"clang", "--version"
+    assert_path_exists llvm_clang
+    assert_match "${SUZ_CC:-#{llvm_clang}}", (bin/"suz").read
+    system llvm_clang, "--version"
     system "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"
     assert_equal "suz v#{version}\n", shell_output("#{bin}/suz --version")
     (testpath/"hello.suz").write <<~SUZ
@@ -51,7 +59,7 @@ class Suz < Formula
     compiler.write <<~SH
       #!/bin/sh
       touch "#{testpath}/selected"
-      exec "#{formula_opt_bin("llvm@23")}/clang" "$@"
+      exec "#{llvm_clang}" "$@"
     SH
     compiler.chmod 0755
     ENV["SUZ_CC"] = compiler.to_s
@@ -62,7 +70,7 @@ class Suz < Formula
     # 不正な利用者指定を--ccで上書きできることを確かめる。
     ENV["SUZ_CC"] = (testpath/"missing compiler").to_s
     system bin/"suz", "build", "hello.suz", "-o", "explicit",
-           "--cc", formula_opt_bin("llvm@23")/"clang"
+           "--cc", llvm_clang
     assert_equal "info hello.suz:2: Hello, Suz!\n", shell_output("./explicit 2>&1")
     diagnostic = shell_output("#{bin}/suz build hello.suz -o rejected 2>&1", 2)
     assert_match "selected by SUZ_CC", diagnostic
