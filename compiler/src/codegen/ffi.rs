@@ -133,6 +133,18 @@ fn bounds(ty: Type) -> (String, String) {
                 format!("((unsigned _BitInt(128)){hi}ULL)"),
             )
         }
+        Type::Range(t) => {
+            // 基底型ではなく宣言値域を使う。負の上限や正の下限も128ビットで比較する。
+            let literal = |value: i128| {
+                if value < 0 {
+                    format!("(-(_BitInt(128)){}ULL)", value.unsigned_abs())
+                } else {
+                    format!("((_BitInt(128)){value}ULL)")
+                }
+            };
+            let (lo, hi) = t.bounds();
+            (literal(lo), literal(hi))
+        }
         _ => unreachable!(),
     }
 }
