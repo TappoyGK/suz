@@ -102,12 +102,12 @@ fn match_preserves_integer_patterns_and_loop_control() {
 #[ignore = "release check: run scripts/test-release.sh"]
 fn discarded_expressions_and_match_targets_keep_panics_and_branch_selection() {
     let sources = [
-        "fn main() -> u8 { fix zero: u8 = 0\nmatch 1 / zero { _ => {} }\nreturn 0 }",
-        "fn main() -> u8 { fix zero: u8 = 0\nmatch true { true => 1 / zero\nfalse => 0 }\nreturn 0 }",
-        "fn main() -> u8 { fix zero: u8 = 0\nreturn matchexpr 1 / zero { _ => 0 } }",
-        "fn main() -> u8 { fix zero: u8 = 0\nreturn matchexpr true { true => 1 / zero\nfalse => 0 } }",
-        "fn main() -> u8 { fix zero: u8 = 0\nmatch false { true => 1 / zero\nfalse => false }\nif false { 1 / zero }\nreturn 0 }",
-        "fn main() -> u8 { fix zero: u8 = 0\nreturn matchexpr false { true => 1 / zero\nfalse => matchexpr 123 { _ => 0 } } }",
+        "fn run(zero: u8) -> u8 {\nmatch 1 / zero { _ => {} }\nreturn 0 }",
+        "fn run(zero: u8) -> u8 {\nmatch true { true => 1 / zero\nfalse => 0 }\nreturn 0 }",
+        "fn run(zero: u8) -> u8 {\nreturn matchexpr 1 / zero { _ => 0 } }",
+        "fn run(zero: u8) -> u8 {\nreturn matchexpr true { true => 1 / zero\nfalse => 0 } }",
+        "fn run(zero: u8) -> u8 {\nmatch false { true => 1 / zero\nfalse => false }\nif false { 1 / zero }\nreturn 0 }",
+        "fn run(zero: u8) -> u8 {\nreturn matchexpr false { true => 1 / zero\nfalse => matchexpr 123 { _ => 0 } } }",
     ];
     let directory = TemporaryDirectory::new();
     let inputs: Vec<_> = sources
@@ -115,6 +115,8 @@ fn discarded_expressions_and_match_targets_keep_panics_and_branch_selection() {
         .enumerate()
         .map(|(index, source)| {
             let path = directory.0.join(format!("{index}.c"));
+            // Pass zero at runtime so these cases exercise evaluation, not static rejection.
+            let source = format!("{source}\nfn main() -> u8 {{ return run(0) }}");
             fs::write(&path, suz::compile(source.as_bytes()).unwrap()).unwrap();
             (index, path)
         })
