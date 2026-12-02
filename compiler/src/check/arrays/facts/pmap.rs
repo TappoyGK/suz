@@ -256,6 +256,91 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
     }
 }
 
+impl<K: Ord + Clone, V: Clone + PartialEq> PMap<K, V> {
+    /// 共有部分木を `Rc::ptr_eq` で飛ばし、2 つの木で有無または値が異なるキーだけを O(k log n) で収集する。
+    pub(super) fn diff_keys(&self, other: &Self, out: &mut std::collections::BTreeSet<K>) {
+        fn collect_all<K: Ord + Clone, V>(
+            node: &Rc<PMapNode<K, V>>,
+            out: &mut std::collections::BTreeSet<K>,
+        ) {
+            if let Some(l) = node.left.as_ref() {
+                collect_all(l, out);
+            }
+            out.insert(node.key.clone());
+            if let Some(r) = node.right.as_ref() {
+                collect_all(r, out);
+            }
+        }
+        fn join_trees<K: Ord + Clone, V: Clone>(
+            key: K,
+            val: V,
+            left: Option<Rc<PMapNode<K, V>>>,
+            right: Option<Rc<PMapNode<K, V>>>,
+        ) -> Rc<PMapNode<K, V>> {
+            let lh = PMap::node_height(left.as_ref());
+            let rh = PMap::node_height(right.as_ref());
+            if lh > rh + 1 {
+                let l = left.unwrap();
+                let new_r = join_trees(key, val, l.right.clone(), right);
+                PMap::balance(l.key.clone(), l.val.clone(), l.left.clone(), Some(new_r))
+            } else if rh > lh + 1 {
+                let r = right.unwrap();
+                let new_l = join_trees(key, val, left, r.left.clone());
+                PMap::balance(r.key.clone(), r.val.clone(), Some(new_l), r.right.clone())
+            } else {
+                PMap::make_node(key, val, left, right)
+            }
+        }
+        type SplitResult<K, V> = (
+            Option<Rc<PMapNode<K, V>>>,
+            Option<V>,
+            Option<Rc<PMapNode<K, V>>>,
+        );
+        fn split_by_key<K: Ord + Clone, V: Clone>(
+            node: Option<&Rc<PMapNode<K, V>>>,
+            key: &K,
+        ) -> SplitResult<K, V> {
+            let Some(n) = node else {
+                return (None, None, None);
+            };
+            match key.cmp(&n.key) {
+                std::cmp::Ordering::Equal => (n.left.clone(), Some(n.val.clone()), n.right.clone()),
+                std::cmp::Ordering::Less => {
+                    let (ll, val, lr) = split_by_key(n.left.as_ref(), key);
+                    let right = join_trees(n.key.clone(), n.val.clone(), lr, n.right.clone());
+                    (ll, val, Some(right))
+                }
+                std::cmp::Ordering::Greater => {
+                    let (rl, val, rr) = split_by_key(n.right.as_ref(), key);
+                    let left = join_trees(n.key.clone(), n.val.clone(), n.left.clone(), rl);
+                    (Some(left), val, rr)
+                }
+            }
+        }
+        fn diff_nodes<K: Ord + Clone, V: Clone + PartialEq>(
+            a: Option<&Rc<PMapNode<K, V>>>,
+            b: Option<&Rc<PMapNode<K, V>>>,
+            out: &mut std::collections::BTreeSet<K>,
+        ) {
+            match (a, b) {
+                (None, None) => {}
+                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => {}
+                (Some(a), None) => collect_all(a, out),
+                (None, Some(b)) => collect_all(b, out),
+                (Some(a), Some(b)) => {
+                    let (b_left, b_val, b_right) = split_by_key(Some(b), &a.key);
+                    if b_val.as_ref() != Some(&a.val) {
+                        out.insert(a.key.clone());
+                    }
+                    diff_nodes(a.left.as_ref(), b_left.as_ref(), out);
+                    diff_nodes(a.right.as_ref(), b_right.as_ref(), out);
+                }
+            }
+        }
+        diff_nodes(self.root.as_ref(), other.root.as_ref(), out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PMap, PMapNode};
@@ -297,5 +382,25 @@ mod tests {
             }
             assert_eq!(map.get(&(n * 2 + 1)), None);
         }
+    }
+
+    #[test]
+    fn pmap_diff_keys_collects_exact_symmetric_and_value_differences() {
+        let mut a = PMap::default();
+        for i in 0..64usize {
+            a = a.insert(i, i * 10);
+        }
+        let mut b = a.clone();
+        b = b.remove(&3);
+        b = b.remove(&40);
+        b = b.insert(17, 999);
+        b = b.insert(100, 1000);
+        let mut diff = std::collections::BTreeSet::new();
+        a.diff_keys(&b, &mut diff);
+        let expected: std::collections::BTreeSet<usize> = [3, 17, 40, 100].into_iter().collect();
+        assert_eq!(diff, expected);
+        let mut same_diff = std::collections::BTreeSet::new();
+        a.diff_keys(&a, &mut same_diff);
+        assert!(same_diff.is_empty());
     }
 }

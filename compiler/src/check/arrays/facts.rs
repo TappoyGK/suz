@@ -12,13 +12,7 @@ pub(in crate::check) use terms::{Affine, Origins, Term};
 use crate::ast::{ComparisonOperator, Location};
 use pmap::PMap;
 use predicates::Predicate;
-use std::{
-    cell::{OnceCell, RefCell},
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    rc::Rc,
-};
-
-type BoundsCache = BTreeMap<Term, (Option<i128>, Option<i128>)>;
+use std::{cell::OnceCell, rc::Rc};
 
 #[derive(Clone, Default, Debug)]
 struct ExtraFacts {
@@ -27,7 +21,6 @@ struct ExtraFacts {
     local_counts: PMap<usize, u32>,
     /// 共有参照先・配列要素に依存する述語の個数（0 なら `forget_shared` を O(1) で打ち切る）。
     shared_count: usize,
-    bounds_cache: RefCell<Option<Rc<BoundsCache>>>,
 }
 
 impl ExtraFacts {
@@ -103,7 +96,7 @@ impl PendingJoin {
 /// 辺の逆向き索引と関係項・PathDim 根の補助索引（1 ポインタにまとめて `Facts` のスタック幅を抑える）。
 #[derive(Clone, Default, Debug)]
 struct EdgeIndices {
-    rev_edges: PMap<(Term, Term), ()>,
+    rev_edges: PMap<(Term, Term), Edge>,
     relational_terms: PMap<Term, ()>,
     path_dim_roots: PMap<usize, ()>,
 }
@@ -134,18 +127,6 @@ impl Facts {
     fn materialize_mut(&mut self) {
         if let Some(pending) = self.pending_join.take() {
             *self = pending.resolve().clone();
-        }
-    }
-
-    fn invalidate_bounds_cache(&mut self) {
-        if let Some(extra) = &mut self.extra
-            && extra.bounds_cache.borrow().is_some()
-        {
-            if extra.predicates.is_empty() {
-                self.extra = None;
-            } else {
-                *Rc::make_mut(extra).bounds_cache.get_mut() = None;
-            }
         }
     }
 
@@ -209,11 +190,9 @@ impl Facts {
         {
             let rebuilt =
                 ExtraFacts::rebuild_from_kept(&extra.predicates, |_, p| !p.depends_on_shared);
-            let cache = extra.bounds_cache.borrow().clone();
-            if rebuilt.predicates.is_empty() && cache.is_none() {
+            if rebuilt.predicates.is_empty() {
                 self.extra = None;
             } else {
-                *rebuilt.bounds_cache.borrow_mut() = cache;
                 *extra = Rc::new(rebuilt);
             }
         }
@@ -223,7 +202,6 @@ impl Facts {
         self.materialize_mut();
         if self.nonneg_locals.get(&id).is_none() {
             self.nonneg_locals = self.nonneg_locals.insert(id, ());
-            self.invalidate_bounds_cache();
         }
     }
 
@@ -235,7 +213,6 @@ impl Facts {
         } else {
             self.range_locals.push((id, lo, hi));
         }
-        self.invalidate_bounds_cache();
         if lo >= 0 {
             self.mark_nonneg(id);
         }
@@ -286,20 +263,17 @@ impl Facts {
         {
             return;
         }
-        self.index_edge(&key.0, &key.1);
-        self.edges = self.edges.insert(key, Edge { bound, origins });
-        self.invalidate_bounds_cache();
+        let edge = Edge { bound, origins };
+        self.index_edge(&key.0, &key.1, edge.clone());
+        self.edges = self.edges.insert(key, edge);
     }
 
-    fn index_edge(&mut self, u: &Term, v: &Term) {
+    fn index_edge(&mut self, u: &Term, v: &Term, edge: Edge) {
         let idx = Rc::make_mut(
             self.indices
                 .get_or_insert_with(|| Rc::new(EdgeIndices::default())),
         );
-        let rev_key = (v.clone(), u.clone());
-        if idx.rev_edges.get(&rev_key).is_none() {
-            idx.rev_edges = idx.rev_edges.insert(rev_key, ());
-        }
+        idx.rev_edges = idx.rev_edges.insert((v.clone(), u.clone()), edge);
         if *u != Term::Zero && *v != Term::Zero {
             if idx.relational_terms.get(u).is_none() {
                 idx.relational_terms = idx.relational_terms.insert(u.clone(), ());
@@ -317,10 +291,12 @@ impl Facts {
         }
     }
 
-    pub(super) fn for_each_incoming(&self, target: &Term, f: &mut impl FnMut(&Term)) {
+    fn for_each_incoming(&self, target: &Term, f: &mut impl FnMut(&Term, &Edge)) {
         if let Some(idx) = &self.indices {
             idx.rev_edges
-                .for_each_matching(&mut |(ev, _)| ev.cmp(target), &mut |(_, eu), _| f(eu));
+                .for_each_matching(&mut |(ev, _)| ev.cmp(target), &mut |(_, eu), edge| {
+                    f(eu, edge)
+                });
         }
     }
 
@@ -385,99 +361,6 @@ impl Facts {
             }
             ComparisonOperator::NotEqual => {}
         }
-    }
-
-    /// 疎グラフの隣接リスト（`u -> [(v, Edge)]`）を構築する。
-    fn adjacency(&self) -> (Vec<Term>, Vec<Vec<(usize, Edge)>>) {
-        let mut terms_set = BTreeSet::new();
-        terms_set.insert(Term::Zero);
-        self.edges.for_each(&mut |(u, v), _| {
-            terms_set.insert(u.clone());
-            terms_set.insert(v.clone());
-        });
-        for &(id, _, _) in &self.range_locals {
-            terms_set.insert(Term::Local(id));
-        }
-        let terms: Vec<Term> = terms_set.into_iter().collect();
-        let n = terms.len();
-        let mut adj: Vec<Vec<(usize, Edge)>> = vec![Vec::new(); n];
-        let index_of = |t: &Term| terms.binary_search(t).unwrap();
-        let zero_idx = index_of(&Term::Zero);
-        for (i, term) in terms.iter().enumerate() {
-            if let Some((lo, hi)) = self.range_of(term) {
-                if let Some(neg_lo) = lo.checked_neg() {
-                    adj[zero_idx].push((
-                        i,
-                        Edge {
-                            bound: neg_lo,
-                            origins: Origins::Empty,
-                        },
-                    ));
-                }
-                adj[i].push((
-                    zero_idx,
-                    Edge {
-                        bound: hi,
-                        origins: Origins::Empty,
-                    },
-                ));
-            } else if self.is_implicit_nonneg(term) {
-                adj[zero_idx].push((
-                    i,
-                    Edge {
-                        bound: 0,
-                        origins: Origins::Empty,
-                    },
-                ));
-            }
-        }
-        self.edges.for_each(&mut |(u, v), edge| {
-            let ui = index_of(u);
-            let vi = index_of(v);
-            adj[ui].push((vi, edge.clone()));
-        });
-        (terms, adj)
-    }
-
-    /// 単一始点最短路（SPFA、緩和回数上限で負閉路でも必ず停止）。
-    fn shortest_from(start: usize, n: usize, adj: &[Vec<(usize, Edge)>]) -> Vec<Option<Edge>> {
-        let mut dist: Vec<Option<Edge>> = vec![None; n];
-        let mut in_queue = vec![false; n];
-        let mut relax_count = vec![0usize; n];
-        let mut queue = VecDeque::new();
-        dist[start] = Some(Edge {
-            bound: 0,
-            origins: Origins::Empty,
-        });
-        queue.push_back(start);
-        in_queue[start] = true;
-        while let Some(u) = queue.pop_front() {
-            in_queue[u] = false;
-            let Some(du) = dist[u].clone() else {
-                continue;
-            };
-            for (v, edge) in &adj[u] {
-                let Some(cand) = du.bound.checked_add(edge.bound) else {
-                    continue;
-                };
-                let better = match &dist[*v] {
-                    None => true,
-                    Some(cur) => cand < cur.bound,
-                };
-                if better && relax_count[*v] < n {
-                    dist[*v] = Some(Edge {
-                        bound: cand,
-                        origins: du.origins.merge(&edge.origins),
-                    });
-                    relax_count[*v] += 1;
-                    if !in_queue[*v] {
-                        queue.push_back(*v);
-                        in_queue[*v] = true;
-                    }
-                }
-            }
-        }
-        dist
     }
 
     /// `left <= right` が導けるなら、その根拠となった条件のソース位置を返す。
@@ -562,19 +445,16 @@ impl Facts {
         {
             return (base_lo, base_hi);
         }
-        let cache = if let Some(extra) = &this.extra {
-            let mut slot = extra.bounds_cache.borrow_mut();
-            if let Some(existing) = slot.as_ref() {
-                existing.clone()
-            } else {
-                let computed = Rc::new(this.compute_all_bounds());
-                *slot = Some(computed.clone());
-                computed
-            }
+        let c_lo = this
+            .local_from_zero_to(term, None)
+            .and_then(|e| e.bound.checked_neg());
+        let c_hi = if this.has_any_to_zero() {
+            this.local_forward_from(term)
+                .get(&Term::Zero)
+                .map(|e| e.bound)
         } else {
-            Rc::new(this.compute_all_bounds())
+            None
         };
-        let (c_lo, c_hi) = cache.get(term).copied().unwrap_or((None, None));
         let lo = match (base_lo, c_lo) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
@@ -584,37 +464,6 @@ impl Facts {
             (a, b) => a.or(b),
         };
         (lo, hi)
-    }
-
-    /// `Term::Zero` からの順方向・逆方向 SPFA 各 1 回で全頂点の定数上下限を一括計算する。
-    fn compute_all_bounds(&self) -> BoundsCache {
-        let (terms, adj) = self.adjacency();
-        let n = terms.len();
-        let Ok(zero_i) = terms.binary_search(&Term::Zero) else {
-            return BoundsCache::new();
-        };
-        // 順方向: 0 - term <= d  <=>  term >= -d
-        let from_zero = Self::shortest_from(zero_i, n, &adj);
-        // 逆方向グラフ: term -> 0 を 0 -> term へ反転して SPFA 1 回で全頂点の term - 0 <= d を求める。
-        let mut rev_adj: Vec<Vec<(usize, Edge)>> = vec![Vec::new(); n];
-        for (u, edges) in adj.iter().enumerate() {
-            for (v, edge) in edges {
-                rev_adj[*v].push((u, edge.clone()));
-            }
-        }
-        let to_zero = Self::shortest_from(zero_i, n, &rev_adj);
-        let mut out = BoundsCache::new();
-        for (i, term) in terms.into_iter().enumerate() {
-            if i == zero_i {
-                continue;
-            }
-            let lo = from_zero[i].as_ref().and_then(|e| e.bound.checked_neg());
-            let hi = to_zero[i].as_ref().map(|e| e.bound);
-            if lo.is_some() || hi.is_some() {
-                out.insert(term, (lo, hi));
-            }
-        }
-        out
     }
 
     /// `term + offset != 0` が導けるかを返す。
@@ -650,10 +499,8 @@ impl Facts {
     fn eliminate_term(&mut self, target: &Term, skip_removed: &[Term]) {
         let mut incoming: Vec<(Term, Edge)> = Vec::new();
         let mut outgoing: Vec<(Term, Edge)> = Vec::new();
-        self.for_each_incoming(target, &mut |eu| {
-            if eu != target
-                && let Some(edge) = self.get_edge(eu, target)
-            {
+        self.for_each_incoming(target, &mut |eu, edge| {
+            if eu != target {
                 incoming.push((eu.clone(), edge.clone()));
             }
         });
@@ -707,6 +554,48 @@ impl Facts {
                 },
             ));
         }
+        // 等式で結ばれた隣接項 `rep`（`rep - target <= b1` かつ `target - rep <= b2`、b1 + b2 == 0）が
+        // あれば、`target = rep - b1` で置換することで O(in * out) のクリーク生成を避け O(in + out) で同値消去できる。
+        let eq_rep = incoming.iter().find_map(|(u, e_in)| {
+            if skip_removed.contains(u) {
+                return None;
+            }
+            let (_, e_out) = outgoing.iter().find(|(v, _)| v == u)?;
+            if e_in.bound.checked_add(e_out.bound) == Some(0) {
+                Some((u.clone(), e_in.clone(), e_out.clone()))
+            } else {
+                None
+            }
+        });
+        if let Some((rep, e_rep_to_target, e_target_to_rep)) = eq_rep {
+            for (u, e1) in &incoming {
+                if skip_removed.contains(u) || u == &rep {
+                    continue;
+                }
+                if let Some(bound) = e1.bound.checked_add(e_target_to_rep.bound) {
+                    self.add_diff(
+                        u.clone(),
+                        rep.clone(),
+                        bound,
+                        e1.origins.merge(&e_target_to_rep.origins),
+                    );
+                }
+            }
+            for (v, e2) in &outgoing {
+                if skip_removed.contains(v) || v == &rep {
+                    continue;
+                }
+                if let Some(bound) = e_rep_to_target.bound.checked_add(e2.bound) {
+                    self.add_diff(
+                        rep.clone(),
+                        v.clone(),
+                        bound,
+                        e_rep_to_target.origins.merge(&e2.origins),
+                    );
+                }
+            }
+            return;
+        }
         for (u, e1) in &incoming {
             if skip_removed.contains(u) {
                 continue;
@@ -720,7 +609,6 @@ impl Facts {
                 }
             }
         }
-        self.invalidate_bounds_cache();
     }
 
     /// 特定の条件を満たす項を削除する（削除対象ノードのみ局所的に Fourier-Motzkin 消去する）。
@@ -751,11 +639,9 @@ impl Facts {
         {
             let rebuilt =
                 ExtraFacts::rebuild_from_kept(&extra.predicates, |_, p| !p.locals.contains(&id));
-            let cache = extra.bounds_cache.borrow().clone();
-            if rebuilt.predicates.is_empty() && cache.is_none() {
+            if rebuilt.predicates.is_empty() {
                 self.extra = None;
             } else {
-                *rebuilt.bounds_cache.borrow_mut() = cache;
                 *extra = Rc::new(rebuilt);
             }
         }
@@ -788,11 +674,9 @@ impl Facts {
             let rebuilt = ExtraFacts::rebuild_from_kept(&extra.predicates, |_, p| {
                 !p.locals.contains(&root_id)
             });
-            let cache = extra.bounds_cache.borrow().clone();
-            if rebuilt.predicates.is_empty() && cache.is_none() {
+            if rebuilt.predicates.is_empty() {
                 self.extra = None;
             } else {
-                *rebuilt.bounds_cache.borrow_mut() = cache;
                 *extra = Rc::new(rebuilt);
             }
         }
@@ -821,119 +705,6 @@ impl Facts {
                 ..Facts::default()
             },
         }
-    }
-
-    /// 複数経路の合流（実体化）：すべての経路で導ける条件のみを残す。
-    fn join_all_eager(paths: &[Facts]) -> Facts {
-        let resolved: Vec<&Facts> = paths.iter().map(Facts::resolved).collect();
-        let Some((&first, rest)) = resolved.split_first() else {
-            return Facts::default();
-        };
-        if rest.is_empty() {
-            return first.clone();
-        }
-        let nonneg_locals = if rest
-            .iter()
-            .all(|p| p.nonneg_locals.ptr_eq(&first.nonneg_locals))
-        {
-            first.nonneg_locals.clone()
-        } else {
-            let mut kept = Vec::new();
-            first.nonneg_locals.for_each(&mut |&id, _| {
-                if rest.iter().all(|p| p.nonneg_locals.get(&id).is_some()) {
-                    kept.push((id, ()));
-                }
-            });
-            PMap::from_sorted(kept)
-        };
-        let mut range_locals = first.range_locals.clone();
-        for p in rest {
-            range_locals.retain(|entry| p.range_locals.contains(entry));
-        }
-        let extra = first.extra.as_ref().and_then(|first_rc| {
-            if first_rc.predicates.is_empty() {
-                return None;
-            }
-            if rest.iter().all(|p| {
-                p.extra
-                    .as_ref()
-                    .is_some_and(|e| e.predicates.ptr_eq(&first_rc.predicates))
-            }) {
-                return Some(first_rc.clone());
-            }
-            let rebuilt = ExtraFacts::rebuild_from_kept(&first_rc.predicates, |expr, _| {
-                rest.iter().all(|p| p.has_predicate(expr).is_some())
-            });
-            (!rebuilt.predicates.is_empty()).then(|| Rc::new(rebuilt))
-        });
-        if resolved.iter().any(|f| f.edges.is_empty()) {
-            return Facts {
-                edges: PMap::default(),
-                indices: None,
-                nonneg_locals,
-                range_locals,
-                extra,
-                pending_join: None,
-            };
-        }
-        if rest.iter().all(|p| p.edges.ptr_eq(&first.edges)) {
-            return Facts {
-                edges: first.edges.clone(),
-                indices: first.indices.clone(),
-                nonneg_locals,
-                range_locals,
-                extra,
-                pending_join: None,
-            };
-        }
-        let mut joined = Facts {
-            edges: PMap::default(),
-            indices: None,
-            nonneg_locals,
-            range_locals,
-            extra,
-            pending_join: None,
-        };
-        // 全経路で完全に一致する辺は探索せずそのまま引き継ぐ。
-        let mut common_edges = Vec::new();
-        let mut changed_pairs: BTreeSet<(Term, Term)> = BTreeSet::new();
-        first.edges.for_each(&mut |(u, v), edge| {
-            if rest.iter().all(|p| p.get_edge(u, v) == Some(edge)) {
-                joined.index_edge(u, v);
-                common_edges.push(((u.clone(), v.clone()), edge.clone()));
-            } else {
-                changed_pairs.insert((u.clone(), v.clone()));
-            }
-        });
-        joined.edges = PMap::from_sorted(common_edges);
-        for p in rest {
-            p.edges.for_each(&mut |(u, v), _| {
-                if joined.get_edge(u, v).is_none() {
-                    changed_pairs.insert((u.clone(), v.clone()));
-                }
-            });
-        }
-        if changed_pairs.is_empty() {
-            return joined;
-        }
-        // 差分のある辺の端点について、全経路の最短距離の上限を局所探索で取る。
-        for (u, v) in &changed_pairs {
-            let mut max_bound: Option<i128> = None;
-            let mut origins = Origins::Empty;
-            let mut all_have = true;
-            for p in &resolved {
-                let Some(edge) = p.local_shortest(u, v, None) else {
-                    all_have = false;
-                    break;
-                };
-                max_bound = Some(max_bound.map_or(edge.bound, |m| m.max(edge.bound)));
-                origins = origins.merge(&edge.origins);
-            }
-            if all_have && let Some(bound) = max_bound {
-                joined.add_diff(u.clone(), v.clone(), bound, origins);
-            }
-        }
-        joined
     }
 }
 

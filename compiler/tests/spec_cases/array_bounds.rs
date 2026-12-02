@@ -862,23 +862,34 @@ fn many_integer_bindings_scale_linearly() {
     len_src.push_str("    }\n    return total\n}\nfn main() -> u8 { return 0 }\n");
     suz::check_source(len_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
 
-    // 4. 束縛と if 合流
-    let mut join_src = String::from("fn f(a: i64, flag: bool) -> i64 {\n");
+    // 4. 束縛ごとの if 合流（fix ni = len t; if ni > 0 { s +%= t.[ni - 1] }）
+    let mut len_if_src = String::from("fn f(t: .[i32]) -> i32 {\n    var s: i32 = 0\n");
     for i in 0..1000 {
-        join_src.push_str(&format!("    fix x{i} = a\n"));
+        len_if_src.push_str(&format!(
+            "    fix n{i} = len t\n    if n{i} > 0 {{ s +%= t.[n{i} - 1] }}\n"
+        ));
     }
-    join_src.push_str("    var r: i64 = 0\n    if flag { r = x0 } else { r = x999 }\n    return r\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(join_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    len_if_src.push_str("    return s\n}\nfn main() -> u8 { return 0 }\n");
+    suz::check_source(len_if_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
 
-    // 5. 束縛とクロージャ捕捉
-    let mut closure_src = String::from(
-        "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\n",
-    );
-    for i in 0..1000 {
-        closure_src.push_str(&format!("    fix x{i} = a\n"));
+    // 5. 束縛ごとの if 代入合流（fix xi = v; if c { v = xi }）
+    let mut assign_if_src =
+        String::from("fn f(init: i64, c: bool) -> i64 {\n    var v: i64 = init\n");
+    for i in 0..500 {
+        assign_if_src.push_str(&format!("    fix x{i} = v\n    if c {{ v = x{i} }}\n"));
     }
-    closure_src.push_str(
-        "    return run(fn [x0]() -> i64 { return x0 })\n}\nfn main() -> u8 { return 0 }\n",
+    assign_if_src.push_str("    return v\n}\nfn main() -> u8 { return 0 }\n");
+    suz::check_source(assign_if_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+
+    // 6. 束縛ごとのクロージャ捕捉
+    let mut closure_src = String::from(
+        "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\n    var total: i64 = 0\n",
     );
+    for i in 0..500 {
+        closure_src.push_str(&format!(
+            "    fix x{i} = a\n    total +%= run(fn [x{i}]() -> i64 {{ return x{i} }})\n"
+        ));
+    }
+    closure_src.push_str("    return total\n}\nfn main() -> u8 { return 0 }\n");
     suz::check_source(closure_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
 }

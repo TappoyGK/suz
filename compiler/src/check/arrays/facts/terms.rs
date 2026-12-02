@@ -1,6 +1,10 @@
 //! 差分制約グラフの頂点・アフィン式・根拠位置群。
 
 use crate::ast::Location;
+use std::rc::Rc;
+
+/// 診断の由来位置の上限（多数回の合流・推移で配列が肥大化して O(n^3) になるのを防ぐ）。
+const MAX_ORIGINS: usize = 16;
 
 /// 差分制約グラフの頂点。
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -42,23 +46,24 @@ impl Affine {
     }
 }
 
-/// 制約の根拠となった条件のソース位置群。0〜1 件ではヒープ確保を避ける。
+/// 制約の根拠となった条件のソース位置群。0〜1 件ではヒープ確保を避け、複数件は `Rc` で共有する。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(in crate::check) enum Origins {
     #[default]
     Empty,
     One(Location),
-    Many(Vec<Location>),
+    Many(Rc<Vec<Location>>),
 }
 
 impl Origins {
     pub fn from_vec(mut v: Vec<Location>) -> Self {
         v.sort_by_key(|l| (l.line, l.column));
         v.dedup();
+        v.truncate(MAX_ORIGINS);
         match v.len() {
             0 => Self::Empty,
             1 => Self::One(v[0]),
-            _ => Self::Many(v),
+            _ => Self::Many(Rc::new(v)),
         }
     }
 
@@ -70,7 +75,7 @@ impl Origins {
         match self {
             Self::Empty => Vec::new(),
             Self::One(l) => vec![*l],
-            Self::Many(v) => v.clone(),
+            Self::Many(v) => (**v).clone(),
         }
     }
 
@@ -81,11 +86,12 @@ impl Origins {
             (Self::One(a), Self::One(b)) if a == b => Self::One(*a),
             (Self::One(a), Self::One(b)) => {
                 if (a.line, a.column) <= (b.line, b.column) {
-                    Self::Many(vec![*a, *b])
+                    Self::Many(Rc::new(vec![*a, *b]))
                 } else {
-                    Self::Many(vec![*b, *a])
+                    Self::Many(Rc::new(vec![*b, *a]))
                 }
             }
+            (Self::Many(a), Self::Many(b)) if Rc::ptr_eq(a, b) => Self::Many(a.clone()),
             _ => {
                 let mut out = self.to_vec();
                 out.extend(other.to_vec());

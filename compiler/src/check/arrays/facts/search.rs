@@ -3,12 +3,109 @@
 //! 利用元: [`super`]。
 //! 主な対象規則: `[array.bounds-proof]`。
 
-use super::{Edge, Facts, Origins, PredExpr, Term};
+use super::{Edge, ExtraFacts, Facts, Origins, PMap, PredExpr, Term};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 
 impl Facts {
+    /// `Term::Zero` へ向かう辺（明示辺または型範囲の上界）が 1 つでも存在するかを O(log E) で判定する。
+    pub(super) fn has_any_to_zero(&self) -> bool {
+        if !self.range_locals.is_empty() {
+            return true;
+        }
+        let mut found = false;
+        self.for_each_incoming(&Term::Zero, &mut |_, _| found = true);
+        found
+    }
+
+    /// `end` へ到達可能な項からの最短路を逆向きに局所探索して求める（`Term::Zero` からは逆展開しない）。
+    pub(super) fn local_backward_from(&self, end: &Term) -> BTreeMap<Term, Edge> {
+        let mut dist: BTreeMap<Term, Edge> = BTreeMap::new();
+        let mut relax: BTreeMap<Term, usize> = BTreeMap::new();
+        let mut queue: VecDeque<Term> = VecDeque::new();
+        dist.insert(
+            end.clone(),
+            Edge {
+                bound: 0,
+                origins: Origins::Empty,
+            },
+        );
+        queue.push_back(end.clone());
+        let mut visited_cap = 16usize;
+        while let Some(v) = queue.pop_front() {
+            if v == Term::Zero {
+                continue;
+            }
+            let Some(dv) = dist.get(&v).cloned() else {
+                continue;
+            };
+            let implicit = if let Some((lo, _)) = self.range_of(&v) {
+                lo.checked_neg()
+            } else if self.is_implicit_nonneg(&v) {
+                Some(0)
+            } else {
+                None
+            };
+            if let Some(imp) = implicit
+                && let Some(cand) = dv.bound.checked_add(imp)
+                && dist.get(&Term::Zero).is_none_or(|cur| cand < cur.bound)
+            {
+                dist.insert(
+                    Term::Zero,
+                    Edge {
+                        bound: cand,
+                        origins: dv.origins.clone(),
+                    },
+                );
+            }
+            self.for_each_incoming(&v, &mut |u, edge| {
+                let Some(cand) = dv.bound.checked_add(edge.bound) else {
+                    return;
+                };
+                let better = match dist.get(u) {
+                    None => true,
+                    Some(cur) => cand < cur.bound,
+                };
+                if better {
+                    if *u == Term::Zero {
+                        dist.insert(
+                            Term::Zero,
+                            Edge {
+                                bound: cand,
+                                origins: dv.origins.merge(&edge.origins),
+                            },
+                        );
+                        return;
+                    }
+                    let count = relax.entry(u.clone()).or_insert(0);
+                    visited_cap = visited_cap.max(dist.len() + 1);
+                    if *count < visited_cap {
+                        *count += 1;
+                        dist.insert(
+                            u.clone(),
+                            Edge {
+                                bound: cand,
+                                origins: dv.origins.merge(&edge.origins),
+                            },
+                        );
+                        queue.push_back(u.clone());
+                    }
+                }
+            });
+        }
+        dist
+    }
     /// `start` から到達可能な項への最短路を局所的に求める（`Term::Zero` からは展開しない）。
+    /// `stop_target` が指定された場合は、その頂点へ `bound <= limit` の経路が見つかった時点で即座に打ち切る。
     pub(super) fn local_forward_from(&self, start: &Term) -> BTreeMap<Term, Edge> {
+        self.local_forward_from_until(start, None)
+    }
+
+    fn local_forward_from_until(
+        &self,
+        start: &Term,
+        stop_target: Option<(&Term, i128)>,
+    ) -> BTreeMap<Term, Edge> {
         let mut dist: BTreeMap<Term, Edge> = BTreeMap::new();
         let mut relax: BTreeMap<Term, usize> = BTreeMap::new();
         let mut queue: VecDeque<Term> = VecDeque::new();
@@ -55,13 +152,15 @@ impl Facts {
                     visited_cap = visited_cap.max(dist.len() + 1);
                     if *count < visited_cap {
                         *count += 1;
-                        dist.insert(
-                            v.clone(),
-                            Edge {
-                                bound: cand,
-                                origins: du.origins.merge(&edge.origins),
-                            },
-                        );
+                        let new_edge = Edge {
+                            bound: cand,
+                            origins: du.origins.merge(&edge.origins),
+                        };
+                        let reached = stop_target.is_some_and(|(t, lim)| v == *t && cand <= lim);
+                        dist.insert(v.clone(), new_edge);
+                        if reached {
+                            return dist;
+                        }
                         queue.push_back(v);
                     }
                 }
@@ -134,16 +233,11 @@ impl Facts {
                 }
                 best_zero = Some(edge);
             }
-            let mut preds: Vec<Term> = Vec::new();
-            self.for_each_incoming(&v, &mut |eu| preds.push(eu.clone()));
-            for u in preds {
-                let Some(edge) = self.get_edge(&u, &v) else {
-                    continue;
-                };
+            self.for_each_incoming(&v, &mut |u, edge| {
                 let Some(cand) = dv.bound.checked_add(edge.bound) else {
-                    continue;
+                    return;
                 };
-                let better = match dist.get(&u) {
+                let better = match dist.get(u) {
                     None => true,
                     Some(cur) => cand < cur.bound,
                 };
@@ -159,10 +253,10 @@ impl Facts {
                                 origins: dv.origins.merge(&edge.origins),
                             },
                         );
-                        queue.push_back(u);
+                        queue.push_back(u.clone());
                     }
                 }
-            }
+            });
         }
         best_zero
     }
@@ -177,8 +271,19 @@ impl Facts {
         if *start == Term::Zero {
             return self.local_from_zero_to(end, stop_at);
         }
-        let fwd = self.local_forward_from(start);
+        if let Some(limit) = stop_at
+            && let Some(direct) = self.get_edge(start, end)
+            && direct.bound <= limit
+        {
+            return Some(direct.clone());
+        }
+        let fwd = self.local_forward_from_until(start, stop_at.map(|lim| (end, lim)));
         let mut best = fwd.get(end).cloned();
+        if let Some(limit) = stop_at
+            && best.as_ref().is_some_and(|e| e.bound <= limit)
+        {
+            return best;
+        }
         if let Some(to_zero) = fwd.get(&Term::Zero)
             && let Some(from_zero) = self.local_from_zero_to(end, None)
             && let Some(cand) = to_zero.bound.checked_add(from_zero.bound)
@@ -294,5 +399,180 @@ impl Facts {
             }
         }
         out
+    }
+
+    /// 複数経路の合流（実体化）：すべての経路で導ける条件のみを残す。
+    pub(super) fn join_all_eager(paths: &[Facts]) -> Facts {
+        let resolved: Vec<&Facts> = paths.iter().map(Facts::resolved).collect();
+        let Some((&first, rest)) = resolved.split_first() else {
+            return Facts::default();
+        };
+        if rest.is_empty() {
+            return first.clone();
+        }
+        let nonneg_locals = if rest
+            .iter()
+            .all(|p| p.nonneg_locals.ptr_eq(&first.nonneg_locals))
+        {
+            first.nonneg_locals.clone()
+        } else {
+            let mut kept = Vec::new();
+            first.nonneg_locals.for_each(&mut |&id, _| {
+                if rest.iter().all(|p| p.nonneg_locals.get(&id).is_some()) {
+                    kept.push((id, ()));
+                }
+            });
+            PMap::from_sorted(kept)
+        };
+        let mut range_locals = first.range_locals.clone();
+        for p in rest {
+            range_locals.retain(|entry| p.range_locals.contains(entry));
+        }
+        let extra = first.extra.as_ref().and_then(|first_rc| {
+            if first_rc.predicates.is_empty() {
+                return None;
+            }
+            if rest.iter().all(|p| {
+                p.extra
+                    .as_ref()
+                    .is_some_and(|e| e.predicates.ptr_eq(&first_rc.predicates))
+            }) {
+                return Some(first_rc.clone());
+            }
+            let rebuilt = ExtraFacts::rebuild_from_kept(&first_rc.predicates, |expr, _| {
+                rest.iter().all(|p| p.has_predicate(expr).is_some())
+            });
+            (!rebuilt.predicates.is_empty()).then(|| Rc::new(rebuilt))
+        });
+        if resolved.iter().any(|f| f.edges.is_empty()) {
+            return Facts {
+                edges: PMap::default(),
+                indices: None,
+                nonneg_locals,
+                range_locals,
+                extra,
+                pending_join: None,
+            };
+        }
+        if rest.iter().all(|p| p.edges.ptr_eq(&first.edges)) {
+            return Facts {
+                edges: first.edges.clone(),
+                indices: first.indices.clone(),
+                nonneg_locals,
+                range_locals,
+                extra,
+                pending_join: None,
+            };
+        }
+        // 共有部分木を `Rc::ptr_eq` で飛ばし、経路間で差分のある辺だけを O(k log n) で抽出する。
+        let mut changed_pairs: BTreeSet<(Term, Term)> = BTreeSet::new();
+        for p in rest {
+            first.edges.diff_keys(&p.edges, &mut changed_pairs);
+        }
+        let mut joined = Facts {
+            edges: first.edges.clone(),
+            indices: first.indices.clone(),
+            nonneg_locals,
+            range_locals,
+            extra,
+            pending_join: None,
+        };
+        if changed_pairs.is_empty() {
+            return joined;
+        }
+        for key in &changed_pairs {
+            if joined.edges.get(key).is_some() {
+                joined.edges = joined.edges.remove(key);
+                if let Some(idx) = joined.indices.as_mut().map(Rc::make_mut) {
+                    idx.rev_edges = idx.rev_edges.remove(&(key.1.clone(), key.0.clone()));
+                }
+            }
+        }
+        // 差分辺の端点ごとに登場回数を数え、より多く共有される側（始点 u の順探索 or 終点 v の逆探索）を
+        // キャッシュして使い回すことで、星型グラフの代入合流でも探索回数を O(1) 頂点に抑える。
+        let mut src_count: BTreeMap<&Term, usize> = BTreeMap::new();
+        let mut dst_count: BTreeMap<&Term, usize> = BTreeMap::new();
+        for (u, v) in &changed_pairs {
+            if *u != Term::Zero {
+                *src_count.entry(u).or_insert(0) += 1;
+                *dst_count.entry(v).or_insert(0) += 1;
+            }
+        }
+        let has_to_zero: Vec<bool> = resolved.iter().map(|p| p.has_any_to_zero()).collect();
+        let mut fwd_cache: Vec<BTreeMap<Term, BTreeMap<Term, Edge>>> =
+            vec![BTreeMap::new(); resolved.len()];
+        let mut bwd_cache: Vec<BTreeMap<Term, BTreeMap<Term, Edge>>> =
+            vec![BTreeMap::new(); resolved.len()];
+        let mut zero_cache: Vec<BTreeMap<Term, Option<Edge>>> =
+            vec![BTreeMap::new(); resolved.len()];
+        for (u, v) in &changed_pairs {
+            let use_bwd = *u != Term::Zero
+                && dst_count.get(v).copied().unwrap_or(0) > src_count.get(u).copied().unwrap_or(0);
+            let mut max_bound: Option<i128> = None;
+            let mut origins = Origins::Empty;
+            let mut all_have = true;
+            for (idx, p) in resolved.iter().enumerate() {
+                let edge = if *u == Term::Zero {
+                    zero_cache[idx]
+                        .entry(v.clone())
+                        .or_insert_with(|| p.local_from_zero_to(v, None))
+                        .clone()
+                } else if *v == Term::Zero && !has_to_zero[idx] {
+                    None
+                } else if use_bwd {
+                    let bwd = bwd_cache[idx]
+                        .entry(v.clone())
+                        .or_insert_with(|| p.local_backward_from(v));
+                    let mut best = bwd.get(u).cloned();
+                    if has_to_zero[idx]
+                        && let Some(from_zero) = bwd.get(&Term::Zero)
+                    {
+                        let fwd = fwd_cache[idx]
+                            .entry(u.clone())
+                            .or_insert_with(|| p.local_forward_from(u));
+                        if let Some(to_zero) = fwd.get(&Term::Zero)
+                            && let Some(cand) = to_zero.bound.checked_add(from_zero.bound)
+                            && best.as_ref().is_none_or(|cur| cand < cur.bound)
+                        {
+                            best = Some(Edge {
+                                bound: cand,
+                                origins: to_zero.origins.merge(&from_zero.origins),
+                            });
+                        }
+                    }
+                    best
+                } else {
+                    let fwd = fwd_cache[idx]
+                        .entry(u.clone())
+                        .or_insert_with(|| p.local_forward_from(u));
+                    let mut best = fwd.get(v).cloned();
+                    if let Some(to_zero) = fwd.get(&Term::Zero) {
+                        let from_zero = zero_cache[idx]
+                            .entry(v.clone())
+                            .or_insert_with(|| p.local_from_zero_to(v, None));
+                        if let Some(fz) = from_zero
+                            && let Some(cand) = to_zero.bound.checked_add(fz.bound)
+                            && best.as_ref().is_none_or(|cur| cand < cur.bound)
+                        {
+                            best = Some(Edge {
+                                bound: cand,
+                                origins: to_zero.origins.merge(&fz.origins),
+                            });
+                        }
+                    }
+                    best
+                };
+                let Some(edge) = edge else {
+                    all_have = false;
+                    break;
+                };
+                max_bound = Some(max_bound.map_or(edge.bound, |m| m.max(edge.bound)));
+                origins = origins.merge(&edge.origins);
+            }
+            if all_have && let Some(bound) = max_bound {
+                joined.add_diff(u.clone(), v.clone(), bound, origins);
+            }
+        }
+        joined
     }
 }
