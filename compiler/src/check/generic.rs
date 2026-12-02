@@ -123,6 +123,8 @@ pub(super) struct Instances {
     pub named_cursor: usize,
     pub checked_instances: BTreeSet<usize>,
     pub analyzed_functions: BTreeMap<usize, std::rc::Rc<Analysis>>,
+    /// 匿名汎用 `int` を対象とする `match` / `matchexpr` の位置（具体化時に `_` を許容する）。
+    pub symbolic_match_locations: BTreeSet<Location>,
 }
 impl Instances {
     // [runtime.num-monomorphize] 宣言した関数の番号を先頭に置き、具体化には別の番号を付ける。

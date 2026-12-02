@@ -490,26 +490,33 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             let name = format!("suz_cmp_{index}");
             let ty = target.ty;
             let target = expression(target, context);
-            let mut result = expression(&arms.last().unwrap().1, context);
-            for (pattern, value) in arms[..arms.len() - 1].iter().rev() {
-                let pattern = expression(pattern.as_ref().unwrap(), context);
-                let condition = super::expressions::equality(ty, &name, &pattern);
-                result = format!("({condition} ? {} : {result})", expression(value, context));
+            let mut result = String::new();
+            write!(result, "({name} = {target}, ").unwrap();
+            for (pattern, value) in &arms[..arms.len() - 1] {
+                let condition = match_condition(ty, &name, pattern, context);
+                let arm_value = expression(value, context);
+                write!(result, "({condition} ? {arm_value} : ").unwrap();
             }
-            format!("({name} = {target}, {result})")
+            result.push_str(&expression(&arms.last().unwrap().1, context));
+            for _ in 0..arms.len() - 1 {
+                result.push(')');
+            }
+            result.push(')');
+            result
         }
         Value::If {
             ref branches,
             ref otherwise,
         } => {
-            let mut result = expression(otherwise, context);
-            for (condition, value) in branches.iter().rev() {
-                result = format!(
-                    "({} ? {} : {})",
-                    expression(condition, context),
-                    expression(value, context),
-                    result
-                );
+            let mut result = String::new();
+            for (condition, value) in branches {
+                let cond = expression(condition, context);
+                let val = expression(value, context);
+                write!(result, "({cond} ? {val} : ").unwrap();
+            }
+            result.push_str(&expression(otherwise, context));
+            for _ in 0..branches.len() {
+                result.push(')');
             }
             result
         }
@@ -596,6 +603,54 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             format!("(-INT64_C({}))", -value)
         }
         Value::Integer { value, .. } => value.to_string(),
+    }
+}
+
+pub(super) fn match_condition(
+    ty: crate::ast::Type,
+    target: &str,
+    pattern: &crate::check::ir::CheckedMatchPattern,
+    context: &mut ExpressionContext,
+) -> String {
+    use crate::ast::Type;
+    use crate::check::ir::CheckedMatchPattern;
+    match pattern {
+        CheckedMatchPattern::Value(pat) => {
+            let pat = expression(pat, context);
+            equality(ty, target, &pat)
+        }
+        CheckedMatchPattern::Range {
+            start,
+            end,
+            inclusive,
+            omit_start,
+            omit_end,
+        } => {
+            let lo = (!*omit_start).then(|| {
+                let s = expression(start, context);
+                if ty == Type::Exact {
+                    format!("suz_exact_compare({target}, {s}) >= 0")
+                } else {
+                    format!("{target} >= {s}")
+                }
+            });
+            let hi = (!*omit_end).then(|| {
+                let e = expression(end, context);
+                let op = if *inclusive { "<=" } else { "<" };
+                if ty == Type::Exact {
+                    format!("suz_exact_compare({target}, {e}) {op} 0")
+                } else {
+                    format!("{target} {op} {e}")
+                }
+            });
+            match (lo, hi) {
+                (Some(a), Some(b)) => format!("({a} && {b})"),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => "1".into(),
+            }
+        }
+        CheckedMatchPattern::Wildcard => unreachable!("wildcard match arm is always final"),
     }
 }
 

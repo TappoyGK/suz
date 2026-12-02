@@ -463,8 +463,15 @@ impl Walk<'_> {
                 self.expr(target);
                 let mut values = Values::new();
                 for (pattern, value) in arms {
-                    if let Some(p) = pattern {
-                        self.expr(p);
+                    match pattern {
+                        crate::check::ir::CheckedMatchPattern::Wildcard => {}
+                        crate::check::ir::CheckedMatchPattern::Value(p) => {
+                            self.expr(p);
+                        }
+                        crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
+                            self.expr(start);
+                            self.expr(end);
+                        }
                     }
                     merge(&mut values, self.expr(value));
                 }
@@ -739,8 +746,15 @@ impl Walk<'_> {
                 CheckedStatement::Match { target, arms, .. } => {
                     self.expr(target);
                     for (pattern, body) in arms {
-                        if let Some(p) = pattern {
-                            self.expr(p);
+                        match pattern {
+                            crate::check::ir::CheckedMatchPattern::Wildcard => {}
+                            crate::check::ir::CheckedMatchPattern::Value(p) => {
+                                self.expr(p);
+                            }
+                            crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
+                                self.expr(start);
+                                self.expr(end);
+                            }
                         }
                         self.statements(body);
                     }

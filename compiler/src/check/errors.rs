@@ -194,40 +194,46 @@ fn branches(
     let mut next_id = result_id + 1;
     let mut checked_arms = Vec::new();
     for (index, arm) in arms.iter().enumerate() {
-        let pattern = if let Some(pattern) = &arm.pattern {
-            let ExpressionKind::Variant { enum_name, variant } = &pattern.kind else {
-                return Err(invalid(pattern.location, "expected an error variant"));
-            };
-            let ty = scope
-                .enums
-                .iter()
-                .find(|e| e.name == *enum_name && e.ty.is_error)
-                .ok_or_else(|| invalid(pattern.location, "expected an error type"))?;
-            let variant = ty
-                .variants
-                .iter()
-                .position(|name| name == variant)
-                .ok_or_else(|| invalid(pattern.location, "unknown error variant"))?;
-            let value = ErrorVariant {
-                type_id: ty.ty.id,
-                variant,
-            };
-            if !remaining.remove(&value) {
-                return Err(invalid(
-                    pattern.location,
-                    "error pattern is duplicated or not returned by this call",
-                ));
+        let pattern = match &arm.pattern {
+            crate::ast::MatchPattern::Value(pattern) => {
+                let ExpressionKind::Variant { enum_name, variant } = &pattern.kind else {
+                    return Err(invalid(pattern.location, "expected an error variant"));
+                };
+                let ty = scope
+                    .enums
+                    .iter()
+                    .find(|e| e.name == *enum_name && e.ty.is_error)
+                    .ok_or_else(|| invalid(pattern.location, "expected an error type"))?;
+                let variant = ty
+                    .variants
+                    .iter()
+                    .position(|name| name == variant)
+                    .ok_or_else(|| invalid(pattern.location, "unknown error variant"))?;
+                let value = ErrorVariant {
+                    type_id: ty.ty.id,
+                    variant,
+                };
+                if !remaining.remove(&value) {
+                    return Err(invalid(
+                        pattern.location,
+                        "error pattern is duplicated or not returned by this call",
+                    ));
+                }
+                Some(value)
             }
-            Some(value)
-        } else {
-            if index + 1 != arms.len() || remaining.is_empty() {
-                return Err(invalid(
-                    arm.location,
-                    "_ must be the final arm and cover remaining errors",
-                ));
+            crate::ast::MatchPattern::Wildcard => {
+                if index + 1 != arms.len() || remaining.is_empty() {
+                    return Err(invalid(
+                        arm.location,
+                        "_ must be the final arm and cover remaining errors",
+                    ));
+                }
+                remaining.clear();
+                None
             }
-            remaining.clear();
-            None
+            crate::ast::MatchPattern::Range { .. } => {
+                return Err(invalid(arm.location, "expected an error variant"));
+            }
         };
         let mut local = scope.clone();
         let body = match &arm.body {

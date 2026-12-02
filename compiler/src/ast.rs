@@ -178,11 +178,33 @@ impl Function {
     }
 }
 
-/// matchの一つの分岐。patternがNoneならそれ以外の分岐。
+/// matchの一つのパターン。Wildcardは`_`、Valueは個別定数、Rangeは`LO..=HI`または`LO..<HI`。
+#[derive(Clone)]
+pub(crate) enum MatchPattern {
+    Wildcard,
+    Value(Expression),
+    Range {
+        start: Box<Expression>,
+        end: Box<Expression>,
+        inclusive: bool,
+    },
+}
+
+impl MatchPattern {
+    pub fn height(&self) -> usize {
+        match self {
+            Self::Wildcard => 0,
+            Self::Value(expr) => expr.height,
+            Self::Range { start, end, .. } => start.height.max(end.height),
+        }
+    }
+}
+
+/// matchの一つの分岐。
 /// 本体は文の列または値の式であり、Tで区別する。
 #[derive(Clone)]
 pub(crate) struct MatchArm<T = Vec<Statement>> {
-    pub pattern: Option<Expression>,
+    pub pattern: MatchPattern,
     pub location: Location,
     pub body: T,
 }

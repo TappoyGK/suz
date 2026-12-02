@@ -24,23 +24,58 @@ use crate::{
 
 pub(in crate::check) fn record_match_arm(
     target: &CheckedExpression,
-    pattern: &CheckedExpression,
+    pattern: &crate::check::ir::CheckedMatchPattern,
     location: Location,
     scope: &Scope,
 ) {
     let Some(t) = affine(target, scope) else {
         return;
     };
-    let Some(c) = constant(pattern) else {
-        return;
-    };
-    scope.array_bounds.facts.borrow_mut().add_comparison(
-        &t,
-        ComparisonOperator::Equal,
-        &Affine::constant(c),
-        false,
-        location,
-    );
+    match pattern {
+        crate::check::ir::CheckedMatchPattern::Wildcard => {}
+        crate::check::ir::CheckedMatchPattern::Value(expr) => {
+            let Some(c) = constant(expr) else {
+                return;
+            };
+            scope.array_bounds.facts.borrow_mut().add_comparison(
+                &t,
+                ComparisonOperator::Equal,
+                &Affine::constant(c),
+                false,
+                location,
+            );
+        }
+        crate::check::ir::CheckedMatchPattern::Range {
+            start,
+            end,
+            inclusive,
+            ..
+        } => {
+            if let Some(s) = constant(start) {
+                scope.array_bounds.facts.borrow_mut().add_comparison(
+                    &t,
+                    ComparisonOperator::GreaterEqual,
+                    &Affine::constant(s),
+                    false,
+                    location,
+                );
+            }
+            if let Some(e) = constant(end) {
+                let op = if *inclusive {
+                    ComparisonOperator::LessEqual
+                } else {
+                    ComparisonOperator::Less
+                };
+                scope.array_bounds.facts.borrow_mut().add_comparison(
+                    &t,
+                    op,
+                    &Affine::constant(e),
+                    false,
+                    location,
+                );
+            }
+        }
+    }
 }
 
 /// `Exact` 式が `0 <= expr` を満たすかを判定し、根拠位置を返す。

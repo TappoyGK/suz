@@ -178,12 +178,7 @@ fn statement_height(statement: &Statement) -> usize {
             .unwrap_or(0),
         Statement::Match { target, arms, .. } => target.height.max(
             arms.iter()
-                .map(|a| {
-                    a.pattern
-                        .as_ref()
-                        .map_or(0, |v| v.height)
-                        .max(block_height(&a.body))
-                })
+                .map(|a| a.pattern.height().max(block_height(&a.body)))
                 .max()
                 .unwrap_or(0),
         ),
@@ -269,11 +264,7 @@ fn kind_height(kind: &ExpressionKind) -> usize {
         Block { statements, value } => block_height(statements).max(1 + value.height),
         Match { target, arms } => target.height.max(
             arms.iter()
-                .map(|a| {
-                    a.body
-                        .height
-                        .max(a.pattern.as_ref().map_or(0, |v| v.height))
-                })
+                .map(|a| a.body.height.max(a.pattern.height()))
                 .max()
                 .unwrap_or(0),
         ),

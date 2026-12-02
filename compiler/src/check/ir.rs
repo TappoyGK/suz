@@ -93,6 +93,20 @@ pub(crate) struct CheckedFor {
 }
 
 /// メモリ効率を高めるため、大きな列挙子の式をBoxに置き、全ての文の格納サイズを抑える。
+/// 検査済みmatchのパターン。範囲パターンは境界証明のため両端を保持し、生成Cで省略できる端をフラグで示す。
+#[derive(Clone)]
+pub(crate) enum CheckedMatchPattern {
+    Wildcard,
+    Value(CheckedExpression),
+    Range {
+        start: Box<CheckedExpression>,
+        end: Box<CheckedExpression>,
+        inclusive: bool,
+        omit_start: bool,
+        omit_end: bool,
+    },
+}
+
 /// 失敗時returnの式は、検査中に作ったBoxをそのまま使う。
 #[derive(Clone)]
 pub(crate) enum CheckedStatement {
@@ -134,7 +148,7 @@ pub(crate) enum CheckedStatement {
     Match {
         id: usize,
         target: CheckedExpression,
-        arms: Vec<(Option<CheckedExpression>, Vec<CheckedStatement>)>,
+        arms: Vec<(CheckedMatchPattern, Vec<CheckedStatement>)>,
         pattern_warnings: Vec<Location>,
     },
     For(Box<CheckedFor>),
@@ -564,7 +578,7 @@ pub(crate) enum Value {
     },
     Match {
         target: Box<CheckedExpression>,
-        arms: Vec<(Option<CheckedExpression>, CheckedExpression)>,
+        arms: Vec<(CheckedMatchPattern, CheckedExpression)>,
         pattern_warnings: Vec<Location>,
     },
     IntegerArithmetic {

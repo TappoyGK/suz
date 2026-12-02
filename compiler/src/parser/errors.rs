@@ -35,13 +35,22 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         let arms = self.match_arms(Self::error_arm)?;
         for arm in &arms {
-            if let Some(pattern) = &arm.pattern
-                && !matches!(pattern.kind, ExpressionKind::Variant { .. })
-            {
-                return Err(pattern.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("err.or-error", "error patterns must be variants or _"),
-                ));
+            match &arm.pattern {
+                crate::ast::MatchPattern::Wildcard => {}
+                crate::ast::MatchPattern::Value(pattern)
+                    if matches!(pattern.kind, ExpressionKind::Variant { .. }) => {}
+                crate::ast::MatchPattern::Value(pattern) => {
+                    return Err(pattern.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("err.or-error", "error patterns must be variants or _"),
+                    ));
+                }
+                crate::ast::MatchPattern::Range { .. } => {
+                    return Err(arm.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("err.or-error", "error patterns must be variants or _"),
+                    ));
+                }
             }
         }
         Ok(FailureHandler::Errors(Box::new(crate::ast::ErrorHandler {

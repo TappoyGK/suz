@@ -142,6 +142,187 @@ fn main() -> u8 {
 }
 ```
 
+### flow-168 整数とcharの範囲パターンで分岐する
+- 主根拠：`[match.pattern]`
+- 補助根拠：`[match.exhaustive]`、`[char.range]`
+- 結果：正常終了
+
+固定幅整数（半開区間 `128..<256` を含む）と `char`（サロゲート領域をまたぐ `\u{d7ff}..=\u{e000}` を含む）の範囲パターンで分岐できる。
+
+```suz
+fn classify_u8(x: u8) -> u8 {
+    return matchexpr x {
+        0..<128 => 1
+        128..<256 => 2
+    }
+}
+
+fn classify_char(c: char) -> u8 {
+    return matchexpr c {
+        \a..=\z => 1
+        \u{d7ff}..=\u{e000} => 2
+        _ => 3
+    }
+}
+
+fn main() -> u8 {
+    if classify_u8(127) == 1 && classify_u8(255) == 2 && classify_char(\m) == 1 && classify_char(\u{e000}) == 2 && classify_char(\A) == 3 {
+        return 0
+    }
+    return 1
+}
+```
+
+### flow-169 範囲パターンの重複を拒否する
+- 主根拠：`[match.pattern]`
+- 結果：コンパイルエラー `[match.pattern]` 5:9
+
+`0..=7` と `7..<10` は値 `7` で重複するため拒否する。
+
+```suz
+fn main() -> u8 {
+    fix x: u8 = 7
+    match x {
+        0..=7 => { return 1 }
+        7..<10 => { return 2 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-170 空区間の範囲パターンを拒否する
+- 主根拠：`[match.pattern]`
+- 結果：コンパイルエラー `[match.pattern]` 4:9
+
+含まれる値が1つもない範囲パターン `5..<5` は拒否する。
+
+```suz
+fn main() -> u8 {
+    fix x: u8 = 5
+    match x {
+        5..<5 => { return 1 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-171 異なる値域制限型定数を範囲パターンの端点にすると拒否する
+- 主根拠：`[match.pattern]`
+- 補助根拠：`[range.match]`
+- 結果：コンパイルエラー `[match.pattern]` 8:9
+
+対象と異なる名前付き値域制限型の定数を直接範囲パターンの端点にすると拒否する。
+
+```suz
+range Note: u8 = 0..=127
+range Velocity: u8 = 0..=127
+fix LOUD: Velocity = 100
+
+fn main() -> u8 {
+    fix n: Note = 100
+    match n {
+        LOUD..=127 => { return 1 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-172 textのmatchで範囲パターンを拒否する
+- 主根拠：`[match.pattern]`
+- 結果：コンパイルエラー `[match.pattern]` 4:9
+
+`text` や `symbol` を対象とする `match` では範囲パターンを書けない。
+
+```suz
+fn main() -> u8 {
+    fix s: text = "a"
+    match s {
+        "a"..="z" => { return 1 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-175 宣言値域の外にはみ出す範囲パターンを拒否する
+- 主根拠：`[match.pattern]`
+- 補助根拠：`[range.match]`
+- 結果：コンパイルエラー `[match.pattern]` 6:9
+
+宣言された値域の外にはみ出す範囲パターンは黙って切り詰めず拒否する。
+
+```suz
+range Note: u8 = 0..=127
+
+fn main() -> u8 {
+    fix n: Note = 0
+    match n {
+        100..=128 => { return 1 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-176 逆転区間の範囲パターンを拒否する
+- 主根拠：`[match.pattern]`
+- 結果：コンパイルエラー `[match.pattern]` 4:9
+
+下端が上端より大きい逆転区間の範囲パターンは拒否する。
+
+```suz
+fn main() -> u8 {
+    fix x: u8 = 5
+    match x {
+        10..=5 => { return 1 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-177 charの範囲パターンと個別値の重複を拒否する
+- 主根拠：`[match.pattern]`
+- 補助根拠：`[char.range]`
+- 結果：コンパイルエラー `[match.pattern]` 5:9
+
+`\a..=\z` と `\m` は値 `\m` で重複するため拒否する。
+
+```suz
+fn main() -> u8 {
+    fix c: char = \m
+    match c {
+        \a..=\z => { return 1 }
+        \m => { return 2 }
+        _ => { return 0 }
+    }
+}
+```
+
+### flow-178 C固有整数型の範囲パターンで分岐する
+- 主根拠：`[match.pattern]`
+- 補助根拠：`[match.exhaustive]`、`[ffi.literal-range]`
+- 結果：正常終了
+
+C固有整数型を対象とする `match`・`matchexpr` で範囲パターンと末尾の `_` により分岐できる。
+
+```suz
+fn classify(x: _int) -> u8 {
+    return matchexpr x {
+        -10..<0 => 1
+        0..=10 => 2
+        _ => 3
+    }
+}
+
+fn main() -> u8 {
+    fix a: _int = -1
+    fix b: _int = 10
+    fix c: _int = 11
+    if classify(a) == 1 && classify(b) == 2 && classify(c) == 3 {
+        return 0
+    }
+    return 1
+}
+```
+
 ### flow-026 boolの全値を網羅するmatchexpr
 - 主根拠：`[match.exhaustive]`
 - 補助根拠：`[match.value]`
@@ -193,7 +374,7 @@ fn main() -> u8 {
 - 主根拠：`[match.exhaustive]`
 - 結果：コンパイルエラー `[match.exhaustive]` 2:5
 
-整数matchには最後の_が必要。
+全値を覆わない整数matchには最後の_が必要。
 
 ```suz
 fn main() -> u8 {
@@ -218,6 +399,90 @@ fn main() -> u8 {
         Wave.Sine => {}
     }
     return 0
+}
+```
+
+### flow-173 charの全Unicodeスカラー値を範囲パターンで網羅して_を省略する
+- 主根拠：`[match.exhaustive]`
+- 補助根拠：`[char.range]`、`[match.pattern]`
+- 結果：正常終了
+
+`\u{0}..=\u{d7ff}` と `\u{e000}..=\u{10ffff}` でサロゲート領域を除く全Unicodeスカラー値を網羅でき、末尾の `_` を省略する。
+
+```suz
+fn half(c: char) -> u8 {
+    return matchexpr c {
+        \u{0}..=\u{d7ff} => 1
+        \u{e000}..=\u{10ffff} => 2
+    }
+}
+
+fn main() -> u8 {
+    if half(\u{d7ff}) == 1 && half(\u{e000}) == 2 && half(\u{10ffff}) == 2 {
+        return 0
+    }
+    return 1
+}
+```
+
+### flow-174 固定幅整数を範囲パターンで全網羅したときの到達不能な_を拒否する
+- 主根拠：`[match.exhaustive]`
+- 補助根拠：`[match.pattern]`
+- 結果：コンパイルエラー `[match.exhaustive]` 6:9
+
+`u8` の全値を覆っているときに末尾の `_` を書くと、到達不能な腕として拒否する。
+
+```suz
+fn main() -> u8 {
+    fix x: u8 = 0
+    match x {
+        0..=127 => { return 0 }
+        128..=255 => { return 1 }
+        _ => { return 2 }
+    }
+}
+```
+
+### flow-179 範囲パターンで全値を覆わず_を省略すると拒否する
+- 主根拠：`[match.exhaustive]`
+- 補助根拠：`[match.pattern]`
+- 結果：コンパイルエラー `[match.exhaustive]` 3:5
+
+範囲パターンで宣言値域に未網羅の区間が残る場合、末尾の `_` を省略すると拒否する。
+
+```suz
+fn main() -> u8 {
+    fix x: u8 = 0
+    match x {
+        0..<128 => { return 0 }
+        129..=255 => { return 1 }
+    }
+}
+```
+
+### flow-180 匿名汎用intのmatchは具体化で全値を覆っても末尾の_を受理する
+- 主根拠：`[match.exhaustive]`
+- 補助根拠：`[match.pattern]`
+- 結果：正常終了
+
+匿名汎用 `int` を対象とする `match` は末尾の `_` を必須とし、`u8` への具体化で全値を覆っても `_` を到達不能として拒否しない。
+
+```suz
+fn classify(x: int) -> u8 {
+    return matchexpr x {
+        0..=127 => 1
+        128..=255 => 2
+        _ => 3
+    }
+}
+
+fn main() -> u8 {
+    fix a: u8 = 200
+    fix b: u16 = 300
+    if classify(a) == 2 && classify(b) == 3 {
+        return 0
+    }
+    return 1
 }
 ```
 
