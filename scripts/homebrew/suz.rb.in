@@ -5,8 +5,8 @@ class Suz < Formula
   sha256 @SHA256@
   license any_of: ["MIT", "Apache-2.0"]
 
-  depends_on "llvm@23"
   depends_on arch: :arm64
+  depends_on "llvm@23"
   depends_on :macos
 
   on_macos do
@@ -16,7 +16,7 @@ class Suz < Formula
   def install
     libexec.install "suz"
     (bin/"suz").write_env_script libexec/"suz",
-      SUZ_CC: "${SUZ_CC:-#{Formula["llvm@23"].opt_bin}/clang}"
+      SUZ_CC: "${SUZ_CC:-#{formula_opt_bin("llvm@23")}/clang}"
   end
 
   test do
@@ -45,7 +45,7 @@ class Suz < Formula
     compiler.write <<~SH
       #!/bin/sh
       touch "#{testpath}/selected"
-      exec "#{Formula["llvm@23"].opt_bin}/clang" "$@"
+      exec "#{formula_opt_bin("llvm@23")}/clang" "$@"
     SH
     compiler.chmod 0755
     ENV["SUZ_CC"] = compiler.to_s
@@ -56,7 +56,7 @@ class Suz < Formula
     # 不正な利用者指定を--ccで上書きできることを確かめる。
     ENV["SUZ_CC"] = (testpath/"missing compiler").to_s
     system bin/"suz", "build", "hello.suz", "-o", "explicit",
-           "--cc", Formula["llvm@23"].opt_bin/"clang"
+           "--cc", formula_opt_bin("llvm@23")/"clang"
     assert_equal "info hello.suz:2: Hello, Suz!\n", shell_output("./explicit 2>&1")
     diagnostic = shell_output("#{bin}/suz build hello.suz -o rejected 2>&1", 2)
     assert_match "selected by SUZ_CC", diagnostic
