@@ -917,3 +917,70 @@ exec "$REAL_CC" "$@"
         clean(&directory.0);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn native_compiler_start_failures_have_one_diagnostic_and_exit_two() {
+    let directory = setup();
+    let wrapper = directory.0.join("vanish");
+    let done = directory.0.join("done");
+    for stage in ["probe", "compile", "link"] {
+        for verb in ["build", "run"] {
+            fs::create_dir(&done).unwrap();
+            executable_script(
+                &wrapper,
+                r#"#!/bin/sh
+"$REAL_CC" "$@" || exit $?
+for arg in "$@"; do
+    case "$arg" in
+        */probe) [ "$VANISH_STAGE" != compile ] || rm -f "$0" ;;
+        */unit-*.o)
+            if [ "$VANISH_STAGE" = link ]; then
+                touch "$DONE/${arg##*/}"
+                set -- "$DONE"/*
+                [ "$#" -ne 12 ] || rm -f "$0"
+            fi ;;
+    esac
+done
+"#,
+            );
+            if stage == "probe" {
+                fs::remove_file(&wrapper).unwrap();
+            }
+            let mut cmd = command(&directory.0);
+            cmd.args([verb, "input.suz", "--cc"])
+                .arg(&wrapper)
+                .env("VANISH_STAGE", stage)
+                .env("DONE", &done)
+                .env(
+                    "REAL_CC",
+                    std::env::var_os("CC").unwrap_or_else(|| "clang".into()),
+                );
+            if verb == "build" {
+                cmd.args(["-o", "program"]);
+            }
+            let output = code(cmd.output().unwrap(), 2);
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            let lines: Vec<_> = diagnostic.lines().collect();
+            assert_eq!(lines.len(), 2, "{stage}: {diagnostic}");
+            assert!(
+                lines[0].starts_with("suz: cannot start Clang "),
+                "{diagnostic}"
+            );
+            assert!(
+                lines[0].contains(&wrapper.display().to_string()),
+                "{diagnostic}"
+            );
+            assert!(lines[0].contains("selected by --cc"), "{diagnostic}");
+            assert!(lines[0].ends_with("[tool.prerequisites]"), "{diagnostic}");
+            assert_eq!(
+                lines[1],
+                "Install LLVM Clang: brew install llvm@23; select it with SUZ_CC or --cc"
+            );
+            assert!(!directory.0.join("program").exists());
+            assert!(!wrapper.exists());
+            clean(&directory.0);
+            fs::remove_dir_all(&done).unwrap();
+        }
+    }
+}

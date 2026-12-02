@@ -1,7 +1,7 @@
 //! Clangと実行環境を確認し、生成Cのビルドと実行ファイルの公開を行う。
 //!
 //! 利用元: [`crate::cli`]。
-//! 主な対象規則: `[tool.build-settings]`、`[tool.extra-flags]`、`[tool.c-compiler]`、`[tool.environment]`、`[tool.messages]`、`[tool.output]`、`[tool.prerequisites]`、`[tool.sdk]`。
+//! 主な対象規則: `[tool.c-build]`、`[tool.build-settings]`、`[tool.extra-flags]`、`[tool.c-compiler]`、`[tool.environment]`、`[tool.messages]`、`[tool.output]`、`[tool.prerequisites]`、`[tool.sdk]`。
 
 use super::{
     Failure, Result,
@@ -190,13 +190,14 @@ _BitInt(128) suz_compiler_probe;
     }
 
     fn compiler_unavailable(&self, cause: impl std::fmt::Display) -> Failure {
-        error(
+        let mut failure = error(
             "tool.prerequisites",
-            format!(
-                "cannot start {}: {cause}\nInstall LLVM Clang: brew install llvm@23; select it with SUZ_CC or --cc",
-                self.compiler_description()
-            ),
-        )
+            format!("cannot start {}: {cause}", self.compiler_description()),
+        );
+        failure
+            .message
+            .push_str("\nInstall LLVM Clang: brew install llvm@23; select it with SUZ_CC or --cc");
+        failure
     }
 
     fn compiler_description(&self) -> String {
@@ -242,6 +243,7 @@ _BitInt(128) suz_compiler_probe;
             .collect();
         let jobs = std::thread::available_parallelism().map_or(1, usize::from);
         let mut failed = false;
+        let mut start_error = None;
         for (batch, paths) in sources.chunks(jobs).zip(objects.chunks(jobs)) {
             let results = std::thread::scope(|scope| {
                 let workers: Vec<_> = batch
@@ -281,16 +283,14 @@ _BitInt(128) suz_compiler_probe;
                         failed |= !output.status.success();
                     }
                     Err(cause) => {
-                        writeln!(
-                            io::stderr().lock(),
-                            "cannot start {}: {cause}",
-                            self.compiler_description()
-                        )
-                        .map_err(|e| error("tool.messages", e))?;
-                        failed = true;
+                        // 起動失敗は全子プロセスの回収後に一度だけ報告する。
+                        start_error.get_or_insert(cause);
                     }
                 }
             }
+        }
+        if let Some(cause) = start_error {
+            return Err(self.compiler_unavailable(cause));
         }
         if failed {
             return Err(Failure::tool(
@@ -307,13 +307,7 @@ _BitInt(128) suz_compiler_probe;
             .args(["-lm", "-o"])
             .arg(&executable)
             .output()
-            .map_err(|e| {
-                Failure::tool(
-                    4,
-                    "tool.c-compiler",
-                    format!("cannot start {}: {e}", self.compiler_description()),
-                )
-            })?;
+            .map_err(|e| self.compiler_unavailable(e))?;
         compiler_output(&result)?;
         if !result.status.success() {
             return Err(Failure::tool(4, "tool.c-compiler", "Clang linking failed"));
