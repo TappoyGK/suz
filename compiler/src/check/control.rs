@@ -248,8 +248,15 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
             Statement::Match { target, arms, .. } => {
                 visit(target, false, in_value)?;
                 for arm in arms {
-                    if let Some(pattern) = &arm.pattern {
-                        visit(pattern, false, in_value)?;
+                    match &arm.pattern {
+                        crate::ast::MatchPattern::Wildcard => {}
+                        crate::ast::MatchPattern::Value(pattern) => {
+                            visit(pattern, false, in_value)?
+                        }
+                        crate::ast::MatchPattern::Range { start, end, .. } => {
+                            visit(start, false, in_value)?;
+                            visit(end, false, in_value)?;
+                        }
                     }
                     validate_statements(&arm.body, in_value)?;
                 }

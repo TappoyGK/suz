@@ -784,7 +784,7 @@ fn clear_optional(grid: #[u8; _, _]?) -> void {
 
 **[range.type-arg]** 型引数（[generic.parameters]）は、明示しても推論しても値域制限型をそのまま保持し、基底型へ置き換えない。
 
-**[range.match]** 値域制限型は `match`・`matchexpr` の対象にできる。パターンには対象と同じ値域制限型の定数式を要求し、すべての値を列挙した場合や 1 値だけの型でも末尾の `_` を必須とする（[match.pattern]・[match.exhaustive]）。
+**[range.match]** 値域制限型は `match`・`matchexpr` の対象にできる。個別値パターンには対象と同じ値域制限型の定数式を要求する。範囲パターン（`LO..=HI`・`LO..<HI`）も書け、両端の型検査・空区間・重複・網羅性による末尾の `_` の省略と禁止は [match.pattern]・[match.exhaustive] に従う。
 
 **[range.places]** 値域制限型は変数・定数・構造体フィールド・仮引数・戻り値・配列要素・配列の添字の型（[array.enum-type]）・テンプレート埋め込み（10進数表示）に使える。`extern` の引数・戻り値・C構造体フィールドおよび C ポインタ参照先での禁止は [ffi.type]・[ffi.struct]・[ffi.arena-pointer] に従う。
 
@@ -1597,7 +1597,7 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 
 **[arith.interpolation]** テンプレートの埋め込みでは、正確な整数を10進数で表示する。
 
-**[arith.match]** 整数の算術式を `match`・`matchexpr` の対象にした場合は、整数の定数式をパターンに書き、正確な値で照合する。パターンの重複は評価した値で判定する。最後の腕には `_` を必ず書く。
+**[arith.match]** 整数の算術式を `match`・`matchexpr` の対象にした場合は、整数の定数式または整数の範囲パターン（`LO..=HI`・`LO..<HI`）をパターンに書き、正確な値で照合する。パターンの重複は評価した値・区間で判定する。宣言された型がないため、最後の腕には `_` を必ず書く。
 
 **[arith.shift-count]** シフトの右オペランドの算術式は、正確な値を [rt.shift-count] で検査する。
 
@@ -1874,7 +1874,7 @@ fn square(x: i64) -> i64 {
 
 **[match.arm]** `match` の腕の右側には、式を 1 つ書くか、`{ }` で囲んだブロックを書く。`match` は一致した腕を実行する文である。
 
-**[match.target]** `match` の対象は、整数、`bool`、`char`、列挙型、エラー型、`symbol`、`text` の値である。エラー型の網羅性には [error.ops] を適用する。それ以外の型を対象にするとコンパイルエラーである。対象は1回だけ評価し、一致した腕だけを実行する。
+**[match.target]** `match` の対象は、整数、`bool`、`char`、列挙型、エラー型、`symbol`、`text` の値である。エラー型の網羅性には [error.ops] を適用する。それ以外の型を対象にするとコンパイルエラーである。対象は1回だけ評価し、一致した腕だけを実行する。整数・値域制限型・`char` の `match` / `matchexpr` は、個別値パターン数を `s`、範囲パターン数を `r` としたとき、最大 `s + 2r` 回の定数時間比較で分岐を選び、動的確保を行わない。
 
 **処理量の上限を定める。**
 
@@ -1885,9 +1885,22 @@ fn square(x: i64) -> i64 {
 | 外部処理 | なし |
 | 利用者の制御 | 腕とパターンの数、記載順を指定できる |
 
-**[match.pattern]** パターンには、対象と同じ型の定数式を書く。正確な整数の算術式を対象にする場合は [arith.match] に従う。`symbol`・`text` には [text.match-view] を適用する。定数式は [const.evaluation] に従って評価する。重複は評価した値で判定し、同じ値のパターンを重複して書くとコンパイルエラーである。`symbol` の重複はバイト列で判定する。整数、`char`、`symbol`、`text` の `match` では、残りすべてに一致する `_` を最後の腕に1回だけ書く。`bool`・列挙型・エラー型の `match` に `_` を書くとコンパイルエラーである。
+**[match.pattern]** 個別値パターンには、対象と同じ型の定数式を書く。正確な整数の算術式を対象にする場合は [arith.match] に従う。`symbol`・`text` には [text.match-view] を適用する。定数式は [const.evaluation] に従って評価する。
 
-**[match.exhaustive]** `bool` の `match` は `true` と `false` の両方を、列挙型の `match` はすべての列挙子を、エラー型の `match` は [error.ops] に従ってすべてのバリアントを、明示的に網羅しなければならない。`_` の腕を必要とする型と、その位置は [match.pattern] に従う。この条件を満たさないものはコンパイルエラーである。
+整数型（固定幅整数型・`len_t`・値域制限型・C固有整数型・正確な整数算術式・匿名汎用 `int`）と `char` を対象にする `match`・`matchexpr` では、範囲パターン `LO..=HI`（両端を含む）と `LO..<HI`（上端を含まない）も書ける。範囲演算子には [for.range-spacing] の隣接規則を適用する。`symbol`・`text`・`bool`・列挙型・エラー型に範囲パターンを書くとコンパイルエラーである。
+
+- すべての範囲パターンで、空区間（`5..<5`・`\a..<\a` 等）・逆転区間（`10..=5`・`\z..=\a` 等）・宣言された値域の外にはみ出す区間（黙って切り詰めない）・個別値や他区間と1値以上重なるパターンはコンパイルエラーである（たとえば `0..=7` と `7..<10`、`\a..=\z` と `\m` は重複として拒否し、`0..<8` と `8..=10` は重複しない）。
+- 整数（値域制限型・固定幅整数型・`len_t`）の範囲パターンでは、半開区間 `LO..<HI` の上端式そのものではなく、実際に含まれる最小値 `LO` と最大値 `HI - 1` が対象の型の値域に収まるかを検査する（たとえば `u8` の `128..<256`、`0..=127` の値域制限型の `64..<128`、`u64` の `0..<18446744073709551616` を受理する）。端点にはリテラル・正確な整数の定数算術式・対象と同じ値域制限型または通常整数型の定数を使える。対象と異なる名前付き値域制限型の定数を直接端点にするとコンパイルエラーとする。
+- `char` の範囲パターンでは両端に `char` の定数式を書き、順序とサロゲート領域（U+D800〜U+DFFF）の扱いは [char.range] に従う。`\u{d7ff}..=\u{e000}` は U+D7FF と U+E000 の2値、`\u{d7ff}..<\u{e000}` は U+D7FF の1値を含む。
+- C固有整数型の範囲パターンでは端点の大小・空区間・重複を数学的に検査し、実際に含まれる最小値・最大値（半開区間 `LO..<HI` なら `LO` と `HI - 1`）が対象C型に収まるかは [ffi.literal-range] と同じくCコンパイル時に検査する。
+
+重複は評価した値または区間で判定し、同じ値に一致するパターンを重複して書くとコンパイルエラーである。`symbol` の重複はバイト列で判定する。`_` の要否と禁止は [match.exhaustive] に従う。`_` を書く場合は最後の腕に1回だけ書く。`bool`・列挙型・エラー型の `match` に `_` を書くとコンパイルエラーである。
+
+**[match.exhaustive]** `bool` の `match` は `true` と `false` の両方を、列挙型の `match` はすべての列挙子を、エラー型の `match` は [error.ops] に従ってすべてのバリアントを、明示的に網羅しなければならない（部分列挙と `_` の組み合わせは認めない）。
+
+値の全体が言語で決まっている型（値域制限型・固定幅整数型 `i8`〜`i64`・`u8`〜`u64`・`len_t`・`char`）では、パターンが対象の宣言された型の値域全体（`char` ではサロゲート領域を除く全Unicodeスカラー値。たとえば `\u{0}..=\u{d7ff}` と `\u{e000}..=\u{10ffff}` で全網羅）を覆う場合、`_` を書かずに省略する（`_` を書くと到達不能な腕としてコンパイルエラーである）。覆わない場合は、最後の腕に `_` を1回だけ必須とする。直前の条件分岐等で狭めた値域によって `_` の必須・禁止は変わらない。
+
+`symbol`・`text`・C固有整数型・正確な整数算術式（[arith.match]）・匿名汎用 `int` を対象にする `match`・`matchexpr` では、最後の腕に `_` を1回だけ必須とする。匿名汎用 `int` の `match` は、具体化後の型で全値が覆われる場合も `_` を拒否しない（汎用関数内でも、対象が具体型 `u8` 等の `match` には通常の網羅性規則を適用する）。これらの条件を満たさないものはコンパイルエラーである。
 
 **[match.separator]** 腕は改行で区切る。`match` を閉じる `}` の直前の改行は省略できる。
 
@@ -1935,7 +1948,7 @@ fix sign = ifexpr x < 0 {
 
 ### 8.5 for と rev
 
-**[for.range]** `for 名前 in 開始値..<終了値 { ... }` は終了値を含まない範囲、`for 名前 in 開始値..=終了値 { ... }` は終了値を含む範囲を繰り返す。整数の範囲では開始値から1ずつ増やした値を、各反復のループ変数の値とする。両端に `char` を使う場合は [char.range] に従う。この範囲の記法は `for` と `rev` 専用であり、値として保存できない。`for` は値を返さない。
+**[for.range]** `for 名前 in 開始値..<終了値 { ... }` は終了値を含まない範囲、`for 名前 in 開始値..=終了値 { ... }` は終了値を含む範囲を繰り返す。整数の範囲では開始値から1ずつ増やした値を、各反復のループ変数の値とする。両端に `char` を使う場合は [char.range] に従う。この範囲の記法は `for`・`rev`・`range` 宣言・`match` / `matchexpr` のパターン専用であり、値として保存できない。`for` は値を返さない。
 
 **[rev.range]** `rev 名前 in 開始値..<終了値 { ... }` と `rev 名前 in 開始値..=終了値 { ... }` は、同じ範囲の `for` が繰り返す値を逆順に繰り返す。空でない整数の範囲では、`..<` は終了値より 1 小さい値から、`..=` は終了値から、開始値まで 1 ずつ減らす。`rev` は値を返さない。
 
@@ -3568,7 +3581,7 @@ MatchStatement   ::= "match" Condition MatchBody
 MatchExpression  ::= "matchexpr" Condition MatchBody
 MatchBody        ::= "{" NL* ( MatchArm NL+ )* MatchArm? "}"
 MatchArm         ::= Pattern "=>" ( Expression | Block )
-Pattern          ::= "_" | ConstExpression
+Pattern          ::= "_" | ConstExpression ( ( "..=" | "..<" ) ConstExpression )?
 ```
 
 `Condition` は、[expr.struct-in-cond] の制約を付けて `Expression` を読む。`if`、`ifexpr`、`elif`、`while` の条件、`for` と `rev` の反復対象・両端、`match`、`matchexpr` の対象では、構造体リテラルと `with` 式を [expr.struct-in-cond] に従って括弧で囲む。たとえば、`if ready { ... }` の `{` は条件の後のブロックを開き、`ready` に続く構造体リテラルとしては読まない。
@@ -3581,7 +3594,7 @@ Pattern          ::= "_" | ConstExpression
 | `ArithmeticHandler` | [expr.or-binding] の結合規則。左側は [arith.handler] の整数算術式、[expr.arithmetic-handler] のシフト、または失敗する関数の呼び出しとする |
 | 両ハンドラーの `or return` | [expr.or-return-position] の位置の制約 |
 | `elif` と `else` | [expr.else-line] の改行規則 |
-| `Pattern` | [match.pattern] の型と値の重複の規則 |
+| `Pattern` | [match.pattern]・[match.exhaustive] の型・範囲・重複・網羅性の規則と、[for.range-spacing] の隣接規則 |
 | `Block` | `ifexpr` と `matchexpr` の分岐、および `expr` の本体では [block.value]。それ以外では [block.statement] |
 | `IfExpression`、`MatchExpression`、`BlockExpression` の内部全体 | [expr.jump-prohibited] の制御の移動の制約 |
 

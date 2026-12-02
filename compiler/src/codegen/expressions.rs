@@ -492,8 +492,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             let target = expression(target, context);
             let mut result = expression(&arms.last().unwrap().1, context);
             for (pattern, value) in arms[..arms.len() - 1].iter().rev() {
-                let pattern = expression(pattern.as_ref().unwrap(), context);
-                let condition = super::expressions::equality(ty, &name, &pattern);
+                let condition = match_condition(ty, &name, pattern, context);
                 result = format!("({condition} ? {} : {result})", expression(value, context));
             }
             format!("({name} = {target}, {result})")
@@ -596,6 +595,52 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             format!("(-INT64_C({}))", -value)
         }
         Value::Integer { value, .. } => value.to_string(),
+    }
+}
+
+pub(super) fn match_condition(
+    ty: crate::ast::Type,
+    target: &str,
+    pattern: &crate::check::ir::CheckedMatchPattern,
+    context: &mut ExpressionContext,
+) -> String {
+    use crate::ast::Type;
+    use crate::check::ir::CheckedMatchPattern;
+    match pattern {
+        CheckedMatchPattern::Value(pat) => {
+            let pat = expression(pat, context);
+            equality(ty, target, &pat)
+        }
+        CheckedMatchPattern::Range {
+            start,
+            end,
+            inclusive,
+        } => {
+            let lo = start.as_ref().map(|s| {
+                let s = expression(s, context);
+                if ty == Type::Exact {
+                    format!("suz_exact_compare({target}, {s}) >= 0")
+                } else {
+                    format!("{target} >= {s}")
+                }
+            });
+            let hi = end.as_ref().map(|e| {
+                let e = expression(e, context);
+                let op = if *inclusive { "<=" } else { "<" };
+                if ty == Type::Exact {
+                    format!("suz_exact_compare({target}, {e}) {op} 0")
+                } else {
+                    format!("{target} {op} {e}")
+                }
+            });
+            match (lo, hi) {
+                (Some(a), Some(b)) => format!("({a} && {b})"),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => "1".into(),
+            }
+        }
+        CheckedMatchPattern::Wildcard => unreachable!("wildcard match arm is always final"),
     }
 }
 

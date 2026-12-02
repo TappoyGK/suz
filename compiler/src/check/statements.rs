@@ -204,14 +204,12 @@ fn check_statement(
             let mut checked = Vec::new();
             for (arm, pattern) in arms.iter().zip(patterns.values) {
                 *context.bindings.array_bounds.facts.borrow_mut() = base_facts.clone();
-                if let Some(pat) = &pattern {
-                    super::arrays::bounds::record_match_arm(
-                        &target,
-                        pat,
-                        arm.location,
-                        context.bindings,
-                    );
-                }
+                super::arrays::bounds::record_match_arm(
+                    &target,
+                    &pattern,
+                    arm.location,
+                    context.bindings,
+                );
                 let body = block(
                     &arm.body,
                     context.bindings,

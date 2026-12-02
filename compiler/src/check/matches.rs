@@ -1,23 +1,26 @@
-//! matchの対象型、定数パターン、重複と網羅性を検査する。汎用型に依存する判定は具体化まで保留する。
+//! matchの対象型、定数パターン、範囲パターン、重複と網羅性を検査する。汎用型に依存する判定は具体化まで保留する。
 //!
 //! 利用元: [`crate::check::expression`]、[`crate::check::statements`]。
-//! 主な対象規則: `[arith.match]`、`[const.expression]`、`[lit.range]`、`[match.exhaustive]`、`[match.pattern]`、`[match.target]`。
+//! 主な対象規則: `[arith.match]`、`[const.expression]`、`[lit.range]`、`[match.exhaustive]`、`[match.pattern]`、`[match.target]`、`[range.match]`。
+
+mod ranges;
 
 use super::{
-    constants, declarations, diagnostics,
+    constants, diagnostics,
     expression::expression,
-    ir::{CheckedExpression, Value},
+    ir::{CheckedExpression, CheckedMatchPattern, Value},
 };
 use crate::check::generic::domain;
 use crate::check::scope::Scope;
 use crate::{
     Diagnostic, ErrorKind,
-    ast::{Location, MatchArm, Type},
+    ast::{Location, MatchArm, MatchPattern, Type},
+    numeric::Int,
 };
 use std::collections::BTreeSet;
 
 pub(super) struct Patterns {
-    pub values: Vec<Option<CheckedExpression>>,
+    pub values: Vec<CheckedMatchPattern>,
     pub warnings: Vec<Location>,
 }
 
@@ -30,7 +33,13 @@ pub(super) fn patterns<T>(
     if !(ty.is_integer()
         || matches!(
             ty,
-            Type::Exact | Type::Char | Type::Bool | Type::Enum(_) | Type::Symbol | Type::Text
+            Type::CInteger(_)
+                | Type::Exact
+                | Type::Char
+                | Type::Bool
+                | Type::Enum(_)
+                | Type::Symbol
+                | Type::Text
         ))
     {
         return Err(location.error(
@@ -41,6 +50,14 @@ pub(super) fn patterns<T>(
             ),
         ));
     }
+    if bindings.generic_check() && ty.symbolic() {
+        bindings
+            .instances
+            .borrow_mut()
+            .symbolic_match_locations
+            .insert(location);
+    }
+    let use_intervals = ranges::supports_range(ty);
     let mut seen = vec![
         BTreeSet::new();
         if bindings.generic_check() {
@@ -49,183 +66,255 @@ pub(super) fn patterns<T>(
             1
         }
     ];
-    let mut wildcard = false;
+    let mut intervals = Vec::new();
+    let mut wildcard = None;
     let mut values = Vec::new();
     let mut warnings = Vec::new();
     for (index, arm) in arms.iter().enumerate() {
-        let Some(pattern) = &arm.pattern else {
-            if !(ty.is_integer()
-                || matches!(ty, Type::Exact | Type::Char | Type::Symbol | Type::Text))
-                || wildcard
-                || index + 1 != arms.len()
-            {
-                return Err(arm.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("match.pattern", "wildcard is allowed only as the final integer, char, symbol or text match arm" ),
-                ));
+        match &arm.pattern {
+            MatchPattern::Wildcard => {
+                if !(ty.is_integer()
+                    || matches!(
+                        ty,
+                        Type::CInteger(_) | Type::Exact | Type::Char | Type::Symbol | Type::Text
+                    ))
+                    || wildcard.is_some()
+                    || index + 1 != arms.len()
+                {
+                    return Err(arm.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "match.pattern",
+                            "wildcard is allowed only as the final integer, char, symbol or text match arm"
+                        ),
+                    ));
+                }
+                wildcard = Some(arm.location);
+                values.push(CheckedMatchPattern::Wildcard);
             }
-            wildcard = true;
-            values.push(None);
-            continue;
-        };
-        let mut names = Vec::new();
-        declarations::dependencies(pattern, &mut names)?;
-        for (name, location) in names {
-            if !bindings
-                .get(&name)
-                .is_some_and(|binding| binding.constant.is_some())
-            {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "const.expression",
-                        "match patterns can reference only constants"
-                    ),
-                ));
+            MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let (checked, interval) = ranges::check_range_pattern(
+                    ty,
+                    start,
+                    end,
+                    *inclusive,
+                    arm.location,
+                    bindings,
+                    &mut warnings,
+                )?;
+                if let Some(interval) = interval {
+                    intervals.push(interval);
+                }
+                values.push(checked);
             }
-        }
-        let checked = if ty == Type::Exact || ty.symbolic() {
-            super::exact::comparison_value(pattern, bindings)?
-        } else {
-            expression(
-                pattern,
-                Some(if ty == Type::Symbol { Type::Text } else { ty }),
-                bindings,
-            )?
-        };
-        if ty == Type::Exact && !matches!(checked.ty, Type::Exact | Type::Integer(_)) {
-            return Err(pattern.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("arith.match", "exact match requires integer patterns"),
-            ));
-        }
-        if ty.symbolic() && checked.ty != Type::Exact && !domain::same(ty, checked.ty) {
-            return Err(pattern.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "type.expected",
-                    "expected {}, found {}",
-                    bindings.type_name(ty),
-                    bindings.type_name(checked.ty)
-                ),
-            ));
-        }
-        if ty.symbolic() && checked.ty != Type::Exact {
-            bindings.defer_rule(|i| {
-                let (to, from) = (domain::at(ty, i)?, domain::at(checked.ty, i)?);
-                (to != from).then(|| {
-                    pattern.location.error(
+            MatchPattern::Value(pattern) => {
+                ranges::check_const_dependencies(pattern, bindings)?;
+                if matches!(ty, Type::CInteger(_)) {
+                    let checked = expression(pattern, Some(ty), bindings)?;
+                    diagnostics::collect(&checked, &mut warnings);
+                    let Value::CIntegerLiteral { value, .. } = checked.value else {
+                        return Err(arm.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "const.expression",
+                                "match pattern must be constant"
+                            ),
+                        ));
+                    };
+                    intervals.push(ranges::Interval {
+                        lo: value,
+                        hi: value,
+                        location: arm.location,
+                    });
+                    values.push(CheckedMatchPattern::Value(checked));
+                    continue;
+                }
+                let checked = if ty == Type::Exact || ty.symbolic() {
+                    super::exact::comparison_value(pattern, bindings)?
+                } else {
+                    expression(
+                        pattern,
+                        Some(if ty == Type::Symbol { Type::Text } else { ty }),
+                        bindings,
+                    )?
+                };
+                if ty == Type::Exact && !matches!(checked.ty, Type::Exact | Type::Integer(_)) {
+                    return Err(pattern.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("arith.match", "exact match requires integer patterns"),
+                    ));
+                }
+                if ty.symbolic() && checked.ty != Type::Exact && !domain::same(ty, checked.ty) {
+                    return Err(pattern.location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "type.expected",
                             "expected {}, found {}",
-                            bindings.type_name(to),
-                            bindings.type_name(from)
+                            bindings.type_name(ty),
+                            bindings.type_name(checked.ty)
                         ),
-                    )
-                })
-            });
-        }
-        if ty.symbolic()
-            && let Some(n) = super::exact::constant(&checked)
-        {
-            let fits = domain::judge_one(ty, |t| crate::numeric::Range::point(n).fits_type(t));
-            if !fits.possible() {
-                return Err(pattern.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("lit.range", "integer pattern is out of range for int"),
-                ));
-            }
-        }
-        diagnostics::collect(&checked, &mut warnings);
-        // 定数評価はその箇所の規則として扱う。型に依存する値とパターンの重複は保留し、
-        // ソースの本体を再検査しない。
-        let mut representative = None;
-        let mut first_error = None;
-        let mut all_duplicate = true;
-        let mut deferred_errors = vec![None; seen.len()];
-        for (i, seen) in seen.iter_mut().enumerate() {
-            let evaluated = if bindings.generic_check() {
-                evaluate_generic_pattern(&checked, pattern, ty, i, bindings)
-            } else {
-                constants::evaluate(&checked)
-            };
-            match evaluated {
-                Ok(Some(value)) => {
-                    let duplicate = !seen.insert(pattern_key(&value));
-                    all_duplicate &= duplicate;
-                    if duplicate {
-                        deferred_errors[i] = Some(arm.location.error(
+                    ));
+                }
+                if ty.symbolic() && checked.ty != Type::Exact {
+                    bindings.defer_rule(|i| {
+                        let (to, from) = (domain::at(ty, i)?, domain::at(checked.ty, i)?);
+                        (to != from).then(|| {
+                            pattern.location.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!(
+                                    "type.expected",
+                                    "expected {}, found {}",
+                                    bindings.type_name(to),
+                                    bindings.type_name(from)
+                                ),
+                            )
+                        })
+                    });
+                }
+                if ty.symbolic()
+                    && let Some(n) = super::exact::constant(&checked)
+                {
+                    let fits =
+                        domain::judge_one(ty, |t| crate::numeric::Range::point(n).fits_type(t));
+                    if !fits.possible() {
+                        return Err(pattern.location.error(
                             ErrorKind::InvalidSource,
-                            crate::diagnostic!("match.pattern", "duplicate evaluated pattern"),
+                            crate::diagnostic!(
+                                "lit.range",
+                                "integer pattern is out of range for int"
+                            ),
                         ));
                     }
-                    representative.get_or_insert(value);
                 }
-                Err(error) => {
-                    deferred_errors[i] = Some(error.clone());
-                    first_error.get_or_insert(error);
-                    all_duplicate = false;
+                diagnostics::collect(&checked, &mut warnings);
+                // 定数評価はその箇所の規則として扱う。型に依存する値とパターンの重複は保留し、
+                // ソースの本体を再検査しない。
+                let mut representative = None;
+                let mut first_error = None;
+                let mut all_duplicate = true;
+                let mut deferred_errors = vec![None; seen.len()];
+                for (i, seen) in seen.iter_mut().enumerate() {
+                    let evaluated = if bindings.generic_check() {
+                        evaluate_generic_pattern(&checked, pattern, ty, i, bindings)
+                    } else {
+                        constants::evaluate(&checked)
+                    };
+                    match evaluated {
+                        Ok(Some(value)) => {
+                            let duplicate = !seen.insert(pattern_key(&value));
+                            all_duplicate &= duplicate;
+                            if duplicate && (!use_intervals || bindings.generic_check()) {
+                                deferred_errors[i] = Some(arm.location.error(
+                                    ErrorKind::InvalidSource,
+                                    crate::diagnostic!(
+                                        "match.pattern",
+                                        "duplicate evaluated pattern"
+                                    ),
+                                ));
+                            }
+                            representative.get_or_insert(value);
+                        }
+                        Err(error) => {
+                            deferred_errors[i] = Some(error.clone());
+                            first_error.get_or_insert(error);
+                            all_duplicate = false;
+                        }
+                        Ok(None) => {
+                            all_duplicate = false;
+                        }
+                    }
                 }
-                Ok(None) => {
-                    all_duplicate = false;
+                let mut value = representative.ok_or_else(|| {
+                    first_error.unwrap_or_else(|| {
+                        arm.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "const.expression",
+                                "match pattern must be constant"
+                            ),
+                        )
+                    })
+                })?;
+                if all_duplicate && (!use_intervals || bindings.generic_check()) {
+                    return Err(arm.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("match.pattern", "duplicate evaluated pattern"),
+                    ));
                 }
+                if bindings.generic_check() {
+                    bindings.defer_rule(|i| deferred_errors[i].clone());
+                }
+                if ty == Type::Exact && value.ty != Type::Exact {
+                    let n = super::exact::constant(&value).ok_or_else(|| {
+                        arm.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "match.pattern",
+                                "exact match requires integer patterns"
+                            ),
+                        )
+                    })?;
+                    value = ranges::exact_expr(n, arm.location);
+                }
+                if ty == Type::Symbol {
+                    value.ty = Type::Symbol;
+                    super::text::register_constants(&value, bindings);
+                }
+                if use_intervals
+                    && (!bindings.generic_check() || !constants::depends_on_generic(&checked))
+                    && let Some(n) = constant_int_value(&value)
+                {
+                    intervals.push(ranges::Interval {
+                        lo: n,
+                        hi: n,
+                        location: arm.location,
+                    });
+                }
+                values.push(CheckedMatchPattern::Value(value));
             }
         }
-        let mut value = representative.ok_or_else(|| {
-            first_error.unwrap_or_else(|| {
-                arm.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("const.expression", "match pattern must be constant"),
-                )
-            })
-        })?;
-        if all_duplicate {
-            return Err(arm.location.error(
+    }
+    if use_intervals {
+        let allow_redundant_wildcard = bindings.instance()
+            && bindings
+                .instances
+                .borrow()
+                .symbolic_match_locations
+                .contains(&location);
+        ranges::check_intervals_and_exhaustiveness(
+            ty,
+            &intervals,
+            wildcard,
+            location,
+            allow_redundant_wildcard,
+        )?;
+    } else {
+        let exhaustive = match ty {
+            Type::Bool => seen.iter().any(|seen| seen.len() == 2),
+            Type::Enum(ty) => seen.iter().any(|seen| seen.len() == ty.count),
+            _ => wildcard.is_some(),
+        };
+        if !exhaustive {
+            return Err(location.error(
                 ErrorKind::InvalidSource,
-                crate::diagnostic!("match.pattern", "duplicate evaluated pattern"),
+                crate::diagnostic!("match.exhaustive", "match must cover every value"),
             ));
         }
-        if bindings.generic_check() {
-            bindings.defer_rule(|i| deferred_errors[i].clone());
-        }
-        if ty == Type::Exact && value.ty != Type::Exact {
-            let n = super::exact::constant(&value).ok_or_else(|| {
-                arm.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("match.pattern", "exact match requires integer patterns"),
-                )
-            })?;
-            value = CheckedExpression {
-                ty: Type::Exact,
-                value: Value::Exact(Box::new(super::exact::Exact {
-                    domains: None,
-                    arithmetic: false,
-                    kind: super::exact::ExactKind::Literal(n),
-                    range: Some(crate::numeric::Range::point(n)),
-                    location: arm.location,
-                    proven_nonzero: n != crate::numeric::Int::ZERO,
-                })),
-            };
-        }
-        if ty == Type::Symbol {
-            value.ty = Type::Symbol;
-            super::text::register_constants(&value, bindings);
-        }
-        values.push(Some(value));
-    }
-    let exhaustive = match ty {
-        Type::Bool => seen.iter().any(|seen| seen.len() == 2),
-        Type::Enum(ty) => seen.iter().any(|seen| seen.len() == ty.count),
-        _ => wildcard,
-    };
-    if !exhaustive {
-        return Err(location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!("match.exhaustive", "match must cover every value"),
-        ));
     }
     Ok(Patterns { values, warnings })
+}
+
+fn constant_int_value(value: &CheckedExpression) -> Option<Int> {
+    match &value.value {
+        Value::Integer { value, .. } => Some(Int::from_i128(*value)),
+        Value::Exact(e) => super::exact::evaluate(e)?.ok(),
+        Value::CIntegerLiteral { value, .. } => Some(*value),
+        _ => None,
+    }
 }
 
 fn pattern_key(value: &CheckedExpression) -> String {

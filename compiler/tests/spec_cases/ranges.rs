@@ -77,7 +77,6 @@ fn range_misuse_is_diagnosed_in_other_expression_contexts() {
             "fn main() -> u8 { if 0RANGE3 {}\nreturn 0 }",
             "fn main() -> u8 { while 0RANGE3 {}\nreturn 0 }",
             "fn main() -> u8 { match 0RANGE3 { _ => {} }\nreturn 0 }",
-            "fn main() -> u8 { match 0 { 0RANGE3 => {}\n_ => {} }\nreturn 0 }",
             "fn main() -> u8 { return matchexpr 0 { _ => 0RANGE3 } }",
             "fn main() -> u8 { log info \"${0RANGE3}\"\nreturn 0 }",
             "fn main() -> u8 { fix message = \"${0RANGE3}\"\nreturn 0 }",

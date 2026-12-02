@@ -101,9 +101,7 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
             Statement::Match { target, arms, .. } => {
                 patch_expr(target, ranges);
                 for arm in arms {
-                    if let Some(p) = &mut arm.pattern {
-                        patch_expr(p, ranges);
-                    }
+                    patch_pattern(&mut arm.pattern, ranges);
                     patch_statements(&mut arm.body, ranges);
                 }
             }
@@ -148,6 +146,17 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
             }
             Statement::Assign { value, .. } => patch_expr(value, ranges),
             Statement::Break(_) | Statement::Continue(_) | Statement::Ignore(_) => {}
+        }
+    }
+}
+
+fn patch_pattern(pattern: &mut MatchPattern, ranges: &[RangeDeclaration]) {
+    match pattern {
+        MatchPattern::Wildcard => {}
+        MatchPattern::Value(p) => patch_expr(p, ranges),
+        MatchPattern::Range { start, end, .. } => {
+            patch_expr(start, ranges);
+            patch_expr(end, ranges);
         }
     }
 }
@@ -318,9 +327,7 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
         ExpressionKind::Match { target, arms } => {
             patch_expr(target, ranges);
             for arm in arms {
-                if let Some(p) = &mut arm.pattern {
-                    patch_expr(p, ranges);
-                }
+                patch_pattern(&mut arm.pattern, ranges);
                 patch_expr(&mut arm.body, ranges);
             }
         }

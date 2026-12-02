@@ -806,10 +806,18 @@ fn bulk_is_pure_infallible(expr: &CheckedExpression) -> bool {
             }) && bulk_is_pure_infallible(otherwise)
         }
         Value::Match { target, arms, .. } => {
+            use crate::check::ir::CheckedMatchPattern;
             bulk_is_pure_infallible(target)
                 && arms.iter().all(|(pat, value)| {
-                    pat.as_ref().is_none_or(bulk_is_pure_infallible)
-                        && bulk_is_pure_infallible(value)
+                    let pat_pure = match pat {
+                        CheckedMatchPattern::Wildcard => true,
+                        CheckedMatchPattern::Value(p) => bulk_is_pure_infallible(p),
+                        CheckedMatchPattern::Range { start, end, .. } => {
+                            start.as_deref().is_none_or(bulk_is_pure_infallible)
+                                && end.as_deref().is_none_or(bulk_is_pure_infallible)
+                        }
+                    };
+                    pat_pure && bulk_is_pure_infallible(value)
                 })
         }
         _ => false,

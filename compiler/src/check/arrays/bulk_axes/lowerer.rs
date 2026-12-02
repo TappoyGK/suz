@@ -244,6 +244,27 @@ impl AxisLowerer<'_, '_> {
         })
     }
 
+    fn rewrite_pattern(
+        &mut self,
+        pattern: &crate::ast::MatchPattern,
+    ) -> Result<crate::ast::MatchPattern, Diagnostic> {
+        Ok(match pattern {
+            crate::ast::MatchPattern::Wildcard => crate::ast::MatchPattern::Wildcard,
+            crate::ast::MatchPattern::Value(p) => {
+                crate::ast::MatchPattern::Value(self.rewrite_expr(p, false)?)
+            }
+            crate::ast::MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => crate::ast::MatchPattern::Range {
+                start: Box::new(self.rewrite_expr(start, false)?),
+                end: Box::new(self.rewrite_expr(end, false)?),
+                inclusive: *inclusive,
+            },
+        })
+    }
+
     fn rewrite_handler(
         &mut self,
         handler: &Option<FailureHandler>,
@@ -270,11 +291,7 @@ impl AxisLowerer<'_, '_> {
             FailureHandler::Errors(err_handler) => {
                 let mut cloned = err_handler.clone();
                 for arm in &mut cloned.arms {
-                    arm.pattern = arm
-                        .pattern
-                        .as_ref()
-                        .map(|p| self.rewrite_expr(p, false))
-                        .transpose()?;
+                    arm.pattern = self.rewrite_pattern(&arm.pattern)?;
                     match &mut arm.body {
                         crate::ast::ErrorArmBody::Value(e) => {
                             **e = self.rewrite_expr(e, false)?;
@@ -483,11 +500,7 @@ impl AxisLowerer<'_, '_> {
                 let t = Box::new(self.rewrite_expr(target, must_eval)?);
                 let mut rewritten_arms = Vec::with_capacity(arms.len());
                 for arm in arms {
-                    let pattern = arm
-                        .pattern
-                        .as_ref()
-                        .map(|p| self.rewrite_expr(p, false))
-                        .transpose()?;
+                    let pattern = self.rewrite_pattern(&arm.pattern)?;
                     let body = self.rewrite_expr(&arm.body, false)?;
                     rewritten_arms.push(MatchArm {
                         pattern,

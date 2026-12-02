@@ -215,8 +215,19 @@ impl Analysis {
                 self.expr(target, region, arena);
                 let mut alternatives = Vec::new();
                 for (pattern, arm) in arms {
-                    if let Some(pattern) = pattern {
-                        self.expr(pattern, region, arena);
+                    match pattern {
+                        crate::check::ir::CheckedMatchPattern::Wildcard => {}
+                        crate::check::ir::CheckedMatchPattern::Value(p) => {
+                            self.expr(p, region, arena);
+                        }
+                        crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
+                            if let Some(s) = start {
+                                self.expr(s, region, arena);
+                            }
+                            if let Some(e) = end {
+                                self.expr(e, region, arena);
+                            }
+                        }
                     }
                     alternatives.push(self.expr(arm, region, arena));
                 }
@@ -788,8 +799,19 @@ impl Analysis {
                     self.locals.insert(*id, cell);
                     self.write(Place::Direct(cell), value, location);
                     for (p, b) in arms {
-                        if let Some(p) = p {
-                            self.expr(p, region, arena);
+                        match p {
+                            crate::check::ir::CheckedMatchPattern::Wildcard => {}
+                            crate::check::ir::CheckedMatchPattern::Value(p) => {
+                                self.expr(p, region, arena);
+                            }
+                            crate::check::ir::CheckedMatchPattern::Range { start, end, .. } => {
+                                if let Some(s) = start {
+                                    self.expr(s, region, arena);
+                                }
+                                if let Some(e) = end {
+                                    self.expr(e, region, arena);
+                                }
+                            }
                         }
                         self.block(b, region, arena);
                     }
