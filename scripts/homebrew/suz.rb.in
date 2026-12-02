@@ -22,6 +22,12 @@ class Suz < Formula
   test do
     # 利用者の設定を除き、Formulaの既定コンパイラを検証する。
     %w[CFLAGS CPPFLAGS LDFLAGS SUZ_CFLAGS SUZ_CC].each { |name| ENV.delete(name) }
+    # Homebrewが追加するSDKの通常include探索を外し、Suzの-isysrootで選択する。
+    # CPATH経由ではSDKヘッダーまで-Werrorの対象になってしまう。
+    ENV.delete("CPATH")
+    ENV.delete("SDKROOT")
+    system formula_opt_bin("llvm@23")/"clang", "--version"
+    system "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"
     assert_equal "suz v#{version}\n", shell_output("#{bin}/suz --version")
     (testpath/"hello.suz").write <<~SUZ
       fn main() -> u8 {
