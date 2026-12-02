@@ -130,7 +130,12 @@ pub(super) fn cast(
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     use crate::ast::CastKind;
-    let integral = |t| matches!(t, Type::CInteger(_) | Type::Integer(_) | Type::Exact);
+    let integral = |t| {
+        matches!(
+            t,
+            Type::CInteger(_) | Type::Integer(_) | Type::Range(_) | Type::Exact
+        )
+    };
     let valid = |t| integral(t) || matches!(t, Type::Float(_));
     let allowed = |from, to| {
         valid(from)

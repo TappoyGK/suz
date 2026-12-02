@@ -163,6 +163,46 @@ fn main() -> u8 {
 }
 ```
 
+### ffi-023 値域制限型とC整数型を明示変換する
+- 主根拠：`[ffi.cast]`
+- 補助根拠：`[range.cast]`
+- 結果：正常終了
+
+値域制限型もSuzの整数型として明示変換できる。C整数型から値域制限型への変換では、基底型ではなく宣言された値域を検査し、`as` は範囲外で代替値へ進み、`as|` は上下限へ飽和する。
+
+```suz
+range Delay: i32 = 1..=10
+fn main() -> u8 {
+    fix d: Delay = 5
+    fix c = d as _uint or 0
+    fix s = d as| _uint
+    fix w = d as% _uint
+    if c != 5 || s != 5 || w != 5 { return 1 }
+    fix high: _int = 20
+    fix low: _int = 0
+    if (high as Delay or 3) != 3 { return 2 }
+    if (high as| Delay) != 10 || (low as| Delay) != 1 { return 3 }
+    if (c as Delay or 1) != 5 { return 4 }
+    return 0
+}
+```
+
+### ffi-024 C整数型から値域制限型へのラップ変換を拒否する
+- 主根拠：`[ffi.cast]`
+- 補助根拠：`[range.cast]`
+- 結果：コンパイルエラー `[range.cast]` 4:15
+
+変換元がC整数型でも、値域制限型を `as%` の変換先にはできない。
+
+```suz
+range Delay: i32 = 1..=10
+fn main() -> u8 {
+    fix c: _uint = 5
+    fix d = c as% Delay
+    return 0
+}
+```
+
 ### ffi-016 C関数を関数値にできない
 - 主根拠：`[ffi.function-value]`
 - 結果：コンパイルエラー `[ffi.function-value]` 3:20

@@ -126,13 +126,13 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第8・11・12章 | 173 |
 | [エラー型と失敗する関数](spec-cases/errors.md) | `err` | 第8章 | 10 |
 | [作業領域とポインタ](spec-cases/arena.md) | `arena` | 第5・9・11章 | 27 |
-| [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 20 |
+| [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 22 |
 | [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 34 |
 | [汎用](spec-cases/generic.md) | `generic` | 第12章 | 24 |
 | [実行時の検査](spec-cases/runtime.md) | `runtime` | 第13章 | 19 |
 | [ログ](spec-cases/log.md) | `log` | 第7・14章 | 17 |
 | [警告と診断設定](spec-cases/diag.md) | `diag` | 第15章 | 15 |
-| 合計 | | | 785 |
+| 合計 | | | 787 |
 
 件数はID接頭辞ごとに数える。flow-090・flow-091はメソッドのファイルに、flow接頭辞の匿名汎用22例は汎用のファイルに掲載する。
 
@@ -140,11 +140,11 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 
 | 結果 | 件数 | 設定分 |
 |---|---:|---:|
-| 受理 | 349 | 349 |
-| コンパイルエラー | 400 | 400 |
+| 受理 | 350 | 350 |
+| コンパイルエラー | 401 | 401 |
 | 実行時パニック | 23 | 23 |
 | 診断設定の比較 | 13 | 39 |
-| 合計 | 785 | 811 |
+| 合計 | 787 | 813 |
 
 期待結果が複数の設定を持つ例は「診断設定の比較」に1例として数える。設定が1つの例は、その結果で分類する。設定分には、その分類の各例に記載された設定（`- 結果` の行）の数の合計を記載する。バイト列を指定する例も同じように数える。
 
