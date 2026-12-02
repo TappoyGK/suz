@@ -94,11 +94,77 @@ report_sources=()
 if grep -q '^#define SUZ_LOG_ARENA 1$' "$source_file"; then
     report_sources+=("$runtime/suz_arena_report.c")
 fi
-# externの<...>には内部ヘッダーを公開せず、引用符のincludeだけで探索する。
-exec "${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" -std=c23 -Wall -Wextra -Werror "$optimization" \
-    -fhonor-nans -fhonor-infinities -ffp-contract=off \
-    -fdenormal-fp-math=ieee \
-    -iquote "$runtime" -iquote "$runtime/third_party/ryu" \
-    "$source_file" "$runtime/suz_runtime.c" "$runtime/suz_arena.c" "${report_sources[@]+"${report_sources[@]}"}" "$runtime/suz_text.c" "$runtime/suz_parse.c" "$runtime/suz_parse_float.c" "$runtime/suz_parse_struct.c" "$environment_file" "$runtime/suz_float.c" "$runtime/suz_format_float.c" \
-    "$runtime/third_party/ryu/ryu/f2s.c" "$runtime/third_party/ryu/ryu/d2s.c" \
-    "${ffi_args[@]+"${ffi_args[@]}"}" -lm -o "$output_file"
+# Clangの既定設定に依存せず、選択中の開発環境のSDKをコンパイルとリンクに使う。
+sdk_args=()
+if [[ "$(uname -s)" == Darwin ]]; then
+    sdk_path="$(xcrun --sdk macosx --show-sdk-path)" || fail 'Cannot locate macOS SDK using xcrun; install Xcode Command Line Tools: xcode-select --install [tool.prerequisites]'
+    [[ "$sdk_path" == /* && -d "$sdk_path" ]] || fail "Invalid macOS SDK path: $sdk_path [tool.prerequisites]"
+    sdk_args=(-isysroot "$sdk_path")
+fi
+# コンパイル用の探索引数と、順序を保つ必要のあるリンク引数を分ける。
+include_args=()
+link_args=()
+i=0
+while (( i < ${#ffi_args[@]} )); do
+    option="${ffi_args[$i]}"
+    if [[ "$option" == -I ]]; then
+        include_args+=("$option" "${ffi_args[$((i + 1))]}")
+        i=$((i + 2))
+    elif [[ "$option" == -L || "$option" == -Xlinker ]]; then
+        link_args+=("$option" "${ffi_args[$((i + 1))]}")
+        i=$((i + 2))
+    else
+        link_args+=("$option")
+        i=$((i + 1))
+    fi
+done
+build_dir="$(mktemp -d "${TMPDIR:-/tmp}/suz-c-build.XXXXXX")" || fail 'Cannot create build directory [tool.temporary]'
+pids=()
+cleanup() {
+    # 途中で終了しても、子が使っているオブジェクトや診断ファイルを先に消さない。
+    for pid in "${pids[@]+"${pids[@]}"}"; do wait "$pid" || true; done
+    rm -rf -- "$build_dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null)" || jobs=1
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || jobs=1
+sources=("$source_file" "$runtime/suz_runtime.c" "$runtime/suz_arena.c"
+    "$runtime/suz_text.c" "$runtime/suz_parse.c" "$runtime/suz_parse_float.c"
+    "$runtime/suz_parse_struct.c" "$environment_file" "$runtime/suz_float.c"
+    "$runtime/suz_format_float.c" "$runtime/third_party/ryu/ryu/f2s.c"
+    "$runtime/third_party/ryu/ryu/d2s.c" "${report_sources[@]+"${report_sources[@]}"}")
+objects=()
+failed=false
+batch_start=0
+while (( batch_start < ${#sources[@]} )); do
+    batch_end=$((batch_start + jobs))
+    (( batch_end <= ${#sources[@]} )) || batch_end=${#sources[@]}
+    pids=()
+    for ((i=batch_start; i<batch_end; i++)); do
+        object="$build_dir/unit-$i.o"
+        objects+=("$object")
+        # externの<...>には内部ヘッダーを公開せず、引用符のincludeだけで探索する。
+        "${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" "${sdk_args[@]+"${sdk_args[@]}"}" \
+            -std=c23 -Wall -Wextra -Werror "$optimization" \
+            -fhonor-nans -fhonor-infinities -ffp-contract=off -fdenormal-fp-math=ieee \
+            -iquote "$runtime" -iquote "$runtime/third_party/ryu" \
+            "${include_args[@]+"${include_args[@]}"}" -c "${sources[$i]}" -o "$object" \
+            > "$build_dir/$i.log" 2>&1 &
+        pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || failed=true; done
+    pids=()
+    for ((i=batch_start; i<batch_end; i++)); do cat "$build_dir/$i.log" >&2; done
+    batch_start=$batch_end
+done
+if [[ "$failed" == true ]]; then
+    printf '%s\n' 'Clang compilation failed [tool.c-compiler]' >&2
+    exit 4
+fi
+"${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" "${sdk_args[@]+"${sdk_args[@]}"}" \
+    "$optimization" "${objects[@]}" "${link_args[@]+"${link_args[@]}"}" -lm -o "$output_file" || {
+    printf '%s\n' 'Clang linking failed [tool.c-compiler]' >&2
+    exit 4
+}

@@ -6,10 +6,11 @@ use super::ExpressionContext;
 use std::fmt::Write;
 
 pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
+    // 未参照の定数も起動時にインターンする。保存した値を読まない場合も宣言を許す。
     for (text, id) in &context.text_literals {
         writeln!(
             c,
-            "static const char suz_text_literal_{id}[] = {};\nstatic suz_text suz_text_constant_{id};",
+            "static const char suz_text_literal_{id}[] = {};\n[[maybe_unused]] static suz_text suz_text_constant_{id};",
             super::expressions::c_string(text)
         )
         .unwrap();

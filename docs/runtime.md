@@ -33,7 +33,7 @@
 
 コンパイラは、対象とCのビルド設定がこれらの条件を満たすことを確認する。満たせない対象や設定でのビルドはエラーにする。
 
-**[runtime.c-compiler]** 生成したCとランタイムは、C23に対応したClangでビルドする。C23の言語機能、Clangが提供するヘッダー、Clangの拡張を使える。CライブラリのC23追加ヘッダーは、[tool.platform] のSDKが提供する場合に使える。Clangの最低バージョンは定めず、必要な機能を [runtime.c-check] で検査する。
+**[runtime.c-compiler]** 生成したCとランタイムは、C23に対応したClangでビルドする。C23の言語機能、Clangが提供するヘッダー、Clangの拡張を使える。CライブラリのC23追加ヘッダーは、[tool.platform] のSDKが提供する場合に使える。Clangの最低バージョンは定めず、必要な機能を [runtime.c-check] で検査する。検証済みの具体的なClang・SDKは [tool.platform] に記載する。
 
 **[runtime.c-extensions]** 生成Cとランタイム本体が使うClang拡張は、名前と用途を本規則に記載し、使用する変更と同時に更新する。浮動小数点の最適化を抑えるpragmaは [runtime.unsafe-math] に定める。FFIの関数型照合には `__typeof__` と `__builtin_types_compatible_p` を使う。C固有型の範囲検査にも128ビットの `_BitInt` を使う。同梱のRyuが使う拡張はRyuのREADMEで扱う。
 

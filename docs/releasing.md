@@ -123,7 +123,19 @@ cat COMMIT
 
 ## 6. Homebrewの更新
 
-[Homebrew tap](https://github.com/TappoyGK/homebrew-tap) の `Formula/suz.rb` を更新する。URLを公開したバージョンの `suz-macos-arm64.tar.gz` に変更し、そのアーカイブのSHA-256を設定する。実行ファイルのハッシュを記載した `SHA256SUMS` の値とは区別する。
+[Homebrew tap](https://github.com/TappoyGK/homebrew-tap) の `Formula/suz.rb` は、このリポジトリの [Formulaテンプレート](../scripts/homebrew/suz.rb.in) から生成する。依存・ラッパー・テストの変更はSuz本体と同じ作業PRでレビューし、公開時にURL・版・SHA-256を設定してtapへ反映する。公開前のバイナリに必要なFormula変更を、旧版の公開済みFormulaだけに先行適用しない。
+
+```sh
+python3 scripts/homebrew/render-formula.py \
+    --version VERSION --sha256 ARCHIVE_SHA256 \
+    --output /path/to/homebrew-tap/Formula/suz.rb
+```
+
+ハッシュには公開した `suz-macos-arm64.tar.gz` のSHA-256を使う。実行ファイルのハッシュを記載した `SHA256SUMS` の値とは区別する。生成物のURLは指定版のGitHub Releaseを指す。
+
+Formulaは `llvm@23` に依存する。本体を `libexec` に置き、`bin/suz` のラッパーは利用者の空でない `SUZ_CC` を保持し、未設定・空文字列の場合だけ依存するClangのoptパスを補う。Suz本体の `--cc` が最優先になる。`brew test` は利用者設定を除いた既定経路・空文字列・利用者指定・不正指定の拒否・`--cc` の優先を検証する。
+
+リリース検査CIは、そのコミットから作ったアーカイブと同じテンプレートで一時的なローカルtapを作り、`brew audit`・インストール・`brew test tappoygk/tap/suz` を行う。公開用Formulaとの差はアーカイブのURLとSHA-256だけとする。検査用の `file:` URLを公開tapへpushしない。
 
 ローカルのtapで変更を適用し、次を実行する。
 
@@ -135,6 +147,12 @@ suz --version
 ```
 
 公開した版のインストールと検査の成功を確認し、Formulaの変更をコミットしてtapへpushする。GitHub上のFormulaのURLとSHA-256が公開したアーカイブと一致していることを確認する。
+
+### LLVM系列の更新
+
+Rustの更新時は `rustc -vV` でLLVMメジャーを確認する。Clangの系列を更新するときは、Formulaテンプレートの `llvm@N`、CIの依存と `CC`・`SUZ_CC`、[対応環境](tool.md)の検証版、READMEの導入案内を同じ作業PRで揃える。Clangの絶対パス・版・xcrunが選ぶSDKを記録し、通常検査・リリース全検査・Homebrew経路を通す。公開時にそのテンプレートからtapのFormulaを再生成する。
+
+通常ビルドのClang選択と、Rust・KenをまたぐLTOの保証は別である。LTOを保証する場合はrustcのLLVM版・Clang・実際に使う `libLTO` の組でリンク・実行を別途検証し、同じLLVMメジャーであることだけを成功の根拠にしない。
 
 ## ローカルでの検査
 

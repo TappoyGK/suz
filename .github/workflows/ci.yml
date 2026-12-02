@@ -16,7 +16,6 @@ concurrency:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-  CC: clang
   SUZ_JOBS: '3'
   RUST_TEST_THREADS: '3'
 
@@ -70,8 +69,14 @@ jobs:
           sw_vers
           uname -m
           xcodebuild -version
-          clang --version
-          xcrun --show-sdk-version
+          brew install llvm@23
+          suz_clang="$(brew --prefix llvm@23)/bin/clang"
+          echo "CC=$suz_clang" >> "$GITHUB_ENV"
+          echo "SUZ_CC=$suz_clang" >> "$GITHUB_ENV"
+          printf 'Clang: %s\n' "$suz_clang"
+          "$suz_clang" --version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Check formatting and lint
         if: github.event_name == 'pull_request'
@@ -119,16 +124,49 @@ jobs:
           sw_vers
           uname -m
           xcodebuild -version
-          clang --version
-          xcrun --show-sdk-version
-
-      - name: Run release checks
-        run: ./scripts/test-release.sh --locked
+          brew install llvm@23
+          suz_clang="$(brew --prefix llvm@23)/bin/clang"
+          echo "CC=$suz_clang" >> "$GITHUB_ENV"
+          echo "SUZ_CC=$suz_clang" >> "$GITHUB_ENV"
+          printf 'Clang: %s\n' "$suz_clang"
+          "$suz_clang" --version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Build and verify distribution
         run: |
           cargo build --release --locked -p suz
-          python3 scripts/test-distribution.py target/release/suz
+          python3 scripts/test-distribution.py target/release/suz --cc "$SUZ_CC"
+
+      - name: Verify Homebrew formula with this binary
+        run: |
+          # LLVMを導入済みで、別名のoptリンクだけがない環境を再現する。
+          suz_llvm_name="$(brew info --json=v2 llvm@23 | python3 -c 'import json, sys; print(json.load(sys.stdin)["formulae"][0]["name"])')"
+          suz_llvm_alias="$(brew --prefix)/opt/llvm@23"
+          if [[ "$suz_llvm_name" != llvm@23 ]]; then
+            if [[ -L "$suz_llvm_alias" ]]; then unlink "$suz_llvm_alias"; fi
+            test ! -e "$suz_llvm_alias"
+          fi
+          brew tap-new tappoygk/tap
+          suz_version="$(target/release/suz --version | sed 's/^suz v//')"
+          mkdir -p "$RUNNER_TEMP/v$suz_version"
+          suz_archive="$RUNNER_TEMP/v$suz_version/suz-$suz_version.tar.gz"
+          tar -C target/release -czf "$suz_archive" suz
+          suz_sha256="$(shasum -a 256 "$suz_archive" | cut -d ' ' -f 1)"
+          python3 scripts/homebrew/render-formula.py \
+            --version "$suz_version" --sha256 "$suz_sha256" \
+            --url "file://$suz_archive" \
+            --output "$(brew --repository tappoygk/tap)/Formula/suz.rb"
+          brew trust --formula tappoygk/tap/suz
+          brew audit --strict tappoygk/tap/suz
+          brew install tappoygk/tap/suz
+          brew test tappoygk/tap/suz
+          if [[ "$suz_llvm_name" != llvm@23 ]]; then
+            test ! -e "$suz_llvm_alias"
+          fi
+
+      - name: Run release checks
+        run: ./scripts/test-release.sh --locked
 
       - name: Package verified main binary
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
