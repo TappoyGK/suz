@@ -104,6 +104,8 @@ mod matches;
 mod methods;
 #[path = "spec_cases/names.rs"]
 mod names;
+#[path = "spec_cases/native_build_jobs.rs"]
+mod native_build_jobs;
 #[path = "spec_cases/native_cli.rs"]
 mod native_cli;
 #[path = "spec_cases/nesting.rs"]

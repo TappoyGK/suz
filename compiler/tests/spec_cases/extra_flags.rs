@@ -123,6 +123,7 @@ done
             c
         };
         let result = command
+            .env_remove("SUZ_BUILD_JOBS")
             .env("SUZ_CFLAGS", flags)
             .env("FLAG_LOG", &log)
             .output()

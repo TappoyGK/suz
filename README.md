@@ -99,6 +99,8 @@ Homebrewでは `brew install tappoygk/tap/suz` でSuzと `llvm@23` を導入す�
 xcode-select --install
 ```
 
+`SUZ_BUILD_JOBS` で `build`・`run` と出力したCのビルドスクリプトの同時起動数を指定できる。未設定・空文字列なら論理CPU数を使う。`SUZ_BUILD_JOBS=1` はコンパイルとリンクをClangの1回の呼び出しにまとめるため、複数のSuzビルドを並行して実行する環境で起動の負担を抑えられる。値は1以上の十進整数とし、不正な値は終了コード2で報告する。
+
 ソースの検査とC一式の出力には、外部ツールの用意は不要である。
 
 ## 使い方

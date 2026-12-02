@@ -118,6 +118,33 @@ while (( i < ${#ffi_args[@]} )); do
         i=$((i + 1))
     fi
 done
+jobs="${SUZ_BUILD_JOBS:-}"
+if [[ -z "$jobs" ]]; then
+    jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null)" || jobs=1
+    [[ "$jobs" =~ ^[0-9]+$ && "$jobs" == *[1-9]* ]] || jobs=1
+else
+    [[ "$jobs" =~ ^[0-9]+$ && "$jobs" == *[1-9]* ]] || fail "Invalid SUZ_BUILD_JOBS '$jobs': expected a positive decimal integer [tool.c-build]"
+fi
+# 先頭の0を除き、整数演算の桁あふれを避けて翻訳単位数で上限を取る。
+jobs="${jobs#"${jobs%%[!0]*}"}"
+sources=("$source_file" "$runtime/suz_runtime.c" "$runtime/suz_arena.c"
+    "$runtime/suz_text.c" "$runtime/suz_parse.c" "$runtime/suz_parse_float.c"
+    "$runtime/suz_parse_struct.c" "$environment_file" "$runtime/suz_float.c"
+    "$runtime/suz_format_float.c" "$runtime/third_party/ryu/ryu/f2s.c"
+    "$runtime/third_party/ryu/ryu/d2s.c" "${report_sources[@]+"${report_sources[@]}"}")
+if (( ${#jobs} > 2 )); then jobs=${#sources[@]}; else jobs=$((10#$jobs)); fi
+if (( jobs == 1 )); then
+    "${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" "${sdk_args[@]+"${sdk_args[@]}"}" \
+        -std=c23 -Wall -Wextra -Werror "$optimization" \
+        -fhonor-nans -fhonor-infinities -ffp-contract=off -fdenormal-fp-math=ieee \
+        -iquote "$runtime" -iquote "$runtime/third_party/ryu" \
+        "${include_args[@]+"${include_args[@]}"}" "${sources[@]}" \
+        "${link_args[@]+"${link_args[@]}"}" -lm -o "$output_file" || {
+        printf '%s\n' 'Clang compilation or linking failed [tool.c-compiler]' >&2
+        exit 4
+    }
+    exit 0
+fi
 build_dir="$(mktemp -d "${TMPDIR:-/tmp}/suz-c-build.XXXXXX")" || fail 'Cannot create build directory [tool.temporary]'
 pids=()
 cleanup() {
@@ -128,13 +155,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null)" || jobs=1
-[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || jobs=1
-sources=("$source_file" "$runtime/suz_runtime.c" "$runtime/suz_arena.c"
-    "$runtime/suz_text.c" "$runtime/suz_parse.c" "$runtime/suz_parse_float.c"
-    "$runtime/suz_parse_struct.c" "$environment_file" "$runtime/suz_float.c"
-    "$runtime/suz_format_float.c" "$runtime/third_party/ryu/ryu/f2s.c"
-    "$runtime/third_party/ryu/ryu/d2s.c" "${report_sources[@]+"${report_sources[@]}"}")
 objects=()
 failed=false
 batch_start=0
