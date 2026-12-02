@@ -404,7 +404,7 @@ fn condition_bounds_forget_on_writes_calls_methods_pointers_and_joins() {
         ),
         (
             "closure does not inherit ref captured var condition",
-            "fnshape Read() -> i32\nfn run(g: fn Read) -> i32 { return g() }\nfn f(a: .[i32]) -> i32 {\n    var i: i64 = 0\n    if 0 <= i < len a {\n        return run(fn [a, var i]() -> i32 { i = 0\nreturn a.[i] })\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }",
+            "fnshape Read() -> i32\nfn run(g: fn Read) -> i32 { return g() }\nfn f(a: .[i32], start: i64) -> i32 {\n    var i: i64 = start\n    if 0 <= i < len a {\n        fix v = run(fn [a, var i]() -> i32 { return a.[i] })\n        i = 0\n        return v\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }",
         ),
     ] {
         let error = suz::compile(source.as_bytes()).unwrap_err();
@@ -718,4 +718,131 @@ fn main() -> u8 { return 0 }
         !c_trans.contains("suz_array_bounds"),
         "expected joined logical facts to eliminate bounds check:\n{c_trans}"
     );
+}
+
+#[test]
+fn binding_and_simple_assign_equality_proves_bounds_contracts_and_arith() {
+    let source = r#"
+@expects(n != 0)
+fn gcd(m: int, n: int) -> int {
+    fix r = m % n
+    if r == 0 {
+        return n
+    }
+    return gcd(n, r)
+}
+
+@expects(k <= len a)
+fn take(a: .[i32], k: len_t) -> len_t {
+    return k
+}
+
+@ensures(return <= len a)
+fn len_via_binding(a: .[i32]) -> len_t {
+    fix n = len a
+    return n
+}
+
+@ensures(return == x)
+fn copy_via_binding(x: i32) -> i32 {
+    fix y = x
+    return y
+}
+
+fn all_eight_forms(t: .[i32], i: len_t, k: len_t) -> i32 {
+    fix n = len t
+    var acc: i32 = 0
+    if n > 0 { acc +%= t.[n - 1] }
+    fix s = t.[0:n]
+    for idx in 0..<n { acc +%= t.[idx] }
+    fix tk = take(t, n)
+    fix j = i
+    if i < len t { acc +%= t.[j] }
+    fix jk = k
+    if k <= len t { acc +%= take(t, jk) as i32 }
+    var m: len_t = 0
+    m = len t
+    if m > 0 { acc +%= t.[m - 1] }
+    if len s == tk { return acc }
+    return -1
+}
+
+fn main() -> u8 {
+    fix m = 100
+    fix n = 24
+    fix ans = gcd(m, n)
+    log info "gcd(${m}, ${n}) = ${ans}"
+    fix t: .[i32] = .[10, 20, 30]
+    if all_eight_forms(t, 1, 2) != 142 { return 1 }
+    if len_via_binding(t) != 3 { return 2 }
+    if copy_via_binding(42) != 42 { return 3 }
+    fix value: u64 = 1
+    fix res: u64 = (value * value * value / 0) or 0
+    if res != 0 { return 4 }
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(source, "binding-equality-245.suz");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("gcd(100, 24) = 4\n"), "{stderr}");
+
+    // 束縛の等式で証明できるようになった読み出しに or を付けると [array.redundant-handler] 警告が出る。
+    let redundant = suz::check_source(
+        b"fn f(t: .[i32]) -> i32 {\n    fix n = len t\n    if n > 0 { return t.[n - 1] or 0 }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+        suz::ArithmeticMode::Default,
+    )
+    .unwrap();
+    assert!(
+        redundant
+            .iter()
+            .any(|w| w.rule() == "array.redundant-handler"),
+        "{redundant:?}"
+    );
+
+    // 誤った証明が通らないこと。
+    for (label, bad_src, rule) in [
+        (
+            "gcd with zero binding",
+            "@expects(n != 0)\nfn gcd(m: int, n: int) -> int { return m % n }\nfn main() -> u8 {\n    fix m = 100\n    fix n = 0\n    fix a = gcd(m, n)\n    return a as u8 or 0\n}\n",
+            "contract.expects",
+        ),
+        (
+            "reassigned var forgets old len equality",
+            "fn f(t: .[i32]) -> i32 {\n    var n: i64 = len t\n    n = len t + 1\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+        (
+            "self-referential simple assign does not record equality",
+            "fn f(t: .[i32]) -> i32 {\n    var n: i64 = len t\n    n = n + 1\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+        (
+            "reassigned var array invalidates binding len equality",
+            "fn f(a: .[i32], b: .[i32]) -> i32 {\n    var t = a\n    fix n = len t\n    t = b\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+        (
+            "call without ensures does not record equality",
+            "fn count(t: .[i32]) -> len_t { return len t }\nfn f(t: .[i32]) -> i32 {\n    fix n = count(t)\n    if n > 0 { return t.[n - 1] }\n    return 0\n}\nfn main() -> u8 { return 0 }\n",
+            "array.access-handler",
+        ),
+    ] {
+        let err = suz::compile(bad_src.as_bytes()).unwrap_err();
+        assert_eq!(err.rule(), rule, "{label}: {err}");
+    }
+}
+
+#[test]
+fn many_integer_bindings_scale_linearly() {
+    let mut source = String::from("fn main() -> u8 {\n");
+    for i in 0..2000 {
+        source.push_str(&format!("    fix x{i}: u64 = {i}\n"));
+    }
+    source.push_str("    var v: i64 = 0\n");
+    for i in 0..500 {
+        source.push_str(&format!("    v = {i}\n"));
+    }
+    source.push_str("    if x1999 == 1999 && v == 499 { return 0 }\n    return 1\n}\n");
+    suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
 }

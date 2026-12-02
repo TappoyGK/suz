@@ -103,8 +103,12 @@ impl PendingJoin {
 #[derive(Clone, Default, Debug)]
 pub(in crate::check) struct Facts {
     edges: PMap<(Term, Term), Edge>,
+    /// 非 Zero 間の関係辺に現れる項の集合（未登録の項は `Zero` との直接辺だけで O(log E) 判定できる）。
+    relational_terms: PMap<Term, ()>,
+    /// `Term::PathDim` の根として辺に現れるローカル変数番号の集合。
+    path_dim_roots: PMap<usize, ()>,
     /// 符号なし整数型・`len_t` のローカル束縛（常に 0 以上であり、代入でも失われない）。
-    nonneg_locals: Vec<usize>,
+    nonneg_locals: PMap<usize, ()>,
     /// 値域制限型のローカル束縛（常に `lo <= x <= hi` であり、代入でも失われない）。
     range_locals: Vec<(usize, i128, i128)>,
     /// 一般 bool 条件と `Term::Zero` 上下限キャッシュ（1 ポインタにまとめてスタック幅を抑える）。
@@ -152,6 +156,8 @@ impl Facts {
     pub fn clear_edges(&mut self) {
         self.materialize_mut();
         self.edges = PMap::default();
+        self.relational_terms = PMap::default();
+        self.path_dim_roots = PMap::default();
         self.extra = None;
     }
 
@@ -210,8 +216,8 @@ impl Facts {
 
     pub fn mark_nonneg(&mut self, id: usize) {
         self.materialize_mut();
-        if !self.nonneg_locals.contains(&id) {
-            self.nonneg_locals.push(id);
+        if self.nonneg_locals.get(&id).is_none() {
+            self.nonneg_locals = self.nonneg_locals.insert(id, ());
             self.invalidate_bounds_cache();
         }
     }
@@ -242,17 +248,15 @@ impl Facts {
 
     pub fn unmark_nonneg(&mut self, id: usize) {
         self.materialize_mut();
-        if self.nonneg_locals.last() == Some(&id) {
-            self.nonneg_locals.pop();
-        } else if let Some(pos) = self.nonneg_locals.iter().position(|x| *x == id) {
-            self.nonneg_locals.swap_remove(pos);
+        if self.nonneg_locals.get(&id).is_some() {
+            self.nonneg_locals = self.nonneg_locals.remove(&id);
         }
     }
 
     fn is_implicit_nonneg(&self, term: &Term) -> bool {
         match term {
             Term::Dim(..) | Term::PathDim(..) => true,
-            Term::Local(id) => self.nonneg_locals.contains(id),
+            Term::Local(id) => self.nonneg_locals.get(id).is_some(),
             Term::Zero => false,
         }
     }
@@ -277,8 +281,27 @@ impl Facts {
         {
             return;
         }
+        self.index_edge_terms(&key.0, &key.1);
         self.edges = self.edges.insert(key, Edge { bound, origins });
         self.invalidate_bounds_cache();
+    }
+
+    fn index_edge_terms(&mut self, u: &Term, v: &Term) {
+        if *u != Term::Zero && *v != Term::Zero {
+            if self.relational_terms.get(u).is_none() {
+                self.relational_terms = self.relational_terms.insert(u.clone(), ());
+            }
+            if self.relational_terms.get(v).is_none() {
+                self.relational_terms = self.relational_terms.insert(v.clone(), ());
+            }
+        }
+        for t in [u, v] {
+            if let Term::PathDim(r, ..) = t
+                && self.path_dim_roots.get(r).is_none()
+            {
+                self.path_dim_roots = self.path_dim_roots.insert(*r, ());
+            }
+        }
     }
 
     /// `left op right`（`negated` なら否定）を記録する。
@@ -507,28 +530,16 @@ impl Facts {
         if this.edges.is_empty() {
             return (base_lo, base_hi);
         }
-        // `term` が非 Zero 間の関係辺（u != Zero && v != Zero）に一度も現れなければ、
-        // Zero との直接辺だけで厳密な上下限が決まるため SPFA を完全に省ける。
-        let mut term_in_relational = false;
-        let mut has_zero_anchor = !this.nonneg_locals.is_empty() || !this.range_locals.is_empty();
-        this.edges.for_each(&mut |(u, v), e| {
-            if *u == Term::Zero {
-                has_zero_anchor = true;
-                if v == term
-                    && let Some(lo) = e.bound.checked_neg()
-                {
-                    base_lo = Some(base_lo.map_or(lo, |cur| cur.max(lo)));
-                }
-            } else if *v == Term::Zero {
-                has_zero_anchor = true;
-                if u == term {
-                    base_hi = Some(base_hi.map_or(e.bound, |cur| cur.min(e.bound)));
-                }
-            } else if u == term || v == term {
-                term_in_relational = true;
-            }
-        });
-        if !term_in_relational || !has_zero_anchor {
+        if let Some(e) = this.get_edge(&Term::Zero, term)
+            && let Some(lo) = e.bound.checked_neg()
+        {
+            base_lo = Some(base_lo.map_or(lo, |cur| cur.max(lo)));
+        }
+        if let Some(e) = this.get_edge(term, &Term::Zero) {
+            base_hi = Some(base_hi.map_or(e.bound, |cur| cur.min(e.bound)));
+        }
+        // 非 Zero 間の関係辺に現れない項は Zero との直接辺だけで厳密な上下限が決まる。
+        if this.relational_terms.get(term).is_none() {
             return (base_lo, base_hi);
         }
         let cache = if let Some(extra) = &this.extra {
@@ -709,6 +720,22 @@ impl Facts {
                 *extra = Rc::new(rebuilt);
             }
         }
+        let local = Term::Local(id);
+        if self.relational_terms.get(&local).is_none() && self.path_dim_roots.get(&id).is_none() {
+            let mut changed = false;
+            if self.get_edge(&Term::Zero, &local).is_some() {
+                self.edges = self.edges.remove(&(Term::Zero, local.clone()));
+                changed = true;
+            }
+            if self.get_edge(&local, &Term::Zero).is_some() {
+                self.edges = self.edges.remove(&(local, Term::Zero));
+                changed = true;
+            }
+            if changed {
+                self.invalidate_bounds_cache();
+            }
+            return;
+        }
         self.forget_where(|t| {
             matches!(t, Term::Local(x) if *x == id) || matches!(t, Term::PathDim(x, ..) if *x == id)
         });
@@ -771,10 +798,20 @@ impl Facts {
         if rest.is_empty() {
             return first.clone();
         }
-        let mut nonneg_locals = first.nonneg_locals.clone();
-        for p in rest {
-            nonneg_locals.retain(|id| p.nonneg_locals.contains(id));
-        }
+        let nonneg_locals = if rest
+            .iter()
+            .all(|p| p.nonneg_locals.ptr_eq(&first.nonneg_locals))
+        {
+            first.nonneg_locals.clone()
+        } else {
+            let mut kept = Vec::new();
+            first.nonneg_locals.for_each(&mut |&id, _| {
+                if rest.iter().all(|p| p.nonneg_locals.get(&id).is_some()) {
+                    kept.push((id, ()));
+                }
+            });
+            PMap::from_sorted(kept)
+        };
         let mut range_locals = first.range_locals.clone();
         for p in rest {
             range_locals.retain(|entry| p.range_locals.contains(entry));
@@ -798,6 +835,8 @@ impl Facts {
         if resolved.iter().any(|f| f.edges.is_empty()) {
             return Facts {
                 edges: PMap::default(),
+                relational_terms: PMap::default(),
+                path_dim_roots: PMap::default(),
                 nonneg_locals,
                 range_locals,
                 extra,
@@ -807,6 +846,8 @@ impl Facts {
         if rest.iter().all(|p| p.edges.ptr_eq(&first.edges)) {
             return Facts {
                 edges: first.edges.clone(),
+                relational_terms: first.relational_terms.clone(),
+                path_dim_roots: first.path_dim_roots.clone(),
                 nonneg_locals,
                 range_locals,
                 extra,
@@ -815,6 +856,8 @@ impl Facts {
         }
         let mut joined = Facts {
             edges: PMap::default(),
+            relational_terms: PMap::default(),
+            path_dim_roots: PMap::default(),
             nonneg_locals,
             range_locals,
             extra,
@@ -825,6 +868,7 @@ impl Facts {
         let mut changed_pairs: BTreeSet<(Term, Term)> = BTreeSet::new();
         first.edges.for_each(&mut |(u, v), edge| {
             if rest.iter().all(|p| p.get_edge(u, v) == Some(edge)) {
+                joined.index_edge_terms(u, v);
                 common_edges.push(((u.clone(), v.clone()), edge.clone()));
             } else {
                 changed_pairs.insert((u.clone(), v.clone()));
@@ -887,11 +931,11 @@ impl Facts {
     pub fn project_captures(&self, mut map_term: impl FnMut(&Term) -> Option<Term>) -> Facts {
         let this = self.resolved();
         let mut out = Facts::default();
-        for &id in &this.nonneg_locals {
+        this.nonneg_locals.for_each(&mut |&id, _| {
             if let Some(Term::Local(new_id)) = map_term(&Term::Local(id)) {
                 out.mark_nonneg(new_id);
             }
-        }
+        });
         for &(id, lo, hi) in &this.range_locals {
             if let Some(Term::Local(new_id)) = map_term(&Term::Local(id)) {
                 out.mark_range(new_id, lo, hi);

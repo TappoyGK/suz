@@ -152,6 +152,32 @@ pub(super) fn remainder_dim_proof(
     Some((dim, origins))
 }
 
+/// 整数型の `fix`・`var` 束縛、および `var` 名への単純代入で右辺が代入先自身を含まない項のとき、`名前 == 右辺` を覚える。
+pub(in crate::check) fn record_binding_equality(
+    id: usize,
+    rhs: Option<Affine>,
+    location: Location,
+    scope: &Scope,
+) {
+    let Some(rhs) = rhs else {
+        return;
+    };
+    if matches!(
+        rhs.term,
+        Term::Local(x) | Term::Dim(x, _) | Term::PathDim(x, ..) if x == id
+    ) {
+        return;
+    }
+    let lhs = Affine::term(Term::Local(id));
+    scope.array_bounds.facts.borrow_mut().add_comparison(
+        &lhs,
+        ComparisonOperator::Equal,
+        &rhs,
+        false,
+        location,
+    );
+}
+
 /// `fix idx = x % len a` のように剰余を束縛したとき、`0 <= idx < len a` を覚える。
 pub(in crate::check) fn record_binding_remainder(
     id: usize,

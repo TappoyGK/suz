@@ -99,10 +99,12 @@ fn main() -> u8 {
 elseの分岐を評価しないので、整数のゼロ除算によるパニックは起きない。
 
 ```suz
+fn pick(divisor: u8) -> u8 {
+    return ifexpr true { 7 } else { 1 / divisor }
+}
+
 fn main() -> u8 {
-    fix divisor: u8 = 0
-    fix result: u8 = ifexpr true { 7 } else { 1 / divisor }
-    return result
+    return pick(0)
 }
 ```
 

@@ -141,17 +141,20 @@ fn main() -> u8 {
 ### diag-009 キャストのor必須ルールは診断設定で変わらない
 - 主根拠：`[diagnostic.arithmetic-target]`
 - 補助根拠：`[expr.cast-handler]`
-- 結果（通常）：コンパイルエラー `[expr.cast-handler]` 3:21
-- 結果（警告）：コンパイルエラー `[expr.cast-handler]` 3:21
-- 結果（強制）：コンパイルエラー `[expr.cast-handler]` 3:21
+- 結果（通常）：コンパイルエラー `[expr.cast-handler]` 2:21
+- 結果（警告）：コンパイルエラー `[expr.cast-handler]` 2:21
+- 結果（強制）：コンパイルエラー `[expr.cast-handler]` 2:21
 
-rawは定数式ではなく、i64からu8への変換にはorが必要。警告設定でもエラーを警告には変更しない。
+範囲の分からない仮引数rawからu8への変換にはorが必要。警告設定でもエラーを警告には変更しない。
 
 ```suz
-fn main() -> u8 {
-    fix raw: i64 = 1
+fn convert(raw: i64) -> u8 {
     fix value = raw as u8
     return value
+}
+
+fn main() -> u8 {
+    return convert(1)
 }
 ```
 

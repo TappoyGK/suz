@@ -752,6 +752,11 @@ fn check_binding(
         ));
     }
     let dimensions_known = super::arrays::bounds::shape(&initializer, context.bindings);
+    let binding_rhs = initializer
+        .ty
+        .is_integer()
+        .then(|| super::arrays::bounds::affine(&initializer, context.bindings))
+        .flatten();
     let ensures_call = super::contracts::extract_ensures_call(&initializer, context.bindings);
     lower_return_handler(
         &mut initializer,
@@ -768,6 +773,7 @@ fn check_binding(
         Binding::local(id, ty, *mutable, false, *location),
     );
     super::arrays::bounds::register(id, ty, *mutable, dimensions_known, context.bindings);
+    super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);
     context.output.push(CheckedStatement::Binding {
@@ -852,6 +858,9 @@ fn check_assign(
     } else {
         super::expression::coerced(value, Some(ty), context.bindings)?
     };
+    let assign_rhs = (!*compound && indices.is_empty() && ty.is_integer())
+        .then(|| super::arrays::bounds::affine(&value, context.bindings))
+        .flatten();
     lower_return_handler(&mut value, &mut context.output, context.next_id, *location);
     context.bindings[name].assigned.set(true);
     context
@@ -860,6 +869,7 @@ fn check_assign(
         .facts
         .borrow_mut()
         .forget_path(id, &indices);
+    super::arrays::bounds::record_binding_equality(id, assign_rhs, *location, context.bindings);
     context.output.push(CheckedStatement::Assign {
         root_type: binding.ty,
         location: *location,

@@ -78,6 +78,62 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
         }
     }
 
+    pub(super) fn remove(&self, key: &K) -> Self {
+        Self {
+            root: Self::remove_node(self.root.as_ref(), key),
+        }
+    }
+
+    fn remove_min(node: &Rc<PMapNode<K, V>>) -> (K, V, Option<Rc<PMapNode<K, V>>>) {
+        if let Some(left) = node.left.as_ref() {
+            let (k, v, new_l) = Self::remove_min(left);
+            (
+                k,
+                v,
+                Some(Self::balance(
+                    node.key.clone(),
+                    node.val.clone(),
+                    new_l,
+                    node.right.clone(),
+                )),
+            )
+        } else {
+            (node.key.clone(), node.val.clone(), node.right.clone())
+        }
+    }
+
+    fn remove_node(node: Option<&Rc<PMapNode<K, V>>>, key: &K) -> Option<Rc<PMapNode<K, V>>> {
+        let n = node?;
+        match key.cmp(&n.key) {
+            std::cmp::Ordering::Less => {
+                let new_l = Self::remove_node(n.left.as_ref(), key);
+                Some(Self::balance(
+                    n.key.clone(),
+                    n.val.clone(),
+                    new_l,
+                    n.right.clone(),
+                ))
+            }
+            std::cmp::Ordering::Greater => {
+                let new_r = Self::remove_node(n.right.as_ref(), key);
+                Some(Self::balance(
+                    n.key.clone(),
+                    n.val.clone(),
+                    n.left.clone(),
+                    new_r,
+                ))
+            }
+            std::cmp::Ordering::Equal => match (n.left.as_ref(), n.right.as_ref()) {
+                (None, r) => r.cloned(),
+                (l, None) => l.cloned(),
+                (Some(_), Some(r)) => {
+                    let (k, v, new_r) = Self::remove_min(r);
+                    Some(Self::balance(k, v, n.left.clone(), new_r))
+                }
+            },
+        }
+    }
+
     fn node_height(node: Option<&Rc<PMapNode<K, V>>>) -> i32 {
         node.map_or(0, |n| i32::from(n.height))
     }
