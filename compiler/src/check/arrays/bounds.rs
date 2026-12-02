@@ -824,11 +824,10 @@ pub(in crate::check) fn captures(
             state.names.insert(id, rename(dimension));
         }
     }
-    let projected = outer
-        .array_bounds
-        .facts
-        .borrow()
-        .project_captures(|term| match term {
+    let projected = outer.array_bounds.facts.borrow().project_captures(
+        &local_map.keys().copied().collect::<Vec<_>>(),
+        &dim_map.keys().copied().collect::<Vec<_>>(),
+        |term| match term {
             Term::Zero => Some(Term::Zero),
             Term::Local(old) => local_map.get(old).map(|&new_id| Term::Local(new_id)),
             Term::Dim(id, axis) => dim_map
@@ -837,7 +836,8 @@ pub(in crate::check) fn captures(
             Term::PathDim(old_root, fields, axis) => local_map
                 .get(old_root)
                 .map(|&new_root| Term::PathDim(new_root, fields.clone(), *axis)),
-        });
+        },
+    );
     state.facts = RefCell::new(projected);
     state
 }

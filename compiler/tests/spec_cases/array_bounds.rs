@@ -834,62 +834,95 @@ fn main() -> u8 {
 }
 
 #[test]
-fn many_integer_bindings_scale_linearly() {
-    // 1. 同じ仮引数からの多数束縛（逆順忘却 + 局所消去で O(n log n)）
-    let mut same_src = String::from("fn f(a: i64) -> i64 {\n");
-    for i in 0..1000 {
-        same_src.push_str(&format!("    fix x{i} = a\n"));
+fn many_integer_bindings_preserve_proofs_across_joins_and_captures() {
+    // 時間は比の確認用に表示し、機械速度によるしきい値では合否を決めない。
+    // 探索量の上限は facts の単体テストで検査する。
+    for kind in [
+        "same",
+        "chain",
+        "len",
+        "len_if",
+        "assign_if",
+        "store_if",
+        "match",
+        "closure",
+    ] {
+        let mut previous = None;
+        for count in [2000, 4000] {
+            let source = integer_binding_scale_source(kind, count);
+            let start = std::time::Instant::now();
+            suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+            let elapsed = start.elapsed().as_secs_f64();
+            if let Some(previous) = previous {
+                eprintln!(
+                    "{kind}: {count} bindings, {elapsed:.3}s, ratio {:.2}",
+                    elapsed / previous
+                );
+            }
+            previous = Some(elapsed);
+        }
     }
-    same_src.push_str("    return x0\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(same_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+}
 
-    // 2. 束縛の連鎖
-    let mut chain_src = String::from("fn f(a: i64) -> i64 {\n    fix x0 = a\n");
-    for i in 1..2000 {
-        chain_src.push_str(&format!("    fix x{i} = x{}\n", i - 1));
+fn integer_binding_scale_source(kind: &str, count: usize) -> String {
+    let mut source = match kind {
+        "len" | "len_if" => String::from("fn f(t: .[i32]) -> i32 {\nvar s: i32 = 0\n"),
+        "closure" => String::from(
+            "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\nvar s: i64 = 0\n",
+        ),
+        "store_if" => String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = 0\n"),
+        "match" => String::from("fn f(a: i64, c: u8) -> i64 {\nvar s: i64 = 0\n"),
+        _ => String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = a\n"),
+    };
+    if kind == "len" {
+        source.push_str("if len t > 0 {\n");
     }
-    chain_src.push_str("    return x1999\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(chain_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
-
-    // 3. len 束縛と添字参照
-    let mut len_src =
-        String::from("fn f(t: .[i32]) -> i32 {\n    var total: i32 = 0\n    if len t > 0 {\n");
-    for i in 0..1000 {
-        len_src.push_str(&format!(
-            "        fix n{i} = len t\n        total +%= t.[n{i} - 1]\n"
-        ));
+    for i in 0..count {
+        let statement = match kind {
+            "same" => format!("fix x{i} = a\n"),
+            "chain" if i == 0 => String::from("fix x0 = a\n"),
+            "chain" => format!("fix x{i} = x{}\n", i - 1),
+            "len" => format!("fix n{i} = len t\ns +%= t.[n{i} - 1]\n"),
+            "len_if" => format!("fix n{i} = len t\nif n{i} > 0 {{ s +%= t.[n{i} - 1] }}\n"),
+            "assign_if" => format!("fix x{i} = s\nif c {{ s = x{i} }}\n"),
+            "store_if" => format!("fix x{i} = a\nif c {{ s = x{i} }}\n"),
+            "match" => format!(
+                "fix x{i} = a\nmatch c {{\n0 => {{ s = x{i} }}\n1 => {{ s = x{i} }}\n_ => {{ s = x{i} }}\n}}\n"
+            ),
+            "closure" => format!("fix x{i} = a\ns +%= run(fn [x{i}]() -> i64 {{ return x{i} }})\n"),
+            _ => unreachable!(),
+        };
+        source.push_str(&statement);
     }
-    len_src.push_str("    }\n    return total\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(len_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
-
-    // 4. 束縛ごとの if 合流（fix ni = len t; if ni > 0 { s +%= t.[ni - 1] }）
-    let mut len_if_src = String::from("fn f(t: .[i32]) -> i32 {\n    var s: i32 = 0\n");
-    for i in 0..1000 {
-        len_if_src.push_str(&format!(
-            "    fix n{i} = len t\n    if n{i} > 0 {{ s +%= t.[n{i} - 1] }}\n"
-        ));
+    if kind == "len" {
+        source.push_str("}\n");
     }
-    len_if_src.push_str("    return s\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(len_if_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
-
-    // 5. 束縛ごとの if 代入合流（fix xi = v; if c { v = xi }）
-    let mut assign_if_src =
-        String::from("fn f(init: i64, c: bool) -> i64 {\n    var v: i64 = init\n");
-    for i in 0..500 {
-        assign_if_src.push_str(&format!("    fix x{i} = v\n    if c {{ v = x{i} }}\n"));
+    if kind == "chain" || kind == "same" {
+        source.push_str(&format!("s = x{}\n", count - 1));
     }
-    assign_if_src.push_str("    return v\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(assign_if_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    source.push_str("return s\n}\nfn main() -> u8 { return 0 }\n");
+    source
+}
 
-    // 6. 束縛ごとのクロージャ捕捉
-    let mut closure_src = String::from(
-        "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\n    var total: i64 = 0\n",
+#[test]
+fn redundant_handler_keeps_every_condition_in_long_proof() {
+    let mut source = String::from("fn f(t: .[i32]");
+    for i in 0..20 {
+        source.push_str(&format!(", a{i}: i64"));
+    }
+    source.push_str(") -> i32 {\n    if a0 < 0 { return 0 }\n");
+    for i in 0..19 {
+        source.push_str(&format!("    if a{i} >= a{} {{ return 0 }}\n", i + 1));
+    }
+    source.push_str("    if a19 >= len t { return 0 }\n    return t.[a0] or 0\n}\nfn main() -> u8 { return 0 }\n");
+    let warnings = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    let warning = warnings
+        .iter()
+        .find(|w| w.rule() == "array.redundant-handler")
+        .unwrap();
+    assert_eq!(warning.line, 23);
+    assert_eq!(
+        warning.related.iter().map(|d| d.line).collect::<Vec<_>>(),
+        (2..=22).collect::<Vec<_>>()
     );
-    for i in 0..500 {
-        closure_src.push_str(&format!(
-            "    fix x{i} = a\n    total +%= run(fn [x{i}]() -> i64 {{ return x{i} }})\n"
-        ));
-    }
-    closure_src.push_str("    return total\n}\nfn main() -> u8 { return 0 }\n");
-    suz::check_source(closure_src.as_bytes(), suz::ArithmeticMode::Default).unwrap();
 }

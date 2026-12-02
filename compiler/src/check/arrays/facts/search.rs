@@ -18,83 +18,6 @@ impl Facts {
         found
     }
 
-    /// `end` へ到達可能な項からの最短路を逆向きに局所探索して求める（`Term::Zero` からは逆展開しない）。
-    pub(super) fn local_backward_from(&self, end: &Term) -> BTreeMap<Term, Edge> {
-        let mut dist: BTreeMap<Term, Edge> = BTreeMap::new();
-        let mut relax: BTreeMap<Term, usize> = BTreeMap::new();
-        let mut queue: VecDeque<Term> = VecDeque::new();
-        dist.insert(
-            end.clone(),
-            Edge {
-                bound: 0,
-                origins: Origins::Empty,
-            },
-        );
-        queue.push_back(end.clone());
-        let mut visited_cap = 16usize;
-        while let Some(v) = queue.pop_front() {
-            if v == Term::Zero {
-                continue;
-            }
-            let Some(dv) = dist.get(&v).cloned() else {
-                continue;
-            };
-            let implicit = if let Some((lo, _)) = self.range_of(&v) {
-                lo.checked_neg()
-            } else if self.is_implicit_nonneg(&v) {
-                Some(0)
-            } else {
-                None
-            };
-            if let Some(imp) = implicit
-                && let Some(cand) = dv.bound.checked_add(imp)
-                && dist.get(&Term::Zero).is_none_or(|cur| cand < cur.bound)
-            {
-                dist.insert(
-                    Term::Zero,
-                    Edge {
-                        bound: cand,
-                        origins: dv.origins.clone(),
-                    },
-                );
-            }
-            self.for_each_incoming(&v, &mut |u, edge| {
-                let Some(cand) = dv.bound.checked_add(edge.bound) else {
-                    return;
-                };
-                let better = match dist.get(u) {
-                    None => true,
-                    Some(cur) => cand < cur.bound,
-                };
-                if better {
-                    if *u == Term::Zero {
-                        dist.insert(
-                            Term::Zero,
-                            Edge {
-                                bound: cand,
-                                origins: dv.origins.merge(&edge.origins),
-                            },
-                        );
-                        return;
-                    }
-                    let count = relax.entry(u.clone()).or_insert(0);
-                    visited_cap = visited_cap.max(dist.len() + 1);
-                    if *count < visited_cap {
-                        *count += 1;
-                        dist.insert(
-                            u.clone(),
-                            Edge {
-                                bound: cand,
-                                origins: dv.origins.merge(&edge.origins),
-                            },
-                        );
-                        queue.push_back(u.clone());
-                    }
-                }
-            });
-        }
-        dist
-    }
     /// `start` から到達可能な項への最短路を局所的に求める（`Term::Zero` からは展開しない）。
     /// `stop_target` が指定された場合は、その頂点へ `bound <= limit` の経路が見つかった時点で即座に打ち切る。
     pub(super) fn local_forward_from(&self, start: &Term) -> BTreeMap<Term, Edge> {
@@ -119,7 +42,9 @@ impl Facts {
         queue.push_back(start.clone());
         let mut visited_cap = 16usize;
         while let Some(u) = queue.pop_front() {
-            if u == Term::Zero {
+            #[cfg(test)]
+            super::tests::record_search_visit();
+            if u == Term::Zero && *start != Term::Zero {
                 continue;
             }
             let Some(du) = dist.get(&u).cloned() else {
@@ -172,6 +97,36 @@ impl Facts {
     /// `Term::Zero` から `target` への最短路を、`target` から逆向きに局所探索して求める。
     /// `stop_at` が指定された場合は、`bound <= stop_at` を満たす経路が見つかった時点で即座に打ち切る。
     pub(super) fn local_from_zero_to(&self, target: &Term, stop_at: Option<i128>) -> Option<Edge> {
+        // 暗黙の下界がないグラフでは Zero の出辺だけから探索できる。
+        if self.nonneg_locals.is_empty()
+            && self.range_locals.is_empty()
+            && self.indices.as_ref().is_none_or(|idx| !idx.has_dimensions)
+        {
+            return self
+                .local_forward_from_until(&Term::Zero, stop_at.map(|limit| (target, limit)))
+                .remove(target);
+        }
+        // 単純経路の重みは、全負辺の総和と暗黙の下界辺の最小値を下回らない。
+        // この下限に届いた経路は、指定された上限より大きくても既に最短である。
+        let minimum = self
+            .indices
+            .as_ref()
+            .map_or(Some(0), |idx| {
+                (!idx.negative_overflow).then_some(idx.negative_total)
+            })
+            .and_then(|sum| {
+                let implicit = self
+                    .range_locals
+                    .iter()
+                    .try_fold(0_i128, |min, &(_, lo, _)| {
+                        lo.checked_neg().map(|bound| min.min(bound))
+                    })?;
+                sum.checked_add(implicit)
+            });
+        let stop_at = match (stop_at, minimum) {
+            (Some(limit), Some(min)) => Some(limit.max(min)),
+            (limit, min) => limit.or(min),
+        };
         let mut dist: BTreeMap<Term, Edge> = BTreeMap::new();
         let mut relax: BTreeMap<Term, usize> = BTreeMap::new();
         let mut queue: VecDeque<Term> = VecDeque::new();
@@ -186,6 +141,8 @@ impl Facts {
         let mut best_zero: Option<Edge> = None;
         let mut visited_cap = 16usize;
         while let Some(v) = queue.pop_front() {
+            #[cfg(test)]
+            super::tests::record_search_visit();
             let Some(dv) = dist.get(&v).cloned() else {
                 continue;
             };
@@ -261,6 +218,115 @@ impl Facts {
         best_zero
     }
 
+    /// 上界の問い合わせは Zero に入る少数の辺から逆探索する。
+    fn local_to_zero(&self, start: &Term, stop_at: Option<i128>) -> Option<Edge> {
+        let mut queue = VecDeque::from([Term::Zero]);
+        let mut dist = BTreeMap::from([(
+            Term::Zero,
+            Edge {
+                bound: 0,
+                origins: Origins::Empty,
+            },
+        )]);
+        let mut relax = BTreeMap::<Term, usize>::new();
+        while let Some(v) = queue.pop_front() {
+            #[cfg(test)]
+            super::tests::record_search_visit();
+            let dv = dist.get(&v).cloned().unwrap();
+            let mut incoming = Vec::new();
+            self.for_each_incoming(&v, &mut |u, edge| incoming.push((u.clone(), edge.clone())));
+            if v == Term::Zero {
+                incoming.extend(self.range_locals.iter().map(|&(id, _, hi)| {
+                    (
+                        Term::Local(id),
+                        Edge {
+                            bound: hi,
+                            origins: Origins::Empty,
+                        },
+                    )
+                }));
+            }
+            for (u, edge) in incoming {
+                if u == Term::Zero {
+                    continue;
+                }
+                let Some(bound) = edge.bound.checked_add(dv.bound) else {
+                    continue;
+                };
+                if dist.get(&u).is_none_or(|old| bound < old.bound) {
+                    let cap = dist.len().max(16);
+                    let count = relax.entry(u.clone()).or_default();
+                    if *count >= cap {
+                        continue;
+                    }
+                    *count += 1;
+                    let candidate = Edge {
+                        bound,
+                        origins: edge.origins.merge(&dv.origins),
+                    };
+                    if u == *start && stop_at.is_some_and(|limit| bound <= limit) {
+                        return Some(candidate);
+                    }
+                    dist.insert(u.clone(), candidate);
+                    queue.push_back(u);
+                }
+            }
+        }
+        dist.remove(start)
+    }
+
+    /// 上限が既知の合流候補は逆向きに探し、始点からの直接辺を先に検査する。
+    fn bounded_backward(&self, start: &Term, end: &Term, limit: i128) -> Option<Edge> {
+        let mut queue = VecDeque::from([end.clone()]);
+        let mut dist = BTreeMap::from([(
+            end.clone(),
+            Edge {
+                bound: 0,
+                origins: Origins::Empty,
+            },
+        )]);
+        let mut relax = BTreeMap::<Term, usize>::new();
+        while let Some(v) = queue.pop_front() {
+            #[cfg(test)]
+            super::tests::record_search_visit();
+            let dv = dist.get(&v).cloned().unwrap();
+            if let Some(edge) = self.get_edge(start, &v)
+                && let Some(bound) = edge.bound.checked_add(dv.bound)
+                && bound <= limit
+            {
+                return Some(Edge {
+                    bound,
+                    origins: edge.origins.merge(&dv.origins),
+                });
+            }
+            if v == Term::Zero {
+                continue;
+            }
+            self.for_each_incoming(&v, &mut |u, edge| {
+                let Some(bound) = edge.bound.checked_add(dv.bound) else {
+                    return;
+                };
+                if dist.get(u).is_none_or(|old| bound < old.bound) {
+                    let cap = dist.len().max(16);
+                    let count = relax.entry(u.clone()).or_default();
+                    if *count >= cap {
+                        return;
+                    }
+                    *count += 1;
+                    dist.insert(
+                        u.clone(),
+                        Edge {
+                            bound,
+                            origins: edge.origins.merge(&dv.origins),
+                        },
+                    );
+                    queue.push_back(u.clone());
+                }
+            });
+        }
+        None
+    }
+
     /// `start` から `end` への最短路を、`Zero` 経由を含めて局所探索で求める。
     pub(super) fn local_shortest(
         &self,
@@ -268,6 +334,33 @@ impl Facts {
         end: &Term,
         stop_at: Option<i128>,
     ) -> Option<Edge> {
+        if start != end
+            && *end != Term::Zero
+            && !self.is_implicit_nonneg(end)
+            && self.range_of(end).is_none()
+            && self
+                .indices
+                .as_ref()
+                .is_none_or(|idx| idx.rev_edges.get_by(|(v, _)| end.cmp(v)).is_none())
+        {
+            return None;
+        }
+        if start != end
+            && *start != Term::Zero
+            && self.range_of(start).is_none()
+            && self.edges.get_by(|(u, _)| start.cmp(u)).is_none()
+        {
+            return None;
+        }
+        // 整合する条件では、往復の重みが 0 の直接辺は既に最短。
+        if let Some(direct) = self.get_edge(start, end)
+            && (self
+                .get_edge(end, start)
+                .is_some_and(|reverse| direct.bound.checked_add(reverse.bound) == Some(0))
+                || (*end == Term::Zero && direct.bound == 0 && self.is_implicit_nonneg(start)))
+        {
+            return Some(direct.clone());
+        }
         if *start == Term::Zero {
             return self.local_from_zero_to(end, stop_at);
         }
@@ -276,6 +369,14 @@ impl Facts {
             && direct.bound <= limit
         {
             return Some(direct.clone());
+        }
+        if let Some(limit) = stop_at
+            && let Some(edge) = self.bounded_backward(start, end, limit)
+        {
+            return Some(edge);
+        }
+        if *end == Term::Zero {
+            return self.local_to_zero(start, stop_at);
         }
         let fwd = self.local_forward_from_until(start, stop_at.map(|lim| (end, lim)));
         let mut best = fwd.get(end).cloned();
@@ -298,14 +399,21 @@ impl Facts {
     }
 
     /// クロージャ境界：値キャプチャーで写像できる項だけからなる条件を引き継ぐ。
-    pub fn project_captures(&self, mut map_term: impl FnMut(&Term) -> Option<Term>) -> Facts {
+    pub fn project_captures(
+        &self,
+        locals: &[usize],
+        dimensions: &[(usize, usize)],
+        mut map_term: impl FnMut(&Term) -> Option<Term>,
+    ) -> Facts {
         let this = self.resolved();
         let mut out = Facts::default();
-        this.nonneg_locals.for_each(&mut |&id, _| {
-            if let Some(Term::Local(new_id)) = map_term(&Term::Local(id)) {
+        for &id in locals {
+            if this.nonneg_locals.get(&id).is_some()
+                && let Some(Term::Local(new_id)) = map_term(&Term::Local(id))
+            {
                 out.mark_nonneg(new_id);
             }
-        });
+        }
         for &(id, lo, hi) in &this.range_locals {
             if let Some(Term::Local(new_id)) = map_term(&Term::Local(id)) {
                 out.mark_range(new_id, lo, hi);
@@ -336,17 +444,25 @@ impl Facts {
         if let Some(m) = map_term(&Term::Zero) {
             mapped_terms.push((Term::Zero, m));
         }
-        this.edges.for_each(&mut |(u, v), _| {
-            for t in [u, v] {
-                if seen.insert(t.clone())
-                    && let Some(m) = map_term(t)
-                {
-                    mapped_terms.push((t.clone(), m));
-                }
+        let mut candidates: BTreeSet<Term> = locals.iter().copied().map(Term::Local).collect();
+        candidates.extend(dimensions.iter().map(|&(id, axis)| Term::Dim(id, axis)));
+        for &id in locals {
+            // PathDim はフィールド経路を含むので、捕捉した根の範囲だけを両索引から引く。
+            let mut collect = |(term, _): &(Term, Term), _: &Edge| {
+                candidates.insert(term.clone());
+            };
+            let mut compare = |(term, _): &(Term, Term)| match term {
+                Term::PathDim(root, ..) => root.cmp(&id),
+                _ => std::cmp::Ordering::Less,
+            };
+            this.edges.for_each_matching(&mut compare, &mut collect);
+            if let Some(indices) = &this.indices {
+                indices
+                    .rev_edges
+                    .for_each_matching(&mut compare, &mut collect);
             }
-        });
-        for &(id, _, _) in &this.range_locals {
-            let t = Term::Local(id);
+        }
+        for t in candidates {
             if seen.insert(t.clone())
                 && let Some(m) = map_term(&t)
             {
@@ -376,7 +492,13 @@ impl Facts {
                 }
                 continue;
             }
-            let fwd = this.local_forward_from(orig_u);
+            let fwd = if mapped_terms.len() == 2 && mapped_terms[0].0 == Term::Zero {
+                this.local_to_zero(orig_u, None)
+                    .map(|edge| BTreeMap::from([(Term::Zero, edge)]))
+                    .unwrap_or_default()
+            } else {
+                this.local_forward_from(orig_u)
+            };
             let to_zero = fwd.get(&Term::Zero);
             for (orig_v, mapped_v) in &mapped_terms {
                 if orig_u == orig_v || mapped_u == mapped_v {
@@ -481,86 +603,32 @@ impl Facts {
             return joined;
         }
         for key in &changed_pairs {
-            if joined.edges.get(key).is_some() {
+            if let Some(edge) = joined.edges.get(key) {
+                let bound = edge.bound;
                 joined.edges = joined.edges.remove(key);
                 if let Some(idx) = joined.indices.as_mut().map(Rc::make_mut) {
+                    idx.remove_negative(bound);
                     idx.rev_edges = idx.rev_edges.remove(&(key.1.clone(), key.0.clone()));
                 }
             }
         }
-        // 差分辺の端点ごとに登場回数を数え、より多く共有される側（始点 u の順探索 or 終点 v の逆探索）を
-        // キャッシュして使い回すことで、星型グラフの代入合流でも探索回数を O(1) 頂点に抑える。
-        let mut src_count: BTreeMap<&Term, usize> = BTreeMap::new();
-        let mut dst_count: BTreeMap<&Term, usize> = BTreeMap::new();
         for (u, v) in &changed_pairs {
-            if *u != Term::Zero {
-                *src_count.entry(u).or_insert(0) += 1;
-                *dst_count.entry(v).or_insert(0) += 1;
-            }
-        }
-        let has_to_zero: Vec<bool> = resolved.iter().map(|p| p.has_any_to_zero()).collect();
-        let mut fwd_cache: Vec<BTreeMap<Term, BTreeMap<Term, Edge>>> =
-            vec![BTreeMap::new(); resolved.len()];
-        let mut bwd_cache: Vec<BTreeMap<Term, BTreeMap<Term, Edge>>> =
-            vec![BTreeMap::new(); resolved.len()];
-        let mut zero_cache: Vec<BTreeMap<Term, Option<Edge>>> =
-            vec![BTreeMap::new(); resolved.len()];
-        for (u, v) in &changed_pairs {
-            let use_bwd = *u != Term::Zero
-                && dst_count.get(v).copied().unwrap_or(0) > src_count.get(u).copied().unwrap_or(0);
-            let mut max_bound: Option<i128> = None;
+            // 直接辺を持つ経路で最短の上限を求め、他の経路がその上限を満たせば探索を止める。
+            let seed = resolved.iter().enumerate().find_map(|(i, p)| {
+                p.get_edge(u, v)
+                    .and_then(|_| p.local_shortest(u, v, None))
+                    .map(|edge| (i, edge))
+            });
+            let mut max_bound = seed.as_ref().map(|(_, edge)| edge.bound);
             let mut origins = Origins::Empty;
             let mut all_have = true;
-            for (idx, p) in resolved.iter().enumerate() {
-                let edge = if *u == Term::Zero {
-                    zero_cache[idx]
-                        .entry(v.clone())
-                        .or_insert_with(|| p.local_from_zero_to(v, None))
-                        .clone()
-                } else if *v == Term::Zero && !has_to_zero[idx] {
-                    None
-                } else if use_bwd {
-                    let bwd = bwd_cache[idx]
-                        .entry(v.clone())
-                        .or_insert_with(|| p.local_backward_from(v));
-                    let mut best = bwd.get(u).cloned();
-                    if has_to_zero[idx]
-                        && let Some(from_zero) = bwd.get(&Term::Zero)
-                    {
-                        let fwd = fwd_cache[idx]
-                            .entry(u.clone())
-                            .or_insert_with(|| p.local_forward_from(u));
-                        if let Some(to_zero) = fwd.get(&Term::Zero)
-                            && let Some(cand) = to_zero.bound.checked_add(from_zero.bound)
-                            && best.as_ref().is_none_or(|cur| cand < cur.bound)
-                        {
-                            best = Some(Edge {
-                                bound: cand,
-                                origins: to_zero.origins.merge(&from_zero.origins),
-                            });
-                        }
-                    }
-                    best
+            for (i, p) in resolved.iter().enumerate() {
+                let edge = if let Some((seed_i, edge)) = &seed
+                    && i == *seed_i
+                {
+                    Some(edge.clone())
                 } else {
-                    let fwd = fwd_cache[idx]
-                        .entry(u.clone())
-                        .or_insert_with(|| p.local_forward_from(u));
-                    let mut best = fwd.get(v).cloned();
-                    if let Some(to_zero) = fwd.get(&Term::Zero) {
-                        let from_zero = zero_cache[idx]
-                            .entry(v.clone())
-                            .or_insert_with(|| p.local_from_zero_to(v, None));
-                        if let Some(fz) = from_zero
-                            && let Some(cand) = to_zero.bound.checked_add(fz.bound)
-                            && best.as_ref().is_none_or(|cur| cand < cur.bound)
-                        {
-                            best = Some(Edge {
-                                bound: cand,
-                                origins: to_zero.origins.merge(&fz.origins),
-                            });
-                        }
-                    }
-                    best
+                    p.local_shortest(u, v, max_bound)
                 };
                 let Some(edge) = edge else {
                     all_have = false;

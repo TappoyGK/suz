@@ -96,9 +96,35 @@ impl PendingJoin {
 /// 辺の逆向き索引と関係項・PathDim 根の補助索引（1 ポインタにまとめて `Facts` のスタック幅を抑える）。
 #[derive(Clone, Default, Debug)]
 struct EdgeIndices {
+    negative_edges: usize,
+    negative_total: i128,
+    negative_overflow: bool,
+    has_dimensions: bool,
     rev_edges: PMap<(Term, Term), Edge>,
     relational_terms: PMap<Term, ()>,
     path_dim_roots: PMap<usize, ()>,
+}
+
+impl EdgeIndices {
+    fn add_negative(&mut self, bound: i128) {
+        if bound < 0 {
+            self.negative_edges += 1;
+            let (sum, overflow) = self.negative_total.overflowing_add(bound);
+            self.negative_total = sum;
+            self.negative_overflow |= overflow;
+        }
+    }
+
+    fn remove_negative(&mut self, bound: i128) {
+        if bound < 0 {
+            self.negative_edges -= 1;
+            self.negative_total = self.negative_total.wrapping_sub(bound);
+            if self.negative_edges == 0 {
+                self.negative_total = 0;
+                self.negative_overflow = false;
+            }
+        }
+    }
 }
 
 /// 判定済みの条件集合（疎グラフ表現）。
@@ -273,7 +299,12 @@ impl Facts {
             self.indices
                 .get_or_insert_with(|| Rc::new(EdgeIndices::default())),
         );
-        idx.rev_edges = idx.rev_edges.insert((v.clone(), u.clone()), edge);
+        let key = (v.clone(), u.clone());
+        if let Some(old) = idx.rev_edges.get(&key) {
+            idx.remove_negative(old.bound);
+        }
+        idx.add_negative(edge.bound);
+        idx.rev_edges = idx.rev_edges.insert(key, edge);
         if *u != Term::Zero && *v != Term::Zero {
             if idx.relational_terms.get(u).is_none() {
                 idx.relational_terms = idx.relational_terms.insert(u.clone(), ());
@@ -283,6 +314,7 @@ impl Facts {
             }
         }
         for t in [u, v] {
+            idx.has_dimensions |= matches!(t, Term::Dim(..) | Term::PathDim(..));
             if let Term::PathDim(r, ..) = t
                 && idx.path_dim_roots.get(r).is_none()
             {
@@ -363,6 +395,18 @@ impl Facts {
         }
     }
 
+    /// 記憶済みの直接の等式と同じ代入では、値も条件も変わらない。
+    pub fn has_binding_equality(&self, id: usize, rhs: &Affine) -> bool {
+        let this = self.resolved();
+        let lhs = Term::Local(id);
+        this.get_edge(&lhs, &rhs.term)
+            .is_some_and(|edge| edge.bound == rhs.offset)
+            && rhs.offset.checked_neg().is_some_and(|bound| {
+                this.get_edge(&rhs.term, &lhs)
+                    .is_some_and(|edge| edge.bound == bound)
+            })
+    }
+
     /// `left <= right` が導けるなら、その根拠となった条件のソース位置を返す。
     pub fn proves_le(&self, left: &Affine, right: &Affine) -> Option<Vec<Location>> {
         let this = self.resolved();
@@ -415,7 +459,7 @@ impl Facts {
         Some(a)
     }
 
-    /// `term` の証明済み定数上下限 `(min, max)` を返す（キャッシュを使って O(log V) で応答する）。
+    /// `term` の証明済み定数上下限 `(min, max)` を、必要な向きの局所探索で求める。
     pub fn proven_bounds(&self, term: &Term) -> (Option<i128>, Option<i128>) {
         let this = self.resolved();
         if *term == Term::Zero {
@@ -449,8 +493,7 @@ impl Facts {
             .local_from_zero_to(term, None)
             .and_then(|e| e.bound.checked_neg());
         let c_hi = if this.has_any_to_zero() {
-            this.local_forward_from(term)
-                .get(&Term::Zero)
+            this.local_shortest(term, &Term::Zero, None)
                 .map(|e| e.bound)
         } else {
             None
@@ -521,10 +564,12 @@ impl Facts {
             self.edges = self.edges.remove(&(target.clone(), v.clone()));
         }
         if let Some(idx) = idx {
-            for (u, _) in &incoming {
+            for (u, edge) in &incoming {
+                idx.remove_negative(edge.bound);
                 idx.rev_edges = idx.rev_edges.remove(&(target.clone(), u.clone()));
             }
-            for (v, _) in &outgoing {
+            for (v, edge) in &outgoing {
+                idx.remove_negative(edge.bound);
                 idx.rev_edges = idx.rev_edges.remove(&(v.clone(), target.clone()));
             }
         }
