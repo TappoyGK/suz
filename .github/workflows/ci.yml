@@ -133,9 +133,6 @@ jobs:
           xcrun --sdk macosx --show-sdk-path
           xcrun --sdk macosx --show-sdk-version
 
-      - name: Run release checks
-        run: ./scripts/test-release.sh --locked
-
       - name: Build and verify distribution
         run: |
           cargo build --release --locked -p suz
@@ -153,9 +150,13 @@ jobs:
             --version "$suz_version" --sha256 "$suz_sha256" \
             --url "file://$suz_archive" \
             --output "$(brew --repository tappoygk/tap)/Formula/suz.rb"
+          brew trust --formula tappoygk/tap/suz
           brew audit --strict tappoygk/tap/suz
           brew install tappoygk/tap/suz
           brew test tappoygk/tap/suz
+
+      - name: Run release checks
+        run: ./scripts/test-release.sh --locked
 
       - name: Package verified main binary
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
