@@ -116,13 +116,13 @@ fn integer_arithmetic_failures_panic_at_the_suz_operator_even_when_optimized() {
             "integer arithmetic overflow [rt.int-overflow]",
         ),
         (
-            "fix a: u8 = 0\nfix value = 7 / a",
+            "fix a: u8 = zero\nfix value = 7 / a",
             3,
             15,
             "integer division by zero [rt.div-zero]",
         ),
         (
-            "fix a: u64 = 0\nfix value = 7 % a",
+            "fix a: u64 = zero\nfix value = 7 % a",
             3,
             15,
             "integer division by zero [rt.div-zero]",
@@ -134,7 +134,7 @@ fn integer_arithmetic_failures_panic_at_the_suz_operator_even_when_optimized() {
             "integer arithmetic overflow [rt.int-overflow]",
         ),
         (
-            "var count: u8 = 7\ncount /= (0 as u8)",
+            "var count: u8 = 7\ncount /= zero",
             3,
             7,
             "integer division by zero [rt.div-zero]",
@@ -149,7 +149,10 @@ fn integer_arithmetic_failures_panic_at_the_suz_operator_even_when_optimized() {
     .into_iter()
     .enumerate()
     {
-        let source = format!("fn main() -> u8 {{\n{body}\nreturn 0\n}}");
+        // Keep the zero divisor unknown to static equality proofs.
+        let source = format!(
+            "fn run(zero: u8) -> u8 {{\n{body}\nreturn 0\n}}\nfn main() -> u8 {{ return run(0) }}"
+        );
         let name = "dir/日本語\"\\name.suz";
         let compiled =
             suz::compile_with_source_name(source.as_bytes(), suz::ArithmeticMode::Default, name)
