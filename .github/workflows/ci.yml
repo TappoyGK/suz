@@ -144,9 +144,10 @@ jobs:
       - name: Verify Homebrew formula with this binary
         run: |
           brew tap-new tappoygk/tap
-          suz_archive="$RUNNER_TEMP/suz-macos-arm64.tar.gz"
-          tar -C target/release -czf "$suz_archive" suz
           suz_version="$(target/release/suz --version | sed 's/^suz v//')"
+          mkdir -p "$RUNNER_TEMP/v$suz_version"
+          suz_archive="$RUNNER_TEMP/v$suz_version/suz-macos-arm64.tar.gz"
+          tar -C target/release -czf "$suz_archive" suz
           suz_sha256="$(shasum -a 256 "$suz_archive" | cut -d ' ' -f 1)"
           python3 scripts/homebrew/render-formula.py \
             --version "$suz_version" --sha256 "$suz_sha256" \

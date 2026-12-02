@@ -25,9 +25,11 @@ def main():
     )
     if urlsplit(url).scheme not in {'https', 'file'} or any(c in url for c in '#\r\n'):
         parser.error('url must be an https or file URL without fragments or newlines')
+    if f'/v{args.version}/' not in urlsplit(url).path:
+        parser.error('url path must contain /vVERSION/ so Homebrew can detect the version')
     source = Path(__file__).with_name('suz.rb.in').read_text()
-    values = {'URL': url, 'VERSION': args.version, 'SHA256': args.sha256}
-    source = re.sub(r'@(URL|VERSION|SHA256)@', lambda m: json.dumps(values[m[1]]), source)
+    values = {'URL': url, 'SHA256': args.sha256}
+    source = re.sub(r'@(URL|SHA256)@', lambda m: json.dumps(values[m[1]]), source)
     args.output.write_text(source)
 
 

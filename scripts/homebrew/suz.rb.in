@@ -2,7 +2,6 @@ class Suz < Formula
   desc "Statically typed programming language with checked arithmetic"
   homepage "https://github.com/TappoyGK/suz"
   url @URL@
-  version @VERSION@
   sha256 @SHA256@
   license any_of: ["MIT", "Apache-2.0"]
 
