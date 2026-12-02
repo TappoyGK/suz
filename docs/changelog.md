@@ -2,6 +2,17 @@
 
 利用者に関わる変更をバージョンごとに記載する。
 
+## v0.3.10
+
+- 多次元配列の一括書き込みに、軸の束縛・無添字の演算・転置を追加した。（[#205](https://github.com/TappoyGK/suz/issues/205)・[#268](https://github.com/TappoyGK/suz/pull/268)）
+- 一括演算の結果から新しい配列を1パスで確保・初期化する構文を追加し、軸の指定・推論とSoA配列に対応した。（[#206](https://github.com/TappoyGK/suz/issues/206)・[#282](https://github.com/TappoyGK/suz/pull/282)）
+- 配列のリダクション（`sum`・`min`・`max`・`all`・`any`）を追加した。浮動小数点の総和は8レーンで集約し、`all`・`any`は結果が確定した時点で走査を止めるようにした。（[#207](https://github.com/TappoyGK/suz/issues/207)・[#284](https://github.com/TappoyGK/suz/pull/284)）
+- 値域制限型を配列の添字の型として使えるようにし、初期化・反復・一括演算・リダクションに対応した。（[#211](https://github.com/TappoyGK/suz/issues/211)・[#290](https://github.com/TappoyGK/suz/pull/290)）
+- 整数・`char`・値域制限型の`match`・`matchexpr`に範囲パターンを追加し、値の全体が言語で決まる型では宣言値域に対する網羅性を検査できるようにした。あわせて`matchexpr`・`ifexpr`のCコード生成で、分岐数に対して非線形に増えていた文字列構築を改善した。（[#212](https://github.com/TappoyGK/suz/issues/212)・[#293](https://github.com/TappoyGK/suz/pull/293)）
+- 整数の束縛・単純代入で得られる等式を、配列の範囲保証・契約・整数変換・算術の範囲推論に使えるようにした。あわせてクロージャ検査と寿命解析で局所名の表を複製する処理を削減した。（[#245](https://github.com/TappoyGK/suz/issues/245)・[#296](https://github.com/TappoyGK/suz/pull/296)）
+- 値域制限型とトップレベルの定数配列を併用した際の内部エラーを修正した。定数解決の重複評価・全件コピーを減らし、定数配列の要素に対する算術警告の欠落も修正した。（[#269](https://github.com/TappoyGK/suz/issues/269)・[#301](https://github.com/TappoyGK/suz/pull/301)）
+- 値域制限型とC固有整数型の間の明示変換が拒否される不具合を修正した。C整数型から値域制限型への変換では、宣言された上下限によって検査・飽和するようにした。（[#270](https://github.com/TappoyGK/suz/issues/270)・[#302](https://github.com/TappoyGK/suz/pull/302)）
+
 ## v0.3.9
 
 - 参照と変更権限の型体系を整理し、読み取り専用参照を`ref`・書き込み可能参照を`mut`、読み取り専用配列参照を`.[T]`・書き込み可能配列参照を`#[T]`とした。トップレベルに置ける定数配列と定数での`nil`許容参照にも対応し、空参照リテラルを`null`から`nil`へ改めた。（[#170](https://github.com/TappoyGK/suz/issues/170)・[#178](https://github.com/TappoyGK/suz/pull/178)・[#179](https://github.com/TappoyGK/suz/issues/179)・[#181](https://github.com/TappoyGK/suz/issues/181)・[#184](https://github.com/TappoyGK/suz/pull/184)・[#185](https://github.com/TappoyGK/suz/issues/185)・[#186](https://github.com/TappoyGK/suz/pull/186)・[#187](https://github.com/TappoyGK/suz/issues/187)・[#188](https://github.com/TappoyGK/suz/pull/188)・[#189](https://github.com/TappoyGK/suz/issues/189)・[#190](https://github.com/TappoyGK/suz/pull/190)）
