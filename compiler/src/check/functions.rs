@@ -170,6 +170,35 @@ fn build_signatures(
     ))
 }
 
+fn declaration_scope(
+    program: &Program,
+    enum_names: &Rc<BTreeMap<String, usize>>,
+    range_names: &Rc<BTreeMap<String, usize>>,
+    binding_names: &BTreeSet<&str>,
+) -> Result<Scope, Diagnostic> {
+    let structs = Rc::new(super::type_parameters::structs::Structs::new(program));
+    structs.prepare()?;
+    let (signatures, functions_by_id, operator_methods_by_owner) =
+        build_signatures(program, &structs, enum_names, range_names, binding_names)?;
+    Ok(Scope {
+        function_types: structs.shapes.types.clone(),
+        structs,
+        enum_names: enum_names.clone(),
+        range_names: range_names.clone(),
+        has_operator_methods: program
+            .functions
+            .iter()
+            .any(|f| f.method.is_some_and(|m| m.operator.is_some())),
+        functions: signatures,
+        functions_by_id,
+        operator_methods_by_owner,
+        instances: Rc::new(std::cell::RefCell::new(super::generic::Instances::new(
+            program.functions.len() + program.externs.len(),
+        ))),
+        ..Scope::default()
+    })
+}
+
 pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     super::generic::validate(program)?;
     let binding_names: BTreeSet<&str> = program.bindings.iter().map(|b| b.name.as_str()).collect();
@@ -189,28 +218,8 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
             .map(|(id, r)| (r.name.clone(), id))
             .collect(),
     );
-    let structs = Rc::new(super::type_parameters::structs::Structs::new(program));
-    structs.prepare()?;
-    let (signatures, functions_by_id, operator_methods_by_owner) =
-        build_signatures(program, &structs, &enum_names, &range_names, &binding_names)?;
-    let main_id = signatures["main"].id;
-    let scope = Scope {
-        function_types: structs.shapes.types.clone(),
-        structs,
-        enum_names: enum_names.clone(),
-        range_names: range_names.clone(),
-        has_operator_methods: program
-            .functions
-            .iter()
-            .any(|f| f.method.is_some_and(|m| m.operator.is_some())),
-        functions: signatures,
-        functions_by_id,
-        operator_methods_by_owner,
-        instances: Rc::new(std::cell::RefCell::new(super::generic::Instances::new(
-            program.functions.len() + program.externs.len(),
-        ))),
-        ..Scope::default()
-    };
+    let scope = declaration_scope(program, &enum_names, &range_names, &binding_names)?;
+    let main_id = scope.functions["main"].id;
     let (mut globals, resolved_ranges, mut warnings) =
         declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
     let patched_program;
@@ -246,20 +255,11 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
                 }
             }
         }
-        let structs = Rc::new(super::type_parameters::structs::Structs::new(&cloned));
-        structs.prepare()?;
-        let (signatures, functions_by_id, operator_methods_by_owner) =
-            build_signatures(&cloned, &structs, &enum_names, &range_names, &binding_names)?;
-        globals.function_types = structs.shapes.types.clone();
-        globals.structs = structs;
-        globals.functions = signatures;
-        globals.functions_by_id = functions_by_id;
-        globals.operator_methods_by_owner = operator_methods_by_owner;
-        let mut instances = globals.instances.borrow_mut();
-        instances.validated_operator_instantiations.clear();
-        instances.validated_struct_requirements.clear();
-        drop(instances);
-        globals.ranges = Rc::new(resolved_ranges.clone());
+        // 定数評価が追加した配列・構造体・関数型の番号は、元の型表に属する。
+        // 値域を確定した型表と同じスコープで定数を再評価し、古い番号を持ち越さない。
+        let scope = declaration_scope(&cloned, &enum_names, &range_names, &binding_names)?;
+        (globals, _, warnings) =
+            declarations::resolve(&cloned.bindings, &cloned.enums, &cloned.ranges, scope)?;
         patched_program = cloned;
         &patched_program
     } else {

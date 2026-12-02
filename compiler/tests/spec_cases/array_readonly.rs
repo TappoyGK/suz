@@ -668,3 +668,70 @@ fn main() -> u8 {
         assert_eq!(err.rule(), rule, "{code}\n{err}");
     }
 }
+
+#[test]
+fn range_resolution_preserves_constant_array_types_and_uses() {
+    let body = r#"
+fix HUES = .[196, 202]
+fn main() -> u8 {
+    fix h = HUES.[1]
+    fix n = len HUES
+    fix a = HUES
+    var sum: i64 = 0
+    for x in HUES { sum += x }
+    if h != 202 || n != 2 || a.[0] != 196 || sum != 398 { return 1 }
+    log info "${h}"
+    return 0
+}
+"#;
+    for prefix in ["", "range Band: u8 = 0..<16\n"] {
+        let source = format!("{prefix}{body}");
+        suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+        let output = compile_and_run_c23(&source, "range-constant-array.suz");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).ends_with(": 202\n"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn range_resolution_rebuilds_nested_generic_and_indexed_constant_array_types() {
+    let source = r#"
+range Band: u8 = 0..<16
+range Slot: u8 = 2..=3
+enum Key: u8 { A, B }
+struct Point { x: i32, y: i32 }
+struct Box[T] { value: T }
+fix POINTS = .[Point { x: 7, y: 9 }]
+fix COLUMNS = soa .[Point { x: 11, y: 13 }]
+fix KEYED = .[17; Key]
+fix RANGED = .[19; Slot]
+fix NESTED = .[.[23, 29]]
+fix BOXES = .[Box[i32] { value: 31 }]
+fix WRAPPED = Box[.[i32]] { value: .[37, 41] }
+fix LABEL = "kept"
+fn main() -> u8 {
+    if POINTS.[0].y != 9 { return 1 }
+    if COLUMNS.[0].x != 11 { return 2 }
+    if KEYED.[Key.B] != 17 { return 3 }
+    fix slot: Slot = 3
+    if RANGED.[slot] != 19 { return 4 }
+    if NESTED.[0].[1] != 29 { return 5 }
+    if BOXES.[0].value != 31 { return 6 }
+    if WRAPPED.value.[1] != 41 { return 7 }
+    log info "${LABEL}"
+    return 0
+}
+"#;
+    suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    let output = compile_and_run_c23(source, "range-constant-array-types.suz");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).ends_with(": kept\n"),
+        "{output:?}"
+    );
+}
