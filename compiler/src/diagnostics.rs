@@ -2,6 +2,7 @@
 //!
 //! 利用元: 公開コンパイラAPIとCLI。表示は診断の選択・順序を変更しない。
 
+pub(crate) mod readonly;
 mod render;
 mod source;
 pub use render::{ColorChoice, Renderer};
@@ -53,6 +54,67 @@ pub struct Presentation {
     pub helps: Vec<Help>,
 }
 
+/// 診断の文面と、原文座標への変換前の表示情報。診断本体の格納サイズを増やさない。
+#[derive(Clone, Debug)]
+pub(crate) struct Message {
+    text: String,
+    pub pending: Option<TokenPresentation>,
+}
+
+/// スパンは同じトークン断片内の座標。各端点の行・列を使って原文へ対応付ける。
+/// 補間内のトークンは別の断片を参照するため、そのバイト位置を原文へ直接使わない。
+#[derive(Clone, Debug)]
+pub(crate) struct TokenPresentation {
+    pub value: Presentation,
+    pub positions: std::collections::BTreeMap<usize, crate::ast::Location>,
+}
+
+impl TokenPresentation {
+    fn resolve(
+        mut self,
+        ranges: &std::collections::BTreeMap<(usize, usize), std::ops::Range<usize>>,
+    ) -> Option<Presentation> {
+        let remap = |span: &mut Span| -> Option<()> {
+            let start = self.positions.get(&span.range.start)?;
+            let end = self.positions.get(&span.range.end)?;
+            span.range = ranges.get(&(start.line, start.column))?.start
+                ..ranges.get(&(end.line, end.column))?.start;
+            Some(())
+        };
+        if let Some(label) = &mut self.value.primary {
+            remap(&mut label.span)?;
+        }
+        for help in &mut self.value.helps {
+            for edit in &mut help.edits {
+                remap(&mut edit.span)?;
+            }
+        }
+        Some(self.value)
+    }
+}
+
+impl Message {
+    pub fn new(text: String) -> Self {
+        Self {
+            text,
+            pending: None,
+        }
+    }
+}
+
+impl std::ops::Deref for Message {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
 /// 構文エラーは生存中のトークンを使い、意味検査後だけ必要な行まで再走査する。
 pub(crate) enum TokenSource<'a, 's> {
     Unavailable,
@@ -71,6 +133,11 @@ pub(crate) fn attach(
     let mut locations = BTreeMap::new();
     fn gather(error: &crate::Diagnostic, locations: &mut BTreeMap<(usize, usize), Option<usize>>) {
         locations.insert((error.line, error.column), None);
+        if let Some(pending) = &error.message.pending {
+            for location in pending.positions.values() {
+                locations.insert((location.line, location.column), None);
+            }
+        }
         for note in &error.related {
             gather(note, locations);
         }
@@ -168,21 +235,30 @@ pub(crate) fn attach(
     fn fill(
         error: &mut crate::Diagnostic,
         make: &impl Fn(usize, usize) -> Option<Box<Presentation>>,
+        ranges: &std::collections::BTreeMap<(usize, usize), std::ops::Range<usize>>,
     ) {
+        if let Some(pending) = error.message.pending.take() {
+            error.presentation = pending.resolve(ranges).map(Box::new);
+        }
         if error.presentation.is_none() {
             error.presentation = make(error.line, error.column);
+        } else if let Some(presentation) = &mut error.presentation
+            && presentation.primary.is_none()
+            && let Some(default) = make(error.line, error.column)
+        {
+            presentation.primary = default.primary;
         }
         for note in &mut error.related {
-            fill(note, make);
+            fill(note, make, ranges);
         }
     }
     if let Some(error) = error {
-        fill(error, &presentation);
+        fill(error, &presentation, &ranges);
     }
     for warning in warnings {
         warning.presentation = presentation(warning.line, warning.column);
         for note in &mut warning.related {
-            fill(note, &presentation);
+            fill(note, &presentation, &ranges);
         }
     }
 }

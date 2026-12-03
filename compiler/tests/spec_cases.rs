@@ -22,6 +22,8 @@ mod array_bounds;
 mod array_bulk;
 #[path = "spec_cases/array_bulk_init.rs"]
 mod array_bulk_init;
+#[path = "spec_cases/array_diagnostics.rs"]
+mod array_diagnostics;
 #[path = "spec_cases/array_fuzz.rs"]
 mod array_fuzz;
 #[path = "spec_cases/array_index_types.rs"]

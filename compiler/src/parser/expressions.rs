@@ -577,6 +577,8 @@ impl Parser<'_, '_> {
                     && self.is_array_reduction()
                 {
                     return self.array_reduction(red_kind, location);
+                } else if let Some(error) = self.missing_array_marker(Some(name)) {
+                    return Err(error);
                 } else if self.explicit_type_arguments(name) {
                     let type_arguments = self.delimited_list("[", "]", Self::type_argument)?;
                     if type_arguments.is_empty() && self.failures.syntax.borrow().is_none() {
@@ -791,6 +793,12 @@ impl Parser<'_, '_> {
                 },
                 location,
             )?;
+        }
+        if let Some(error) = self.missing_array_marker(match &result.kind {
+            ExpressionKind::Name(name) => Some(name),
+            _ => None,
+        }) {
+            return Err(error);
         }
         // #fieldは代入先として文の解析へ残す。ただし後ろにメソッド呼び出しが
         // 続く形は、ポインタ代入ではなく受け手のたどり方の誤りとして診断する。

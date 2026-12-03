@@ -5,6 +5,7 @@
 
 mod allows;
 mod arena;
+mod array_diagnostics;
 mod arrays;
 mod branches;
 mod closures;

@@ -1,0 +1,238 @@
+//! 配列診断の修正範囲・確度・権限制限の由来を公開APIで確認する。
+use suz::diagnostics::{Applicability, Renderer, SourceFile};
+
+fn error(source: &str, rule: &str) -> suz::Diagnostic {
+    let error = suz::compile(source.as_bytes()).unwrap_err();
+    assert_eq!(error.rule(), rule, "{source}\n{error}");
+    error
+}
+
+#[test]
+fn missing_markers_describe_one_edit_plan_in_original_bytes() {
+    for (expression, fixed, rule, span) in [
+        ("nums[0] = 9", "nums#[0] = 9", "array.write", "[0]"),
+        ("nums[0] += 9", "nums#[0] += 9", "array.write", "[0]"),
+        ("nums[0]", "nums.[0]", "array.index", "[0]"),
+        ("nums[0:2]", "nums.[0:2]", "array.slice", "[0:2]"),
+        ("nums[0:2] = 9", "nums#[0:2] = 9", "array.write", "[0:2]"),
+        ("grid[y][x] = 1", "grid.[y]#[x] = 1", "array.write", "[y]"),
+        ("grid[y][x]", "grid.[y].[x]", "array.index", "[y]"),
+        ("grid.[y][x] = 1", "grid.[y]#[x] = 1", "array.write", "[x]"),
+        (
+            "items[i]#field = 1",
+            "items.[i]#field = 1",
+            "array.index",
+            "[i]",
+        ),
+        ("PALETTE[0]", "PALETTE.[0]", "array.index", "[0]"),
+        (
+            "\"日本語 ${nums[0]}\"",
+            "\"日本語 ${nums.[0]}\"",
+            "array.index",
+            "[0]",
+        ),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let source =
+                format!("// 日本語\nfn main() -> u8 {{\n    {expression}\n    return 0\n}}\n")
+                    .replace('\n', newline);
+            let error = error(&source, rule);
+            let presentation = error.presentation.as_ref().unwrap();
+            let label = presentation.primary.as_ref().unwrap();
+            assert_eq!(&source[label.span.range.clone()], span);
+            assert_eq!(error.line, 3);
+            let helps = &presentation.helps;
+            assert_eq!(helps.len(), 1);
+            assert_eq!(helps[0].applicability, Applicability::Certain);
+            let mut edited = source.clone();
+            for edit in helps[0].edits.iter().rev() {
+                edited.replace_range(edit.span.range.clone(), &edit.replacement);
+            }
+            assert_eq!(edited, source.replace(expression, fixed));
+        }
+    }
+}
+
+#[test]
+fn ambiguous_or_incomplete_brackets_have_no_certain_edits() {
+    for fragment in [
+        "identity[i32]",
+        "identity[Pair]",
+        "nums[",
+        "nums[0",
+        "nums[]",
+        "nums[(0]",
+    ] {
+        let source = format!("fn main() -> u8 {{\n    fix value = {fragment}\n    return 0\n}}\n");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        if let Some(presentation) = &error.presentation {
+            assert!(
+                presentation
+                    .helps
+                    .iter()
+                    .all(|h| h.applicability == Applicability::Maybe && h.edits.is_empty()),
+                "{fragment}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reductions_generics_and_statement_end_keep_their_own_diagnostics() {
+    for input in [
+        "sum[i: 3 => i]",
+        "sum[=> values]",
+        "sum[i: =>]",
+        "sum[=>]",
+        "sum[i: 3 =>",
+        "identity[i32](1)",
+        "fn identity[i32]",
+        "Pair[i32] { value: 1 }",
+    ] {
+        let source = format!("fn main() -> u8 {{\n    fix value = {input}\n    return 0\n}}\n");
+        if let Err(error) = suz::compile(source.as_bytes()) {
+            assert!(
+                !matches!(error.rule(), "array.index" | "array.slice" | "array.write"),
+                "{input}: {error}"
+            );
+        }
+    }
+    error(
+        "fn main() -> u8 {\n    fix a = 1 fix b = 2\n    return 0\n}\n",
+        "src.statement-end",
+    );
+}
+
+#[test]
+fn readonly_allocation_and_aliases_have_maybe_edits() {
+    for alias in [
+        "fix nums = values",
+        "fix nums = values.[0:2]",
+        "fix nums = (values)",
+    ] {
+        let source = format!(
+            "fn main() -> u8 {{\n    fix values = new .[1, 2, 3]\n    {alias}\n    nums#[0] = 9\n    return 0\n}}\n"
+        );
+        for source in [source.clone(), source.replace('\n', "\r\n")] {
+            let error = error(&source, "array.readonly");
+            assert_eq!(error.related.len(), 1, "{error:?}");
+            let note = &error.related[0];
+            let range = note
+                .presentation
+                .as_ref()
+                .unwrap()
+                .primary
+                .as_ref()
+                .unwrap()
+                .span
+                .range
+                .clone();
+            assert_eq!(&source[range], ".[");
+            assert_eq!(note.line, 2);
+            let help = &error.presentation.as_ref().unwrap().helps[0];
+            assert_eq!(help.applicability, Applicability::Maybe);
+            assert_eq!(help.edits.len(), 1);
+            let edit = &help.edits[0];
+            assert_eq!(&source[edit.span.range.clone()], ".");
+            assert_eq!(edit.replacement, "#");
+            let rendered = Renderer {
+                sources: &[SourceFile::new("array.suz", source.as_bytes())],
+                color: false,
+            }
+            .diagnostic(&error);
+            assert!(rendered.contains("note:"), "{rendered}");
+            assert!(rendered.contains("help: consider"), "{rendered}");
+        }
+    }
+}
+
+#[test]
+fn narrowed_annotations_and_parameters_point_to_the_restriction() {
+    for (source, line) in [
+        (
+            "fn main() -> u8 {\n    fix writable = new #[1, 2, 3]\n    fix nums: .[i64] = writable\n    nums#[0] = 9\n    return 0\n}\n",
+            3,
+        ),
+        (
+            "fn change(nums: .[i64]) -> void {\n    nums#[0] = 9\n}\nfn main() -> u8 { return 0 }\n",
+            1,
+        ),
+    ] {
+        let error = error(source, "array.readonly");
+        assert_eq!(error.related.len(), 1, "{error:?}");
+        assert_eq!(error.related[0].line, line);
+        let range = error.related[0]
+            .presentation
+            .as_ref()
+            .unwrap()
+            .primary
+            .as_ref()
+            .unwrap()
+            .span
+            .range
+            .clone();
+        assert_eq!(&source[range], ".[");
+        let help = &error.presentation.as_ref().unwrap().helps[0];
+        assert_eq!(help.applicability, Applicability::Maybe);
+        assert!(help.edits.is_empty());
+        assert!(!help.message.contains("new #["));
+    }
+}
+
+#[test]
+fn unknown_origin_has_no_speculative_edits_and_writable_access_is_accepted() {
+    let source = "fn get() -> .[i64] { return .[1, 2, 3] }\nfn main() -> u8 {\n    fix nums = get()\n    nums#[0] = 9\n    return 0\n}\n";
+    let error = error(source, "array.readonly");
+    assert!(error.related.is_empty());
+    assert!(error.presentation.unwrap().helps.is_empty());
+    suz::compile(
+        b"fn main() -> u8 {\n    fix nums = new #[1, 2, 3]\n    nums#[0] = 9\n    return 0\n}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn readonly_subarrays_and_iteration_preserve_the_restriction() {
+    for access in [
+        "grid.[0]#[0] = 9",
+        "fix row = grid.[0]\n    row#[0] = 9",
+        "for row in grid { row#[0] = 9 }",
+    ] {
+        let source = format!(
+            "fn main() -> u8 {{\n    fix grid = new .[[1, 2], [3, 4]]\n    {access}\n    return 0\n}}\n"
+        );
+        let error = error(&source, "array.readonly");
+        assert_eq!(error.related.len(), 1, "{error:?}");
+        assert_eq!(error.related[0].line, 2);
+    }
+}
+
+#[test]
+fn independent_inner_references_and_mutable_aliases_do_not_inherit_false_origins() {
+    for input in [
+        "fix outer = new .[.[1, 2]]\n    fix nums = outer.[0]",
+        "fix outer = new .[.[1, 2]]\n    var nums = outer.[0]\n    nums = new .[3, 4]",
+        "var nums = new .[1, 2]\n    nums = new .[3, 4]",
+    ] {
+        let source =
+            format!("fn main() -> u8 {{\n    {input}\n    nums#[0] = 9\n    return 0\n}}\n");
+        let error = error(&source, "array.readonly");
+        assert!(error.related.is_empty(), "{error:?}");
+        assert!(error.presentation.unwrap().helps.is_empty());
+    }
+}
+
+#[test]
+fn valid_generic_calls_and_function_values_are_not_array_accesses() {
+    suz::compile(b"fn identity[T](value: T) -> T { return value }\nstruct Pair[T] { value: T }\nfn main() -> u8 {\n    fix call = identity[i32](1)\n    fix function = fn identity[i32]\n    fix pair = Pair[i32] { value: call }\n    return 0\n}\n").unwrap();
+    let source = "fn identity[T](value: T) -> T { return value }\nfn main() -> u8 {\n    fix function = identity[i32]\n    return 0\n}\n";
+    let error = error(source, "array.index");
+    assert!(
+        error
+            .presentation
+            .unwrap()
+            .helps
+            .iter()
+            .all(|help| help.edits.is_empty() && help.applicability == Applicability::Maybe)
+    );
+}
