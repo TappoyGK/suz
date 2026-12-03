@@ -861,3 +861,80 @@ fn boolean_equality_with_numeric_operands_is_symmetric() {
         );
     }
 }
+
+#[test]
+fn equality_type_mismatches_report_the_operator_for_all_operand_orders() {
+    let declarations = "struct Pt { x: u8 }\nstruct Other { x: u8 }\nenum Mode: u8 { A, B }\nenum OtherMode: u8 { A, B }\n";
+    let values = [
+        "Pt { x: 1 }",
+        "Other { x: 1 }",
+        "Mode.A",
+        "OtherMode.A",
+        "true",
+        "\\a",
+        "\"a\"",
+        "textbuf \"a\"",
+        "1",
+    ];
+    for (i, left) in values.iter().enumerate() {
+        for (j, right) in values.iter().enumerate() {
+            if i == j || (i == 6 && j == 7) || (i == 7 && j == 6) {
+                continue;
+            }
+            for operator in ["==", "!="] {
+                let statement = format!("    fix q = {left} {operator} {right}");
+                let source =
+                    format!("{declarations}fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        6,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+    for value in values {
+        let statement = format!("    fix q = {value} == nope");
+        let source = format!("{declarations}fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("decl.local-scope", 6, statement.find("nope").unwrap() + 1),
+            "{source}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn equality_preserves_text_join_and_contextual_c_literals() {
+    let source = br#"
+struct Pt { x: u8 }
+enum Mode: u8 { A, B }
+fn main() -> u8 {
+    fix s: symbol = "a"
+    fix t: text = "a"
+    fix p = Pt { x: 1 }
+    fix m = Mode.A
+    fix c: _int = 1
+    if not (s == t == s) { return 1 }
+    if not (t == s == t) { return 2 }
+    if s != t || t != s { return 3 }
+    if not (p == Pt { x: 1 }) || p != p { return 4 }
+    if m != Mode.A || m == Mode.B { return 5 }
+    if not (c == (1)) || not ((1) == c) { return 6 }
+    if c != 1 || 1 != c || not (-1 < c < 2) { return 7 }
+    return 0
+}
+"#;
+    let directory = TemporaryDirectory::new();
+    let c_file = directory.0.join("equality.c");
+    fs::write(&c_file, suz::compile(source).unwrap()).unwrap();
+    let output = build_and_run_c(&c_file, &directory.0.join("equality"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}

@@ -498,17 +498,20 @@ pub(super) fn check(
                             value: Value::Void,
                         });
                     }
-                    // boolも他方への期待型にせず、両側の型を比較演算子で判定する。
-                    if numeric || ty == Type::Bool || has_array_operand {
-                        if operand_type(operand, bindings).is_none()
-                            && has_float_source(operand, bindings)
-                        {
-                            expression(operand, Some(float_type), bindings)
-                        } else {
-                            super::super::exact::comparison_value(operand, bindings)
-                        }
-                    } else {
+                    // C整数リテラルとnilだけは比較相手から型を得る。
+                    // 型の決まった値へ他方の型を要求せず、組合せは演算子で判定する。
+                    if matches!(ty, Type::CInteger(_))
+                        && let Some(value) = super::super::ffi::literal(operand, ty)?
+                    {
+                        Ok(value)
+                    } else if is_nil_literal(operand) && ty.is_reference() {
                         expression(operand, Some(ty), bindings)
+                    } else if operand_type(operand, bindings).is_none()
+                        && has_float_source(operand, bindings)
+                    {
+                        expression(operand, Some(float_type), bindings)
+                    } else {
+                        super::super::exact::comparison_value(operand, bindings)
                     }
                 })
                 .collect::<Vec<_>>();
@@ -559,10 +562,15 @@ pub(super) fn check(
                     }
                     _ => false,
                 };
-                let mixed_bool = !has_array_operand
+                let mixed_non_numeric = !has_array_operand
                     && matches!((left, right), (Some(a), Some(b))
-                        if a != b && (a == Type::Bool || b == Type::Bool));
-                if ordering_bool || mixed_numeric || mixed_bool {
+                        if a != b
+                            && !(a.is_numeric() || a == Type::Exact)
+                            && !(b.is_numeric() || b == Type::Exact)
+                            && !(a.is_text() && b.is_text())
+                            && !(a.is_reference() && b.is_reference()
+                                && a.pointee() == b.pointee()));
+                if ordering_bool || mixed_numeric || mixed_non_numeric {
                     failures.record(location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
@@ -576,6 +584,21 @@ pub(super) fn check(
             let operands = checked_operands
                 .into_iter()
                 .collect::<Result<Vec<_>, _>>()?;
+            // text.joinは比較の連鎖全体へ適用する。型の不一致を子式の変換で隠さない。
+            let join_text = operands.iter().any(|operand| operand.ty == Type::Text);
+            let operands: Vec<_> = operands
+                .into_iter()
+                .map(|operand| {
+                    if join_text && operand.ty == Type::Symbol {
+                        CheckedExpression {
+                            ty: Type::Text,
+                            value: Value::TextView(Box::new(operand)),
+                        }
+                    } else {
+                        operand
+                    }
+                })
+                .collect();
             if numeric
                 && operands
                     .iter()

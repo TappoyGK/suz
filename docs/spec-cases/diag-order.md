@@ -289,6 +289,30 @@ fn main() -> u8 {
 }
 ```
 
+### diag-091 構造体とboolの等値比較は演算子を主位置とする
+- 主根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[expr.operator-types]` 4:15
+
+```suz
+struct Pt { x: u8 }
+fn main() -> u8 {
+    fix p = Pt { x: 1 }
+    fix q = p == true
+    return 0
+}
+```
+
+### diag-092 文字列と整数の等値比較は演算子を主位置とする
+- 主根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[expr.operator-types]` 2:17
+
+```suz
+fn main() -> u8 {
+    fix q = "a" == 1
+    return 0
+}
+```
+
 ### diag-019 関数本体と定数初期値の違反は主位置で選ぶ
 - 主根拠：`[diagnostic.selection]`
 - 補助根拠：`[type.expected]`

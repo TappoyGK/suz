@@ -141,7 +141,7 @@ fn enum_types_remain_nominal_and_require_checked_conversions() {
     let declarations = "enum First: u8 { A, B }\nenum Second: u8 { A, B }\n";
     for (body, rule) in [
         ("fix wrong: Second = First.A", "type.expected"),
-        ("First.A == Second.A", "type.expected"),
+        ("First.A == Second.A", "expr.operator-types"),
         ("First.A < First.B", "operator.overload"),
         ("First.A + First.B", "operator.overload"),
         ("fix wrong: First = 0", "type.expected"),
