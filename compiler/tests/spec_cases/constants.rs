@@ -136,7 +136,7 @@ fn constant_declarations_check_cycles_names_scope_and_unevaluated_expressions() 
         ),
         (
             "fix VALUE = true || (false == 1)\nfn main() -> u8 { return 0 }",
-            "type.expected",
+            "expr.operator-types",
         ),
         (
             "fix VALUE = 1\nfn main() -> u8 { return VALUE }",

@@ -802,3 +802,62 @@ fn independent_boolean_ordering_respects_the_comparison_position() {
         }
     }
 }
+
+#[test]
+fn boolean_equality_with_numeric_operands_is_symmetric() {
+    for expression in ["true == false", "true != false", "true == true == false"] {
+        let source = format!("fn main() -> u8 {{ fix q = {expression}\nreturn 0 }}");
+        assert!(suz::compile(source.as_bytes()).is_ok(), "{source}");
+    }
+    for operand in ["\"x\"", "textbuf \"x\""] {
+        let source = format!("fn main() -> u8 {{\n    fix q = true == {operand}\n    return 0\n}}");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("expr.operator-types", 2, 18),
+            "{source}: {error:?}"
+        );
+    }
+    let source = "fn main() -> u8 {\n    fix q = true == nope\n    return 0\n}";
+    let error = suz::compile(source.as_bytes()).unwrap_err();
+    assert_eq!(
+        (error.rule(), error.line, error.column),
+        ("decl.local-scope", 2, 21)
+    );
+
+    for operator in ["==", "!="] {
+        for ty in ["u8", "i32", "f32", "f64"] {
+            for (left, right) in [("true", "a"), ("a", "true"), ("(true)", "(a)")] {
+                let statement = format!("    fix q = {left} {operator} {right}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    fix a: {ty} = 1\n{statement}\n    return 0\n}}"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        3,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+    for operand in ["1", "1.0", "expr { 1 }", "true == true == 1"] {
+        let statement = format!("    fix q = true == {operand}");
+        let source = format!("fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        let column = if operand == "true == true == 1" {
+            statement.rfind("==").unwrap() + 1
+        } else {
+            statement.find("==").unwrap() + 1
+        };
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("expr.operator-types", 2, column),
+            "{source}: {error:?}"
+        );
+    }
+}

@@ -498,7 +498,8 @@ pub(super) fn check(
                             value: Value::Void,
                         });
                     }
-                    if numeric || has_array_operand {
+                    // boolも他方への期待型にせず、両側の型を比較演算子で判定する。
+                    if numeric || ty == Type::Bool || has_array_operand {
                         if operand_type(operand, bindings).is_none()
                             && has_float_source(operand, bindings)
                         {
@@ -558,7 +559,10 @@ pub(super) fn check(
                     }
                     _ => false,
                 };
-                if ordering_bool || mixed_numeric {
+                let mixed_bool = !has_array_operand
+                    && matches!((left, right), (Some(a), Some(b))
+                        if a != b && (a == Type::Bool || b == Type::Bool));
+                if ordering_bool || mixed_numeric || mixed_bool {
                     failures.record(location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(

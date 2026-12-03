@@ -275,6 +275,20 @@ fn main() -> u8 {
 }
 ```
 
+### diag-090 左がboolの等値比較も演算子を主位置とする
+- 主根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[expr.operator-types]` 3:18
+
+右辺への型要求ではなく、boolと整数を比較できないことを演算子の位置で報告する。
+
+```suz
+fn main() -> u8 {
+    fix a: u8 = 1
+    fix q = true == a
+    return 0
+}
+```
+
 ### diag-019 関数本体と定数初期値の違反は主位置で選ぶ
 - 主根拠：`[diagnostic.selection]`
 - 補助根拠：`[type.expected]`

@@ -3,7 +3,7 @@ use crate::{ArithmeticMode, ErrorKind, compile, compile_with_mode};
 #[test]
 fn comparison_operands_keep_their_types_and_constrain_literals() {
     for (body, rule) in [
-        ("fix result = 1 == true\nreturn 0", "type.expected"),
+        ("fix result = 1 == true\nreturn 0", "expr.operator-types"),
         ("fix result = true < false\nreturn 0", "expr.operator-types"),
         ("fix result: u8 = 1 < 2\nreturn 0", "type.expected"),
         (
