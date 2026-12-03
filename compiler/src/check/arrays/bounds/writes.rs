@@ -106,8 +106,8 @@ impl WriteForgetter<'_> {
     }
 }
 
-impl Visitor for WriteForgetter<'_> {
-    fn statement(&mut self, stmt: &Statement) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for WriteForgetter<'_> {
+    fn statement(&mut self, stmt: &'ast Statement) -> Result<(), Diagnostic> {
         if matches!(stmt, Statement::Store { .. } | Statement::ArrayBulkWrite(_)) {
             self.facts.forget_shared();
         }
@@ -144,7 +144,7 @@ impl Visitor for WriteForgetter<'_> {
         visit::walk_statement(self, stmt)
     }
 
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExpressionKind::Call { .. } | ExpressionKind::Invoke { .. } => {
                 visit::walk_expression(self, expr)?;

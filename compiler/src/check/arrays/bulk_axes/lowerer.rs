@@ -64,8 +64,8 @@ impl AxisLowerer<'_, '_> {
             axes: &'a HashMap<String, usize>,
             found: bool,
         }
-        impl Visitor for Finder<'_> {
-            fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        impl<'ast> Visitor<'ast> for Finder<'_> {
+            fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
                 if self.found {
                     return Ok(());
                 }

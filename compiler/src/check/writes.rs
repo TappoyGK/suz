@@ -16,8 +16,8 @@ struct Writes<'a> {
     fields: &'a [String],
     scope: &'a super::scope::Scope,
 }
-impl Visitor for Writes<'_> {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for Writes<'_> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         if let ExpressionKind::MethodCall {
             target,
             mutable: true,
@@ -51,7 +51,7 @@ impl Visitor for Writes<'_> {
         }
         visit::walk_expression(self, expr)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         if let Statement::Assign {
             name,
             fields,
@@ -131,8 +131,8 @@ impl ArrayWrites<'_> {
         Ok(())
     }
 }
-impl Visitor for ArrayWrites<'_> {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for ArrayWrites<'_> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         if let ExpressionKind::Closure(closure) = &expr.kind
             && !closure
                 .captures
@@ -151,7 +151,7 @@ impl Visitor for ArrayWrites<'_> {
         }
         visit::walk_expression(self, expr)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         if let Statement::Store { target, .. } = statement {
             self.target(target)?;
         }

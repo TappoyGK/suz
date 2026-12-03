@@ -138,12 +138,12 @@ fn save_bounds(
 }
 
 struct FirstLine(usize);
-impl Visitor for FirstLine {
-    fn expression(&mut self, expression: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for FirstLine {
+    fn expression(&mut self, expression: &'ast Expression) -> Result<(), Diagnostic> {
         self.0 = self.0.min(expression.location.line);
         visit::walk_expression(self, expression)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         let location = match statement {
             Statement::Arena { location, .. }
             | Statement::Let { location, .. }
@@ -174,8 +174,8 @@ struct Writes {
     closures: bool,
 }
 
-impl Visitor for Writes {
-    fn expression(&mut self, expression: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for Writes {
+    fn expression(&mut self, expression: &'ast Expression) -> Result<(), Diagnostic> {
         match &expression.kind {
             ExpressionKind::Closure(_) if !self.closures => return Ok(()),
             ExpressionKind::Call { .. } | ExpressionKind::Invoke { .. } => self.calls = true,
@@ -192,7 +192,7 @@ impl Visitor for Writes {
         visit::walk_expression(self, expression)
     }
 
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         match statement {
             Statement::Assign { name, .. } => {
                 self.names.insert(name.clone());

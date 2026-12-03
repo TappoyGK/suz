@@ -15,12 +15,12 @@ use crate::{
 };
 
 struct ContainsBlock(bool);
-impl Visitor for ContainsBlock {
-    fn scope(&mut self, _: &[Statement], _: Option<&Expression>) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for ContainsBlock {
+    fn scope(&mut self, _: &'ast [Statement], _: Option<&Expression>) -> Result<(), Diagnostic> {
         self.0 = true;
         Ok(())
     }
-    fn expression(&mut self, expression: &Expression) -> Result<(), Diagnostic> {
+    fn expression(&mut self, expression: &'ast Expression) -> Result<(), Diagnostic> {
         if matches!(
             expression.kind,
             ExpressionKind::If { .. }

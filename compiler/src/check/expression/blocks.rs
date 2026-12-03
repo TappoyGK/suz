@@ -126,8 +126,8 @@ pub(super) fn check(
 
 // シャドーイングを禁止しているため、外側の名前への参照は、入れ子の値ブロック内でも同じ束縛を指す。
 struct References(BTreeSet<String>);
-impl Visitor for References {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for References {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         if let ExpressionKind::Closure(closure) = &expr.kind {
             self.0
                 .extend(closure.captures.iter().map(|c| c.name.clone()));
@@ -138,7 +138,7 @@ impl Visitor for References {
         }
         visit::walk_expression(self, expr)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         if let Statement::Assign { name, .. } = statement {
             self.0.insert(name.clone());
         }

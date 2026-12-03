@@ -5,7 +5,7 @@ use crate::{
     ErrorKind,
     ast::{Location, Program},
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 pub(super) fn names(program: &Program, failures: &ParseFailures) {
     let mut declarations = Vec::new();
@@ -23,6 +23,7 @@ pub(super) fn names(program: &Program, failures: &ParseFailures) {
             .map(|d| (&d.name, d.location)),
     );
     declarations.extend(program.externs.iter().map(|d| (&d.name, d.location)));
+    // 名前表は検索にだけ使い、重複の主位置と関連位置はソース順で決める。
     declarations.sort_by_key(|(_, location)| *location);
     duplicates(declarations, "decl.duplicate", failures);
     for function in &program.functions {
@@ -37,7 +38,7 @@ pub(super) fn names(program: &Program, failures: &ParseFailures) {
 
 fn methods(program: &Program, failures: &ParseFailures) {
     use crate::ast::Type;
-    let mut names: BTreeMap<&String, Location> = BTreeMap::new();
+    let mut names: HashMap<&str, Location> = HashMap::new();
     for function in &program.functions {
         let Some(method) = function.method else {
             continue;
@@ -70,7 +71,7 @@ fn methods(program: &Program, failures: &ParseFailures) {
                 ),
             ));
         }
-        if let Some(first) = names.get(&function.name) {
+        if let Some(first) = names.get(function.name.as_str()) {
             let rule = if method.operator.is_some() {
                 if function.parameters.len() == 1 {
                     "operator.unary"
@@ -90,7 +91,7 @@ fn methods(program: &Program, failures: &ParseFailures) {
             ));
             failures.record_ranked(error, super::DeclarationPriority::Duplicate);
         } else {
-            names.insert(&function.name, function.location);
+            names.insert(function.name.as_str(), function.location);
         }
     }
 }
@@ -100,18 +101,18 @@ pub(super) fn duplicates<'a>(
     rule: &'static str,
     failures: &ParseFailures,
 ) {
-    let mut names = BTreeMap::new();
+    let mut names = HashMap::new();
     for (name, location) in declarations {
         let rule = if rule == "decl.duplicate" && name == "main" {
             "prog.main"
         } else {
             rule
         };
-        match names.entry(name) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
+        match names.entry(name.as_str()) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(location);
             }
-            std::collections::btree_map::Entry::Occupied(entry) => {
+            std::collections::hash_map::Entry::Occupied(entry) => {
                 let mut error = location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(rule, "duplicate declaration '{name}'"),

@@ -97,15 +97,15 @@ impl Places<'_> {
         }
     }
 }
-impl Visitor for Places<'_> {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for Places<'_> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         if let ExpressionKind::Cast { target, .. } = &expr.kind {
             let result = self.ty(*target, expr.location, false);
             self.failures.accept(result);
         }
         visit::walk_expression(self, expr)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         if let Statement::Binding {
             annotation: Some(ty),
             location,

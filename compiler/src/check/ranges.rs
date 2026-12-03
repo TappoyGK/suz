@@ -17,8 +17,8 @@ struct References {
     mutable: std::collections::BTreeSet<String>,
 }
 
-impl crate::ast::visit::Visitor for References {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> crate::ast::visit::Visitor<'ast> for References {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         if let ExpressionKind::Closure(closure) = &expr.kind {
             for capture in &closure.captures {
                 if self.mutable.contains(&capture.name) {
@@ -64,7 +64,7 @@ impl crate::ast::visit::Visitor for References {
     fn scope(
         &mut self,
         statements: &[crate::ast::Statement],
-        value: Option<&Expression>,
+        value: Option<&'ast Expression>,
     ) -> Result<(), Diagnostic> {
         let saved = self.mutable.clone();
         for statement in statements {
