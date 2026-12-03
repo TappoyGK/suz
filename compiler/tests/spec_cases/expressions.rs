@@ -633,3 +633,29 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn arithmetic_operand_failures_keep_the_name_or_operator_position() {
+    for operator in ["+", "-", "*", "/", "%"] {
+        for ty in ["u8", "i32"] {
+            for (operand, rule, marker) in [
+                ("nope", "decl.local-scope", "nope"),
+                ("p.nope", "struct.access", "nope"),
+                ("true", "expr.operator-types", operator),
+            ] {
+                for (left, right) in [(operand, "a"), ("a", operand)] {
+                    let statement = format!("    fix q: {ty} = {left} {operator} {right}");
+                    let source = format!(
+                        "struct Pt {{ x: u8 }}\nfn main() -> u8 {{\n    fix p = Pt {{ x: 1 }}\n    fix a: {ty} = 1\n{statement}\n    return 0\n}}"
+                    );
+                    let error = suz::compile(source.as_bytes()).unwrap_err();
+                    assert_eq!(
+                        (error.rule(), error.line, error.column),
+                        (rule, 5, statement.find(marker).unwrap() + 1),
+                        "{source}: {error:?}"
+                    );
+                }
+            }
+        }
+    }
+}

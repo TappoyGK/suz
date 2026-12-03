@@ -7,7 +7,7 @@ use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{EnumDeclaration, EnumType, IntegerType, Location},
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 
 impl Parser<'_, '_> {
@@ -124,7 +124,7 @@ impl Parser<'_, '_> {
 // 後方の宣言も参照できるよう、型注釈を解析する前に列挙型を登録する。
 // 関数と式のブロックは区切りの深さを使って読み飛ばす。
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     failures: super::ParseFailures,
 ) -> Result<(Vec<EnumDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
@@ -138,6 +138,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums: &[],
         enum_names: Default::default(),
         ranges: &[],

@@ -27,20 +27,6 @@ fn main() -> u8 {
 }
 ```
 
-### arena-003 ptrはポインタ型の修飾語ではない
-- 主根拠：`[arena.ptr-type]`
-- 補助根拠：`[diagnostic.type-order]`
-- 結果：コンパイルエラー `[var.initializer]` 2:16
-
-ptrはmutやrefのように次の型名を修飾しない。型注釈の後で等号を要求する位置にi32が残るため、ptrの名前解決より先に構文違反を報告する。
-
-```suz
-fn main() -> u8 {
-    fix p: ptr i32 = new (1 as i32)
-    return 0
-}
-```
-
 ### arena-004 型のあるnilableポインタをnilから更新する
 - 主根拠：`[arena.nil]`
 - 結果：正常終了

@@ -5,39 +5,95 @@ use crate::{Diagnostic, ErrorKind};
 
 pub(super) type Input<'a> = (&'a str, usize, usize, usize);
 
-/// 全ソースの字句検査後、パーサーが補間のASTを作るために必要なトークンだけを返す。
-pub(crate) fn fragment(source: &str) -> Result<Vec<super::Token<'_>>, Diagnostic> {
-    super::lex_part(source, 1, 1, 0, &mut Vec::new())
+/// 通常のトークンと、補間開始位置ごとの字句解析結果を共有する。
+#[derive(Debug)]
+pub(crate) struct Lexed<'s> {
+    tokens: Vec<super::Token<'s>>,
+    pub fragments: Fragments<'s>,
+    pub templates: Templates<'s>,
+}
+
+/// 位置で検索する字句解析結果。連続した領域に置き、項目ごとの木ノードを確保しない。
+#[derive(Debug, Default)]
+pub(crate) struct Table<T> {
+    entries: Vec<((usize, usize), T)>,
+    lines: Vec<usize>,
+}
+
+pub(crate) type Fragments<'s> = Table<Vec<super::Token<'s>>>;
+pub(crate) type Templates<'s> = Table<Vec<super::templates::Segment<'s>>>;
+
+impl<T> Table<T> {
+    pub fn get(&self, (line, column): (usize, usize)) -> Option<&T> {
+        let end = *self.lines.get(line + 1)?;
+        let entries = &self.entries[self.lines[line]..end];
+        entries
+            .binary_search_by_key(&column, |item| item.0.1)
+            .ok()
+            .map(|index| &entries[index].1)
+    }
+    pub(super) fn push(&mut self, position: (usize, usize), value: T) {
+        self.entries.push((position, value));
+    }
+    fn sort(&mut self) {
+        self.entries.sort_unstable_by_key(|item| item.0);
+        // 行から直接範囲を引き、列の検索をその行の補間だけに絞る。
+        for (index, ((line, _), _)) in self.entries.iter().enumerate() {
+            while self.lines.len() <= *line {
+                self.lines.push(index);
+            }
+        }
+        self.lines.push(self.entries.len());
+    }
+}
+
+impl<'s> std::ops::Deref for Lexed<'s> {
+    type Target = [super::Token<'s>];
+    fn deref(&self) -> &Self::Target {
+        &self.tokens
+    }
 }
 
 /// 入力の改行は正規化済みでなければならない。補間の内外で同じ字句の位置順を使う。
-pub(crate) fn lex(source: &str) -> Result<Vec<super::Token<'_>>, Diagnostic> {
+pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
     lex_input(source, false)
 }
 
-fn lex_input(source: &str, partial: bool) -> Result<Vec<super::Token<'_>>, Diagnostic> {
+fn lex_input(source: &str, partial: bool) -> Result<Lexed<'_>, Diagnostic> {
     let key = |error: &Diagnostic| (partial && error.incomplete_input, error.line, error.column);
-    let mut pending = Vec::new();
-    let result = super::lex_part(source, 1, 1, 0, &mut pending);
-    if pending.is_empty() {
-        return result;
-    }
+    let mut pending = std::collections::VecDeque::new();
+    let mut templates = Templates::default();
+    let result = super::lex_part(source, 1, 1, 0, &mut pending, &mut templates);
     let (tokens, mut first) = match result {
         Ok(tokens) => (tokens, None),
         Err(error) => (Vec::new(), Some(error)),
     };
-    while let Some((source, line, column, depth)) = pending.pop() {
-        // 上限より深い領域は構文解析が既定の位置で拒否する。再走査を無制限に増やさない。
+    let mut fragments = Fragments::default();
+    while let Some((source, line, column, depth)) = pending.pop_front() {
+        // 上限の診断位置は構文解析が決める。到達不能な深さの走査はここで打ち切る。
         if depth > crate::parser::nesting::LIMIT {
-            continue;
+            break;
         }
-        if let Err(error) = super::lex_part(source, line, column, depth, &mut pending)
-            && first.as_ref().is_none_or(|old| key(&error) < key(old))
-        {
-            first = Some(error);
+        match super::lex_part(source, line, column, depth, &mut pending, &mut templates) {
+            Ok(tokens) => {
+                fragments.push((line, column), tokens);
+            }
+            Err(error) if first.as_ref().is_none_or(|old| key(&error) < key(old)) => {
+                first = Some(error);
+            }
+            Err(_) => {}
         }
     }
-    first.map_or(Ok(tokens), Err)
+    fragments.sort();
+    templates.sort();
+    first.map_or(
+        Ok(Lexed {
+            tokens,
+            fragments,
+            templates,
+        }),
+        Err,
+    )
 }
 
 pub(crate) fn normalize(bytes: &[u8]) -> Result<String, Diagnostic> {

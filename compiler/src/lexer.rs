@@ -305,7 +305,7 @@ fn continues_line(kind: Kind<'_>, previous: Option<Kind<'_>>) -> bool {
     }
 }
 
-pub(crate) use source::{fragment, lex};
+pub(crate) use source::lex;
 
 /// 補間式は待ち行列へ渡し、深いテンプレートでも再帰せず字句を検査する。
 fn lex_part<'a>(
@@ -313,7 +313,8 @@ fn lex_part<'a>(
     mut line: usize,
     mut column: usize,
     depth: usize,
-    pending: &mut Vec<source::Input<'a>>,
+    pending: &mut std::collections::VecDeque<source::Input<'a>>,
+    collected_templates: &mut source::Templates<'a>,
 ) -> Result<Vec<Token<'a>>, Diagnostic> {
     let mut tokens: Vec<Token<'_>> = Vec::new();
     let mut delimiters = Vec::new();
@@ -464,10 +465,11 @@ fn lex_part<'a>(
                 continue;
             }
             '"' => {
-                let length = templates::scan_collect(rest, line, column, |source, column| {
-                    pending.push((source, line, column, depth + 1));
-                })?
-                .0;
+                let (length, parts) =
+                    templates::scan_collect(rest, line, column, |source, column| {
+                        pending.push_back((source, line, column, depth + 1));
+                    })?;
+                collected_templates.push((line, column), parts);
                 tokens.push(Token {
                     kind: Kind::Template(&rest[..length]),
                     line,
@@ -676,7 +678,7 @@ mod tests {
     fn kinds(source: &str) -> Vec<Kind<'_>> {
         lex(source)
             .unwrap()
-            .into_iter()
+            .iter()
             .map(|token| token.kind)
             .collect()
     }

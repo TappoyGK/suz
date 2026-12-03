@@ -3,7 +3,7 @@ use super::{FixedToken, Parser};
 use crate::{
     Diagnostic, ErrorKind,
     ast::{EnumDeclaration, FnShapeDeclaration, FunctionType, StructDeclaration, Type},
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 
 /// 型引数などの情報が増えても、名前の解決で宣言を毎回全件走査しない。
@@ -19,7 +19,7 @@ pub(super) fn name_index(declarations: &[FnShapeDeclaration]) -> super::NameInde
 
 #[allow(clippy::too_many_arguments)]
 fn parser<'a, 's>(
-    tokens: &'a [Token<'s>],
+    tokens: &'a crate::lexer::source::Lexed<'s>,
     enums: &'a [EnumDeclaration],
     enum_names: super::NameIndex,
     ranges: &'a [crate::ast::RangeDeclaration],
@@ -43,6 +43,8 @@ fn parser<'a, 's>(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums,
         enum_names,
         ranges,
@@ -60,7 +62,7 @@ fn parser<'a, 's>(
 }
 
 pub(super) fn headers(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     failures: super::ParseFailures,
 ) -> Result<Vec<FnShapeDeclaration>, Diagnostic> {
     let mut result = Vec::new();
@@ -132,7 +134,7 @@ pub(super) fn headers(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     ranges: &[crate::ast::RangeDeclaration],

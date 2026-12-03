@@ -5,17 +5,10 @@
 
 use super::{Diagnostic, ErrorKind, error};
 
+#[derive(Debug)]
 pub(crate) enum Segment<'a> {
     Text(&'a str),
-    Expression { source: &'a str, column: usize },
-}
-
-pub(crate) fn scan(
-    source: &str,
-    line: usize,
-    column: usize,
-) -> Result<(usize, Vec<Segment<'_>>), Diagnostic> {
-    scan_collect(source, line, column, |_, _| {})
+    Expression { column: usize },
 }
 
 /// 後方の文字列部分が不正でも、読み終えた補間式の字句違反を失わない。
@@ -284,7 +277,6 @@ pub(super) fn scan_collect<'a>(
                                 column + source[..start].chars().count(),
                             );
                             parts.push(Segment::Expression {
-                                source: &source[start..cursor],
                                 column: column + source[..start].chars().count(),
                             });
                         }

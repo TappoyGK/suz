@@ -29,23 +29,112 @@ pub(super) fn check(
         {
             break;
         }
-        // 有効なプログラムは通常経路を使う。未解決の宣言がある場合だけ検査前を保存する。
-        let saved = context.bindings.clone();
+        let mut writes = Writes::default();
+        writes
+            .statement(statement)
+            .expect("write collection does not diagnose");
+        let mut saved_bindings: Vec<_> = writes
+            .names
+            .iter()
+            .filter_map(|name| {
+                context
+                    .bindings
+                    .locals
+                    .get(name)
+                    .map(|binding| (name.clone(), binding.clone(), binding.assigned.get()))
+            })
+            .collect();
+        if writes.calls || writes.shared {
+            saved_bindings.extend(
+                context
+                    .bindings
+                    .locals
+                    .iter()
+                    .filter(|(name, binding)| {
+                        !writes.names.contains(*name)
+                            && (context
+                                .bindings
+                                .structs
+                                .contains_arena_references(binding.ty)
+                                || (writes.calls
+                                    && context
+                                        .bindings
+                                        .ref_captured
+                                        .borrow()
+                                        .contains(&binding.id)))
+                    })
+                    .map(|(name, binding)| (name.clone(), binding.clone(), binding.assigned.get())),
+            );
+        }
+        // ローカル表は複製せず、変更対象だけを保存する。条件集合は永続データ構造を
+        // 共有して退避し、失敗した文が追加した範囲保証を後続へ持ち越さない。
+        let bounds = save_bounds(context.bindings, &saved_bindings);
+        let invalid = context.bindings.invalid_constants.clone();
+        let unavailable = context.bindings.unavailable_types.clone();
         let mark = (
             context.declared.len(),
             context.output.len(),
             *context.next_id,
         );
         if let Err(error) = check_statement(statement, context) {
-            *context.bindings = saved;
+            let bounds_state = &mut context.bindings.array_bounds;
+            // 新しい束縛と、書き換えた既存束縛に属する寸法情報だけを戻す。
+            bounds_state.arrays.split_off(&mark.2);
+            bounds_state.names.split_off(&mark.2);
+            bounds_state.loops.split_off(&mark.2);
+            for (_, binding, _) in &saved_bindings {
+                bounds_state.arrays.remove(&binding.id);
+                bounds_state.names.remove(&binding.id);
+                bounds_state.loops.remove(&binding.id);
+            }
+            bounds_state.arrays.extend(bounds.arrays);
+            bounds_state.names.extend(bounds.names);
+            bounds_state.loops.extend(bounds.loops);
+            bounds_state.facts = bounds.facts;
+            bounds_state.loop_breaks = bounds.loop_breaks;
+            let mut locals = std::mem::take(&mut context.bindings.locals);
+            // for の一時束縛も、途中で失敗したときは同じ ID 境界で除く。
+            locals.retain(|_, binding| binding.id < mark.2);
+            for (name, binding, assigned) in saved_bindings {
+                binding.assigned.set(assigned);
+                locals.insert(name, binding);
+            }
+            context.bindings.invalid_constants = invalid;
+            context.bindings.unavailable_types = unavailable;
+            context.bindings.locals = locals;
             context.declared.truncate(mark.0);
             context.output.truncate(mark.1);
             *context.next_id = mark.2;
-            poison(statement, context, &error);
+            poison(statement, context, &error, writes);
             failures.record(error);
         }
     }
     failures.finish()
+}
+
+fn save_bounds(
+    scope: &crate::check::scope::Scope,
+    bindings: &[(String, super::Binding, bool)],
+) -> crate::check::arrays::bounds::State {
+    let state = &scope.array_bounds;
+    let mut saved = crate::check::arrays::bounds::State {
+        facts: state.facts.clone(),
+        loop_breaks: state.loop_breaks.clone(),
+        ..Default::default()
+    };
+    for (_, binding, _) in bindings {
+        let id = binding.id;
+        if let Some(value) = state.arrays.get(&id) {
+            saved.arrays.insert(id, value.clone());
+        }
+        if let Some(value) = state.names.get(&id) {
+            saved.names.insert(id, *value);
+        }
+        if let Some(value) = state.loops.get(&id) {
+            saved.loops.insert(id, value.clone());
+        }
+    }
+    saved
 }
 
 struct FirstLine(usize);
@@ -150,11 +239,12 @@ pub(super) fn independent_unused(
     first
 }
 
-fn poison(statement: &Statement, context: &mut StatementContext<'_>, error: &Diagnostic) {
-    let mut writes = Writes::default();
-    writes
-        .statement(statement)
-        .expect("write collection does not diagnose");
+fn poison(
+    statement: &Statement,
+    context: &mut StatementContext<'_>,
+    error: &Diagnostic,
+    writes: Writes,
+) {
     let scope = &mut context.bindings;
     let mut unavailable = BTreeSet::new();
     if let Statement::Binding {

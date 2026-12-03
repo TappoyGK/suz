@@ -6,7 +6,7 @@ use crate::{
         Location, Type,
         generics::{Need, NeedGroup, NeedList, TypeParameter},
     },
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -30,7 +30,7 @@ pub(super) struct Groups {
 }
 
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     failures: super::ParseFailures,
 ) -> Result<Rc<Groups>, Diagnostic> {
     let mut groups = Groups::default();
@@ -50,6 +50,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums: &[],
         enum_names: Default::default(),
         ranges: &[],

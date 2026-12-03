@@ -243,3 +243,27 @@ fn main() -> u8 {
     assert_eq!(error.rule(), "const.expression", "bind-005: {error}");
     assert_eq!((error.line, error.column), (1, 18), "bind-005: {error}");
 }
+
+#[test]
+fn unresolved_constants_do_not_leak_failed_loop_or_block_bindings() {
+    for statement in [
+        "for n in 0..<1 { fix inner: u8 = BAD }",
+        "if true { fix n: u8 = 1\nfix inner: u8 = BAD }",
+        "for n in 0..<1 { for inner in 0..<1 { fix x: u8 = BAD } }",
+    ] {
+        let source = format!(
+            "fn main() -> u8 {{\n{statement}\nfix n: u8 = 1\nfix inner: u8 = 2\nreturn 0\n}}\nfix BAD: u8 = 300 + 1\n"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        let line = source
+            .lines()
+            .position(|line| line.starts_with("fix BAD"))
+            .unwrap()
+            + 1;
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("const.evaluation", line, 19),
+            "{source}: {error:?}"
+        );
+    }
+}

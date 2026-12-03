@@ -16,7 +16,7 @@ fn main() -> u8 { return 0 }
 ```
 
 ### diag-027 重複宣言は前の本体の違反より優先する
-- 主根拠：`[diagnostic.declaration-order]`
+- 主根拠：`[diagnostic.stage]`
 - 補助根拠：`[decl.duplicate]`
 - 結果：コンパイルエラー `[decl.duplicate]` 4:4
 
@@ -27,19 +27,6 @@ fn first() -> void {
     fix value: u8 = true
 }
 fn first() -> void {}
-fn main() -> u8 { return 0 }
-```
-
-### diag-028 同位置の宣言名の綴りと重複では綴りを優先する
-- 主根拠：`[diagnostic.declaration-order]`
-- 補助根拠：`[name.value]`
-- 結果：コンパイルエラー `[name.value]` 2:4
-
-Itemは構造体名として正しいが関数名としては不正で、同時にトップレベル名の重複でもある。同じ主位置では綴りの違反を報告する。
-
-```suz
-struct Item { value: u8 }
-fn Item() -> void {}
 fn main() -> u8 { return 0 }
 ```
 
@@ -173,7 +160,7 @@ return 0 }
 ```
 
 ### diag-022 後方の構文違反は前方の未定義型より優先する
-- 主根拠：`[diagnostic.type-order]`
+- 主根拠：`[diagnostic.stage]`
 - 補助根拠：`[syntax.grammar]`
 - 結果：コンパイルエラー `[syntax.grammar]` 2:29
 
@@ -184,8 +171,59 @@ fn first(x: Missing) -> void {}
 fn main() -> u8 { return (1 }
 ```
 
+### diag-025 型名解決は前方の本体の型不一致より優先する
+- 主根拠：`[diagnostic.stage]`
+- 補助根拠：`[type.name]`
+- 結果：コンパイルエラー `[type.name]` 4:17
+
+解決済みのu8とtrueの不一致は本体の違反である。後方でも宣言の型名解決を優先する。
+
+```suz
+fn first() -> void {
+    fix value: u8 = true
+}
+fn later(value: Missing) -> void {}
+fn main() -> u8 { return 0 }
+```
+
+### diag-077 Suz側のCポインタ型の制約より構文違反を優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:27
+
+```suz
+fn first(value: *mut u8) -> void {}
+fn main() -> u8 { fix x = }
+```
+
+### diag-079 ptrはポインタ型の修飾語ではない
+- 主根拠：`[diagnostic.stage]`
+- 補助根拠：`[arena.ptr-type]`
+- 結果：コンパイルエラー `[var.initializer]` 2:16
+
+ptrはmutやrefのように次の型名を修飾しない。型注釈の後で等号を要求する位置にi32が残るため、ptrの名前解決より先に構文違反を報告する。
+
+```suz
+fn main() -> u8 {
+    fix p: ptr i32 = new (1 as i32)
+    return 0
+}
+```
+
+### diag-083 関数外のreturnは型名解決より先に診断する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[fn.return]` 5:1
+
+```suz
+fn f() -> u8 {
+    fix a: Undef = 1
+    return 0
+}
+return 1
+fn main() -> u8 { return 0 }
+```
+
 ### diag-023 局所型注釈とフィールドの型名を主位置で選ぶ
-- 主根拠：`[diagnostic.type-order]`
+- 主根拠：`[diagnostic.selection]`
 - 補助根拠：`[type.name]`
 - 結果：コンパイルエラー `[type.name]` 2:16
 
@@ -200,7 +238,7 @@ fn main() -> u8 { return 0 }
 ```
 
 ### diag-024 局所型注釈と別関数の仮引数型を主位置で選ぶ
-- 主根拠：`[diagnostic.type-order]`
+- 主根拠：`[diagnostic.selection]`
 - 補助根拠：`[type.name]`
 - 結果：コンパイルエラー `[type.name]` 2:16
 
@@ -214,23 +252,8 @@ fn later(value: Later) -> void {}
 fn main() -> u8 { return 0 }
 ```
 
-### diag-025 型名解決は前方の本体の型不一致より優先する
-- 主根拠：`[diagnostic.type-order]`
-- 補助根拠：`[type.name]`
-- 結果：コンパイルエラー `[type.name]` 4:17
-
-解決済みのu8とtrueの不一致は本体の違反である。後方でも宣言の型名解決を優先する。
-
-```suz
-fn first() -> void {
-    fix value: u8 = true
-}
-fn later(value: Missing) -> void {}
-fn main() -> u8 { return 0 }
-```
-
 ### diag-071 汎用数値型の使用場所を局所注釈とフィールドで同じ順序にする
-- 主根拠：`[diagnostic.type-order]`
+- 主根拠：`[diagnostic.selection]`
 - 結果：コンパイルエラー `[num.places]` 1:26
 
 ```suz
@@ -239,11 +262,15 @@ struct Later { value: int }
 fn main() -> u8 { return 0 }
 ```
 
-### diag-077 Suz側のCポインタ型の制約より構文違反を優先する
-- 主根拠：`[diagnostic.stage]`
-- 結果：コンパイルエラー `[syntax.grammar]` 2:27
+### diag-028 同位置の宣言名の綴りと重複では綴りを優先する
+- 主根拠：`[diagnostic.priority]`
+- 補助根拠：`[name.value]`
+- 結果：コンパイルエラー `[name.value]` 2:4
+
+Itemは構造体名として正しいが関数名としては不正で、同時にトップレベル名の重複でもある。同じ主位置では綴りの違反を報告する。
 
 ```suz
-fn first(value: *mut u8) -> void {}
-fn main() -> u8 { fix x = }
+struct Item { value: u8 }
+fn Item() -> void {}
+fn main() -> u8 { return 0 }
 ```

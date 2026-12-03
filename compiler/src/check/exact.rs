@@ -87,8 +87,11 @@ pub(super) fn is_operator(expr: &Expression) -> bool {
     }
 }
 pub(super) fn integer(expr: &Expression, bindings: &Scope) -> bool {
+    // bool は整数として受理せず、この経路の葉で演算子型違反にする。
+    // 幅付き演算の経路へ落とすと、左右の並びで width.same-type に化ける。
     !super::expression::has_float_source(expr, bindings)
-        && super::expression::operand_type(expr, bindings).is_none_or(Type::is_integer)
+        && super::expression::operand_type(expr, bindings)
+            .is_none_or(|ty| ty.is_integer() || ty == Type::Bool)
 }
 fn error(location: Location) -> Diagnostic {
     location.error(

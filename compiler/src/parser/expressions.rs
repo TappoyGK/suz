@@ -413,7 +413,7 @@ impl Parser<'_, '_> {
                     ),
                 ));
             }
-            Kind::Template(raw) => ExpressionKind::Template(self.template(raw)?),
+            Kind::Template(_) => ExpressionKind::Template(self.template()?),
             Kind::Keyword("ifexpr") => self.if_expression()?,
             Kind::Keyword("matchexpr") => {
                 self.cursor += 1;

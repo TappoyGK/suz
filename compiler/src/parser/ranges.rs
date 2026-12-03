@@ -7,7 +7,7 @@ use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{EnumDeclaration, IntegerType, RangeDeclaration, RangeType},
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 
 impl Parser<'_, '_> {
@@ -107,7 +107,7 @@ impl Parser<'_, '_> {
 
 // 後方の宣言も参照できるよう、構造体・関数・型注釈を解析する前に値域制限型を登録する。
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     failures: super::ParseFailures,
@@ -123,6 +123,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums,
         enum_names: enum_names.clone(),
         ranges: &[],

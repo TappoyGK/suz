@@ -104,6 +104,8 @@ struct Parser<'a, 's> {
     generic_functions: std::rc::Rc<std::collections::BTreeSet<String>>,
     allows: Vec<crate::warnings::AllowScope>,
     tokens: &'a [Token<'s>],
+    fragments: &'a crate::lexer::source::Fragments<'s>,
+    templates: &'a crate::lexer::source::Templates<'s>,
     enums: &'a [crate::ast::EnumDeclaration],
     enum_names: NameIndex,
     ranges: &'a [crate::ast::RangeDeclaration],
@@ -220,7 +222,7 @@ impl<'a, 's> Parser<'a, 's> {
     }
 }
 
-pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
+pub(crate) fn parse(tokens: &crate::lexer::source::Lexed<'_>) -> Result<Program, Diagnostic> {
     let failures = ParseFailures::default();
     let program = match parse_program(tokens, failures.clone()) {
         Ok(program) => Some(program),
@@ -241,7 +243,10 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
     Ok(program.expect("a failed parse records a diagnostic"))
 }
 
-fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Program, Diagnostic> {
+fn parse_program(
+    tokens: &crate::lexer::source::Lexed<'_>,
+    failures: ParseFailures,
+) -> Result<Program, Diagnostic> {
     let need_groups = need_groups::collect(tokens, failures.clone())?;
     let (enums, enum_names) = enums::collect(tokens, failures.clone())?;
     let (ranges, range_names) = ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
@@ -304,6 +309,8 @@ fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Progra
         fnshape_names,
         restricted_condition: false,
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         cursor: 0,
         in_value: false,
         depth: 0,

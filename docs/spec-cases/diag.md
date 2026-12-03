@@ -4,48 +4,6 @@
 
 警告設定は `--warn-unhandled-arithmetic`、強制設定は `--deny-unhandled-arithmetic`。
 
-### diag-010 allowは警告を抑え、強制設定のエラーは抑えない
-- 主根拠：`[allow.clause]`
-- 結果（通常）：正常終了 4
-- 結果（警告）：正常終了 4
-- 結果（強制）：コンパイルエラー `[diagnostic.arithmetic]` 3:22
-
-演算は同じ結果を返し、警告だけを抑える。強制設定では演算子の位置を診断する。
-
-```suz
-fn main() -> u8 {
-    fix count: u8 = 3
-    fix next = count + 1 allow [diagnostic.arithmetic: count is 3]
-    return next
-}
-```
-
-### diag-011 ブロックを含む式の末尾にはallowを書けない
-- 主根拠：`[allow.contains-block]`
-- 結果：コンパイルエラー `[allow.contains-block]` 2:34
-
-丸括弧で囲んでも、exprのブロックを含む文の末尾には指定できない。
-
-```suz
-fn main() -> u8 {
-    fix value = (expr { 1 + 2 }) allow [diagnostic.arithmetic: small]
-    return value
-}
-```
-
-### diag-012 警告設定を省略しても不要なallowを拒否する
-- 主根拠：`[allow.unused]`
-- 結果：コンパイルエラー `[allow.unused]` 2:29
-
-警告対象の演算がないため、指定したallowを診断する。
-
-```suz
-fn main() -> u8 {
-    fix value: u8 = 1 allow [diagnostic.arithmetic: no operation]
-    return value
-}
-```
-
 ### diag-001 安全な値でもorなしの整数演算を診断
 - 主根拠：`[diagnostic.arithmetic]`
 - 補助根拠：`[diagnostic.arithmetic-target]`
@@ -248,5 +206,46 @@ fn main() -> u8 {
     fix fraction = frame * 2.0 / frames
     fix intended = frame / frames * 2.0 allow [diagnostic.integer-division-to-float: whole frames]
     return ifexpr truncated == 0.0 && fraction == 0.6 && intended == 0.0 { 0 } else { 1 }
+}
+```
+### diag-010 allowは警告を抑え、強制設定のエラーは抑えない
+- 主根拠：`[allow.clause]`
+- 結果（通常）：正常終了 4
+- 結果（警告）：正常終了 4
+- 結果（強制）：コンパイルエラー `[diagnostic.arithmetic]` 3:22
+
+演算は同じ結果を返し、警告だけを抑える。強制設定では演算子の位置を診断する。
+
+```suz
+fn main() -> u8 {
+    fix count: u8 = 3
+    fix next = count + 1 allow [diagnostic.arithmetic: count is 3]
+    return next
+}
+```
+
+### diag-011 ブロックを含む式の末尾にはallowを書けない
+- 主根拠：`[allow.contains-block]`
+- 結果：コンパイルエラー `[allow.contains-block]` 2:34
+
+丸括弧で囲んでも、exprのブロックを含む文の末尾には指定できない。
+
+```suz
+fn main() -> u8 {
+    fix value = (expr { 1 + 2 }) allow [diagnostic.arithmetic: small]
+    return value
+}
+```
+
+### diag-012 警告設定を省略しても不要なallowを拒否する
+- 主根拠：`[allow.unused]`
+- 結果：コンパイルエラー `[allow.unused]` 2:29
+
+警告対象の演算がないため、指定したallowを診断する。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 1 allow [diagnostic.arithmetic: no operation]
+    return value
 }
 ```

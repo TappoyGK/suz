@@ -10,7 +10,7 @@ use crate::{
         EnumDeclaration, Expression, ExpressionKind, FieldInitializer, StructDeclaration,
         StructField, Type,
     },
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 use std::collections::BTreeSet;
 
@@ -145,7 +145,7 @@ impl Parser<'_, '_> {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     ranges: &[crate::ast::RangeDeclaration],
@@ -167,6 +167,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums,
         enum_names: enum_names.clone(),
         ranges,
@@ -302,12 +304,9 @@ pub(super) fn collect(
                     match p.token().kind {
                         Kind::Symbol("{") => braces += 1,
                         Kind::Symbol("}") => braces -= 1,
-                        Kind::End => {
-                            return Err(p.error(
-                                ErrorKind::InvalidSource,
-                                crate::diagnostic!("struct.field", "unclosed struct declaration"),
-                            ));
-                        }
+                        // フィールドの解析で最初に不足する区切りを診断する。
+                        // 先に EOF を報告すると、途中で遭遇した不正なトークンを隠す。
+                        Kind::End => break,
                         _ => {}
                     }
                     p.cursor += 1;

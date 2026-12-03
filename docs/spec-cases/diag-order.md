@@ -2,163 +2,6 @@
 
 [目次と書式](../spec-cases.md)
 
-### diag-019 関数本体と定数初期値の違反は主位置で選ぶ
-- 主根拠：`[diagnostic.body-order]`
-- 補助根拠：`[type.expected]`
-- 結果：コンパイルエラー `[type.expected]` 2:21
-
-定数の評価を先に行っても、ソース上で前にある関数本体の型不一致を報告する。
-
-```suz
-fn first() -> void {
-    fix value: u8 = true
-}
-fix GLOBAL: u8 = false
-fn main() -> u8 { return 0 }
-```
-
-### diag-020 不正な定数の参照から未定義名の違反を作らない
-- 主根拠：`[diagnostic.body-order]`
-- 補助根拠：`[type.expected]`
-- 結果：コンパイルエラー `[type.expected]` 4:18
-
-GLOBALは宣言されているが初期値が不正である。参照位置へ未定義名や型不一致の派生診断を作らず、初期値の型不一致を報告する。
-
-```suz
-fn first() -> u8 {
-    return GLOBAL
-}
-fix GLOBAL: u8 = false
-fn main() -> u8 { return 0 }
-```
-
-### diag-021 定数の前方依存による評価順で主診断を変えない
-- 主根拠：`[diagnostic.body-order]`
-- 補助根拠：`[type.expected]`
-- 結果：コンパイルエラー `[type.expected]` 3:21
-
-最初の定数が参照する後方の定数に違反があっても、その間にある独立した関数本体の違反が先である。
-
-```suz
-fix FIRST: u8 = LAST
-fn first() -> void {
-    fix value: u8 = true
-}
-fix LAST: u8 = false
-fn main() -> u8 { return 0 }
-```
-
-### diag-041 関数本体と値域の定数評価を主位置で比較する
-- 主根拠：`[diagnostic.body-order]`
-- 結果：コンパイルエラー `[type.expected]` 1:34
-
-値域を先に評価しても、前方の関数本体の独立した型不一致を報告する。
-
-```suz
-fn first() -> void { fix x: u8 = true }
-range Band: u8 = 4..<2
-fn main() -> u8 { return 0 }
-```
-
-### diag-036 引数の型不一致から契約の証明失敗を派生させない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[type.expected]` 3:28
-
-hを指す位置のほうがtrueより前でも、引数がi32にならない以上、契約の証明を行う前提が成立しない。
-
-```suz
-@expects(x > 0)
-fn h(x: i32) -> u8 { return 0 }
-fn main() -> u8 { return h(true) }
-```
-
-### diag-042 不正な値域から範囲外の値を派生させない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[range.bounds]` 2:7
-
-型注釈が前方にあっても、仮の上下限で初期値を検査しない。
-
-```suz
-fn first() -> void { fix x: Band = 1 }
-range Band: u8 = 4..<2
-fn main() -> u8 { return 0 }
-```
-
-### diag-043 不正な値域を使う配列寸法は原因の違反を引き継ぐ
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[range.bounds]` 2:7
-
-```suz
-fn first() -> void { fix xs = new #[0; Band] }
-range Band: u8 = 4..<2
-fn main() -> u8 { return 0 }
-```
-
-### diag-044 不正な定数の呼び出しから未定義関数を派生させない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[type.expected]` 2:18
-
-```suz
-fn first() -> void { BROKEN() }
-fix BROKEN: u8 = true
-fn main() -> u8 { return 0 }
-```
-
-### diag-045 禁止された追記から保存の寿命違反を派生させない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[text.append-arena]` 5:13
-
-外側の作業領域のtextへの追記が禁止されるため、追記結果の保存を独立した違反として前方のメソッド位置へ報告しない。
-
-```suz
-struct Message { body: text }
-fn append(p: mut Message) -> void { p#body <- "!" }
-fn main() -> u8 {
-    fix p = new Message { body: textbuf "outer" }
-    arena { append(p) }
-    return 0
-}
-```
-
-### diag-051 不正な型宣言の参照から未定義型を派生させない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[enum.base]` 2:11
-
-```suz
-fn first(value: Bad) -> void {}
-enum Bad: f64 { One }
-fn main() -> u8 { return 0 }
-```
-
-### diag-061 初期値が未確定の局所名から派生診断を作らない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[type.expected]` 5:18
-
-```suz
-fn first() -> void {
-    fix value = BROKEN
-    fix next: u8 = value
-}
-fix BROKEN: u8 = false
-fn main() -> u8 { return 0 }
-```
-
-### diag-066 不正バイトによる切断を文字列の閉じ忘れと扱わない
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[src.encoding]` 1:3
-
-**入力図：**
-
-```text
-"a<FF>"<EOF>
-```
-
-**保存用のバイト列（16進数）：**
-
-```text
-22 61 ff 22
-```
-
 ### diag-016 配列比較の禁止は右辺の名前解決に依存しない
 - 主根拠：`[diagnostic.independent]`
 - 補助根拠：`[array.value]`
@@ -276,6 +119,37 @@ return 0
 }
 ```
 
+### diag-020 不正な定数の参照から未定義名の違反を作らない
+- 主根拠：`[diagnostic.body-order]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 4:18
+
+GLOBALは宣言されているが初期値が不正である。参照位置へ未定義名や型不一致の派生診断を作らず、初期値の型不一致を報告する。
+
+```suz
+fn first() -> u8 {
+    return GLOBAL
+}
+fix GLOBAL: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-021 定数の前方依存による評価順で主診断を変えない
+- 主根拠：`[diagnostic.body-order]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 3:21
+
+最初の定数が参照する後方の定数に違反があっても、その間にある独立した関数本体の違反が先である。
+
+```suz
+fix FIRST: u8 = LAST
+fn first() -> void {
+    fix value: u8 = true
+}
+fix LAST: u8 = false
+fn main() -> u8 { return 0 }
+```
+
 ### diag-029 日本語とタブを含むCRLFの行でも文字単位で列を数える
 - 主根拠：`[diagnostic.position]`
 - 結果：コンパイルエラー `[src.statement-end]` 2:20
@@ -316,6 +190,18 @@ fn main() -> u8 {<CR><LF>
 20 6d 61 69 6e 28 29 20 2d 3e 20 75 38 20 7b 0d
 0a 09 72 65 74 75 72 6e 20 30 0d 0a
 ```
+
+### diag-082 閉じない構造体は区切りを要求する位置のトークンを指す
+- 主根拠：`[diagnostic.position]`
+- 結果：コンパイルエラー `[src.list-comma]` 2:1
+
+```suz
+struct Pt { x: u8
+fn main() -> u8 {
+    return 0
+}
+```
+
 ### diag-067 括弧付き引数の型不一致は外側の式の先頭を指す
 - 主根拠：`[diagnostic.primary]`
 - 結果：コンパイルエラー `[type.expected]` 2:35
@@ -325,14 +211,42 @@ fn take(value: u8) -> u8 { return value }
 fn main() -> u8 { return take(    ((true))) }
 ```
 
-### diag-039 同位置のフィールド名の重複とvoid型禁止では重複を優先する
-- 主根拠：`[diagnostic.priority]`
-- 結果：コンパイルエラー `[struct.field]` 1:26
-
-後のvalueには名前の重複とvoid型禁止が同じ主位置で成立する。型注釈を先に読んでも、優先表により重複を選ぶ。
+### diag-081 左辺がboolの算術式も演算子を主位置とする
+- 主根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[expr.operator-types]` 3:23
 
 ```suz
-struct Item { value: u8, value: void }
+fn main() -> u8 {
+    fix a: i32 = 1
+    fix q: i32 = true + a
+    return 0
+}
+```
+
+### diag-019 関数本体と定数初期値の違反は主位置で選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 2:21
+
+定数の評価を先に行っても、ソース上で前にある関数本体の型不一致を報告する。
+
+```suz
+fn first() -> void {
+    fix value: u8 = true
+}
+fix GLOBAL: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-041 関数本体と値域の定数評価を主位置で比較する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[type.expected]` 1:34
+
+値域を先に評価しても、前方の関数本体の独立した型不一致を報告する。
+
+```suz
+fn first() -> void { fix x: u8 = true }
+range Band: u8 = 4..<2
 fn main() -> u8 { return 0 }
 ```
 
@@ -552,4 +466,125 @@ fn main() -> u8 { return 0 }
 ```suz
 fn main() -> u8 { log info "${$}\q"
 return 0 }
+```
+
+### diag-036 引数の型不一致から契約の証明失敗を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 3:28
+
+hを指す位置のほうがtrueより前でも、引数がi32にならない以上、契約の証明を行う前提が成立しない。
+
+```suz
+@expects(x > 0)
+fn h(x: i32) -> u8 { return 0 }
+fn main() -> u8 { return h(true) }
+```
+
+### diag-042 不正な値域から範囲外の値を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[range.bounds]` 2:7
+
+型注釈が前方にあっても、仮の上下限で初期値を検査しない。
+
+```suz
+fn first() -> void { fix x: Band = 1 }
+range Band: u8 = 4..<2
+fn main() -> u8 { return 0 }
+```
+
+### diag-043 不正な値域を使う配列寸法は原因の違反を引き継ぐ
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[range.bounds]` 2:7
+
+```suz
+fn first() -> void { fix xs = new #[0; Band] }
+range Band: u8 = 4..<2
+fn main() -> u8 { return 0 }
+```
+
+### diag-044 不正な定数の呼び出しから未定義関数を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 2:18
+
+```suz
+fn first() -> void { BROKEN() }
+fix BROKEN: u8 = true
+fn main() -> u8 { return 0 }
+```
+
+### diag-045 禁止された追記から保存の寿命違反を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[text.append-arena]` 5:13
+
+外側の作業領域のtextへの追記が禁止されるため、追記結果の保存を独立した違反として前方のメソッド位置へ報告しない。
+
+```suz
+struct Message { body: text }
+fn append(p: mut Message) -> void { p#body <- "!" }
+fn main() -> u8 {
+    fix p = new Message { body: textbuf "outer" }
+    arena { append(p) }
+    return 0
+}
+```
+
+### diag-051 不正な型宣言の参照から未定義型を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[enum.base]` 2:11
+
+```suz
+fn first(value: Bad) -> void {}
+enum Bad: f64 { One }
+fn main() -> u8 { return 0 }
+```
+
+### diag-061 初期値が未確定の局所名から派生診断を作らない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 5:18
+
+```suz
+fn first() -> void {
+    fix value = BROKEN
+    fix next: u8 = value
+}
+fix BROKEN: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-066 不正バイトによる切断を文字列の閉じ忘れと扱わない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[src.encoding]` 1:3
+
+**入力図：**
+
+```text
+"a<FF>"<EOF>
+```
+
+**保存用のバイト列（16進数）：**
+
+```text
+22 61 ff 22
+```
+
+### diag-080 未定義のオペランドから整数幅の違反を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[decl.local-scope]` 2:17
+
+```suz
+fn main() -> u8 {
+    fix q: u8 = nope + true
+    return 0
+}
+```
+
+### diag-039 同位置のフィールド名の重複とvoid型禁止では重複を優先する
+- 主根拠：`[diagnostic.priority]`
+- 結果：コンパイルエラー `[struct.field]` 1:26
+
+後のvalueには名前の重複とvoid型禁止が同じ主位置で成立する。型注釈を先に読んでも、優先表により重複を選ぶ。
+
+```suz
+struct Item { value: u8, value: void }
+fn main() -> u8 { return 0 }
 ```
