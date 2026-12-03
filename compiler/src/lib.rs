@@ -19,6 +19,7 @@ mod numeric;
 mod ast;
 mod check;
 mod codegen;
+pub mod diagnostics;
 mod lexer;
 mod parser;
 mod warnings;
@@ -33,11 +34,13 @@ pub enum ErrorKind {
 
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
+    pub presentation: Option<Box<diagnostics::Presentation>>,
     pub related: Vec<Diagnostic>,
     pub kind: ErrorKind,
     pub line: usize,
     pub column: usize,
-    message: String,
+    // 表示情報を追加しても再帰検査のResultを大きくしない。文面は生成後に変更しない。
+    message: Box<str>,
     rule_id: String,
     // 不正な入力の手前まで字句を読む際、切断点を本物のEOFとして診断しない。
     incomplete_input: bool,
@@ -63,11 +66,12 @@ impl Diagnostic {
     ) -> Self {
         let rule_id = rule.into();
         Self {
+            presentation: None,
             related: Vec::new(),
             kind,
             line,
             column,
-            message: format!("{} [{}]", message.into(), rule_id),
+            message: format!("{} [{}]", message.into(), rule_id).into_boxed_str(),
             rule_id,
             incomplete_input: false,
         }
@@ -222,6 +226,7 @@ pub struct CompilationOptions {
 
 #[derive(Debug)]
 pub struct Warning {
+    pub presentation: Option<Box<diagnostics::Presentation>>,
     /// 呼び出し経路などの注記。allowでは警告本体と一緒に抑制する。
     pub related: Vec<Diagnostic>,
     rule_id: String,
@@ -301,6 +306,19 @@ pub fn check_source_with_options(
 }
 
 fn analyze(
+    bytes: &[u8],
+    options: &CompilationOptions,
+) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
+    let mut result = analyze_inner(bytes, options);
+    match &mut result {
+        Err(error) => diagnostics::attach(bytes, Some(error), &mut []),
+        Ok((_, warnings)) if !warnings.is_empty() => diagnostics::attach(bytes, None, warnings),
+        _ => {}
+    }
+    result
+}
+
+fn analyze_inner(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {

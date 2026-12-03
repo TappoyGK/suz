@@ -33,6 +33,7 @@ pub enum Action {
 }
 
 pub struct Options {
+    pub color: suz::diagnostics::ColorChoice,
     pub foreign: super::foreign::ForeignOptions,
     pub command: Command,
     pub input: PathBuf,
@@ -80,6 +81,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action> {
         _ => return Err(invalid(format!("unknown command: {}", first.display()))),
     };
     let mut foreign = super::foreign::ForeignOptions::default();
+    let mut color = None;
     let mut input = None;
     let mut output = None;
     let mut optimization = None;
@@ -101,6 +103,18 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action> {
         let native = matches!(command, Command::Build | Command::Run);
         if !paths_only {
             match arg.to_str() {
+                Some("--color") => {
+                    if color.is_some() {
+                        return Err(invalid("duplicate --color option"));
+                    }
+                    color = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
+                        Some("auto") => suz::diagnostics::ColorChoice::Auto,
+                        Some("always") => suz::diagnostics::ColorChoice::Always,
+                        Some("never") => suz::diagnostics::ColorChoice::Never,
+                        _ => return Err(invalid("expected auto, always, or never after --color")),
+                    });
+                    continue;
+                }
                 Some(
                     option @ ("--include-dir" | "--library-dir" | "--link-library"
                     | "--link-object"),
@@ -330,6 +344,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action> {
         return Err(invalid("missing output path; use -o PATH"));
     }
     Ok(Action::Execute(Options {
+        color: color.unwrap_or_default(),
         foreign,
         command,
         input,

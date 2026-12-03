@@ -101,6 +101,7 @@ SUZ_TIMINGS=1 ./scripts/test-spec-cases.sh
 | `format.rs` | Markdownの書式・抽出のテスト。 |
 | `format_inventory.rs` | 仕様例集の目録表・件数表・欠番一覧の書式検査をテストする。 |
 | `diagnostics.rs` | 診断・警告の期待値と照合のテスト。 |
+| `diagnostic_rendering.rs` | 主位置と表示スパンの分離、ソース引用・Unicode幅・EOF・関連ファイル・修正案・色指定を合成診断と実ソース、4種のCLIコマンドで検査する。 |
 | `names.rs` | 宣言ごとの命名規則、アンダースコアの位置、診断位置、大文字・小文字を区別した参照を検査する。 |
 | `syntax_diagnostics.rs` | 構文エラーの診断、終了コード、出力ファイルを生成しないこと、途中で切れた入力のテスト。 |
 | `invalid_inputs.rs` | 既存例の各バイトの削除と、区切り記号の置換・重複による入力の検査。コンパイラがパニックせず、エラー診断のタグが仕様に存在することを確認する。 |

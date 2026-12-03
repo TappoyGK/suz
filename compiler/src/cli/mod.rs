@@ -15,7 +15,7 @@ pub mod signals;
 use arguments::{Action, Command};
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
 };
 
 pub struct Failure {
@@ -28,7 +28,7 @@ impl Failure {
     pub fn tool(code: u8, rule: &str, message: impl std::fmt::Display) -> Self {
         Self {
             code,
-            message: format!("suz: {message} [{rule}]"),
+            message: suz::diagnostics::Renderer::tool(message, rule),
         }
     }
 }
@@ -55,6 +55,9 @@ pub fn run() -> Result<Outcome> {
             "\n",
             include_str!("../../../LICENSE-APACHE"),
             "\n",
+            "unicode-width 0.2.3\n",
+            include_str!("../../third_party/unicode-width-LICENSE-MIT"),
+            "\n",
             "Ryu\nCopyright 2018 Ulf Adams\nLicensed under Boost Software License 1.0.\n\n",
             include_str!("../../../runtime/third_party/ryu/LICENSE-Boost"),
             "\n",
@@ -73,10 +76,19 @@ pub fn run() -> Result<Outcome> {
                     format!("{}: {e}", options.input.display()),
                 )
             })?;
+            let source_name = options.input.display().to_string();
+            let sources = std::cell::OnceCell::new();
+            let renderer = || suz::diagnostics::Renderer {
+                sources: sources.get_or_init(|| [suz::diagnostics::SourceFile::new(&source_name, &bytes)]),
+                color: options.color.enabled(
+                    io::stderr().is_terminal(),
+                    std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()),
+                ),
+            };
             let diagnostic = |error: suz::Diagnostic| match error.kind {
                 suz::ErrorKind::InvalidSource => Failure {
                     code: 1,
-                    message: format!("{}:{error}", options.input.display()),
+                    message: renderer().diagnostic(&error).trim_end_matches('\n').to_owned(),
                 },
                 suz::ErrorKind::Unsupported => Failure::tool(
                     3,
@@ -102,21 +114,8 @@ pub fn run() -> Result<Outcome> {
             // 注記を含む大量の警告を、書式の断片ごとのシステム呼び出しにしない。
             let mut stderr = io::BufWriter::new(io::stderr().lock());
             for warning in warnings {
-                writeln!(
-                    stderr,
-                    "{}:{}:{}: {}: {}{}",
-                    options.input.display(),
-                    warning.line,
-                    warning.column,
-                    if warning.allowed_reason.is_some() { "allowed" } else { "warn" },
-                    warning.message(),
-                    warning.allowed_reason.as_ref().map(|reason| format!(" {reason}")).unwrap_or_default()
-                )
-                .map_err(|e| Failure::tool(2, "tool.messages", e))?;
-                for note in &warning.related {
-                    writeln!(stderr, "  note: {}:{}:{}: {}", options.input.display(), note.line, note.column, note.message())
-                        .map_err(|e| Failure::tool(2, "tool.messages", e))?;
-                }
+                stderr.write_all(renderer().warning(&warning).as_bytes())
+                    .map_err(|e| Failure::tool(2, "tool.messages", e))?;
             }
             stderr.flush().map_err(|e| Failure::tool(2, "tool.messages", e))?;
             drop(stderr);

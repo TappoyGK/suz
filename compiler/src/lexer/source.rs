@@ -23,6 +23,19 @@ pub(crate) struct Table<T> {
 pub(crate) type Fragments<'s> = Table<Vec<super::Token<'s>>>;
 pub(crate) type Templates<'s> = Table<Vec<super::templates::Segment<'s>>>;
 
+impl Lexed<'_> {
+    pub(crate) fn visit_tokens(&self, visitor: &mut impl FnMut(&super::Token<'_>)) {
+        for token in &self.tokens {
+            visitor(token);
+        }
+        for (_, tokens) in &self.fragments.entries {
+            for token in tokens {
+                visitor(token);
+            }
+        }
+    }
+}
+
 impl<T> Table<T> {
     pub fn get(&self, (line, column): (usize, usize)) -> Option<&T> {
         let end = *self.lines.get(line + 1)?;

@@ -130,3 +130,11 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
 ## ライセンス
 
 Suzは[MIT](../LICENSE-MIT)または[Apache-2.0](../LICENSE-APACHE)のいずれかを選択して利用できる。著作権者はTAPPOY G.K.とする。Ryuには[同梱ライブラリのライセンス](../runtime/third_party/ryu/README.md)を適用する。
+
+## 診断の表示情報
+
+公開APIのDiagnostic・Warningは、主位置とは別のPresentationを持つ。SourceIdと元入力上のSpan、関連診断、確度付きHelpと複数のEditを保持する。diagnostics::Rendererには、SourceId順のSourceFile一覧を渡す。ソースを持たない診断も表せる。既存のDisplayはソースを受け取れないため位置とメッセージの文字列表現であり、CLIの人向け出力はRendererへ統一する。
+
+通常のAST・トークンの格納サイズは増やさず、警告・エラーが選ばれたときだけ元ソースの位置を補完する。完成した字句は字句解析のトークン範囲を使い、字句エラーでは主位置の1スカラー値（不正UTF-8なら1バイト）、EOFではゼロ長を使う。診断がある場合には範囲取得の字句走査が追加される。正常・警告なしの場合は追加しない。
+
+表示幅にはunicode-width 0.2.3を使う。ライセンスは[MIT](third_party/unicode-width-LICENSE-MIT)で同梱し、`suz --licenses`にも収録する。ランタイムやemit-cの出力にはこのRust依存を必要としない。
