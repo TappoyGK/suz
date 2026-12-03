@@ -8,6 +8,7 @@ mod arena;
 mod arrays;
 mod branches;
 mod closures;
+mod declarations;
 mod enums;
 mod errors;
 mod expressions;
@@ -36,7 +37,30 @@ enum FixedToken {
 
 type NameIndex = std::rc::Rc<std::collections::BTreeMap<String, usize>>;
 
+/// 名前や型の違反で構文解析を中断せず、宣言の主位置を比較する。
+#[derive(Clone, Default)]
+struct DeclarationFailures(std::rc::Rc<std::cell::RefCell<Option<Diagnostic>>>);
+
+impl DeclarationFailures {
+    fn record(&self, error: Diagnostic) {
+        let key = |error: &Diagnostic| {
+            // 同じ宣言名で綴りと重複が競合する場合は、名前の綴りを先に報告する。
+            let priority = if error.rule().starts_with("name.") {
+                0
+            } else {
+                1
+            };
+            (error.line, error.column, priority)
+        };
+        let mut first = self.0.borrow_mut();
+        if first.as_ref().is_none_or(|old| key(&error) < key(old)) {
+            *first = Some(error);
+        }
+    }
+}
+
 struct Parser<'a, 's> {
+    declaration_failures: DeclarationFailures,
     applications: crate::ast::generics::Applications,
     type_parameters: Vec<crate::ast::generics::TypeParameter>,
     pending_needs: Vec<(usize, usize)>,
@@ -63,6 +87,12 @@ struct Parser<'a, 's> {
 }
 
 impl<'a, 's> Parser<'a, 's> {
+    fn check_name(&self, shape: names::Shape, name: &str, location: Location) {
+        if let Err(error) = names::check(shape, name, location) {
+            self.declaration_failures.record(error);
+        }
+    }
+
     fn token(&self) -> &'a Token<'s> {
         &self.tokens[self.cursor]
     }
@@ -124,7 +154,7 @@ impl<'a, 's> Parser<'a, 's> {
                 ));
             }
         };
-        names::check(names::Shape::TopLevelBinding, &name, location)?;
+        self.check_name(names::Shape::TopLevelBinding, &name, location);
         self.cursor += 1;
         let annotation = if self.token().kind == Kind::Symbol(":") {
             self.cursor += 1;
@@ -160,10 +190,12 @@ impl<'a, 's> Parser<'a, 's> {
 }
 
 pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
-    let need_groups = need_groups::collect(tokens)?;
-    let (enums, enum_names) = enums::collect(tokens)?;
-    let (ranges, range_names) = ranges::collect(tokens, &enums, &enum_names)?;
-    let mut fnshapes = function_types::headers(tokens)?;
+    let declaration_failures = DeclarationFailures::default();
+    let need_groups = need_groups::collect(tokens, declaration_failures.clone())?;
+    let (enums, enum_names) = enums::collect(tokens, declaration_failures.clone())?;
+    let (ranges, range_names) =
+        ranges::collect(tokens, &enums, &enum_names, declaration_failures.clone())?;
+    let mut fnshapes = function_types::headers(tokens, declaration_failures.clone())?;
     let fnshape_names = function_types::name_index(&fnshapes);
     let applications = crate::ast::generics::Applications::default();
     for (id, declaration) in fnshapes.iter_mut().enumerate() {
@@ -186,6 +218,7 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         &fnshape_names,
         applications.clone(),
         need_groups.clone(),
+        declaration_failures.clone(),
     )?;
     let function_types = function_types::resolve(
         tokens,
@@ -199,8 +232,10 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         &fnshape_names,
         applications.clone(),
         need_groups.clone(),
+        declaration_failures.clone(),
     )?;
     let mut p = Parser {
+        declaration_failures: declaration_failures.clone(),
         need_groups: need_groups.clone(),
         applications: applications.clone(),
         type_parameters: Vec::new(),
@@ -336,13 +371,8 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         }
         p.newlines();
     }
-    if !main {
-        return Err(p.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!("prog.main", "main must be declared exactly once"),
-        ));
-    }
-    Ok(Program {
+    let end = p.location();
+    let program = Program {
         need_groups: groups,
         arrays: applications.borrow().arrays.clone(),
         applications: applications.borrow().entries.clone(),
@@ -355,5 +385,22 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         ranges,
         bindings,
         functions,
-    })
+    };
+    declarations::names(&program, &declaration_failures);
+    if let Some(error) = declaration_failures.0.borrow_mut().take() {
+        return Err(error);
+    }
+    if !main {
+        return Err(end.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!("prog.main", "main must be declared exactly once"),
+        ));
+    }
+    structs::validate_layout_range(
+        0,
+        program.structs.len(),
+        |id| &program.structs[id],
+        &program.arrays,
+    )?;
+    Ok(program)
 }

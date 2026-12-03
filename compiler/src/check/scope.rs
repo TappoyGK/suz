@@ -171,6 +171,8 @@ pub(super) struct Scope {
     pub uncaptured: std::collections::BTreeSet<String>,
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
     pub constants: Rc<BTreeMap<String, Binding>>,
+    /// 初期値を確定できなかった定数。利用箇所で型や値を仮定せず、元の違反を返す。
+    pub invalid_constants: Rc<BTreeMap<String, crate::Diagnostic>>,
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
     pub enum_names: Rc<BTreeMap<String, usize>>,
     pub ranges: Rc<Vec<crate::ast::RangeDeclaration>>,
@@ -216,6 +218,7 @@ impl Scope {
             value_captures: Default::default(),
             uncaptured: Default::default(),
             constants: self.constants.clone(),
+            invalid_constants: self.invalid_constants.clone(),
             enums: self.enums.clone(),
             enum_names: self.enum_names.clone(),
             ranges: self.ranges.clone(),
@@ -520,6 +523,7 @@ impl Default for Scope {
             value_captures: Default::default(),
             uncaptured: Default::default(),
             constants: Rc::default(),
+            invalid_constants: Rc::default(),
             enums: Rc::default(),
             enum_names: Rc::default(),
             ranges: Rc::default(),

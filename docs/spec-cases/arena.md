@@ -27,9 +27,12 @@ fn main() -> u8 {
 }
 ```
 
-### arena-003 ptrは型名ではない
-- 主根拠：`[type.name]`
-- 結果：コンパイルエラー `[type.name]` 2:12
+### arena-003 ptrはポインタ型の修飾語ではない
+- 主根拠：`[arena.ptr-type]`
+- 補助根拠：`[diagnostic.type-order]`
+- 結果：コンパイルエラー `[var.initializer]` 2:16
+
+ptrはmutやrefのように次の型名を修飾しない。型注釈の後で等号を要求する位置にi32が残るため、ptrの名前解決より先に構文違反を報告する。
 
 ```suz
 fn main() -> u8 {

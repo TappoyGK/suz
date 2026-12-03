@@ -43,14 +43,14 @@ fn range_pass_evaluates_only_transitive_bound_dependencies() {
         ["HIGH", "LOW"]
     );
     // 無関係な不正定数は型表の確定後の通常評価で報告する。
-    let error = resolve(
+    let (scope, _, _) = resolve(
         &program.bindings,
         &program.enums,
         &program.ranges,
         scope(&program),
     )
-    .err()
     .unwrap();
+    let error = &scope.invalid_constants["UNUSED"];
     assert_eq!(error.line, 4);
 }
 

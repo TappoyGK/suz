@@ -83,6 +83,11 @@ fn check_name(
     location: crate::ast::Location,
     bindings: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
+    if !bindings.contains_key(name)
+        && let Some(error) = bindings.invalid_constants.get(name)
+    {
+        return Err(error.clone());
+    }
     let binding = bindings.get(name).ok_or_else(|| {
         location.error(
             ErrorKind::InvalidSource,

@@ -269,6 +269,10 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     };
     let (globals, _, mut warnings) =
         declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
+    let mut failures = super::failures::Failures::default();
+    for error in globals.invalid_constants.values() {
+        failures.record(error.clone());
+    }
     for group in &program.need_groups {
         definition_scope(
             &globals,
@@ -325,8 +329,20 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         }
     }
     let mut functions = Vec::new();
-    check_instances(program, &globals, &mut functions, &mut warnings)?;
+    failures.accept(check_instances(
+        program,
+        &globals,
+        &mut functions,
+        &mut warnings,
+    ));
     for (id, function) in program.functions.iter().enumerate() {
+        let start = function
+            .contracts
+            .first()
+            .map_or(function.keyword_location, |c| c.location);
+        if failures.precedes(start) {
+            break;
+        }
         if !function.type_parameters.is_empty() {
             let context = definition_scope(
                 &globals,
@@ -334,34 +350,53 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
                 &function.needs,
                 function.location,
             )?;
-            let (_, found) = check_function(function, context, id)?;
-            warnings.extend(found);
+            if let Some((_, found)) = failures.accept(check_function(function, context, id)) {
+                warnings.extend(found);
+            }
             continue;
         }
         if globals.functions[&function.name].is_generic() {
             match &analyze_once(function, id, &globals).result {
                 Ok(found) => warnings.extend(found.iter().copied()),
-                Err(error) => return Err(error.clone()),
+                Err(error) => failures.record(error.clone()),
             }
             continue;
         }
         let result = check_function(function, globals.clone(), id);
         // 本体内のエラーより前に現れた呼び出しを先に検査する。明示的な作業スタックで呼び出し順を保ち、
         // 汎用関数の連鎖に比例してRustの呼び出しスタックが増えるのを防ぐ。
-        check_instances(program, &globals, &mut functions, &mut warnings)?;
-        let (checked, found) = result?;
-        functions.push(checked);
-        warnings.extend(found);
+        failures.accept(check_instances(
+            program,
+            &globals,
+            &mut functions,
+            &mut warnings,
+        ));
+        if let Some((checked, found)) = failures.accept(result) {
+            functions.push(checked);
+            warnings.extend(found);
+        }
     }
     // 名前付き型引数の関数から既存の数値汎用関数を呼ぶ場合と、その逆の両方を処理する。
     loop {
-        super::type_parameters::check_instances(program, &globals, &mut functions, &mut warnings)?;
-        check_instances(program, &globals, &mut functions, &mut warnings)?;
+        failures.accept(super::type_parameters::check_instances(
+            program,
+            &globals,
+            &mut functions,
+            &mut warnings,
+        ));
+        failures.accept(check_instances(
+            program,
+            &globals,
+            &mut functions,
+            &mut warnings,
+        ));
         let instances = globals.instances.borrow();
         if instances.named_cursor == instances.named.len() && instances.queue.is_empty() {
             break;
         }
     }
+    // 不完全な検査済み本体を寿命解析へ渡さない。本体の違反は寿命より優先する。
+    failures.finish()?;
     // 関数型がスカラーだけでも、クロージャはポインタを捕捉できる。
     // 型検査済みの全本体・捕捉・具体化で参照を含む値がなければ、寿命解析自体が不要。
     let arena_warnings = if globals.program_references_used.get() {
@@ -471,6 +506,7 @@ fn check_instances(
         .rev()
         .map(Task::Check)
         .collect();
+    let mut failures = super::failures::Failures::default();
     while let Some(task) = tasks.pop() {
         match task {
             Task::Check(instance) => {
@@ -511,12 +547,12 @@ fn check_instances(
             }
             Task::Deferred(instance, analysis, index) => match &analysis.deferred[index] {
                 super::generic::Deferred::Rule {
-                    failures,
+                    failures: mask,
                     diagnostic,
                 } => {
                     let index = instance.types.index();
-                    if failures & (1 << index) != 0 {
-                        return Err(instance_error(program, &instance, diagnostic(index)));
+                    if mask & (1 << index) != 0 {
+                        failures.record(instance_error(program, &instance, diagnostic(index)));
                     }
                 }
                 super::generic::Deferred::Call {
@@ -546,14 +582,16 @@ fn check_instances(
                 }
             },
             Task::Finish(instance, result) => {
-                let (checked, found) =
-                    result.map_err(|error| instance_error(program, &instance, error))?;
-                functions.push(checked);
-                warnings.extend(found);
+                if let Some((checked, found)) = failures
+                    .accept(result.map_err(|error| instance_error(program, &instance, error)))
+                {
+                    functions.push(checked);
+                    warnings.extend(found);
+                }
             }
         }
     }
-    Ok(())
+    failures.finish()
 }
 
 fn instance_error(

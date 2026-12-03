@@ -21,7 +21,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("src.ident", "expected a range type name"),
             ));
         };
-        super::names::check(super::names::Shape::Type, name, location)?;
+        self.check_name(super::names::Shape::Type, name, location);
         let name = name.to_owned();
         self.cursor += 1;
         if self.token().kind != Kind::Symbol(":") {
@@ -109,8 +109,10 @@ pub(super) fn collect(
     tokens: &[Token<'_>],
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
+    declaration_failures: super::DeclarationFailures,
 ) -> Result<(Vec<RangeDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
+        declaration_failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
@@ -141,14 +143,6 @@ pub(super) fn collect(
     while p.token().kind != Kind::End {
         if depth == 0 && p.token().kind == Kind::Keyword("range") {
             let declaration = p.range_declaration(ranges.len())?;
-            if enum_names.contains_key(&declaration.name)
-                || range_names.contains_key(&declaration.name)
-            {
-                return Err(declaration.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate type name"),
-                ));
-            }
             range_names.insert(declaration.name.clone(), ranges.len());
             ranges.push(declaration);
             continue;

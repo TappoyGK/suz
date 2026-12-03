@@ -30,8 +30,10 @@ fn parser<'a, 's>(
     fnshape_names: super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
+    declaration_failures: super::DeclarationFailures,
 ) -> Parser<'a, 's> {
     Parser {
+        declaration_failures,
         need_groups,
         applications,
         type_parameters: Vec::new(),
@@ -58,7 +60,10 @@ fn parser<'a, 's>(
     }
 }
 
-pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, Diagnostic> {
+pub(super) fn headers(
+    tokens: &[Token<'_>],
+    declaration_failures: super::DeclarationFailures,
+) -> Result<Vec<FnShapeDeclaration>, Diagnostic> {
     let mut result = Vec::new();
     let mut p = parser(
         tokens,
@@ -72,6 +77,7 @@ pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, D
         Default::default(),
         Default::default(),
         Default::default(),
+        declaration_failures,
     );
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
@@ -85,7 +91,7 @@ pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, D
                     crate::diagnostic!("fnshape.decl", "expected a function type name"),
                 ));
             };
-            super::names::check(super::names::Shape::Type, name, location)?;
+            p.check_name(super::names::Shape::Type, name, location);
             p.cursor += 1;
             let type_parameters = if p.token().kind == Kind::Symbol("[") {
                 p.generic_parameters()?
@@ -127,22 +133,10 @@ pub(super) fn resolve(
     fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
+    declaration_failures: super::DeclarationFailures,
 ) -> Result<Vec<FunctionType>, Diagnostic> {
     if declarations.is_empty() {
         return Ok(Vec::new());
-    }
-    let mut names = std::collections::BTreeSet::new();
-    for d in declarations.iter() {
-        if !names.insert(&d.name)
-            || enum_names.contains_key(&d.name)
-            || range_names.contains_key(&d.name)
-            || struct_names.contains_key(&d.name)
-        {
-            return Err(d.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("decl.duplicate", "duplicate type name"),
-            ));
-        }
     }
     let mut p = parser(
         tokens,
@@ -156,6 +150,7 @@ pub(super) fn resolve(
         fnshape_names.clone(),
         applications.clone(),
         need_groups,
+        declaration_failures,
     );
     let mut ranges = std::collections::BTreeMap::new();
     // @needsを持たないソースでは、要求の位置を探す二度目の構文走査を行わない。

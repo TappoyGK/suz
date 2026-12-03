@@ -477,6 +477,9 @@ impl Resolver<'_> {
     }
 
     fn resolve(&mut self, name: &str, location: Location) -> Result<(), Diagnostic> {
+        if let Some(error) = self.bindings.invalid_constants.get(name) {
+            return Err(error.clone());
+        }
         if self.bindings.contains_key(name) {
             return Ok(());
         }
@@ -492,7 +495,15 @@ impl Resolver<'_> {
                 crate::diagnostic!("const.initializer", "cyclic constant dependency"),
             ));
         }
-        let value = self.initializer(declaration)?;
+        let value = match self.initializer(declaration) {
+            Ok(value) => value,
+            Err(error) => {
+                self.visiting.remove(name);
+                std::rc::Rc::make_mut(&mut self.bindings.invalid_constants)
+                    .insert(name.to_owned(), error.clone());
+                return Err(error);
+            }
+        };
         // initializer の一時スコープは戻り時に破棄済み。共有表の全件コピーを起こさない。
         debug_assert_eq!(std::rc::Rc::strong_count(&self.bindings.constants), 1);
         std::rc::Rc::make_mut(&mut self.bindings.constants).insert(
@@ -619,7 +630,9 @@ pub(super) fn resolve(
 ) -> Result<(Scope, Vec<crate::ast::RangeDeclaration>, Vec<Location>), Diagnostic> {
     let mut resolver = prepare_ranges(declarations, enums, ranges, scope)?;
     for declaration in declarations {
-        resolver.resolve(&declaration.name, declaration.location)?;
+        // 失敗した定数は別表に保持し、独立した定数と関数本体の検査を続ける。
+        // 不正な値を定数表へ挿入しないので、その値に依存する判定は行わない。
+        let _ = resolver.resolve(&declaration.name, declaration.location);
     }
     Ok((resolver.bindings, resolver.ranges, resolver.warnings))
 }

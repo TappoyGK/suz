@@ -86,7 +86,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("src.ident", "expected a parameter name"),
             ));
         };
-        super::names::check(super::names::Shape::Value, name, location)?;
+        self.check_name(super::names::Shape::Value, name, location);
         let name = name.to_owned();
         self.cursor += 1;
         if self.token().kind != Kind::Symbol(":") {
@@ -371,12 +371,13 @@ impl Parser<'_, '_> {
                         .get(name)
                         .map(|&id| Type::Range(self.ranges[id].ty))
                 })
-                .ok_or_else(|| {
-                    self.error(
+                .unwrap_or_else(|| {
+                    self.declaration_failures.record(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("type.name", "unknown type '{name}'"),
-                    )
-                })?,
+                    ));
+                    Type::Unresolved
+                }),
             _ => {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -499,7 +500,7 @@ impl Parser<'_, '_> {
                 return Err(self.error(ErrorKind::InvalidSource, crate::diagnostic!("method.decl", "method declarations cannot separate the type, receiver symbol and method name")));
             }
             if operator.is_none() {
-                super::names::check(super::names::Shape::Value, method_name, self.location())?;
+                self.check_name(super::names::Shape::Value, method_name, self.location());
             }
             let name = format!("{owner_name}.{method_name}");
             self.cursor += 1;
@@ -518,7 +519,7 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("src.ident", "expected a function name"),
                 ));
             }
-            super::names::check(super::names::Shape::Value, owner_name, location)?;
+            self.check_name(super::names::Shape::Value, owner_name, location);
             (owner_name.to_owned(), None)
         };
         let mut method = method;
@@ -611,8 +612,11 @@ impl Parser<'_, '_> {
                         _ => parameters.len() == 1,
                     }
                     || result == Type::Void
-                    || (matches!(operator, "<" | "<=" | ">" | ">=" | "not") && result != Type::Bool)
-                    || (operator == "len" && result != Type::Integer(crate::ast::IntegerType::Len))
+                    || (result != Type::Unresolved
+                        && ((matches!(operator, "<" | "<=" | ">" | ">=" | "not")
+                            && result != Type::Bool)
+                            || (operator == "len"
+                                && result != Type::Integer(crate::ast::IntegerType::Len))))
                 {
                     return Err(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
                         "operator.method", "operator methods require a read receiver and a value result; binary operators take one parameter, unary operators take none, comparisons and not return bool, len returns len_t")));

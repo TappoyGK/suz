@@ -29,7 +29,8 @@ impl Parser<'_, '_> {
             let target = self.parse_type()?;
             if read_only && target == Type::Void {
                 Type::CPointer // 文字列のバイト列を渡す既存の契約を維持する。
-            } else if numeric_type(target)
+            } else if target == Type::Unresolved
+                || numeric_type(target)
                 || matches!(target, Type::Struct(id) if self.structs[id].external.is_some())
             {
                 target.pointer().with_readonly(read_only)
@@ -61,7 +62,7 @@ impl Parser<'_, '_> {
             }
             ty
         };
-        if keep && ty.pointee().is_none() && ty != Type::CPointer {
+        if keep && ty.pointee().is_none() && !matches!(ty, Type::CPointer | Type::Unresolved) {
             return Err(modifier_location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("ffi.keep", "keep requires a C pointer parameter"),
@@ -143,7 +144,7 @@ impl Parser<'_, '_> {
             } else {
                 c_name.clone()
             };
-            super::names::check(super::names::Shape::Value, &name, location)?;
+            self.check_name(super::names::Shape::Value, &name, location);
             // 予約語と型名をSuz側の呼び出し名にしない。
             if name == "main" || crate::lexer::reserved(&name) {
                 return Err(location.error(
@@ -154,7 +155,7 @@ impl Parser<'_, '_> {
             let parameters = self.list(Self::extern_parameter)?;
             self.expect(FixedToken::Symbol("->"))?;
             let result = self.parse_type()?;
-            let supported = |ty| numeric_type(ty) || ty == Type::Bool;
+            let supported = |ty| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);
             if !parameters
                 .iter()
                 .all(|p| p.ty == Type::CPointer || p.ty.pointee().is_some() || supported(p.ty))

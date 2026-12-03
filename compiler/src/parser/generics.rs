@@ -34,7 +34,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("generic.parameters", "expected a type parameter name"),
             ));
         };
-        names::check(names::Shape::TypeParameter, name, location)?;
+        self.check_name(names::Shape::TypeParameter, name, location);
         if self.struct_names.contains_key(name)
             || self.enum_names.contains_key(name)
             || self.fnshape_names.contains_key(name)
@@ -278,7 +278,7 @@ impl Parser<'_, '_> {
                         crate::diagnostic!("generic.needs", "expected a method name"),
                     ));
                 };
-                names::check(names::Shape::Value, name, self.location())?;
+                self.check_name(names::Shape::Value, name, self.location());
                 self.cursor += 1;
                 RequiredOperation::Method {
                     name: name.into(),
@@ -343,7 +343,7 @@ impl Parser<'_, '_> {
             } else {
                 result != Type::Void
             };
-            if !valid_arity || !valid_result || !errors.is_empty() {
+            if !valid_arity || (!valid_result && result != Type::Unresolved) || !errors.is_empty() {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("generic.needs", "invalid operator requirement signature"),

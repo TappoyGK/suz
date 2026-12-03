@@ -275,7 +275,7 @@ impl Parser<'_, '_> {
                     }
                 };
                 self.cursor += 1;
-                super::names::check(super::names::Shape::Value, &name, location)?;
+                self.check_name(super::names::Shape::Value, &name, location);
                 let mut dimensions = Vec::new();
                 let annotation = if self.token().kind == Kind::Symbol(":") {
                     self.cursor += 1;
@@ -494,7 +494,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("src.ident", "expected a loop variable name"),
             ));
         };
-        super::names::check(super::names::Shape::Value, first_name, first_location)?;
+        self.check_name(super::names::Shape::Value, first_name, first_location);
         let first_name = first_name.to_owned();
         self.cursor += 1;
         let (index, name, location) = if self.token().kind == Kind::Symbol(",") {
@@ -506,7 +506,7 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("src.ident", "expected a loop variable name"),
                 ));
             };
-            super::names::check(super::names::Shape::Value, second_name, second_location)?;
+            self.check_name(super::names::Shape::Value, second_name, second_location);
             let second_name = second_name.to_owned();
             self.cursor += 1;
             (

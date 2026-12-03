@@ -4,6 +4,150 @@
 
 警告設定は `--warn-unhandled-arithmetic`、強制設定は `--deny-unhandled-arithmetic`。
 
+### diag-026 異なる種類の重複宣言は後の名前を指す
+- 主根拠：`[diagnostic.declaration-order]`
+- 補助根拠：`[decl.duplicate]`
+- 結果：コンパイルエラー `[decl.duplicate]` 2:6
+
+列挙型を構造体より先に収集しても、後の列挙型の名前を主位置とする。関連位置は先の構造体名の1行8列となる。
+
+```suz
+struct Item { value: u8 }
+enum Item: u8 { One }
+fn main() -> u8 { return 0 }
+```
+
+### diag-027 重複宣言は前の本体の違反より優先する
+- 主根拠：`[diagnostic.declaration-order]`
+- 補助根拠：`[decl.duplicate]`
+- 結果：コンパイルエラー `[decl.duplicate]` 4:4
+
+最初の関数の本体に型不一致があっても、宣言の重複を先に報告する。
+
+```suz
+fn first() -> void {
+    fix value: u8 = true
+}
+fn first() -> void {}
+fn main() -> u8 { return 0 }
+```
+
+### diag-028 同位置の宣言名の綴りと重複では綴りを優先する
+- 主根拠：`[diagnostic.declaration-order]`
+- 補助根拠：`[name.value]`
+- 結果：コンパイルエラー `[name.value]` 2:4
+
+Itemは構造体名として正しいが関数名としては不正で、同時にトップレベル名の重複でもある。同じ主位置では綴りの違反を報告する。
+
+```suz
+struct Item { value: u8 }
+fn Item() -> void {}
+fn main() -> u8 { return 0 }
+```
+
+### diag-022 後方の構文違反は前方の未定義型より優先する
+- 主根拠：`[diagnostic.type-order]`
+- 補助根拠：`[syntax.grammar]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:29
+
+型名の解決より構文の成立を先に診断する。閉じ丸括弧を置く位置で遭遇した閉じ波括弧を指す。
+
+```suz
+fn first(x: Missing) -> void {}
+fn main() -> u8 { return (1 }
+```
+
+### diag-023 局所型注釈とフィールドの型名を主位置で選ぶ
+- 主根拠：`[diagnostic.type-order]`
+- 補助根拠：`[type.name]`
+- 結果：コンパイルエラー `[type.name]` 2:16
+
+構造体の型宣言を先に収集しても、前方の局所型注釈を優先する。
+
+```suz
+fn first() -> void {
+    fix value: Earlier = 0
+}
+struct Item { value: Later }
+fn main() -> u8 { return 0 }
+```
+
+### diag-024 局所型注釈と別関数の仮引数型を主位置で選ぶ
+- 主根拠：`[diagnostic.type-order]`
+- 補助根拠：`[type.name]`
+- 結果：コンパイルエラー `[type.name]` 2:16
+
+未定義型の診断分類は、型注釈を置いた場所で変わらない。
+
+```suz
+fn first() -> void {
+    fix value: Earlier = 0
+}
+fn later(value: Later) -> void {}
+fn main() -> u8 { return 0 }
+```
+
+### diag-025 型名解決は前方の本体の型不一致より優先する
+- 主根拠：`[diagnostic.type-order]`
+- 補助根拠：`[type.name]`
+- 結果：コンパイルエラー `[type.name]` 4:17
+
+解決済みのu8とtrueの不一致は本体の違反である。後方でも宣言の型名解決を優先する。
+
+```suz
+fn first() -> void {
+    fix value: u8 = true
+}
+fn later(value: Missing) -> void {}
+fn main() -> u8 { return 0 }
+```
+
+### diag-019 関数本体と定数初期値の違反は主位置で選ぶ
+- 主根拠：`[diagnostic.body-order]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 2:21
+
+定数の評価を先に行っても、ソース上で前にある関数本体の型不一致を報告する。
+
+```suz
+fn first() -> void {
+    fix value: u8 = true
+}
+fix GLOBAL: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-020 不正な定数の参照から未定義名の違反を作らない
+- 主根拠：`[diagnostic.body-order]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 4:18
+
+GLOBALは宣言されているが初期値が不正である。参照位置へ未定義名や型不一致の派生診断を作らず、初期値の型不一致を報告する。
+
+```suz
+fn first() -> u8 {
+    return GLOBAL
+}
+fix GLOBAL: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-021 定数の前方依存による評価順で主診断を変えない
+- 主根拠：`[diagnostic.body-order]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 3:21
+
+最初の定数が参照する後方の定数に違反があっても、その間にある独立した関数本体の違反が先である。
+
+```suz
+fix FIRST: u8 = LAST
+fn first() -> void {
+    fix value: u8 = true
+}
+fix LAST: u8 = false
+fn main() -> u8 { return 0 }
+```
+
 ### diag-016 配列比較の禁止は右辺の名前解決に依存しない
 - 主根拠：`[diagnostic.independent]`
 - 補助根拠：`[array.value]`
@@ -296,4 +440,45 @@ fn main() -> u8 {
     fix value: u8 = 1 allow [diagnostic.arithmetic: no operation]
     return value
 }
+```
+
+### diag-029 日本語とタブを含むCRLFの行でも文字単位で列を数える
+- 主根拠：`[diagnostic.position]`
+- 結果：コンパイルエラー `[src.statement-end]` 2:20
+
+**入力図：**
+
+```text
+fn main() -> u8 {<CR><LF>
+	fix value = "日本語" return 0<CR><LF>
+}<CR><LF><EOF>
+```
+
+**保存用のバイト列（16進数）：**
+
+```text
+66 6e 20 6d 61 69 6e 28 29 20 2d 3e 20 75 38 20
+7b 0d 0a 09 66 69 78 20 76 61 6c 75 65 20 3d 20
+22 e6 97 a5 e6 9c ac e8 aa 9e 22 20 72 65 74 75
+72 6e 20 30 0d 0a 7d 0d 0a
+```
+
+### diag-030 末尾のCRLFの後のEOFは次の行の1列目となる
+- 主根拠：`[diagnostic.position]`
+- 結果：コンパイルエラー `[syntax.grammar]` 4:1
+
+**入力図：**
+
+```text
+// 日本語<CR><LF>
+fn main() -> u8 {<CR><LF>
+	return 0<CR><LF><EOF>
+```
+
+**保存用のバイト列（16進数）：**
+
+```text
+2f 2f 20 e6 97 a5 e6 9c ac e8 aa 9e 0d 0a 66 6e
+20 6d 61 69 6e 28 29 20 2d 3e 20 75 38 20 7b 0d
+0a 09 72 65 74 75 72 6e 20 30 0d 0a
 ```

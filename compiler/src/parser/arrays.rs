@@ -43,7 +43,7 @@ impl Parser<'_, '_> {
             if soa
                 && !matches!(
                     element,
-                    Type::Struct(_) | Type::Application(_) | Type::Parameter(_)
+                    Type::Struct(_) | Type::Application(_) | Type::Parameter(_) | Type::Unresolved
                 )
             {
                 return Err(location.error(
@@ -87,7 +87,7 @@ impl Parser<'_, '_> {
                         }
                         Kind::Ident(name) if names => {
                             let location = parser.location();
-                            super::names::check(super::names::Shape::Value, name, location)?;
+                            parser.check_name(super::names::Shape::Value, name, location);
                             dimensions.push(crate::ast::arrays::Dimension {
                                 name: name.into(),
                                 index: dims.len(),
@@ -225,7 +225,7 @@ impl Parser<'_, '_> {
                         crate::diagnostic!("array.bulk", "bulk array axis must be an identifier"),
                     ));
                 };
-                super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                self.check_name(super::names::Shape::Value, axis_name, axis_loc);
                 self.cursor += 1;
                 let length = if self.token().kind == Kind::Symbol(":") {
                     self.cursor += 1;

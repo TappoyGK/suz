@@ -28,7 +28,10 @@ pub(super) struct Groups {
     order: Vec<usize>,
 }
 
-pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
+pub(super) fn collect(
+    tokens: &[Token<'_>],
+    declaration_failures: super::DeclarationFailures,
+) -> Result<Rc<Groups>, Diagnostic> {
     let mut groups = Groups::default();
     if !tokens.iter().enumerate().any(|(i, t)| {
         t.kind == Kind::Keyword("needs") && (i == 0 || tokens[i - 1].kind != Kind::Symbol("@"))
@@ -36,6 +39,7 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
         return Ok(Rc::new(groups));
     }
     let mut p = Parser {
+        declaration_failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
@@ -75,7 +79,7 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
                     crate::diagnostic!("generic.needs-group", "expected a requirement list name"),
                 ));
             };
-            names::check(names::Shape::Type, name, p.location())?;
+            p.check_name(names::Shape::Type, name, p.location());
             let name = name.to_owned();
             p.cursor += 1;
             let parameters = p.generic_parameters()?;

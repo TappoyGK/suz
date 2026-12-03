@@ -99,7 +99,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("struct.field", "expected a field name"),
             ));
         };
-        super::names::check(super::names::Shape::Value, name, location)?;
+        self.check_name(super::names::Shape::Value, name, location);
         let name = name.to_owned();
         self.cursor += 1;
         if self.token().kind != Kind::Symbol(":") {
@@ -111,7 +111,7 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         let ty = self.stored_type()?;
         if ty == Type::Void {
-            return Err(location.error(
+            self.declaration_failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.void", "field type cannot be void"),
             ));
@@ -154,8 +154,10 @@ pub(super) fn collect(
     fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
+    declaration_failures: super::DeclarationFailures,
 ) -> Result<(Vec<StructDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
+        declaration_failures,
         need_groups,
         applications,
         type_parameters: Vec::new(),
@@ -271,19 +273,8 @@ pub(super) fn collect(
                     crate::diagnostic!("src.ident", "expected a struct name or Suz alias"),
                 ));
             };
-            super::names::check(super::names::Shape::Type, name, p.location())?;
+            p.check_name(super::names::Shape::Type, name, p.location());
             let name = name.to_owned();
-            // 列挙型との重複と同じく、構造体の名前の位置で報告する。
-            if fnshape_names.contains_key(&name)
-                || enum_names.contains_key(&name)
-                || range_names.contains_key(&name)
-                || header_names.contains_key(&name)
-            {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate type name"),
-                ));
-            }
             p.cursor += 1;
             let type_parameters = if p.token().kind == Kind::Symbol("[") {
                 if external.is_some() {
@@ -360,15 +351,17 @@ pub(super) fn collect(
         decl.needs = p.declaration_needs()?;
         decl.fields = p.delimited_list("{", "}", Parser::field_declaration)?;
         if decl.fields.is_empty() {
-            return Err(decl.location.error(
+            p.declaration_failures.record(decl.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("struct.nonempty", "struct requires at least one field"),
             ));
         }
-        let mut names = BTreeSet::new();
         for field in &decl.fields {
-            if decl.external.is_some() && !super::ffi::numeric_type(field.ty) {
-                return Err(field.location.error(
+            if decl.external.is_some()
+                && field.ty != Type::Unresolved
+                && !super::ffi::numeric_type(field.ty)
+            {
+                p.declaration_failures.record(field.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "ffi.struct",
@@ -376,20 +369,13 @@ pub(super) fn collect(
                     ),
                 ));
             }
-            if !names.insert(&field.name) {
-                return Err(field.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("struct.field", "duplicate field name"),
-                ));
-            }
         }
+        super::declarations::duplicates(
+            decl.fields.iter().map(|f| (&f.name, f.location)),
+            "struct.field",
+            &p.declaration_failures,
+        );
     }
-    validate_layout_range(
-        0,
-        declarations.len(),
-        |id| &declarations[id],
-        &p.applications.borrow().arrays,
-    )?;
     Ok((declarations, struct_names))
 }
 
