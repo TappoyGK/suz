@@ -6,6 +6,9 @@ rust-version = "1.100"
 publish = false
 license = "MIT OR Apache-2.0"
 
+[dependencies]
+unicode-width = { version = "=0.2.3", default-features = false }
+
 [[test]]
 name = "spec_cases"
 path = "tests/spec_cases.rs"

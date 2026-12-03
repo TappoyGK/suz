@@ -19,6 +19,7 @@ mod numeric;
 mod ast;
 mod check;
 mod codegen;
+pub mod diagnostics;
 mod lexer;
 mod parser;
 mod warnings;
@@ -33,11 +34,13 @@ pub enum ErrorKind {
 
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
+    pub presentation: Option<Box<diagnostics::Presentation>>,
     pub related: Vec<Diagnostic>,
     pub kind: ErrorKind,
     pub line: usize,
     pub column: usize,
-    message: String,
+    // 表示情報を追加しても再帰検査のResultを大きくしない。文面は生成後に変更しない。
+    message: Box<str>,
     rule_id: String,
     // 不正な入力の手前まで字句を読む際、切断点を本物のEOFとして診断しない。
     incomplete_input: bool,
@@ -63,11 +66,12 @@ impl Diagnostic {
     ) -> Self {
         let rule_id = rule.into();
         Self {
+            presentation: None,
             related: Vec::new(),
             kind,
             line,
             column,
-            message: format!("{} [{}]", message.into(), rule_id),
+            message: format!("{} [{}]", message.into(), rule_id).into_boxed_str(),
             rule_id,
             incomplete_input: false,
         }
@@ -222,6 +226,7 @@ pub struct CompilationOptions {
 
 #[derive(Debug)]
 pub struct Warning {
+    pub presentation: Option<Box<diagnostics::Presentation>>,
     /// 呼び出し経路などの注記。allowでは警告本体と一緒に抑制する。
     pub related: Vec<Diagnostic>,
     rule_id: String,
@@ -304,14 +309,40 @@ fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    let source = lexer::source::normalize(bytes)?;
-    let tokens = lexer::lex(&source)?;
-    let program = parser::parse(&tokens)?;
-    // ASTは必要な名前や値を所有している。検査中にトークン列を保持しない。
+    use diagnostics::TokenSource;
+    let lexical_error = |mut error| {
+        diagnostics::attach(bytes, Some(&mut error), &mut [], TokenSource::Unavailable);
+        error
+    };
+    let source = lexer::source::normalize(bytes).map_err(lexical_error)?;
+    let tokens = lexer::lex(&source).map_err(lexical_error)?;
+    let program = parser::parse(&tokens).map_err(|mut error| {
+        diagnostics::attach(
+            bytes,
+            Some(&mut error),
+            &mut [],
+            TokenSource::Known(&tokens),
+        );
+        error
+    })?;
+    // ASTは必要な名前や値を所有する。正常入力に診断用の全トークン表を残さない。
     drop(tokens);
-    let checked = check::check(&program)?;
-    let warnings = warnings::collect(&checked, &program.allows, options)?;
-    Ok((checked, warnings))
+    drop(source);
+    let mut result = (|| {
+        let checked = check::check(&program)?;
+        let warnings = warnings::collect(&checked, &program.allows, options)?;
+        Ok((checked, warnings))
+    })();
+    // 診断用の再走査と、検査が終わったASTの保持期間を重ねない。
+    drop(program);
+    match &mut result {
+        Err(error) => diagnostics::attach(bytes, Some(error), &mut [], TokenSource::Rescan),
+        Ok((_, warnings)) if !warnings.is_empty() => {
+            diagnostics::attach(bytes, None, warnings, TokenSource::Rescan)
+        }
+        _ => {}
+    }
+    result
 }
 
 #[cfg(test)]

@@ -159,4 +159,4 @@ cargo test --locked
 
 Copyright (c) 2026 TAPPOY G.K.
 
-Suzは[MIT](LICENSE-MIT)または[Apache-2.0](LICENSE-APACHE)のいずれかを選択して利用できる。Ryuには[同梱ライブラリのライセンス](runtime/third_party/ryu/README.md)を適用する。ライセンス本文は `suz --licenses` でも表示できる。
+Suzは[MIT](LICENSE-MIT)または[Apache-2.0](LICENSE-APACHE)のいずれかを選択して利用できる。Ryuには[同梱ライブラリのライセンス](runtime/third_party/ryu/README.md)を適用する。コンパイラの診断表示に使うunicode-widthには[MITライセンス](compiler/third_party/unicode-width-LICENSE-MIT)を適用する。ライセンス本文は `suz --licenses` でも表示できる。

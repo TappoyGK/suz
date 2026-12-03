@@ -129,4 +129,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
 
 ## ライセンス
 
-Suzは[MIT](../LICENSE-MIT)または[Apache-2.0](../LICENSE-APACHE)のいずれかを選択して利用できる。著作権者はTAPPOY G.K.とする。Ryuには[同梱ライブラリのライセンス](../runtime/third_party/ryu/README.md)を適用する。
+Suzは[MIT](../LICENSE-MIT)または[Apache-2.0](../LICENSE-APACHE)のいずれかを選択して利用できる。著作権者はTAPPOY G.K.とする。Ryuには[同梱ライブラリのライセンス](../runtime/third_party/ryu/README.md)を適用する。診断表示に使うunicode-widthには[MITライセンス](third_party/unicode-width-LICENSE-MIT)を適用する。
+
+## 診断の表示情報
+
+公開APIのDiagnostic・Warningは、主位置とは別のPresentationを持つ。SourceIdと元入力上のSpan、関連診断、確度付きHelpと複数のEditを保持する。diagnostics::Rendererには、SourceId順のSourceFile一覧を渡す。ソースを持たない診断も表せる。既存のDisplayはソースを受け取れないため位置とメッセージの文字列表現であり、CLIの人向け出力はRendererへ統一する。
+
+通常のAST・トークンの格納サイズは増やさず、警告・エラーが選ばれたときだけ元ソースの位置を補完する。完成した字句は字句解析のトークン範囲を使い、字句エラーでは主位置の1スカラー値（不正UTF-8なら1バイト）、EOFではゼロ長を使う。構文エラーは生存中のトークンから選択された位置の長さだけを取得する。正常入力では診断用の全トークン表を作らない。意味検査のエラー・警告は、関連位置を含む最後の行までを再字句解析する。文字コード・字句自身のエラーは再解析しない。元ソースのバイト位置は診断位置の順に1回走査して求め、表示幅と行索引は表示側だけで作る。引用する行の位置・表示幅は128単位ごとの疎な索引で共有し、同じ行の警告や逆順のnoteでも行頭からの走査を繰り返さない。
+
+表示幅にはunicode-width 0.2.3を使う。ランタイムやemit-cの出力にはこのRust依存を必要としない。

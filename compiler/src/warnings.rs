@@ -143,6 +143,7 @@ pub(crate) fn collect(
                 return None;
             }
             Some(Warning {
+                presentation: None,
                 related: if rule == "arena.loop-allocation" {
                     checked
                         .arena_warnings

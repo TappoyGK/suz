@@ -46,6 +46,7 @@ fn information_is_embedded_and_does_not_require_source_or_tools() {
         include_str!("../../../LICENSE-MIT"),
         include_str!("../../../LICENSE-APACHE"),
         include_str!("../../../runtime/third_party/ryu/LICENSE-Boost"),
+        include_str!("../../third_party/unicode-width-LICENSE-MIT"),
         "Copyright 2018 Ulf Adams",
     ] {
         assert!(text.contains(notice));
