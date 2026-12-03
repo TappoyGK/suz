@@ -403,6 +403,90 @@ fn bulk_append_never_has_certain_marker_edits() {
 }
 
 #[test]
+fn empty_brackets_use_slice_rules_across_contexts_without_edits() {
+    for base in ["ts", "tt.[0]", "item.values", "get()", "(ts)"] {
+        for (template, rule) in [
+            ("fix v = ACCESS", "array.slice"),
+            ("f(ACCESS)", "array.slice"),
+            ("if ACCESS == ts { return 1 }", "array.slice"),
+            ("ACCESS <- \"x\"", "array.slice"),
+            ("ACCESS = 1", "array.write"),
+            ("ACCESS += 1", "array.write"),
+            ("fix v = ACCESS = 1", "array.slice"),
+            ("fix v = ACCESS <- \"x\"", "array.slice"),
+        ] {
+            for brackets in ["[]", "[ ]"] {
+                for newline in ["\n", "\r\n"] {
+                    let statement = template.replace("ACCESS", &format!("{base}{brackets}"));
+                    let source = format!("fn main() -> u8 {{\n  {statement}\n  return 0\n}}\n")
+                        .replace('\n', newline);
+                    let diagnostic = error(&source, rule);
+                    let presentation = diagnostic.presentation.as_ref().unwrap();
+                    assert_eq!(
+                        &source[presentation.primary.as_ref().unwrap().span.range.clone()],
+                        brackets
+                    );
+                    assert_eq!(diagnostic.line, 2);
+                    assert_eq!(presentation.helps.len(), 1);
+                    assert_eq!(
+                        presentation.helps[0].applicability,
+                        Applicability::Maybe,
+                        "{source}"
+                    );
+                    assert!(presentation.helps[0].edits.is_empty(), "{source}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn index_and_slice_repairs_cover_reads_assignments_and_compound_assignments() {
+    for (base, repaired_base) in [
+        ("nums", "nums"),
+        ("grid[0]", "grid.[0]"),
+        ("grid.[0]", "grid.[0]"),
+        ("item.values", "item.values"),
+        ("get(nums)", "get(nums)"),
+    ] {
+        for (selector, read_rule) in [("[0]", "array.index"), ("[0:1]", "array.slice")] {
+            for operator in [None, Some("="), Some("+="), Some("-="), Some("*=")] {
+                let input = if let Some(operator) = operator {
+                    format!("{base}{selector} {operator} 1")
+                } else {
+                    format!("fix v = {base}{selector} or return 1")
+                };
+                let fixed = if let Some(operator) = operator {
+                    format!("{repaired_base}#{selector} {operator} 1")
+                } else {
+                    format!("fix v = {repaired_base}.{selector} or return 1")
+                };
+                let source = format!(
+                    "struct Item {{ values: #[i64] }}\nfn get(a: #[i64]) -> #[i64] {{ return a }}\nfn main() -> u8 {{\n  fix nums = new #[8, 8]\n  fix grid = new #[nums]\n  fix item = Item {{ values: nums }}\n  {input}\n  return 0\n}}\n"
+                );
+                let rule = if operator.is_some() {
+                    "array.write"
+                } else if base == "grid[0]" {
+                    "array.index"
+                } else {
+                    read_rule
+                };
+                let diagnostic = error(&source, rule);
+                let help = &diagnostic.presentation.as_ref().unwrap().helps[0];
+                assert_eq!(help.applicability, Applicability::Certain, "{source}");
+                let mut repaired = source.clone();
+                for edit in help.edits.iter().rev() {
+                    repaired.replace_range(edit.span.range.clone(), &edit.replacement);
+                }
+                assert_eq!(repaired, source.replace(&input, &fixed));
+                suz::compile(repaired.as_bytes())
+                    .unwrap_or_else(|error| panic!("{repaired}\n{error}"));
+            }
+        }
+    }
+}
+
+#[test]
 fn assignment_operators_inside_values_have_no_certain_marker_edits() {
     for input in [
         "if nums[0] = 1 { return 1 }",

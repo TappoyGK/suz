@@ -80,6 +80,8 @@ impl Parser<'_, '_> {
                     return None;
                 }
                 let closed = stack.is_empty();
+                // 空の[]はarray.bulkの形。読み取りの規則選択と追記の判定で同じ分類を使う。
+                let slice = slice || (closed && cursor == open + 1);
                 if open == start
                     && closed
                     && self
@@ -110,7 +112,7 @@ impl Parser<'_, '_> {
                     marker,
                     selector: open,
                     array: true,
-                    bulk: slice || (closed && cursor == open + 1),
+                    bulk: slice,
                 });
                 if !closed {
                     break;
