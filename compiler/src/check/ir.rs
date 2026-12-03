@@ -13,6 +13,8 @@ pub(crate) struct ArrayMetadata {
     pub constant_counts: Vec<u64>,
     /// 列挙子キー初期化の記述順から宣言順スロット番号への対応。通常配列・反復初期化では空。
     pub slots: Vec<usize>,
+    /// 各次元の下限オフセット（値域制限型次元では `L`、それ以外は `0`）。定数評価で 0 始まり添字へ換算する。
+    pub dim_offsets: Vec<i128>,
 }
 
 /// [`crate::ast::Program`] の意味検査結果。
@@ -91,6 +93,20 @@ pub(crate) struct CheckedFor {
 }
 
 /// メモリ効率を高めるため、大きな列挙子の式をBoxに置き、全ての文の格納サイズを抑える。
+/// 検査済みmatchのパターン。範囲パターンは境界証明のため両端を保持し、生成Cで省略できる端をフラグで示す。
+#[derive(Clone)]
+pub(crate) enum CheckedMatchPattern {
+    Wildcard,
+    Value(CheckedExpression),
+    Range {
+        start: Box<CheckedExpression>,
+        end: Box<CheckedExpression>,
+        inclusive: bool,
+        omit_start: bool,
+        omit_end: bool,
+    },
+}
+
 /// 失敗時returnの式は、検査中に作ったBoxをそのまま使う。
 #[derive(Clone)]
 pub(crate) enum CheckedStatement {
@@ -107,6 +123,7 @@ pub(crate) enum CheckedStatement {
         location: Location,
     },
     ArrayBulkWrite(Box<CheckedBulkWrite>),
+    ArrayAxisBulkWrite(Box<CheckedAxisBulkWrite>),
 
     Ignore(Box<crate::ast::Ignore>),
     Recover(CheckedExpression),
@@ -131,7 +148,7 @@ pub(crate) enum CheckedStatement {
     Match {
         id: usize,
         target: CheckedExpression,
-        arms: Vec<(Option<CheckedExpression>, Vec<CheckedStatement>)>,
+        arms: Vec<(CheckedMatchPattern, Vec<CheckedStatement>)>,
         pattern_warnings: Vec<Location>,
     },
     For(Box<CheckedFor>),
@@ -221,13 +238,111 @@ pub(crate) enum BulkInput {
         array_id: usize,
         elem_id: usize,
         expr: CheckedExpression,
-        length_proven: bool,
+        lengths_proven: Vec<bool>,
         location: Location,
     },
     Scalar {
         local_id: usize,
         expr: CheckedExpression,
     },
+}
+
+/// 軸束縛による多次元配列の一括書き込みの検査済みIR。
+#[derive(Clone)]
+pub(crate) struct CheckedAxisBulkWrite {
+    pub target: CheckedExpression,
+    /// 左辺の軸変数（外側から内側）。
+    pub axes: Vec<CheckedBulkAxis>,
+    /// 準備評価の対象となる軸付きアクセス（左辺評価後、ソース左から右の順）。
+    pub inputs: Vec<AxisBulkInput>,
+    /// 複合代入時に書き込み先の現在要素を参照する仮ローカルID。
+    pub out_elem_id: Option<usize>,
+    /// 要素ごとの書き込み値。
+    pub element_value: CheckedExpression,
+    pub location: Location,
+}
+
+/// 軸束縛の一括書き込みにおける1つの軸変数。
+#[derive(Clone)]
+pub(crate) struct CheckedBulkAxis {
+    pub local_id: usize,
+    pub ty: Type,
+}
+
+/// 軸束縛の一括書き込みで準備評価する配列アクセス。
+#[derive(Clone)]
+pub(crate) struct AxisBulkInput {
+    pub array_id: usize,
+    pub elem_id: usize,
+    pub expr: CheckedExpression,
+    pub slots: Vec<AxisIndexSlot>,
+    pub location: Location,
+}
+
+/// 準備評価対象の配列アクセスにおける1次元分の添字。
+#[derive(Clone)]
+pub(crate) enum AxisIndexSlot {
+    /// 左辺で束縛した軸変数（`axis_index` は `axes` 内の添字）。
+    Axis {
+        axis_index: usize,
+        length_proven: bool,
+    },
+    /// 軸変数に依存しない固定添字。
+    Fixed {
+        local_id: usize,
+        expr: CheckedExpression,
+        bounds_proven: bool,
+        location: Location,
+    },
+}
+
+/// 一括演算による新しい配列の確保と初期化（`new #[=> 式]`、`new #[y, x => 式]` 等）の検査済みIR。
+#[derive(Clone)]
+pub(crate) struct CheckedArrayBulkInit {
+    pub kind: CheckedBulkInitKind,
+    pub element_value: CheckedExpression,
+    pub location: Location,
+}
+
+/// 一括生成配列の軸なし形と軸指定形の分岐。
+#[derive(Clone)]
+pub(crate) enum CheckedBulkInitKind {
+    Unindexed {
+        inputs: Vec<BulkInput>,
+    },
+    Axes {
+        axes: Vec<CheckedBulkInitAxis>,
+        inputs: Vec<AxisBulkInput>,
+    },
+}
+
+/// 軸指定の一括生成における1つの軸の検査済み情報。
+#[derive(Clone)]
+pub(crate) struct CheckedBulkInitAxis {
+    pub local_id: usize,
+    pub ty: Type,
+    /// `軸: 長さ` の明示長式（列挙型次元や推論時は `None`）。
+    pub explicit_length: Option<(usize, CheckedExpression, Location)>,
+    /// 長さ推論元となる `inputs` 内の `(input_idx, dim_idx)`（明示長または列挙型次元のとき `None`）。
+    pub inferred_from: Option<(usize, usize)>,
+}
+
+/// 配列のリダクション（`sum[=> 式]`、`min[i => 式] or 0`、`all[=> 式]` 等）の検査済みIR。
+#[derive(Clone)]
+pub(crate) struct CheckedArrayReduction {
+    pub kind: crate::ast::ArrayReductionKind,
+    pub init_kind: CheckedBulkInitKind,
+    pub dims: Vec<Option<crate::ast::arrays::ArrayIndexType>>,
+    pub element_value: CheckedExpression,
+    /// 整数リダクションの既定格納型（`[arith.store]` の `join` 用）。
+    pub operand_ty: Type,
+    /// 整数リダクションのループ内累積型（`i64` / `u64` / `Type::Exact`）。浮動小数点・`bool` のときは `None`。
+    pub integer_acc_ty: Option<Type>,
+    /// すべての軸が静的に非空（長さ 1 以上）と保証されているか。
+    pub all_axes_nonempty: bool,
+    /// `min`・`max` の空配列用ハンドラ。
+    pub fallback: Option<CheckedHandler>,
+    pub location: Location,
 }
 
 /// [`crate::ast::Expression`] の検査結果。
@@ -325,6 +440,8 @@ pub(crate) enum Value {
         repeated: bool,
         metadata: Box<ArrayMetadata>,
     },
+    ArrayBulkInit(Box<CheckedArrayBulkInit>),
+    ArrayReduction(Box<CheckedArrayReduction>),
     /// 要素の住所。添字は書き込み先の確定時に一度だけ評価する。
     ArrayElement {
         target: Box<CheckedExpression>,
@@ -461,7 +578,7 @@ pub(crate) enum Value {
     },
     Match {
         target: Box<CheckedExpression>,
-        arms: Vec<(Option<CheckedExpression>, CheckedExpression)>,
+        arms: Vec<(CheckedMatchPattern, CheckedExpression)>,
         pattern_warnings: Vec<Location>,
     },
     IntegerArithmetic {
@@ -601,6 +718,71 @@ macro_rules! constant_children_visitor {
                     for v in values { visit(v); }
                     for v in lengths { visit(v); }
                     return true;
+                }
+                Self::ArrayBulkInit(bulk) => {
+                    match & $($mutable)? bulk.kind {
+                        CheckedBulkInitKind::Unindexed { inputs } => {
+                            for input in inputs {
+                                match input {
+                                    BulkInput::Array { expr, .. }
+                                    | BulkInput::Scalar { expr, .. } => visit(expr),
+                                }
+                            }
+                        }
+                        CheckedBulkInitKind::Axes { axes, inputs } => {
+                            for axis in axes {
+                                if let Some((_, expr, _)) = & $($mutable)? axis.explicit_length {
+                                    visit(expr);
+                                }
+                            }
+                            for input in inputs {
+                                visit(& $($mutable)? input.expr);
+                                for slot in & $($mutable)? input.slots {
+                                    if let AxisIndexSlot::Fixed { expr, .. } = slot {
+                                        visit(expr);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    visit(& $($mutable)? bulk.element_value);
+                    return false;
+                }
+                Self::ArrayReduction(red) => {
+                    match & $($mutable)? red.init_kind {
+                        CheckedBulkInitKind::Unindexed { inputs } => {
+                            for input in inputs {
+                                match input {
+                                    BulkInput::Array { expr, .. }
+                                    | BulkInput::Scalar { expr, .. } => visit(expr),
+                                }
+                            }
+                        }
+                        CheckedBulkInitKind::Axes { axes, inputs } => {
+                            for axis in axes {
+                                if let Some((_, expr, _)) = & $($mutable)? axis.explicit_length {
+                                    visit(expr);
+                                }
+                            }
+                            for input in inputs {
+                                visit(& $($mutable)? input.expr);
+                                for slot in & $($mutable)? input.slots {
+                                    if let AxisIndexSlot::Fixed { expr, .. } = slot {
+                                        visit(expr);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    visit(& $($mutable)? red.element_value);
+                    if let Some(handler) = & $($mutable)? red.fallback {
+                        match handler {
+                            CheckedHandler::Value(expr) | CheckedHandler::Return { value: expr, .. } => {
+                                visit(expr);
+                            }
+                        }
+                    }
+                    return false;
                 }
                 Self::ArrayDimensionGuard { left, right, .. } => { visit(left); visit(right); return true; }
                 Self::ArrayElement { target, indices } => {

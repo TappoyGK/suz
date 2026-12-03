@@ -463,3 +463,80 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn c_integer_range_casts_preserve_bounds_handlers_and_evaluation() {
+    let source = r#"
+range Delay: i32 = 1..=10
+range Negative: i64 = -10..=-1
+range High: u64 = 18446744073709551614..=18446744073709551615
+range Low: i64 = -9223372036854775808..=-9223372036854775807
+fn checked(v: _int) -> Delay { return v as Delay or 3 }
+fn saturated(v: _int) -> Delay { return v as| Delay }
+fn early(v: _int) -> Delay { fix d = v as Delay or return 4
+    return d }
+fn next(calls: mut i32, v: _int) -> _int { #calls += 1
+    return v }
+fn fallback(calls: mut i32) -> Delay { #calls += 1
+    return 6 }
+fn from_generic(v: int) -> _uint { return v as _uint or 0 }
+fn main() -> u8 {
+    fix d: Delay = 5
+    fix a = d as _uint or 0
+    fix b = d as| _uint
+    fix c = d as% _uint
+    if a != 5 || b != 5 || c != 5 { return 1 }
+    fix small = d as| _char
+    fix size = d as _size_t or 0
+    if (small as Delay or 1) != 5 || (size as| Delay) != 5 { return 16 }
+    fix back = a as Delay or 1
+    fix sat = a as| Delay
+    if back != 5 || sat != 5 || from_generic(d) != 5 { return 2 }
+    if checked(0) != 3 || checked(11) != 3 || checked(5) != 5 { return 3 }
+    if saturated(0) != 1 || saturated(11) != 10 || saturated(5) != 5 { return 4 }
+    if early(0) != 4 || early(5) != 5 { return 5 }
+    fix neg: _int = -20
+    fix zero: _int = 0
+    if (neg as| Negative) != -10 || (zero as| Negative) != -1 { return 6 }
+    if (zero as Negative or -7) != -7 { return 7 }
+    fix n: Negative = -1
+    if (n as _uint or 12) != 12 || (n as| _uint) != 0 { return 8 }
+    if (n as% _uint) != (-1 as% _uint) { return 9 }
+    fix max: High = 18446744073709551615
+    fix cmax = max as _ulong or 0
+    if (cmax as High or 18446744073709551614) != max { return 10 }
+    if (cmax as| High) != max || (zero as| High) != 18446744073709551614 { return 11 }
+    fix min: Low = -9223372036854775808
+    fix cmin = min as _long or 0
+    if (cmin as Low or -9223372036854775807) != min { return 12 }
+    if (cmin as| Low) != min || (zero as| Low) != -9223372036854775807 { return 13 }
+    fix calls = new (0 as i32)
+    fix failures = new (0 as i32)
+    fix first = next(calls, 5) as Delay or fallback(failures)
+    fix second = next(calls, 20) as Delay or fallback(failures)
+    fix third = next(calls, 20) as| Delay
+    if first != 5 || second != 6 || third != 10 { return 14 }
+    if .calls != 3 || .failures != 1 { return 15 }
+    return 0
+}
+"#;
+    let output = compile_and_run_c23(source, "ffi-range-casts.suz");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
+fn c_integer_range_casts_keep_handler_and_wrapping_restrictions() {
+    for (expression, rule) in [
+        ("c as% Delay", "range.cast"),
+        ("c as Delay", "expr.cast-handler"),
+        ("d as _uint", "expr.cast-handler"),
+        ("c as| Delay or 1", "expr.cast-sat-handler-syntax"),
+        ("d as% _uint or 0", "expr.cast-wrap-handler-syntax"),
+    ] {
+        let source = format!(
+            "range Delay: i32 = 1..=10\nfn main() -> u8 {{\nfix d: Delay = 5\nfix c: _uint = 5\nfix r = {expression}\nreturn 0\n}}\n"
+        );
+        let error = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap_err();
+        assert_eq!(error.rule(), rule, "{expression}: {error}");
+    }
+}

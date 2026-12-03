@@ -204,14 +204,12 @@ fn check_statement(
             let mut checked = Vec::new();
             for (arm, pattern) in arms.iter().zip(patterns.values) {
                 *context.bindings.array_bounds.facts.borrow_mut() = base_facts.clone();
-                if let Some(pat) = &pattern {
-                    super::arrays::bounds::record_match_arm(
-                        &target,
-                        pat,
-                        arm.location,
-                        context.bindings,
-                    );
-                }
+                super::arrays::bounds::record_match_arm(
+                    &target,
+                    &pattern,
+                    arm.location,
+                    context.bindings,
+                );
                 let body = block(
                     &arm.body,
                     context.bindings,
@@ -480,7 +478,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
             super::ranges::check_references(start, context.bindings)?;
             let value = expression(start, None, context.bindings)?;
             if let Some(id) = value.ty.array_id().filter(|_| !value.ty.is_nilable()) {
-                let (rank, element, sub_dims, soa, first_enum) = {
+                let (rank, element, sub_dims, soa, first_index) = {
                     let arrays = context.bindings.structs.arrays.borrow();
                     let array = arrays.get(id);
                     (
@@ -488,7 +486,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
                         array.element,
                         (array.rank() > 1).then(|| array.sub_dims()),
                         array.soa,
-                        array.first_enum(),
+                        array.first_index_type(),
                     )
                 };
                 let elem_ty = if rank == 1 {
@@ -503,8 +501,8 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
                         .array_reference(value.ty.is_readonly_array())
                 };
                 let idx_ty = index.as_ref().map(|_| {
-                    first_enum
-                        .map(Type::Enum)
+                    first_index
+                        .map(crate::ast::arrays::ArrayIndexType::ty)
                         .unwrap_or(Type::Integer(crate::ast::IntegerType::Len))
                 });
                 (
@@ -754,6 +752,11 @@ fn check_binding(
         ));
     }
     let dimensions_known = super::arrays::bounds::shape(&initializer, context.bindings);
+    let binding_rhs = initializer
+        .ty
+        .is_integer()
+        .then(|| super::arrays::bounds::affine(&initializer, context.bindings))
+        .flatten();
     let ensures_call = super::contracts::extract_ensures_call(&initializer, context.bindings);
     lower_return_handler(
         &mut initializer,
@@ -770,6 +773,7 @@ fn check_binding(
         Binding::local(id, ty, *mutable, false, *location),
     );
     super::arrays::bounds::register(id, ty, *mutable, dimensions_known, context.bindings);
+    super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);
     context.output.push(CheckedStatement::Binding {
@@ -854,6 +858,9 @@ fn check_assign(
     } else {
         super::expression::coerced(value, Some(ty), context.bindings)?
     };
+    let assign_rhs = (!*compound && indices.is_empty() && ty.is_integer())
+        .then(|| super::arrays::bounds::affine(&value, context.bindings))
+        .flatten();
     lower_return_handler(&mut value, &mut context.output, context.next_id, *location);
     context.bindings[name].assigned.set(true);
     context
@@ -862,6 +869,7 @@ fn check_assign(
         .facts
         .borrow_mut()
         .forget_path(id, &indices);
+    super::arrays::bounds::record_binding_equality(id, assign_rhs, *location, context.bindings);
     context.output.push(CheckedStatement::Assign {
         root_type: binding.ty,
         location: *location,
@@ -875,31 +883,31 @@ fn check_assign(
 }
 
 pub(super) fn finish_scope(bindings: &mut Scope, declared: Vec<String>) -> Result<(), Diagnostic> {
+    let mut removed = Vec::with_capacity(declared.len());
+    let mut first_unused = None;
     for name in declared {
         let binding = bindings.locals.remove(&name).unwrap();
-        bindings.array_bounds.arrays.remove(&binding.id);
-        bindings.array_bounds.names.remove(&binding.id);
-        bindings.array_bounds.loops.remove(&binding.id);
-        bindings
-            .array_bounds
-            .facts
-            .borrow_mut()
-            .forget_local(binding.id);
-        bindings
-            .array_bounds
-            .facts
-            .borrow_mut()
-            .unmark_nonneg(binding.id);
-        if binding.mutable && !binding.assigned.get() {
-            let error = binding.location.error(
+        if binding.mutable && !binding.assigned.get() && first_unused.is_none() {
+            first_unused = Some(binding.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "var.never-reassigned",
                     "var binding '{name}' is never reassigned; declare it with fix"
                 ),
-            );
-            return Err(error);
+            ));
         }
+        removed.push(binding.id);
+    }
+    // 宣言の逆順に忘れることで、同じ値から多数束縛した関数で消去時の補完辺が爆発するのを防ぐ。
+    for id in removed.into_iter().rev() {
+        bindings.array_bounds.arrays.remove(&id);
+        bindings.array_bounds.names.remove(&id);
+        bindings.array_bounds.loops.remove(&id);
+        bindings.array_bounds.facts.borrow_mut().forget_local(id);
+        bindings.array_bounds.facts.borrow_mut().unmark_nonneg(id);
+    }
+    if let Some(error) = first_unused {
+        return Err(error);
     }
     Ok(())
 }

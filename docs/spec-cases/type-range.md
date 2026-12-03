@@ -581,12 +581,12 @@ fn main() -> u8 {
 }
 ```
 
-### type-069 値域制限型のmatchで全値列挙時も_を必須とする
+### type-069 値域制限型のmatchで全値列挙時に_を省略する
 - 主根拠：`[range.match]`
 - 補助根拠：`[match.exhaustive]`
-- 結果：コンパイルエラー `[match.exhaustive]` 5:5
+- 結果：正常終了
 
-値域制限型の `match` ではすべての値を列挙しても末尾の `_` が必須である。
+値域制限型の `match` ですべての値を網羅する場合は末尾の `_` を省略する。
 
 ```suz
 range Bit: u8 = 0..=1
@@ -596,6 +596,53 @@ fn main() -> u8 {
     match b {
         0 => { return 0 }
         1 => { return 1 }
+    }
+}
+```
+
+### type-072 値域制限型のmatchで範囲パターンにより全値を網羅する
+- 主根拠：`[range.match]`
+- 補助根拠：`[match.pattern]`、`[match.exhaustive]`
+- 結果：正常終了
+
+値域制限型の `match`・`matchexpr` で半開区間・閉区間の範囲パターンを組み合わせて全値を網羅し、末尾の `_` を省略できる。
+
+```suz
+range Note: u8 = 0..=127
+
+fn classify(n: Note) -> u8 {
+    return matchexpr n {
+        0..<60 => 1
+        60..=127 => 2
+    }
+}
+
+fn main() -> u8 {
+    fix low: Note = 59
+    fix high: Note = 60
+    if classify(low) == 1 && classify(high) == 2 {
+        return 0
+    }
+    return 1
+}
+```
+
+### type-073 値域制限型のmatchで全値網羅済みの末尾_を拒否する
+- 主根拠：`[range.match]`
+- 補助根拠：`[match.exhaustive]`
+- 結果：コンパイルエラー `[match.exhaustive]` 8:9
+
+値域制限型の値域全体を覆っているときに末尾の `_` を書くと、到達不能な腕として拒否する。
+
+```suz
+range Note: u8 = 0..=127
+
+fn main() -> u8 {
+    fix n: Note = 64
+    match n {
+        0..<64 => { return 0 }
+        64..<128 => { return 1 }
+        _ => { return 2 }
     }
 }
 ```

@@ -1,6 +1,9 @@
 //! 配列参照は実体の先頭と各次元の長さを持つ。確保前の評価と添字の短絡順序をここで保つ。
 mod bulk;
+mod bulk_axes;
+mod bulk_init;
 mod constant;
+mod reduction;
 use super::{
     ExpressionContext,
     expressions::{c_string, expression},
@@ -10,7 +13,10 @@ use crate::{
     check::{CheckedExpression, Value},
 };
 pub(super) use bulk::emit_bulk_write;
+pub(super) use bulk_axes::emit_axis_bulk_write;
+pub(super) use bulk_init::allocate_bulk_init;
 pub(super) use constant::{constant, constant_element};
+pub(super) use reduction::{emit_reduction, emit_reduction_parts};
 use std::fmt::Write;
 
 pub(super) fn dim_length_expr(
@@ -19,14 +25,58 @@ pub(super) fn dim_length_expr(
     cached: Option<usize>,
     axis: usize,
 ) -> String {
-    if let Some(enum_ty) = array.dims[axis] {
-        return enum_ty.count.to_string();
+    if let Some(dim_ty) = array.dims[axis] {
+        return dim_ty.count_i128().to_string();
     }
     let ridx = array.runtime_dim_index(axis).unwrap();
     cached.map_or_else(
         || format!("{source}.lengths[{ridx}]"),
         |id| format!("suz_array_length_{id}_{axis}"),
     )
+}
+
+/// 添字値 `idx_expr` から 0 始まりの `size_t` オフセット式を作る。
+/// 値域制限型次元では `idx - L` を符号なし 64 ビット演算で正確に計算する（符号付き基底の `INT64_MIN` や
+/// 符号なし基底の `UINT64_MAX` でも UB や丸めを起こさない）。
+pub(super) fn dim_offset_expr(
+    dim: Option<crate::ast::arrays::ArrayIndexType>,
+    idx_expr: &str,
+) -> String {
+    match dim {
+        Some(crate::ast::arrays::ArrayIndexType::Range(r)) => {
+            let lo = r.bounds().0;
+            if lo == 0 {
+                format!("(size_t)({idx_expr})")
+            } else if r.base.bounds().0 < 0 {
+                let lo_bits = (lo as i64) as u64;
+                format!("(size_t)((uint64_t)(int64_t)({idx_expr}) - UINT64_C({lo_bits}))")
+            } else {
+                let lo_bits = lo as u64;
+                format!("(size_t)((uint64_t)({idx_expr}) - UINT64_C({lo_bits}))")
+            }
+        }
+        _ => format!("(size_t)({idx_expr})"),
+    }
+}
+
+/// 0 始まりの位置 `pos_expr` から添字型 `ty` の値（値域制限型なら `L + pos`）を作る。
+pub(super) fn dim_value_from_pos_expr(ty: Type, pos_expr: &str) -> String {
+    let c_ty = ty.c_name();
+    match ty {
+        Type::Range(r) => {
+            let lo = r.bounds().0;
+            if lo == 0 {
+                format!("({c_ty})({pos_expr})")
+            } else if r.base.bounds().0 < 0 {
+                let lo_bits = (lo as i64) as u64;
+                format!("({c_ty})(int64_t)(UINT64_C({lo_bits}) + (uint64_t)({pos_expr}))")
+            } else {
+                let lo_bits = lo as u64;
+                format!("({c_ty})(UINT64_C({lo_bits}) + (uint64_t)({pos_expr}))")
+            }
+        }
+        _ => format!("({c_ty})({pos_expr})"),
+    }
 }
 
 pub(super) fn lengths_field_init(lengths: &[String]) -> String {
@@ -275,7 +325,7 @@ pub(super) fn allocate(
     // 外側がゼロでも、内側の部分配列の配置が表現可能であることを保証する。
     for i in (0..lengths.len()).rev() {
         let dim_expr = match array.dims[i] {
-            Some(enum_ty) => enum_ty.count.to_string(),
+            Some(dim_ty) => dim_ty.count_i128().to_string(),
             None => format!("suz_length_{i}"),
         };
         write!(c, "if ({dim_expr} != 0 && suz_count > SIZE_MAX / (size_t){dim_expr}) {overflow}; suz_count *= (size_t){dim_expr}; if (suz_count > SIZE_MAX / sizeof({element})) {overflow}; ").unwrap();
@@ -366,10 +416,11 @@ pub(super) fn element_offset_parts(
         } else {
             check
         });
+        let dim_off = dim_offset_expr(array.dims[dimension], &local);
         offset = if dimension == 0 {
-            format!("(size_t){local}")
+            dim_off
         } else {
-            format!("({offset} * (size_t){length} + (size_t){local})")
+            format!("({offset} * (size_t){length} + {dim_off})")
         };
     }
     let condition = if write {
@@ -555,6 +606,11 @@ fn access_parts(
             .collect()
     };
     let lengths_init = lengths_field_init(&rt_lengths);
+    let first_off = if *index {
+        dim_offset_expr(array.dims[0], &first)
+    } else {
+        format!("(size_t){first}")
+    };
     let value = if array.soa {
         let Type::Struct(struct_id) = array.element else {
             unreachable!("soa array element must be a struct");
@@ -565,7 +621,7 @@ fn access_parts(
             .enumerate()
             .map(|(c, leaf)| {
                 format!(
-                    "({} *){source}.cols[{c}] + (size_t){first} * ({stride})",
+                    "({} *){source}.cols[{c}] + {first_off} * ({stride})",
                     leaf.ty.c_name()
                 )
             })
@@ -577,7 +633,7 @@ fn access_parts(
         )
     } else {
         format!(
-            "({}){{ .data = ({} *){source}.data + (size_t){first} * ({stride}){lengths_init} }}",
+            "({}){{ .data = ({} *){source}.data + {first_off} * ({stride}){lengths_init} }}",
             expr.ty.c_name(),
             element_type(array.element, target.ty)
         )
@@ -634,8 +690,8 @@ pub(super) fn emit_loop(
         }
     }
     let iter_len = |dimension: usize| -> String {
-        if let Some(enum_ty) = array.dims[dimension] {
-            enum_ty.count.to_string()
+        if let Some(dim_ty) = array.dims[dimension] {
+            dim_ty.count_i128().to_string()
         } else {
             format!("suz_iter_length_{id}_{dimension}")
         }
@@ -656,9 +712,10 @@ pub(super) fn emit_loop(
     writeln!(c, "{indent}    int32_t suz_cursor_{id} = {initial};\n{indent}    while ({condition}) {{\n{indent}        const size_t suz_pos_{id} = {position};").unwrap();
     if let Some((index_id, index_ty)) = index {
         let index_c_ty = index_ty.c_name();
+        let index_val = dim_value_from_pos_expr(index_ty, &format!("suz_pos_{id}"));
         writeln!(
             c,
-            "{indent}        const {index_c_ty} suz_local_{index_id} = ({index_c_ty})suz_pos_{id};\n{indent}        (void)suz_local_{index_id};"
+            "{indent}        const {index_c_ty} suz_local_{index_id} = {index_val};\n{indent}        (void)suz_local_{index_id};"
         )
         .unwrap();
         context.immutable_locals.insert(index_id);

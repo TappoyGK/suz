@@ -72,6 +72,7 @@ struct ExpressionContext {
     references: BTreeSet<usize>,
     immutable_locals: BTreeSet<usize>,
     bulk_bindings: BTreeMap<usize, String>,
+    next_bulk_init_id: usize,
     helpers: BTreeSet<bool>,
     source_name: String,
     narrow_float: bool,
@@ -82,6 +83,8 @@ struct ExpressionContext {
     float_helpers: BTreeSet<crate::ast::FloatType>,
     float_types: BTreeSet<crate::ast::FloatType>,
     uses_float_rem: bool,
+    float_minmax: BTreeSet<(crate::ast::FloatType, bool)>,
+    float_sum_vec: BTreeSet<crate::ast::FloatType>,
     float_euclid: BTreeSet<crate::ast::FloatType>,
     temporaries: Vec<crate::ast::Type>,
 }

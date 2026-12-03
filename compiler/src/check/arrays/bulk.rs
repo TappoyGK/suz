@@ -55,25 +55,22 @@ pub(in crate::check) fn check(
             ),
         ));
     }
-    let (target_rank, target_enum, out_elem_ty) = {
+    let (target_dims, target_index_ty, out_elem_ty) = {
         let arrays = context.bindings.structs.arrays.borrow();
         let target_array = arrays.get(target_array_id);
         (
-            target_array.rank(),
-            target_array.first_enum(),
+            target_array.dims.clone(),
+            target_array.first_index_type(),
             target_array.element,
         )
     };
-    if target_rank != 1 {
-        return Err(bulk.location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!("array.write", "bulk write requires a 1D array"),
-        ));
+    if let BulkSelector::Axes(axes) = &bulk.selector {
+        return super::bulk_axes::check(bulk, axes, target, target_dims, out_elem_ty, context);
     }
-    if target_enum.is_some() && matches!(bulk.selector, BulkSelector::Slice { .. }) {
+    if target_index_ty.is_some() && matches!(bulk.selector, BulkSelector::Slice { .. }) {
         return Err(bulk.location.error(
             ErrorKind::InvalidSource,
-            crate::diagnostic!("array.enum-index", "enum-indexed arrays cannot be sliced"),
+            crate::diagnostic!("array.enum-index", "index-typed arrays cannot be sliced"),
         ));
     }
 
@@ -86,6 +83,7 @@ pub(in crate::check) fn check(
 
     let (slice, mut start, mut end, slice_proven, slice_location) = match &bulk.selector {
         BulkSelector::All => (false, None, None, true, bulk.location),
+        BulkSelector::Axes(_) => unreachable!(),
         BulkSelector::Slice { start, end } => {
             let checked_start = if let Some(s) = start {
                 let mut v = expression::expression(s, None, context.bindings)?;
@@ -124,16 +122,20 @@ pub(in crate::check) fn check(
         }
     };
 
-    let out_len_affine = if slice {
+    let mut out_dims_affine = Vec::with_capacity(target_dims.len());
+    out_dims_affine.push(if slice {
         bounds::slice_length_affine(&target, start.as_ref(), end.as_ref(), context.bindings)
     } else {
         bounds::target_dim_affine(&target, 0, context.bindings)
-    };
+    });
+    for axis in 1..target_dims.len() {
+        out_dims_affine.push(bounds::target_dim_affine(&target, axis, context.bindings));
+    }
 
     let mut lowerer = Lowerer {
         context,
-        out_len_affine,
-        target_enum,
+        out_dims_affine,
+        target_dims,
         inputs: Vec::new(),
         temp_names: Vec::new(),
     };
@@ -192,7 +194,7 @@ pub(in crate::check) fn check(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }
@@ -325,14 +327,14 @@ pub(in crate::check) fn check_mask(
         let target_array = arrays.get(target_array_id);
         (
             target_array.rank(),
-            target_array.first_enum(),
+            target_array.first_index_type(),
             target_array.element,
         )
     };
     if target_rank != 1 {
         return Err(location.error(
             ErrorKind::InvalidSource,
-            crate::diagnostic!("array.write", "bulk write requires a 1D array"),
+            crate::diagnostic!("array.write", "masked bulk write requires a 1D array"),
         ));
     }
 
@@ -347,8 +349,8 @@ pub(in crate::check) fn check_mask(
 
     let mut lowerer = Lowerer {
         context,
-        out_len_affine,
-        target_enum,
+        out_dims_affine: vec![out_len_affine],
+        target_dims: vec![target_enum],
         inputs: Vec::new(),
         temp_names: Vec::new(),
     };
@@ -415,7 +417,7 @@ pub(in crate::check) fn check_mask(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }
@@ -461,8 +463,8 @@ pub(in crate::check) fn check_mask(
 
 struct Lowerer<'a, 'b> {
     context: &'a mut StatementContext<'b>,
-    out_len_affine: Option<super::facts::Affine>,
-    target_enum: Option<crate::ast::EnumType>,
+    out_dims_affine: Vec<Option<super::facts::Affine>>,
+    target_dims: Vec<Option<crate::ast::arrays::ArrayIndexType>>,
     inputs: Vec<BulkInput>,
     temp_names: Vec<String>,
 }
@@ -694,30 +696,42 @@ impl Lowerer<'_, '_> {
                 crate::diagnostic!("array.value", "use let before reading a possibly nil array"),
             ));
         }
-        let (rank, first_enum, elem_ty) = {
+        let (in_dims, elem_ty) = {
             let arrays = self.context.bindings.structs.arrays.borrow();
             let array = arrays.get(array_id_ty);
-            (array.rank(), array.first_enum(), array.element)
+            (array.dims.clone(), array.element)
         };
-        if rank != 1 {
-            return Err(expr.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("array.bulk", "bulk write requires 1D arrays"),
-            ));
-        }
-        if first_enum != self.target_enum {
+        if in_dims.len() != self.target_dims.len() {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "array.bulk",
-                    "cannot mix enum-indexed arrays with integer-indexed or differently-indexed arrays in bulk write"
+                    "bulk write arrays must have the same number of dimensions"
                 ),
             ));
         }
-        let length_proven = self.target_enum.is_some()
-            || self.out_len_affine.as_ref().is_some_and(|out_len| {
-                bounds::proves_same_length(out_len, &checked, self.context.bindings)
-            });
+        if in_dims != self.target_dims {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "array.bulk",
+                    "cannot mix index-typed arrays with integer-indexed or differently-indexed arrays in bulk write"
+                ),
+            ));
+        }
+        let lengths_proven: Vec<bool> = (0..in_dims.len())
+            .map(|axis| {
+                self.target_dims[axis].is_some()
+                    || self.out_dims_affine[axis].as_ref().is_some_and(|out_len| {
+                        bounds::proves_same_dim_length(
+                            out_len,
+                            &checked,
+                            axis,
+                            self.context.bindings,
+                        )
+                    })
+            })
+            .collect();
 
         let array_id = *self.context.next_id;
         *self.context.next_id += 1;
@@ -733,7 +747,7 @@ impl Lowerer<'_, '_> {
             array_id,
             elem_id,
             expr: checked,
-            length_proven,
+            lengths_proven,
             location: expr.location,
         });
         Ok(Expression {
@@ -776,13 +790,13 @@ impl Lowerer<'_, '_> {
     }
 }
 
-fn check_no_return_handler(handler: Option<&FailureHandler>) -> Result<(), Diagnostic> {
+pub(super) fn check_no_return_handler(handler: Option<&FailureHandler>) -> Result<(), Diagnostic> {
     if let Some(FailureHandler::Return { location, .. }) = handler {
         return Err(location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "array.bulk-handler",
-                "or return is not allowed inside a bulk write element expression"
+                "or return is not allowed inside a bulk write or bulk array initialization element expression"
             ),
         ));
     }
@@ -790,7 +804,7 @@ fn check_no_return_handler(handler: Option<&FailureHandler>) -> Result<(), Diagn
 }
 
 /// 配列参照を直接または要素演算の内部に含むかを判定する。
-fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
+pub(super) fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
     match &expr.kind {
         ExpressionKind::Group(inner)
         | ExpressionKind::Negate(inner)
@@ -798,8 +812,12 @@ fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
         | ExpressionKind::SaturatingNegate(inner)
         | ExpressionKind::BitNot(inner)
         | ExpressionKind::Not(inner) => contains_array_expr(inner, scope),
-        ExpressionKind::Binary { left, right, .. } => {
+        ExpressionKind::Binary { left, right, .. }
+        | ExpressionKind::Logical { left, right, .. } => {
             contains_array_expr(left, scope) || contains_array_expr(right, scope)
+        }
+        ExpressionKind::Comparison { operands, .. } => {
+            operands.iter().any(|op| contains_array_expr(op, scope))
         }
         ExpressionKind::Cast {
             operand, fallback, ..
@@ -816,7 +834,7 @@ fn contains_array_expr(expr: &Expression, scope: &Scope) -> bool {
 }
 
 /// 副作用がなく型未定のリテラルのみで構成される式か判定する。
-fn is_untyped_literal_expr(expr: &Expression) -> bool {
+pub(super) fn is_untyped_literal_expr(expr: &Expression) -> bool {
     match &expr.kind {
         ExpressionKind::Integer { .. }
         | ExpressionKind::Float(_)
@@ -852,7 +870,7 @@ fn mask_contains_return_handler_ir(mask: &CheckedMask) -> bool {
     }
 }
 
-fn contains_return_handler_ir(expr: &CheckedExpression) -> bool {
+pub(super) fn contains_return_handler_ir(expr: &CheckedExpression) -> bool {
     use crate::check::ir::{CheckedHandler, Value};
     match &expr.value {
         Value::CastReturn { .. } => true,

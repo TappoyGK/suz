@@ -178,12 +178,7 @@ fn statement_height(statement: &Statement) -> usize {
             .unwrap_or(0),
         Statement::Match { target, arms, .. } => target.height.max(
             arms.iter()
-                .map(|a| {
-                    a.pattern
-                        .as_ref()
-                        .map_or(0, |v| v.height)
-                        .max(block_height(&a.body))
-                })
+                .map(|a| a.pattern.height().max(block_height(&a.body)))
                 .max()
                 .unwrap_or(0),
         ),
@@ -209,6 +204,20 @@ fn kind_height(kind: &ExpressionKind) -> usize {
             .map(|v| v.height)
             .max()
             .unwrap_or(0),
+        ArrayBulkInit { axes, value, .. } => value.height.max(
+            axes.iter()
+                .filter_map(|a| a.length.as_ref().map(|e| e.height))
+                .max()
+                .unwrap_or(0),
+        ),
+        ArrayReduction(red) => (red.value.height.max(
+            red.axes
+                .iter()
+                .filter_map(|a| a.length.as_ref().map(|e| e.height))
+                .max()
+                .unwrap_or(0),
+        ) + usize::from(red.fallback.is_some()))
+        .max(handler_height(&red.fallback)),
         Slice {
             target,
             start,
@@ -240,17 +249,22 @@ fn kind_height(kind: &ExpressionKind) -> usize {
         } => target
             .height
             .max(arguments.iter().map(|v| v.height).max().unwrap_or(0)),
+        MultiIndex {
+            target,
+            indices,
+            fallback,
+            ..
+        } => target
+            .height
+            .max(indices.iter().map(|v| v.height).max().unwrap_or(0))
+            .max(handler_height(fallback)),
         Closure(closure) => block_height(&closure.function.statements),
         FunctionValue { .. } => 0,
         Call { arguments, .. } => arguments.iter().map(|v| v.height).max().unwrap_or(0),
         Block { statements, value } => block_height(statements).max(1 + value.height),
         Match { target, arms } => target.height.max(
             arms.iter()
-                .map(|a| {
-                    a.body
-                        .height
-                        .max(a.pattern.as_ref().map_or(0, |v| v.height))
-                })
+                .map(|a| a.body.height.max(a.pattern.height()))
                 .max()
                 .unwrap_or(0),
         ),

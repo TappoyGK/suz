@@ -100,9 +100,10 @@ pub(in crate::codegen) fn emit_bulk_write(
         Shared(usize),
         Own {
             array_id: usize,
+            in_array_ty_id: usize,
             elem_ty: Type,
             soa: bool,
-            length_proven: bool,
+            lengths_proven: Vec<bool>,
             location: Location,
             disjoint_from_dst: bool,
         },
@@ -116,10 +117,11 @@ pub(in crate::codegen) fn emit_bulk_write(
                 array_id,
                 elem_id,
                 expr,
-                length_proven,
+                lengths_proven,
                 location,
             } => {
-                let in_array = context.arrays.get(expr.ty.array_id().unwrap());
+                let in_array_ty_id = expr.ty.array_id().unwrap();
+                let in_array = context.arrays.get(in_array_ty_id);
                 let elem_ty = in_array.element;
                 let in_soa = in_array.soa;
                 let disjoint_from_dst = target_soa_leaf.is_some_and(|(dst_root, dst_leaf)| {
@@ -149,9 +151,10 @@ pub(in crate::codegen) fn emit_bulk_write(
                         seen_immutable_inputs.insert((in_id, elem_ty, in_soa), array_inputs.len());
                         BulkArraySource::Own {
                             array_id: *array_id,
+                            in_array_ty_id,
                             elem_ty,
                             soa: in_soa,
-                            length_proven: *length_proven,
+                            lengths_proven: lengths_proven.clone(),
                             location: *location,
                             disjoint_from_dst,
                         }
@@ -166,9 +169,10 @@ pub(in crate::codegen) fn emit_bulk_write(
                     .unwrap();
                     BulkArraySource::Own {
                         array_id: *array_id,
+                        in_array_ty_id,
                         elem_ty,
                         soa: in_soa,
-                        length_proven: *length_proven,
+                        lengths_proven: lengths_proven.clone(),
                         location: *location,
                         disjoint_from_dst,
                     }
@@ -211,17 +215,26 @@ pub(in crate::codegen) fn emit_bulk_write(
         .unwrap();
     }
 
+    let out_rank = out_array.rank();
     if bulk.slice {
         writeln!(
             c,
-            "{inner}const size_t suz_bulk_n_{bid} = (size_t)((uint64_t){end_var} - (uint64_t){start_var});"
+            "{inner}const size_t suz_bulk_n_{bid}_0 = (size_t)((uint64_t){end_var} - (uint64_t){start_var});"
         )
         .unwrap();
     } else {
         let len_expr = super::dim_length_expr(&out_array, &format!("suz_bulk_out_{bid}"), None, 0);
         writeln!(
             c,
-            "{inner}const size_t suz_bulk_n_{bid} = (size_t){len_expr};"
+            "{inner}const size_t suz_bulk_n_{bid}_0 = (size_t){len_expr};"
+        )
+        .unwrap();
+    }
+    for d in 1..out_rank {
+        let len_expr = super::dim_length_expr(&out_array, &format!("suz_bulk_out_{bid}"), None, d);
+        writeln!(
+            c,
+            "{inner}const size_t suz_bulk_n_{bid}_{d} = (size_t){len_expr};"
         )
         .unwrap();
     }
@@ -229,23 +242,60 @@ pub(in crate::codegen) fn emit_bulk_write(
     for (_, source) in &array_inputs {
         if let BulkArraySource::Own {
             array_id,
-            length_proven: false,
+            in_array_ty_id,
+            lengths_proven,
             location,
             ..
         } = source
         {
-            let fail = super::panic(
-                *location,
-                "array bulk length mismatch [rt.array-bounds]",
-                context,
-            );
-            writeln!(
-                c,
-                "{inner}if ((size_t)suz_bulk_arr_{array_id}.lengths[0] != suz_bulk_n_{bid}) {fail};"
-            )
-            .unwrap();
+            let in_array = context.arrays.get(*in_array_ty_id).clone();
+            for (d, &proven) in lengths_proven.iter().enumerate() {
+                if !proven {
+                    let in_len = super::dim_length_expr(
+                        &in_array,
+                        &format!("suz_bulk_arr_{array_id}"),
+                        None,
+                        d,
+                    );
+                    let fail = super::panic(
+                        *location,
+                        "array bulk length mismatch [rt.array-bounds]",
+                        context,
+                    );
+                    writeln!(
+                        c,
+                        "{inner}if ((size_t){in_len} != suz_bulk_n_{bid}_{d}) {fail};"
+                    )
+                    .unwrap();
+                }
+            }
         }
     }
+
+    let start_elem_expr = if out_rank == 1 {
+        writeln!(
+            c,
+            "{inner}const size_t suz_bulk_n_{bid} = suz_bulk_n_{bid}_0;"
+        )
+        .unwrap();
+        format!("(size_t){start_var}")
+    } else {
+        let stride_expr = (1..out_rank)
+            .map(|d| format!("suz_bulk_n_{bid}_{d}"))
+            .collect::<Vec<_>>()
+            .join(" * ");
+        writeln!(
+            c,
+            "{inner}const size_t suz_bulk_stride_{bid} = {stride_expr};"
+        )
+        .unwrap();
+        writeln!(
+            c,
+            "{inner}const size_t suz_bulk_n_{bid} = suz_bulk_n_{bid}_0 * suz_bulk_stride_{bid};"
+        )
+        .unwrap();
+        format!("((size_t){start_var} * suz_bulk_stride_{bid})")
+    };
 
     let any_soa = out_array.soa
         || array_inputs
@@ -254,7 +304,7 @@ pub(in crate::codegen) fn emit_bulk_write(
     if any_soa {
         let idx_var = format!("suz_bulk_i_{bid}");
         let dst_idx = if bulk.slice {
-            format!("((size_t){start_var} + {idx_var})")
+            format!("({start_elem_expr} + {idx_var})")
         } else {
             idx_var.clone()
         };
@@ -391,17 +441,18 @@ pub(in crate::codegen) fn emit_bulk_write(
         return;
     }
 
-    // ポインタ準備
+    // ポインタ準備（空形状では NULL への加算やループを行わない）
+    writeln!(c, "{inner}if (suz_bulk_n_{bid} > 0) {{").unwrap();
     if bulk.slice {
         writeln!(
             c,
-            "{inner}{dst_c_ty} *const suz_bulk_dst_raw_{bid} = ({dst_c_ty} *)suz_bulk_out_{bid}.data + (size_t){start_var};"
+            "{inner}    {dst_c_ty} *const suz_bulk_dst_raw_{bid} = ({dst_c_ty} *)suz_bulk_out_{bid}.data + {start_elem_expr};"
         )
         .unwrap();
     } else {
         writeln!(
             c,
-            "{inner}{dst_c_ty} *const suz_bulk_dst_raw_{bid} = ({dst_c_ty} *)suz_bulk_out_{bid}.data;"
+            "{inner}    {dst_c_ty} *const suz_bulk_dst_raw_{bid} = ({dst_c_ty} *)suz_bulk_out_{bid}.data;"
         )
         .unwrap();
     }
@@ -620,7 +671,7 @@ pub(in crate::codegen) fn emit_bulk_write(
         emit_loop(c, &branch_indent, &dst_name, &raw_ins, context);
         writeln!(c, "{inner}}}").unwrap();
     }
-
+    writeln!(c, "{inner}}}").unwrap();
     writeln!(c, "{indent}}}").unwrap();
 }
 
@@ -755,10 +806,24 @@ fn bulk_is_pure_infallible(expr: &CheckedExpression) -> bool {
             }) && bulk_is_pure_infallible(otherwise)
         }
         Value::Match { target, arms, .. } => {
+            use crate::check::ir::CheckedMatchPattern;
             bulk_is_pure_infallible(target)
                 && arms.iter().all(|(pat, value)| {
-                    pat.as_ref().is_none_or(bulk_is_pure_infallible)
-                        && bulk_is_pure_infallible(value)
+                    let pat_pure = match pat {
+                        CheckedMatchPattern::Wildcard => true,
+                        CheckedMatchPattern::Value(p) => bulk_is_pure_infallible(p),
+                        CheckedMatchPattern::Range {
+                            start,
+                            end,
+                            omit_start,
+                            omit_end,
+                            ..
+                        } => {
+                            (*omit_start || bulk_is_pure_infallible(start))
+                                && (*omit_end || bulk_is_pure_infallible(end))
+                        }
+                    };
+                    pat_pure && bulk_is_pure_infallible(value)
                 })
         }
         _ => false,

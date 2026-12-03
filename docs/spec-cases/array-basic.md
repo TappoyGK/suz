@@ -246,6 +246,22 @@ fn main() -> u8 {
 }
 ```
 
+### array-152 値域制限型とトップレベルの定数配列を併用する
+- 主根拠：`[array.constant]`
+- 補助根拠：`[range.decl]`・`[const.expression]`
+- 結果：正常終了 202
+
+値域制限型の宣言があっても、トップレベルの定数配列の参照・添字アクセスは使える。配列の要素型がその値域制限型である必要はない。
+
+```suz
+range Band: u8 = 0..<16
+fix HUES = .[196, 202]
+
+fn main() -> u8 {
+    return HUES.[1] as u8 or 0
+}
+```
+
 ### array-011 多次元の定数配列を切り出し、空配列と反復初期化を使う
 - 主根拠：`[array.readonly]`
 - 補助根拠：`[array.slice]`・`[array.iteration]`・`[array.initializer-type]`

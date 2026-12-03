@@ -140,12 +140,26 @@ impl Parser<'_, '_> {
             let location = self.location();
             let pattern = if self.token().kind == Kind::Wildcard {
                 self.cursor += 1;
-                None
+                crate::ast::MatchPattern::Wildcard
             } else {
                 self.constant_expression = true;
-                let pattern = self.expression()?;
+                let start = self.expression();
+                let pattern = match start {
+                    Ok(start) if matches!(self.token().kind, Kind::Symbol("..=" | "..<")) => {
+                        let inclusive = self.token().kind == Kind::Symbol("..=");
+                        self.cursor += 1;
+                        self.expression()
+                            .map(|end| crate::ast::MatchPattern::Range {
+                                start: Box::new(start),
+                                end: Box::new(end),
+                                inclusive,
+                            })
+                    }
+                    Ok(start) => Ok(crate::ast::MatchPattern::Value(start)),
+                    Err(err) => Err(err),
+                };
                 self.constant_expression = false;
-                Some(pattern)
+                pattern?
             };
             self.expect(FixedToken::Symbol("=>"))?;
             let body = parse_body(self)?;

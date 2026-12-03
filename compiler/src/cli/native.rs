@@ -1,7 +1,7 @@
 //! Clangと実行環境を確認し、生成Cのビルドと実行ファイルの公開を行う。
 //!
 //! 利用元: [`crate::cli`]。
-//! 主な対象規則: `[tool.build-settings]`、`[tool.extra-flags]`、`[tool.c-compiler]`、`[tool.environment]`、`[tool.messages]`、`[tool.output]`、`[tool.prerequisites]`。
+//! 主な対象規則: `[tool.c-build]`、`[tool.build-settings]`、`[tool.extra-flags]`、`[tool.c-compiler]`、`[tool.environment]`、`[tool.messages]`、`[tool.output]`、`[tool.prerequisites]`、`[tool.sdk]`。
 
 use super::{
     Failure, Result,
@@ -19,6 +19,8 @@ use std::{
 pub struct Build {
     directory: StagedDirectory,
     cc: PathBuf,
+    cc_source: &'static str,
+    sdk: Option<PathBuf>,
     extra_flags: Vec<String>,
 }
 
@@ -67,19 +69,37 @@ impl Build {
         };
         let parent = fs::canonicalize(parent).map_err(|e| error("tool.temporary", e))?;
         let directory = StagedDirectory::new(&parent).map_err(|e| error("tool.temporary", e))?;
+        let (cc, cc_source) = if let Some(cc) = &options.cc {
+            (cc.clone(), "--cc")
+        } else if let Some(cc) = std::env::var_os("SUZ_CC").filter(|cc| !cc.is_empty()) {
+            (cc.into(), "SUZ_CC")
+        } else {
+            ("clang".into(), "PATH")
+        };
+        let sdk = macos_sdk(directory.path())?;
         let build = Self {
             directory,
             extra_flags,
-            cc: options.cc.clone().unwrap_or_else(|| "clang".into()),
+            cc,
+            cc_source,
+            sdk,
         };
         build.probe()?;
         Ok(build)
     }
 
-    fn command(&self, extra_flags: &[String]) -> Command {
+    fn base_command(&self, extra_flags: &[String]) -> Command {
         let mut command = Command::new(&self.cc);
         command.env("TMPDIR", self.directory.path());
         command.args(extra_flags);
+        if let Some(sdk) = &self.sdk {
+            command.arg("-isysroot").arg(sdk);
+        }
+        command
+    }
+
+    fn command(&self, extra_flags: &[String]) -> Command {
+        let mut command = self.base_command(extra_flags);
         command.args([
             "-std=c23",
             "-Wall",
@@ -116,14 +136,15 @@ _BitInt(128) suz_compiler_probe;
             .args(["-Wno-unused-command-line-argument", "-fsyntax-only"])
             .arg(&source)
             .output()
-            .map_err(|e| {
-                prerequisite(format!("cannot start Clang '{}': {e}", self.cc.display()))
-            })?;
+            .map_err(|e| self.compiler_unavailable(e))?;
         if !result.status.success() {
             compiler_output(&result)?;
             return Err(error(
                 "tool.c-compiler",
-                "C23-capable Clang with 128-bit _BitInt support is required",
+                format!(
+                    "C23-capable Clang with 128-bit _BitInt support is required: {}",
+                    self.compiler_description()
+                ),
             ));
         }
         fs::write(&source, "#include <stdio.h>\n#include <stdlib.h>\n#include <fenv.h>\nint main(void) { return fesetenv(FE_DFL_ENV); }\n")
@@ -142,9 +163,7 @@ _BitInt(128) suz_compiler_probe;
                     .arg("-o")
                     .arg(&object);
             }
-            let result = command.output().map_err(|e| {
-                prerequisite(format!("cannot start Clang '{}': {e}", self.cc.display()))
-            })?;
+            let result = command.output().map_err(|e| self.compiler_unavailable(e))?;
             if !result.status.success() {
                 compiler_output(&result)?;
                 let requirement = if link {
@@ -153,11 +172,40 @@ _BitInt(128) suz_compiler_probe;
                     "C compiler or SDK headers"
                 };
                 return Err(prerequisite(format!(
-                    "{requirement} are unavailable or unusable"
+                    "{requirement} are unavailable or unusable: {}",
+                    self.compiler_description()
                 )));
             }
         }
+        if !root.join("probe").is_file() {
+            return Err(error(
+                "tool.c-compiler",
+                format!(
+                    "{} did not produce the probe executable; C23-capable Clang is required",
+                    self.compiler_description()
+                ),
+            ));
+        }
         Ok(())
+    }
+
+    fn compiler_unavailable(&self, cause: impl std::fmt::Display) -> Failure {
+        let mut failure = error(
+            "tool.prerequisites",
+            format!("cannot start {}: {cause}", self.compiler_description()),
+        );
+        failure
+            .message
+            .push_str("\nInstall LLVM Clang: brew install llvm@23; select it with SUZ_CC or --cc");
+        failure
+    }
+
+    fn compiler_description(&self) -> String {
+        format!(
+            "Clang '{}' selected by {}",
+            self.cc.display(),
+            self.cc_source
+        )
     }
 
     pub fn compile(&self, options: &Options, c: &str) -> Result<PathBuf> {
@@ -172,15 +220,8 @@ _BitInt(128) suz_compiler_probe;
         let root = self.directory.path();
         emit::unpack(c, root, environment.as_deref()).map_err(|e| error("tool.temporary", e))?;
         let executable = root.join("program");
-        let mut command = self.command(&self.extra_flags);
-        // 内部ヘッダーは引用符のincludeだけに公開し、externの<...>からは探索させない。
-        command
-            .arg(&options.optimization)
-            .arg("-iquote")
-            .arg(root.join("runtime"))
-            .arg("-iquote")
-            .arg(root.join("runtime/third_party/ryu"));
-        for path in [
+        let (include_args, link_args) = options.foreign.split_args();
+        let mut sources = vec![
             "program.c",
             "runtime/suz_runtime.c",
             "runtime/suz_arena.c",
@@ -193,25 +234,83 @@ _BitInt(128) suz_compiler_probe;
             "runtime/suz_format_float.c",
             "runtime/third_party/ryu/ryu/f2s.c",
             "runtime/third_party/ryu/ryu/d2s.c",
-        ] {
-            command.arg(root.join(path));
-        }
+        ];
         if c.contains("#define SUZ_LOG_ARENA 1\n") {
-            command.arg(root.join("runtime/suz_arena_report.c"));
+            sources.push("runtime/suz_arena_report.c");
         }
-        let result = command
-            .args(&options.foreign.args)
-            .args(["-lm", "-o"])
-            .arg(&executable)
-            .output()
-            .map_err(|e| error("tool.c-compiler", e))?;
-        compiler_output(&result)?;
-        if !result.status.success() {
+        let objects: Vec<_> = (0..sources.len())
+            .map(|i| root.join(format!("unit-{i}.o")))
+            .collect();
+        let jobs = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut failed = false;
+        let mut start_error = None;
+        for (batch, paths) in sources.chunks(jobs).zip(objects.chunks(jobs)) {
+            let results = std::thread::scope(|scope| {
+                let workers: Vec<_> = batch
+                    .iter()
+                    .zip(paths)
+                    .map(|(source, object)| {
+                        let mut command = self.command(&self.extra_flags);
+                        // 内部ヘッダーは引用符のincludeだけに公開する。
+                        command
+                            .arg(&options.optimization)
+                            .arg("-iquote")
+                            .arg(root.join("runtime"))
+                            .arg("-iquote")
+                            .arg(root.join("runtime/third_party/ryu"))
+                            .args(&include_args)
+                            .arg("-c")
+                            .arg(root.join(source))
+                            .arg("-o")
+                            .arg(object);
+                        scope.spawn(move || command.output())
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .map(|worker| {
+                        worker
+                            .join()
+                            .unwrap_or_else(|_| Err(io::Error::other("C compiler worker panicked")))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            // 全子プロセスを回収してから、起動順に診断を出す。
+            for result in results {
+                match result {
+                    Ok(output) => {
+                        compiler_output(&output)?;
+                        failed |= !output.status.success();
+                    }
+                    Err(cause) => {
+                        // 起動失敗は全子プロセスの回収後に一度だけ報告する。
+                        start_error.get_or_insert(cause);
+                    }
+                }
+            }
+        }
+        if let Some(cause) = start_error {
+            return Err(self.compiler_unavailable(cause));
+        }
+        if failed {
             return Err(Failure::tool(
                 4,
                 "tool.c-compiler",
-                "Clang compilation or linking failed",
+                "Clang compilation failed",
             ));
+        }
+        let result = self
+            .base_command(&self.extra_flags)
+            .arg(&options.optimization)
+            .args(&objects)
+            .args(&link_args)
+            .args(["-lm", "-o"])
+            .arg(&executable)
+            .output()
+            .map_err(|e| self.compiler_unavailable(e))?;
+        compiler_output(&result)?;
+        if !result.status.success() {
+            return Err(Failure::tool(4, "tool.c-compiler", "Clang linking failed"));
         }
         Ok(executable)
     }
@@ -230,6 +329,33 @@ _BitInt(128) suz_compiler_probe;
             )
         })
     }
+}
+
+// Homebrewの設定ファイルにあるSDKより、選択中の開発環境のSDKを優先する。
+// ビルド中に選択が変わらないよう、事前検査と本ビルドで同じパスを使う。
+fn macos_sdk(temporary: &Path) -> Result<Option<PathBuf>> {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    let output = Command::new("xcrun")
+        .env("TMPDIR", temporary)
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .map_err(|e| prerequisite(format!("cannot locate macOS SDK using xcrun: {e}")))?;
+    if !output.status.success() {
+        compiler_output(&output)?;
+        return Err(prerequisite("cannot locate macOS SDK using xcrun"));
+    }
+    let path = String::from_utf8(output.stdout)
+        .map_err(|_| prerequisite("xcrun returned a non-UTF-8 macOS SDK path"))?;
+    let path = PathBuf::from(path.trim_end_matches(['\r', '\n']));
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(prerequisite(format!(
+            "xcrun returned an invalid macOS SDK path: {}",
+            path.display()
+        )));
+    }
+    Ok(Some(path))
 }
 
 fn validate_output(options: &Options, output: &Path) -> Result<()> {

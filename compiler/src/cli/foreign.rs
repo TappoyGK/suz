@@ -43,6 +43,25 @@ impl ForeignOptions {
         Ok(())
     }
 
+    /// 検証済みのFFI引数を分け、リンク引数の指定順を維持する。
+    pub fn split_args(&self) -> (Vec<&OsString>, Vec<&OsString>) {
+        let mut includes = Vec::new();
+        let mut links = Vec::new();
+        let mut args = self.args.iter();
+        while let Some(arg) = args.next() {
+            let destination = if arg == "-I" {
+                &mut includes
+            } else {
+                &mut links
+            };
+            destination.push(arg);
+            if matches!(arg.to_str(), Some("-I" | "-L" | "-Xlinker")) {
+                destination.push(args.next().expect("validated FFI option has a value"));
+            }
+        }
+        (includes, links)
+    }
+
     /// シェルの再展開を許さず、空白・引用符・非UTF-8を含むパスも引数単位で保持する。
     pub fn script_assignment(&self) -> Vec<u8> {
         use std::os::unix::ffi::OsStrExt;

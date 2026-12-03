@@ -267,6 +267,8 @@ fn invalid_generic_bodies_preserve_all_earlier_deferred_judgments() {
         "match n { -1 => {}\n_ => {} }",
         "match n { (-0) => {}\n_ => {} }",
         "match n { 150 + 150 => {}\n_ => {} }",
+        "match n { 0..<200 => {}\n_ => {} }",
+        "match n { 0..<10 => {}\n(265 as% int) => {}\n_ => {} }",
     ] {
         for (integer, _, _) in INTEGER_BOUNDS {
             for float in ["f32", "f64"] {

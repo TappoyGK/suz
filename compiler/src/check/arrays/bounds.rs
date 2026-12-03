@@ -5,8 +5,8 @@ mod conditions;
 mod writes;
 
 pub(in crate::check) use conditions::{
-    block_exits, eval_condition, is_facts_pure, pred_expr_from_checked, record_binding_remainder,
-    record_checked_access, record_match_arm, with_fallback,
+    block_exits, eval_condition, is_facts_pure, pred_expr_from_checked, record_binding_equality,
+    record_binding_remainder, record_checked_access, record_match_arm, with_fallback,
 };
 pub(in crate::check) use writes::{forget_call, forget_loop_writes, forget_mutable_receiver};
 
@@ -336,6 +336,20 @@ pub(in crate::check) fn target_dim_info(
     axis: usize,
     scope: &Scope,
 ) -> (Option<i128>, Option<Affine>) {
+    if let Some(id) = target.ty.array_id()
+        && let Some(dim_ty) = scope
+            .structs
+            .arrays
+            .borrow()
+            .get(id)
+            .dims
+            .get(axis)
+            .copied()
+            .flatten()
+    {
+        let count = dim_ty.count_i128();
+        return (Some(count), Some(Affine::constant(count)));
+    }
     if let Some(dim) = target_dimension(target, axis, scope) {
         return (dim.known(), Some(dim_to_affine(dim)));
     }
@@ -396,12 +410,13 @@ pub(super) fn slice_length_affine(
 }
 
 /// 書き込み先の対象長さ `out_len` と入力配列 `input` の長さが等しいことを静的に証明できるか判定する。
-pub(super) fn proves_same_length(
+pub(super) fn proves_same_dim_length(
     out_len: &Affine,
     input: &CheckedExpression,
+    axis: usize,
     scope: &Scope,
 ) -> bool {
-    let Some(input_len) = target_dim_affine(input, 0, scope) else {
+    let Some(input_len) = target_dim_affine(input, axis, scope) else {
         return false;
     };
     if out_len == &input_len {
@@ -484,12 +499,33 @@ pub(in crate::check) fn loop_array_index_bound(
     location: Location,
     scope: &mut Scope,
 ) {
+    axis_index_bound(index_id, array_expr, 0, location, scope);
+}
+
+/// 配列 `array_expr` の第 `axis` 次元について、`0 <= index_id < len(array_expr, axis)` を覚える。
+pub(in crate::check) fn axis_index_bound(
+    index_id: usize,
+    array_expr: &CheckedExpression,
+    axis: usize,
+    location: Location,
+    scope: &mut Scope,
+) {
     if !is_bounds_proof_array_term(array_expr, scope) {
         return;
     }
-    let Some(len_affine) = target_dim_affine(array_expr, 0, scope) else {
+    let Some(len_affine) = target_dim_affine(array_expr, axis, scope) else {
         return;
     };
+    axis_affine_bound(index_id, &len_affine, location, scope);
+}
+
+/// 既知の長さ式 `len_affine` について、`0 <= index_id < len_affine` を覚える。
+pub(in crate::check) fn axis_affine_bound(
+    index_id: usize,
+    len_affine: &Affine,
+    location: Location,
+    scope: &Scope,
+) {
     let i_term = Affine::term(Term::Local(index_id));
     let mut facts = scope.array_bounds.facts.borrow_mut();
     facts.add_comparison(
@@ -502,7 +538,7 @@ pub(in crate::check) fn loop_array_index_bound(
     facts.add_comparison(
         &i_term,
         ComparisonOperator::Less,
-        &len_affine,
+        len_affine,
         false,
         location,
     );
@@ -788,11 +824,9 @@ pub(in crate::check) fn captures(
             state.names.insert(id, rename(dimension));
         }
     }
-    let projected = outer
-        .array_bounds
-        .facts
-        .borrow()
-        .project_captures(|term| match term {
+    let projected = outer.array_bounds.facts.borrow().project_captures(
+        &local_map.keys().copied().collect::<Vec<_>>(),
+        |term| match term {
             Term::Zero => Some(Term::Zero),
             Term::Local(old) => local_map.get(old).map(|&new_id| Term::Local(new_id)),
             Term::Dim(id, axis) => dim_map
@@ -801,7 +835,8 @@ pub(in crate::check) fn captures(
             Term::PathDim(old_root, fields, axis) => local_map
                 .get(old_root)
                 .map(|&new_root| Term::PathDim(new_root, fields.clone(), *axis)),
-        });
+        },
+    );
     state.facts = RefCell::new(projected);
     state
 }

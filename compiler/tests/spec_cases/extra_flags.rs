@@ -29,7 +29,7 @@ fn extra_flags_match(route: &str, allowed: bool) {
     fs::write(
         &compiler,
         r#"#!/bin/bash
-printf '%s\n' BEGIN "$@" >> "$FLAG_LOG"
+printf '%s\n' "$@" > "$FLAG_LOG/$$"
 while [[ $# -gt 0 ]]; do
     if [[ "$1" == '-o' ]]; then
         printf '#!/bin/sh\nexit 0\n' > "$2"
@@ -98,9 +98,12 @@ done
         &rejected[..]
     } {
         let output = directory.0.join("output");
-        let log = directory.0.join("flags.log");
+        let log = directory.0.join("flags");
         let _ = fs::remove_file(&output);
-        let _ = fs::remove_file(&log);
+        if log.exists() {
+            fs::remove_dir_all(&log).unwrap();
+        }
+        fs::create_dir(&log).unwrap();
         let mut command = if route == "script" {
             let mut c = Command::new(directory.0.join("generated/scripts/build-c.sh"));
             c.arg(directory.0.join("generated/program.c"))
@@ -130,27 +133,42 @@ done
             "{route} {flags}: {result:?}"
         );
         if allowed {
-            let recorded = fs::read_to_string(&log).unwrap();
+            let records: Vec<_> = fs::read_dir(&log)
+                .unwrap()
+                .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+                .collect();
+            assert_eq!(records.len(), if route == "script" { 13 } else { 16 });
             let expected = flags
                 .split([' ', '\t', '\n', '\r', '\u{b}', '\u{c}'])
                 .filter(|f| !f.is_empty())
                 .collect::<Vec<_>>();
-            for invocation in recorded.split("BEGIN\n").skip(1) {
+            for invocation in records {
                 let args = invocation.lines().collect::<Vec<_>>();
                 // CLIの能力確認では追加フラグを使わず、本ビルドでだけ渡す。
-                let expected =
-                    if route != "script" && !args.iter().any(|a| a.ends_with("/program.c")) {
-                        &[][..]
-                    } else {
-                        &expected[..]
-                    };
+                let expected = if route != "script"
+                    && args.iter().any(|a| {
+                        matches!(
+                            Path::new(a).file_name().and_then(|n| n.to_str()),
+                            Some("probe.c" | "probe.o" | "probe")
+                        )
+                    }) {
+                    &[][..]
+                } else {
+                    &expected[..]
+                };
                 assert_eq!(&args[..expected.len()], expected, "{route} {flags}");
-                assert!(args[expected.len()..].contains(&"-ffp-contract=off"));
-                assert!(args.contains(&"-fhonor-nans") && args.contains(&"-fhonor-infinities"));
+                if args.contains(&"-c") || args.contains(&"-fsyntax-only") {
+                    assert!(args[expected.len()..].contains(&"-ffp-contract=off"));
+                    assert!(args.contains(&"-fhonor-nans") && args.contains(&"-fhonor-infinities"));
+                }
                 assert!(!args.contains(&"-ffp-model=strict"));
             }
         } else {
-            assert!(!log.exists(), "compiler was invoked: {route} {flags}");
+            assert_eq!(
+                fs::read_dir(&log).unwrap().count(),
+                0,
+                "compiler was invoked: {route} {flags}"
+            );
             assert!(
                 String::from_utf8_lossy(&result.stderr).contains("[tool.extra-flags]"),
                 "{result:?}"

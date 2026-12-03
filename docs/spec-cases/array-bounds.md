@@ -395,3 +395,100 @@ fn main() -> u8 {
     return 1
 }
 ```
+
+### array-148 matchの範囲パターンで記憶した境界により添字範囲を保証する
+- 主根拠：`[array.bounds-proof]`
+- 補助根拠：`[match.pattern]`
+- 結果：正常終了
+
+整数の `match` で範囲パターン `0..<3` に一致した腕では `0 <= i < 3` を記憶するため、長さ 3 の配列へ `or` なしでアクセスできる。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[0; 3]
+    fix i: i32 = 1
+    match i {
+        0..<3 => { a#[i] = 5 }
+        _ => {}
+    }
+    if a.[1] == 5 {
+        return 0
+    }
+    return 1
+}
+```
+
+### array-149 束縛と単純代入で記憶した長さの等式により添字・切り出し・反復の範囲を保証する
+- 主根拠：`[array.bounds-proof]`
+- 結果：正常終了
+
+`fix n = len t` の束縛および `var m: len_t = 0; m = len t` の単純代入で長さとの等式を記憶し、添字・切り出し・反復の `or` を省略できる。
+
+```suz
+fn last_sum(t: .[i32]) -> i32 {
+    fix n = len t
+    var m: len_t = 0
+    m = len t
+    fix head = t.[0:n]
+    var total: i32 = 0
+    for i in 0..<n {
+        total +%= t.[i]
+    }
+    if m > 0 && len head == n {
+        return total +% t.[m - 1]
+    }
+    return total
+}
+
+fn main() -> u8 {
+    fix t: .[i32] = .[10, 20, 30]
+    if last_sum(t) == 90 {
+        return 0
+    }
+    return 1
+}
+```
+
+### array-150 varへの再代入後は古い等式を忘れて添字を拒否する
+- 主根拠：`[array.bounds-proof]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 5:17
+
+`var n = len t` の後に `n = len t + 1` を代入すると古い `n == len t` を忘れるため、`t.[n - 1]` は範囲保証されず拒否する。
+
+```suz
+fn bad(t: .[i32]) -> i32 {
+    var n: i64 = len t
+    n = len t + 1
+    if n > 0 {
+        return t.[n - 1]
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
+### array-151 初期値が項でない束縛では等式を覚えず添字を拒否する
+- 主根拠：`[array.bounds-proof]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 5:17
+
+掛け算は `[array.bounds-proof]` の項ではないため等式を記憶せず、`t.[n - 1]` は拒否する。
+
+```suz
+fn bad(t: .[i32]) -> i32 {
+    fix k: i64 = len t
+    fix n = k * 1
+    if n > 0 {
+        return t.[n - 1]
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    return 0
+}
+```

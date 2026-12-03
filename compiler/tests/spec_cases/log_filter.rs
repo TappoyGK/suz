@@ -118,13 +118,13 @@ fn filtering_keeps_diagnostics_and_all_panic_paths() {
     for (i, body) in [
         "panic \"explicit\"",
         "fix n = risky() or panic \"handler\"\nreturn 0",
-        "fix zero: u8 = 0\nreturn 1 / zero",
+        "return div(0)",
     ]
     .iter()
     .enumerate()
     {
         let source = format!(
-            "error Err {{ Bad }}\nfn risky() -> u8 or Err {{ fail Err.Bad }}\nfn main() -> u8 {{ {body} }}"
+            "error Err {{ Bad }}\nfn risky() -> u8 or Err {{ fail Err.Bad }}\nfn div(zero: u8) -> u8 {{ return 1 / zero }}\nfn main() -> u8 {{ {body} }}"
         );
         let c = suz::compile_with_options(source.as_bytes(), "panic.suz", &options(LogLevel::Off))
             .unwrap()

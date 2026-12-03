@@ -250,6 +250,41 @@ fn main() -> u8 {
 }
 ```
 
+### flow-181 整数束縛の等式で@expectsの非ゼロと@ensuresを証明する
+- 主根拠：`[contract.expects]`
+- 補助根拠：`[array.bounds-proof]`、`[contract.ensures]`、`[contract.proof]`
+- 結果：正常終了
+
+`fix n = 24` で `n == 24` を記憶することで `gcd(m, n)` の `@expects(n != 0)` を証明でき、`fix n = len a` 後の `return n` で `@ensures(return <= len a)` も証明できる。
+
+```suz
+@expects(n != 0)
+fn gcd(m: int, n: int) -> int {
+    fix r = m % n
+    if r == 0 {
+        return n
+    }
+    return gcd(n, r)
+}
+
+@ensures(return <= len a)
+fn length_copy(a: .[i32]) -> len_t {
+    fix n = len a
+    return n
+}
+
+fn main() -> u8 {
+    fix m = 100
+    fix n = 24
+    fix ans = gcd(m, n)
+    fix a: .[i32] = .[1, 2, 3]
+    if ans == 4 && length_copy(a) == 3 {
+        return 0
+    }
+    return 1
+}
+```
+
 ### flow-136 実引数の評価中に参照先が変わり得る場合は先のガードで@expectsを証明しない
 - 主根拠：`[contract.expects]`
 - 補助根拠：`[contract.proof]`、`[array.bounds-proof]`

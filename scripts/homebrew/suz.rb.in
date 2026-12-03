@@ -1,0 +1,79 @@
+class Suz < Formula
+  desc "Statically typed programming language with checked arithmetic"
+  homepage "https://github.com/TappoyGK/suz"
+  url @URL@
+  sha256 @SHA256@
+  license any_of: ["MIT", "Apache-2.0"]
+
+  depends_on arch: :arm64
+  depends_on "llvm@23"
+  depends_on :macos
+
+  on_macos do
+    depends_on macos: :tahoe
+  end
+
+  # 別名のoptリンクがない既存インストールでも、正式な依存名から参照する。
+  def llvm_clang
+    llvm_name = deps.find { |dependency| dependency.name == "llvm@23" }.to_formula.name
+    formula_opt_bin(llvm_name)/"clang"
+  end
+
+  def install
+    libexec.install "suz"
+    (bin/"suz").write_env_script libexec/"suz",
+      SUZ_CC: "${SUZ_CC:-#{llvm_clang}}"
+  end
+
+  test do
+    # 利用者の設定を除き、Formulaの既定コンパイラを検証する。
+    %w[CFLAGS CPPFLAGS LDFLAGS SUZ_CFLAGS SUZ_CC].each { |name| ENV.delete(name) }
+    # Homebrewが追加するSDKの通常include探索を外し、Suzの-isysrootで選択する。
+    # CPATH経由ではSDKヘッダーまで-Werrorの対象になってしまう。
+    ENV.delete("CPATH")
+    ENV.delete("SDKROOT")
+    assert_path_exists llvm_clang
+    assert_match "${SUZ_CC:-#{llvm_clang}}", (bin/"suz").read
+    system llvm_clang, "--version"
+    system "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"
+    assert_equal "suz v#{version}\n", shell_output("#{bin}/suz --version")
+    (testpath/"hello.suz").write <<~SUZ
+      fn main() -> u8 {
+          log info "Hello, Suz!"
+          return 0
+      }
+    SUZ
+    # PATHのclangへ戻ると失敗する状態で、未設定・空文字列の既定経路を通す。
+    (testpath/"clang").write "#!/bin/sh\nexit 99\n"
+    (testpath/"clang").chmod 0755
+    ENV.prepend_path "PATH", testpath
+    system bin/"suz", "check", "hello.suz"
+    system bin/"suz", "build", "hello.suz", "-o", "hello"
+    assert_equal "info hello.suz:2: Hello, Suz!\n", shell_output("./hello 2>&1")
+    ENV["SUZ_CC"] = ""
+    system bin/"suz", "build", "hello.suz", "-o", "empty"
+    assert_equal "info hello.suz:2: Hello, Suz!\n", shell_output("./empty 2>&1")
+
+    # 空白を含む利用者指定を保持し、そのコンパイラが呼ばれたことを確かめる。
+    compiler = testpath/"selected compiler"
+    compiler.write <<~SH
+      #!/bin/sh
+      touch "#{testpath}/selected"
+      exec "#{llvm_clang}" "$@"
+    SH
+    compiler.chmod 0755
+    ENV["SUZ_CC"] = compiler.to_s
+    system bin/"suz", "build", "hello.suz", "-o", "selected-output"
+    assert_path_exists testpath/"selected"
+    assert_equal "info hello.suz:2: Hello, Suz!\n", shell_output("./selected-output 2>&1")
+
+    # 不正な利用者指定を--ccで上書きできることを確かめる。
+    ENV["SUZ_CC"] = (testpath/"missing compiler").to_s
+    system bin/"suz", "build", "hello.suz", "-o", "explicit",
+           "--cc", llvm_clang
+    assert_equal "info hello.suz:2: Hello, Suz!\n", shell_output("./explicit 2>&1")
+    diagnostic = shell_output("#{bin}/suz build hello.suz -o rejected 2>&1", 2)
+    assert_match "selected by SUZ_CC", diagnostic
+    assert_match ENV.fetch("SUZ_CC"), diagnostic
+  end
+end

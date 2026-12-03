@@ -95,7 +95,7 @@ pub(in crate::codegen) fn allocate(
     );
     for i in (0..lengths.len()).rev() {
         let dim_expr = match array.dims[i] {
-            Some(enum_ty) => enum_ty.count.to_string(),
+            Some(dim_ty) => dim_ty.count_i128().to_string(),
             None => format!("suz_length_{i}"),
         };
         write!(

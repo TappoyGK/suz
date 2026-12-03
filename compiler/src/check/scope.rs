@@ -41,6 +41,7 @@ type RedundantHandlers = BTreeMap<(usize, usize), Vec<crate::Diagnostic>>;
 // 診断とランタイム定数の出力先を、字句スコープ間で共有する。
 #[derive(Clone, Default)]
 pub(super) struct Outputs {
+    pub folded_arithmetic: Rc<std::cell::RefCell<Vec<crate::ast::Location>>>,
     pub divisions: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub float_sat_nans: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub comparisons: Rc<std::cell::RefCell<BTreeMap<(usize, usize), bool>>>,
@@ -164,6 +165,8 @@ pub(super) struct Scope {
     pub hint_depth: Rc<std::cell::Cell<usize>>,
     pub outputs: Outputs,
     pub locals: BTreeMap<String, Binding>,
+    /// 一括配列生成の検査中だけ一時的に束縛する軸変数・仮ローカルと ID カウンタ（`Scope::clone` を避ける）。
+    pub bulk_scope: Rc<std::cell::RefCell<BulkScope>>,
     pub value_captures: std::collections::BTreeSet<String>,
     pub uncaptured: std::collections::BTreeSet<String>,
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
@@ -182,6 +185,51 @@ pub(super) struct Scope {
     pub current_ensures: Rc<Vec<crate::ast::Contract>>,
 }
 impl Scope {
+    /// 独立したクロージャー本体へ宣言と出力先だけを引き継ぐ。外側の全ローカルは複製しない。
+    pub fn for_closure(&self) -> Self {
+        Self {
+            array_bounds: Default::default(),
+            ref_captured: Default::default(),
+            named: self.named.clone(),
+            has_operator_methods: self.has_operator_methods,
+            constant_initializer: self.constant_initializer,
+            arena_depth: self.arena_depth,
+            lifetime_used: self.lifetime_used.clone(),
+            calls_used: self.calls_used.clone(),
+            program_loops_used: self.program_loops_used.clone(),
+            program_references_used: self.program_references_used.clone(),
+            callables_used: self.callables_used.clone(),
+            trusted_block: self.trusted_block,
+            recovery: self.recovery,
+            loop_depth: self.loop_depth,
+            function_types: self.function_types.clone(),
+            mode: self.mode,
+            deferred: self.deferred.clone(),
+            generic_calls: self.generic_calls.clone(),
+            instances: self.instances.clone(),
+            type_hints: Default::default(),
+            float_hints: Default::default(),
+            hint_depth: Default::default(),
+            outputs: self.outputs.clone(),
+            locals: Default::default(),
+            bulk_scope: self.bulk_scope.clone(),
+            value_captures: Default::default(),
+            uncaptured: Default::default(),
+            constants: self.constants.clone(),
+            enums: self.enums.clone(),
+            enum_names: self.enum_names.clone(),
+            ranges: self.ranges.clone(),
+            range_names: self.range_names.clone(),
+            structs: self.structs.clone(),
+            functions: self.functions.clone(),
+            functions_by_id: self.functions_by_id.clone(),
+            operator_methods_by_owner: self.operator_methods_by_owner.clone(),
+            result: self.result,
+            errors: self.errors.clone(),
+            current_ensures: self.current_ensures.clone(),
+        }
+    }
+
     pub fn contains_function(&self, ty: Type) -> bool {
         self.structs.contains_function(ty)
     }
@@ -199,11 +247,50 @@ impl Scope {
             })
     }
 
-    pub fn get(&self, name: &str) -> Option<&Binding> {
-        self.locals.get(name).or_else(|| self.constants.get(name))
+    #[inline(never)]
+    pub fn get_type(&self, name: &str) -> Option<Type> {
+        {
+            let bulk = self.bulk_scope.borrow();
+            if !bulk.locals.is_empty()
+                && let Some(binding) = bulk.locals.get(name)
+            {
+                return Some(binding.ty);
+            }
+        }
+        self.locals
+            .get(name)
+            .or_else(|| self.constants.get(name))
+            .map(|b| b.ty)
+    }
+    #[inline(never)]
+    pub fn get(&self, name: &str) -> Option<Binding> {
+        {
+            let bulk = self.bulk_scope.borrow();
+            if !bulk.locals.is_empty()
+                && let Some(binding) = bulk.locals.get(name)
+            {
+                return Some(binding.clone());
+            }
+        }
+        self.locals
+            .get(name)
+            .or_else(|| self.constants.get(name))
+            .cloned()
     }
     pub fn contains_key(&self, name: &str) -> bool {
-        self.get(name).is_some()
+        {
+            let bulk = self.bulk_scope.borrow();
+            if !bulk.locals.is_empty() && bulk.locals.contains_key(name) {
+                return true;
+            }
+        }
+        self.locals.contains_key(name) || self.constants.contains_key(name)
+    }
+    pub fn alloc_bulk_id(&self) -> usize {
+        let next_id = &self.bulk_scope.borrow().next_id;
+        let id = next_id.get();
+        next_id.set(id + 1);
+        id
     }
     pub fn substitute(
         &self,
@@ -291,7 +378,11 @@ impl Scope {
                 let (element_ty, soa, dims) = {
                     let arrays = self.structs.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.soa, array.format_dims(&self.enums))
+                    (
+                        array.element,
+                        array.soa,
+                        array.format_dims(&self.enums, &self.ranges),
+                    )
                 };
                 let element = self.type_name(element_ty);
                 let soa = if soa { "soa " } else { "" };
@@ -309,7 +400,11 @@ impl Scope {
                 let (element_ty, soa, dims) = {
                     let arrays = self.structs.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.soa, array.format_dims(&self.enums))
+                    (
+                        array.element,
+                        array.soa,
+                        array.format_dims(&self.enums, &self.ranges),
+                    )
                 };
                 let element = self.type_name(element_ty);
                 let soa = if soa { "soa " } else { "" };
@@ -421,6 +516,7 @@ impl Default for Scope {
             float_hints: Rc::default(),
             outputs: Default::default(),
             locals: BTreeMap::new(),
+            bulk_scope: Rc::new(std::cell::RefCell::new(BulkScope::default())),
             value_captures: Default::default(),
             uncaptured: Default::default(),
             constants: Rc::default(),
@@ -438,9 +534,25 @@ impl Default for Scope {
         }
     }
 }
+pub(super) struct BulkScope {
+    pub locals: BTreeMap<String, Binding>,
+    pub next_id: Rc<std::cell::Cell<usize>>,
+}
+impl Default for BulkScope {
+    fn default() -> Self {
+        Self {
+            locals: BTreeMap::new(),
+            next_id: Rc::new(std::cell::Cell::new(1 << 30)),
+        }
+    }
+}
+
 impl std::ops::Index<&str> for Scope {
     type Output = Binding;
     fn index(&self, name: &str) -> &Binding {
-        self.get(name).expect("checked binding name")
+        self.locals
+            .get(name)
+            .or_else(|| self.constants.get(name))
+            .expect("checked binding name")
     }
 }

@@ -128,6 +128,104 @@ fn main() -> u8 {
 }
 ```
 
+### array-121 多次元配列の軸束縛と無添字の一括書き込み・転置・自己転置・固定添字・列挙型次元
+- 主根拠：`[array.bulk-axes]`
+- 補助根拠：`[array.bulk]`・`[array.bulk-eval]`・`[array.enum-type]`
+- 結果：正常終了
+
+```suz
+enum Wave: u8 { Saw, Square }
+enum Ch: u8 { Left, Right }
+
+fn main() -> u8 {
+    // 縦・横のブロードキャストと複合代入
+    fix a: .[f32; _, _] = .[[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]]
+    fix b: .[f32] = .[1.0, 2.0]
+    fix c: .[f32] = .[10.0, 20.0, 30.0]
+    fix out = new #[0.0 as f32; 2, 3]
+    out#[y, x] = a.[y, x] * 0.5 + b.[y]
+    if out.[0].[0] != 2.0 || out.[0].[2] != 4.0 || out.[1].[0] != 6.0 || out.[1].[2] != 8.0 { return 1 }
+    out#[y, x] += c.[x]
+    if out.[0].[0] != 12.0 || out.[1].[2] != 38.0 { return 2 }
+
+    // 転置と自己転置（[[1, 2], [3, 4]] -> [[1, 3], [3, 4]]）
+    fix src: .[i64; _, _] = .[[1, 2, 3], [4, 5, 6]]
+    fix tr = new #[0; 3, 2]
+    tr#[x, y] = src.[y, x]
+    if tr.[0].[1] != 4 || tr.[2].[0] != 3 || tr.[2].[1] != 6 { return 3 }
+    fix sq = new #[[1, 2], [3, 4]]
+    sq#[x, y] = sq.[y, x]
+    if sq.[0].[0] != 1 || sq.[0].[1] != 3 || sq.[1].[0] != 3 || sq.[1].[1] != 4 { return 4 }
+
+    // 固定添字（整数・列挙型）と列挙型の次元を含む多次元配列
+    fix frames: .[i64; _, _, _] = .[[[1, 2], [3, 4]], [[10, 20], [30, 40]]]
+    fix picked = new #[0; 2, 2]
+    fix t: len_t = 1
+    picked#[y, x] = frames.[t, y, x]
+    if picked.[0].[0] != 10 || picked.[1].[1] != 40 { return 5 }
+
+    fix buf = new #[1.0 as f32; Wave, 2]
+    fix gains: .[f32; Wave] = .[Wave.Saw: 2.0, Wave.Square: 3.0]
+    buf#[w, i] = buf.[w, i] * gains.[w]
+    if buf.[Wave.Saw].[1] != 2.0 || buf.[Wave.Square].[0] != 3.0 { return 6 }
+
+    fix samples = new #[0 as i32; 2, 2, Ch]
+    samples.[0].[1]#[Ch.Left] = 7
+    fix left = new #[0 as i32; 2, 2]
+    left#[y, x] = samples.[y, x, Ch.Left]
+    if left.[0].[1] != 7 || left.[1].[0] != 0 { return 7 }
+
+    // 軸を書かない多次元一括書き込みと最初の次元の切り出し
+    fix g = new #[[1, 2], [3, 4]]
+    fix h = new #[[10, 20], [30, 40]]
+    g#[] += h
+    if g.[0].[0] != 11 || g.[1].[1] != 44 { return 8 }
+    g#[0:1] = 99
+    if g.[0].[0] != 99 || g.[0].[1] != 99 || g.[1].[0] != 33 { return 9 }
+    return 0
+}
+```
+
+### array-124 軸束縛の左辺で既存の名前と重複する軸変数は拒否される
+- 主根拠：`[array.bulk-axes]`
+- 補助根拠：`[decl.shadowing]`
+- 結果：コンパイルエラー `[decl.shadowing]` 5:10
+
+```suz
+fn main() -> u8 {
+    fix out = new #[0; 2, 2]
+    fix a = new #[1; 2, 2]
+    fix y: len_t = 0
+    out#[y, x] = a.[y, x]
+    return 0
+}
+```
+
+### array-125 軸束縛の添字に軸変数を使う算術式は拒否される
+- 主根拠：`[array.bulk-axes]`
+- 結果：コンパイルエラー `[array.index]` 4:23
+
+```suz
+fn main() -> u8 {
+    fix out = new #[0; 2, 2]
+    fix a = new #[1; 2, 2]
+    out#[y, x] = a.[y + 1, x]
+    return 0
+}
+```
+
+### array-126 軸束縛の一括書き込み文の外でカンマ区切りの添字は使えない
+- 主根拠：`[array.bulk-axes]`
+- 結果：コンパイルエラー `[array.index]` 3:14
+
+```suz
+fn main() -> u8 {
+    fix g = new #[[1, 2], [3, 4]]
+    fix v = g.[0, 1] or 0
+    return 0
+}
+```
+
 ### array-079 構造体要素の配列への演算子メソッド適用と添字順の呼び出し順序
 - 主根拠：`[array.bulk-ops]`
 - 補助根拠：`[operator.method]`・`[operator.arith-boundary]`
@@ -405,6 +503,35 @@ fn main() -> u8 {
 }
 ```
 
+### array-122 空形状の多次元配列一括書き込みで形状不一致はパニックする
+- 主根拠：`[array.bulk-bounds]`
+- 補助根拠：`[array.bulk]`・`[rt.array-bounds]`
+- 結果：パニック `[rt.array-bounds]` 4:14
+
+```suz
+fn main() -> u8 {
+    fix out = new #[0; 0, 2]
+    fix src = new #[0; 0, 3]
+    out#[] = src
+    return 0
+}
+```
+
+### array-123 軸束縛一括書き込みの固定添字が範囲外なら書き込み前にパニックする
+- 主根拠：`[array.bulk-bounds]`
+- 補助根拠：`[array.bulk-axes]`・`[rt.array-bounds]`
+- 結果：パニック `[rt.array-bounds]` 5:26
+
+```suz
+fn main() -> u8 {
+    fix frames = new #[1; 2, 2, 2]
+    fix out = new #[0; 2, 2]
+    fix t: len_t = 2
+    out#[y, x] = frames.[t, y, x]
+    return 0
+}
+```
+
 ### array-074 一括書き込みの要素式で失敗しうるasにorを省略できない
 - 主根拠：`[array.bulk-handler]`
 - 補助根拠：`[expr.cast-handler]`
@@ -429,6 +556,247 @@ fn main() -> u8 {
     fix a = new #[10, 20]
     fix b = new #[2, 0]
     out#[] = a / b or return 1
+    return 0
+}
+```
+
+### array-127 一括演算による新しい配列の生成（軸なし・軸指定・明示長・列挙型次元・条件付きパディング・SoA・読み取り専用変換）
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk-axes]`・`[array.bounds-proof]`・`[array.readonly-conversion]`
+- 結果：正常終了
+
+```suz
+enum Wave: u8 { Saw, Square }
+struct Pt { x: i32, y: i32 }
+
+fn gain_of(w: Wave) -> f32 {
+    return matchexpr w {
+        Wave.Saw => 2.0
+        Wave.Square => 3.0
+    }
+}
+
+fn main() -> u8 {
+    // 軸なしの一括生成と読み取り専用への暗黙変換
+    fix a: .[f32] = .[2.0, 4.0, 6.0]
+    fix b: .[f32] = .[1.0, 1.0, 1.0]
+    fix scaled = new #[=> a * 0.5 + b]
+    if (scaled.[0] or -1.0) != 2.0 || (scaled.[2] or -1.0) != 4.0 { return 1 }
+    fix ro: .[f32] = new #[=> a * 0.5]
+    if (ro.[1] or -1.0) != 2.0 { return 2 }
+
+    // 1次元軸・多次元ブロードキャスト・転置
+    fix windowed = new #[i => a.[i] * (i as f32)]
+    if (windowed.[0] or -1.0) != 0.0 || (windowed.[1] or -1.0) != 4.0 || (windowed.[2] or -1.0) != 12.0 { return 3 }
+    fix m: .[i64; _, _] = .[[1, 2, 3], [4, 5, 6]]
+    fix tr = new .[x, y => m.[y, x]]
+    if (tr.[0].[1] or -1) != 4 || (tr.[2].[0] or -1) != 3 || (tr.[2].[1] or -1) != 6 { return 4 }
+
+    // 明示長・列挙型次元・条件付きパディング（or 不要）
+    fix n: len_t = 4
+    fix table = new #[y: 2, x: 3 => (y * 3 + x) as i32]
+    if (table.[0].[2] or -1) != 2 || (table.[1].[1] or -1) != 4 { return 5 }
+    fix gains = new #[w: Wave => gain_of(w)]
+    if gains.[Wave.Saw] != 2.0 || gains.[Wave.Square] != 3.0 { return 6 }
+    fix padded = new #[i: n => ifexpr i < len a { a.[i] } else { 0.0 }]
+    if (padded.[2] or -1.0) != 6.0 || (padded.[3] or -1.0) != 0.0 { return 7 }
+
+    // SoA 配列の一括生成
+    fix pts = new soa #[i: 3 => Pt { x: i as i32, y: (i * 2) as i32 }]
+    fix p2 = pts.[2] or Pt { x: -1, y: -1 }
+    if p2.x != 2 || p2.y != 4 { return 8 }
+    return 0
+}
+```
+
+### array-128 一括配列生成の形状不一致は確保前にパニックする
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk-bounds]`・`[rt.array-bounds]`
+- 結果：パニック `[rt.array-bounds]` 4:26
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1, 2]
+    fix b = new #[1, 2, 3]
+    fix c = new #[=> a + b]
+    return 0
+}
+```
+
+### array-129 newを付けない定数配列の形の一括生成は拒否される
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 3:14
+
+```suz
+fn main() -> u8 {
+    fix a = .[1.0, 2.0]
+    fix b = .[=> a * 0.5]
+    return 0
+}
+```
+
+### array-130 軸なしの一括配列生成に配列参照がない場合は拒否される
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 2:18
+
+```suz
+fn main() -> u8 {
+    fix a = new #[=> 0.0]
+    return 0
+}
+```
+
+### array-131 明示長も準備評価アクセスもない軸は長さが決まらず拒否される
+- 主根拠：`[array.bulk-new]`
+- 補助根拠：`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 4:19
+
+```suz
+fn main() -> u8 {
+    fix a = .[1.0, 2.0]
+    fix flag = true
+    fix b = new #[i => ifexpr flag { a.[i] or 0.0 } else { 0.0 }]
+    return 0
+}
+```
+
+### array-132 配列リダクション（軸なし・軸指定・正確な和・短絡・空配列・入れ子）
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[arith.exact]`・`[arith.store]`・`[array.bulk-new]`
+- 結果：正常終了
+
+```suz
+fn bump(counter: mut i64, x: i64) -> bool {
+    #counter = .counter + 1
+    return x > 0
+}
+
+fn main() -> u8 {
+    // 整数 sum は正確な和として外側の算術式へ渡される
+    fix bytes: .[u8] = .[200, 200, 200]
+    fix avg: u8 = sum[=> bytes] / len bytes
+    if avg != 200 { return 1 }
+
+    // 軸なしの内積・all・any
+    fix a: .[f64] = .[1.0, 2.0, 3.0]
+    fix b: .[f64] = .[4.0, 5.0, 6.0]
+    if sum[=> a * b] != 32.0 { return 2 }
+    if all[=> a == b] { return 3 }
+    if not any[=> a * 2.0 == .[2.0, 4.0, 6.0]] { return 4 }
+
+    // 空配列の単位元と min/max の or ハンドラ
+    fix empty_i = new #[0; 0]
+    if sum[=> empty_i] != 0 { return 5 }
+    if not all[i: 0 => i > 0] { return 6 }
+    if any[i: 0 => i == 0] { return 7 }
+    fix empty_f: #[f64] = new #[0.0; 0]
+    if (max[=> empty_f] or -1.0) != -1.0 { return 8 }
+
+    // all/any は結果が確定した時点で走査を止める
+    fix c = new 0
+    fix xs = .[1, -2, 3, 4]
+    if all[i => bump(c, xs.[i])] { return 9 }
+    if .c != 2 { return 10 }
+
+    // 多次元と入れ子（外側の軸長を明示する）
+    fix m = .[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    fix rows = new #[y: len m => sum[x => m.[y, x]]]
+    if (rows.[0] or 0.0) != 6.0 || (rows.[1] or 0.0) != 15.0 { return 11 }
+    fix max_row = max[y: len m => sum[x => m.[y, x]]]
+    if max_row != 15.0 { return 12 }
+    return 0
+}
+```
+
+### array-133 浮動小数点リダクションの8レーン固定加算木とNaN・符号付きゼロ
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[runtime.array-reduction]`
+- 結果：正常終了
+
+```suz
+fn min_or_zero(a: .[f64]) -> f64 {
+    return min[=> a] or 0.0
+}
+
+fn main() -> u8 {
+    // 8レーン手順では L0=1.0e20, L1=1.0, L2=-1.0e20 となり、添字順の 0.0 ではなく 1.0 になる
+    fix xs: .[f32] = .[1.0e20, 1.0, -1.0e20]
+    if sum[=> xs] != 1.0 { return 1 }
+
+    // min/max の NaN 伝播（空配列用 or は NaN では実行しない）
+    fix with_nan = new #[1.0, nan, 2.0]
+    fix mn = min_or_zero(with_nan)
+    if mn == mn { return 2 }
+
+    // 集約の比較に限り -0.0 < +0.0 として扱う
+    fix zeros = .[0.0, -0.0]
+    fix zmin = min[=> zeros]
+    fix zmax = max[=> zeros]
+    if (1.0 / zmin) > 0.0 { return 3 }
+    if (1.0 / zmax) < 0.0 { return 4 }
+    return 0
+}
+```
+
+### array-134 リダクション名と通常の汎用関数呼び出しは構文上で区別される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[generic.call]`
+- 結果：正常終了
+
+```suz
+fn sum[T](x: T) -> T {
+    return x
+}
+
+fn main() -> u8 {
+    fix a = sum[i64](42)
+    fix b = sum[=> .[10, 20, 12]]
+    if a != 42 || b != 42 { return 1 }
+    return 0
+}
+```
+
+### array-135 空になりうる配列に対するmin・maxでorを省くと拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 2:12
+
+```suz
+fn peak(buf: .[f64]) -> f64 {
+    return max[=> buf]
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
+### array-137 軸指定のmin・maxで空になりうる軸にorを省くと拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 2:12
+
+```suz
+fn peak_axis(n: len_t) -> len_t {
+    return max[i: n => i]
+}
+
+fn main() -> u8 {
+    return 0
+}
+```
+
+### array-136 入れ子のリダクションの内側アクセスから外側の軸長は推論できず拒否される
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[array.bulk-new]`・`[array.bulk]`
+- 結果：コンパイルエラー `[array.bulk]` 3:21
+
+```suz
+fn main() -> u8 {
+    fix m = .[[1.0, 2.0], [3.0, 4.0]]
+    fix bad = new #[y => sum[x => m.[y, x]]]
     return 0
 }
 ```

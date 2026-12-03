@@ -44,14 +44,12 @@ pub(super) fn check(
             let mut exits = Vec::new();
             for (arm, pattern) in arms.iter().zip(patterns.values) {
                 *bindings.array_bounds.facts.borrow_mut() = base_facts.clone();
-                if let Some(pat) = &pattern {
-                    super::super::arrays::bounds::record_match_arm(
-                        &target,
-                        pat,
-                        arm.location,
-                        bindings,
-                    );
-                }
+                super::super::arrays::bounds::record_match_arm(
+                    &target,
+                    &pattern,
+                    arm.location,
+                    bindings,
+                );
                 checked.push((pattern, super::coerced(&arm.body, Some(ty), bindings)?));
                 exits.push(bindings.array_bounds.facts.borrow().clone());
             }

@@ -8,24 +8,26 @@
 
 **[tool.distribution]** 配布物は、対象OS・CPU向けの実行ファイル `suz` 1つである。コンパイラ、ランタイム本体、標準環境層、Ryu、そのライセンス表示に必要なデータを内包する。実行ファイルを移動した後も、その場所や元のソースツリーに依存せず動作する。
 
-**[tool.c-compiler]** 実行ファイルの生成には、外部のClangと対象環境のSDKを使う。`--cc PATH` を指定した場合はその実行ファイルを使い、省略した場合は `PATH` 上の `clang` を使う。指定できるのはC23に対応したClangだけである。指定値は1つの実行ファイルのパスとして扱う。Clangの引数はSuzが構成し、シェルを介さず起動する。対応環境は `[tool.platform]` で定める。
+**[tool.c-compiler]** 実行ファイルの生成には、外部のClangと対象環境のSDKを使う。`--cc PATH`、空でない環境変数 `SUZ_CC`、`PATH` 上の `clang` の順で選ぶ。`SUZ_CC` は空文字列だけを未設定として扱い、`--cc` があれば `SUZ_CC` を参照しない。指定できるのはC23に対応したClangだけである。指定値は1つの実行ファイル名またはパスとして扱い、シェル展開・引数分割・前後の空白除去をしない。起動や能力検査に失敗しても別のコンパイラへ戻らず、選択元と指定値を診断に含め、終了コード2で終了する。Clangの引数はSuzが構成し、シェルを介さず起動する。対応環境は `[tool.platform]` で定める。
 
 **[tool.prerequisites]** `build` と `run` は、処理の開始時にClang・リンカー・SDKが利用できることを確認する。指定コンパイラがC23と128ビットの `_BitInt` に対応したClangでない場合は、[tool.c-compiler] の英語の診断を表示し、終了コード2で終了する。
 
-Clang・リンカー・SDKが不足する場合は、不足しているものと導入方法を標準エラーに表示し、終了コード2で終了する。macOSではXcode Command Line Toolsの導入方法として `xcode-select --install` を案内する。コンパイラが見つからない場合とSDKが見つからない場合は、診断を区別する。外部ツールのインストールは利用者が行う。
+Clang・リンカー・SDKが不足する場合は、不足しているものと導入方法を標準エラーに表示し、終了コード2で終了する。Clangの起動に失敗した場合は `brew install llvm@23` と `SUZ_CC`・`--cc` による指定を案内する。リンカー・SDKが不足する場合はXcode Command Line Toolsの導入方法として `xcode-select --install` を案内する。コンパイラが見つからない場合とSDKが見つからない場合は、診断を区別する。外部ツールのインストールは利用者が行う。
 
-`check` と `emit-c` は、外部ツールを用意せず実行できる。
+`check` と `emit-c` は、外部ツールを用意せず実行でき、`SUZ_CC` の参照やClang・SDKの存在検査を行わない。
+
+**[tool.sdk]** macOSのSDKは `xcrun --sdk macosx --show-sdk-path` で取得し、同じパスを `-isysroot` で能力検査・標準ヘッダー検査・リンク検査・本ビルドへ渡す。SDKの選択には `xcode-select` と `DEVELOPER_DIR` による開発環境の選択が反映される。Clangの既定設定ファイルは無効化しない。SDKの取得失敗や、既存のディレクトリの絶対パスでない結果（空を含む）は [tool.prerequisites] の診断と終了コード2で報告する。
 
 **[tool.platform]** 対象環境は次のとおりである。OSとClangのバージョンは、コンパイラ・ランタイムを実際に検証した値である。
 
 | 項目 | 対象環境 |
 |---|---|
-| OS | macOS 26.5（25F71） |
+| OS | macOS 26.7.2 |
 | CPU | Apple Silicon（arm64） |
-| Cコンパイラ | Apple Clang 21.0.0（clang-2100.1.1.101） |
-| SDK | 上記Clangで対象のmacOS実行ファイルをリンクできるmacOS SDK |
+| Cコンパイラ | LLVM Clang 23系（検証版: Homebrew clang 23.1.6） |
+| SDK | macOS 26.5 SDK（Xcode 26.5） |
 
-macOSではXcodeまたはCommand Line ToolsでClang・リンカー・SDKを用意する。
+ClangはHomebrewの `llvm@23` で用意できる。リンカー・SDKはXcodeまたはCommand Line Toolsで用意する。
 
 ## 2. コマンド
 
@@ -74,7 +76,7 @@ suz check program.suz
 
 ### 2.4 emit-c
 
-**[tool.emit-c]** 生成したCの調査や、独自の環境層とのリンクに必要な一式を `DIRECTORY` に出力する。ビルドスクリプトは `-std=c23` を使う。`CC` に指定できるのはC23に対応したClangだけであり、必要な機能は [runtime.c-check] で検査する。出力内容は次のとおりである。
+**[tool.emit-c]** 生成したCの調査や、独自の環境層とのリンクに必要な一式を `DIRECTORY` に出力する。ビルドスクリプトは `-std=c23` を使う。ビルドスクリプトは空でない `CC`、`PATH` 上の `clang` の順で選び、`SUZ_CC` は参照しない。`CC` は1つの実行ファイル名またはパスとして扱い、引数分割やシェル展開をしない。macOSでは [tool.sdk] と同じく `xcrun` で選んだSDKを `-isysroot` でコンパイル・リンクへ渡す。`CC` に指定できるのはC23に対応したClangだけであり、必要な機能は [runtime.c-check] で検査する。出力内容は次のとおりである。
 
 | パス | 内容 |
 |---|---|
@@ -122,6 +124,8 @@ cd generated
 
 **[tool.environment]** `--env` のCソースは、ランタイム仕様の環境関数を実装する。`build` と `run` はそのファイルを標準環境層の代わりにリンクする。`emit-c` はその内容を出力先の `runtime/suz_env.c` に収録する。環境層のコンパイルには同梱の `suz_env.h` を使う。
 
+**[tool.c-build]** `build`・`run` と、`emit-c` が出力する `scripts/build-c.sh` は、生成Cとランタイムを翻訳単位ごとに並列コンパイルし、すべて成功した後にまとめてリンクする。同時起動数は利用可能な論理CPU数を上限とし、取得できなければ1とする。コンパイルの診断は翻訳単位の並び順で表示する。
+
 **[tool.build-settings]** C23と厳密な浮動小数点演算を使い、積和の縮約を停止し、非正規化数をIEEEの規則で扱う。Clangへの数値関連オプションはSuzが固定する。具体的には `-fhonor-nans`、`-fhonor-infinities`、`-ffp-contract=off`、`-fdenormal-fp-math=ieee` を指定する。`CFLAGS`、`CPPFLAGS`、`LDFLAGS` に空でない値がある場合、`build` と `run` はツールエラーにする。追加のフラグは [tool.extra-flags] で渡す。
 
 **[tool.extra-flags]** `build`、`run` と、`emit-c` が出力する `scripts/build-c.sh` は、環境変数 `SUZ_CFLAGS` から次のフラグを受け付ける。
@@ -137,7 +141,7 @@ cd generated
 
 値はASCIIの空白（スペース・タブ・改行・復帰・垂直タブ・改ページ）で区切る。空の項目は無視する。引用符・バックスラッシュ・変数・コマンド・ワイルドカードの展開は行わないため、空白を含むパスは渡せない。`=` の後の値は空にできない。許可リストにないフラグは、その項目を示してツールエラーにする。CPU名やPGOファイルの有効性など、受け付けた値の検証はClangが行う。値が不正な場合、`build` と `run` はClangの診断を表示し、ビルド失敗（終了コード4）として報告する。コンパイラとSDKの能力確認には追加フラグを使わない。
 
-CLIと出力用スクリプトは同じ許可リストを使う。受け付けた引数は、Suzが固定するフラグの前に置く。生成Cとランタイムのコンパイル・リンクは1回のClang呼び出しで行い、リンクにも同じフラグを適用する。
+CLIと出力用スクリプトは同じ許可リストを使う。受け付けた引数は、Suzが固定するフラグの前に置く。受け付けた追加フラグと [tool.sdk] のSDK指定は、[tool.c-build] のコンパイルとリンクの両方に適用する。
 
 **[tool.size]** 容量の数値はASCIIの正の10進整数で書く。単位なしはバイト、大文字の`K`・`M`・`G`はそれぞれ1,024・1,048,576・1,073,741,824倍とする。単位換算はオーバーフローを検査してから使う。負数、不正な表記、換算後に64ビット符号なし整数の範囲を超える値、値の省略、同じオプションの重複はツールエラーである。`0`と`unlimited`を使えるかは各オプションの規則に従う。
 

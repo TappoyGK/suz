@@ -24,23 +24,58 @@ use crate::{
 
 pub(in crate::check) fn record_match_arm(
     target: &CheckedExpression,
-    pattern: &CheckedExpression,
+    pattern: &crate::check::ir::CheckedMatchPattern,
     location: Location,
     scope: &Scope,
 ) {
     let Some(t) = affine(target, scope) else {
         return;
     };
-    let Some(c) = constant(pattern) else {
-        return;
-    };
-    scope.array_bounds.facts.borrow_mut().add_comparison(
-        &t,
-        ComparisonOperator::Equal,
-        &Affine::constant(c),
-        false,
-        location,
-    );
+    match pattern {
+        crate::check::ir::CheckedMatchPattern::Wildcard => {}
+        crate::check::ir::CheckedMatchPattern::Value(expr) => {
+            let Some(c) = constant(expr) else {
+                return;
+            };
+            scope.array_bounds.facts.borrow_mut().add_comparison(
+                &t,
+                ComparisonOperator::Equal,
+                &Affine::constant(c),
+                false,
+                location,
+            );
+        }
+        crate::check::ir::CheckedMatchPattern::Range {
+            start,
+            end,
+            inclusive,
+            ..
+        } => {
+            if let Some(s) = constant(start) {
+                scope.array_bounds.facts.borrow_mut().add_comparison(
+                    &t,
+                    ComparisonOperator::GreaterEqual,
+                    &Affine::constant(s),
+                    false,
+                    location,
+                );
+            }
+            if let Some(e) = constant(end) {
+                let op = if *inclusive {
+                    ComparisonOperator::LessEqual
+                } else {
+                    ComparisonOperator::Less
+                };
+                scope.array_bounds.facts.borrow_mut().add_comparison(
+                    &t,
+                    op,
+                    &Affine::constant(e),
+                    false,
+                    location,
+                );
+            }
+        }
+    }
 }
 
 /// `Exact` 式が `0 <= expr` を満たすかを判定し、根拠位置を返す。
@@ -115,6 +150,29 @@ pub(super) fn remainder_dim_proof(
     let dim = exact_dim_expr(right, scope)?;
     let origins = proves_exact_nonneg(left, scope)?;
     Some((dim, origins))
+}
+
+/// 整数型の `fix`・`var` 束縛、および `var` 名への単純代入で右辺が代入先自身を含まない項のとき、`名前 == 右辺` を覚える。
+pub(in crate::check) fn record_binding_equality(
+    id: usize,
+    rhs: Option<Affine>,
+    location: Location,
+    scope: &Scope,
+) {
+    let Some(rhs) = rhs else {
+        return;
+    };
+    if matches!(
+        rhs.term,
+        Term::Local(x) | Term::Dim(x, _) | Term::PathDim(x, ..) if x == id
+    ) {
+        return;
+    }
+    scope
+        .array_bounds
+        .facts
+        .borrow_mut()
+        .record_binding(id, rhs, location);
 }
 
 /// `fix idx = x % len a` のように剰余を束縛したとき、`0 <= idx < len a` を覚える。

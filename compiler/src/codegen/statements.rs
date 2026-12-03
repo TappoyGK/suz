@@ -89,6 +89,9 @@ pub(super) fn emit_block(
             CheckedStatement::ArrayBulkWrite(bulk) => {
                 super::arrays::emit_bulk_write(c, bulk, depth, next_assignment, context);
             }
+            CheckedStatement::ArrayAxisBulkWrite(bulk) => {
+                super::arrays::emit_axis_bulk_write(c, bulk, depth, next_assignment, context);
+            }
 
             CheckedStatement::Recover(value) => {
                 let target = context
@@ -153,11 +156,11 @@ pub(super) fn emit_block(
                         writeln!(c, "{indent}    {}{{", if index == 0 { "" } else { "else " })
                             .unwrap();
                     } else {
-                        let pattern = expression(pattern.as_ref().unwrap(), context);
-                        let condition = super::expressions::equality(
+                        let condition = super::expressions::match_condition(
                             target.ty,
                             &format!("suz_match_{id}"),
-                            &pattern,
+                            pattern,
+                            context,
                         );
                         writeln!(
                             c,

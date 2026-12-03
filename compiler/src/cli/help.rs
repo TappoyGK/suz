@@ -32,7 +32,7 @@ pub fn text(command: Option<Command>) -> String {
         text.push_str("  -o PATH                        Output path (required)\n");
     }
     if command.is_none() || matches!(command, Some(Command::Build | Command::Run)) {
-        text.push_str("  -O0, -O2                       Optimization (default: -O0)\n  --cc PATH                      Clang executable (default: clang on PATH)\n");
+        text.push_str("  -O0, -O2                       Optimization (default: -O0)\n  --cc PATH                      Clang executable (default: SUZ_CC, then clang on PATH)\n");
     }
     if command != Some(Command::Check) {
         text.push_str("  --env FILE                     Environment C source (default: bundled environment)\n");

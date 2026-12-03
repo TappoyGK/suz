@@ -2,7 +2,7 @@
 //!
 //! 利用元: [`crate::check`] の制御・汎用型検査。
 
-use super::{Expression, ExpressionKind, FailureHandler, Statement, TemplatePart};
+use super::{Expression, ExpressionKind, FailureHandler, MatchPattern, Statement, TemplatePart};
 use crate::Diagnostic;
 
 pub(crate) trait Visitor {
@@ -55,6 +55,23 @@ pub(crate) fn walk_expression<V: Visitor + ?Sized>(
                 visitor.expression(value)?;
             }
         }
+        ExpressionKind::ArrayBulkInit { axes, value, .. } => {
+            for axis in axes {
+                if let Some(len) = &axis.length {
+                    visitor.expression(len)?;
+                }
+            }
+            visitor.expression(value)?;
+        }
+        ExpressionKind::ArrayReduction(red) => {
+            for axis in &red.axes {
+                if let Some(len) = &axis.length {
+                    visitor.expression(len)?;
+                }
+            }
+            visitor.expression(&red.value)?;
+            walk_handler(visitor, &red.fallback)?;
+        }
         ExpressionKind::Slice {
             target,
             start,
@@ -65,6 +82,18 @@ pub(crate) fn walk_expression<V: Visitor + ?Sized>(
             visitor.expression(target)?;
             for bound in [start, end].into_iter().flatten() {
                 visitor.expression(bound)?;
+            }
+            walk_handler(visitor, fallback)?;
+        }
+        ExpressionKind::MultiIndex {
+            target,
+            indices,
+            fallback,
+            ..
+        } => {
+            visitor.expression(target)?;
+            for index in indices {
+                visitor.expression(index)?;
             }
             walk_handler(visitor, fallback)?;
         }
@@ -120,9 +149,7 @@ pub(crate) fn walk_expression<V: Visitor + ?Sized>(
         ExpressionKind::Match { target, arms } => {
             visitor.expression(target)?;
             for arm in arms {
-                if let Some(pattern) = &arm.pattern {
-                    visitor.expression(pattern)?;
-                }
+                walk_pattern(visitor, &arm.pattern)?;
                 visitor.expression(&arm.body)?;
             }
         }
@@ -244,15 +271,27 @@ pub(crate) fn walk_statement<V: Visitor + ?Sized>(
         Statement::Match { target, arms, .. } => {
             visitor.expression(target)?;
             for arm in arms {
-                if let Some(pattern) = &arm.pattern {
-                    visitor.expression(pattern)?;
-                }
+                walk_pattern(visitor, &arm.pattern)?;
                 visitor.scope(&arm.body, None)?;
             }
         }
         Statement::Break(_) | Statement::Continue(_) | Statement::Ignore(_) => {}
     }
     Ok(())
+}
+
+fn walk_pattern<V: Visitor + ?Sized>(
+    visitor: &mut V,
+    pattern: &MatchPattern,
+) -> Result<(), Diagnostic> {
+    match pattern {
+        MatchPattern::Wildcard => Ok(()),
+        MatchPattern::Value(expr) => visitor.expression(expr),
+        MatchPattern::Range { start, end, .. } => {
+            visitor.expression(start)?;
+            visitor.expression(end)
+        }
+    }
 }
 
 fn walk_handler<V: Visitor + ?Sized>(
@@ -263,9 +302,7 @@ fn walk_handler<V: Visitor + ?Sized>(
         Some(FailureHandler::Errors(handler)) => {
             let arms = &handler.arms;
             for arm in arms {
-                if let Some(pattern) = &arm.pattern {
-                    visitor.expression(pattern)?;
-                }
+                walk_pattern(visitor, &arm.pattern)?;
                 match &arm.body {
                     super::ErrorArmBody::Value(value) => visitor.expression(value)?,
                     super::ErrorArmBody::Statements { body, .. } => visitor.scope(body, None)?,

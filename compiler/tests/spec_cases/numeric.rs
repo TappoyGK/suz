@@ -77,33 +77,44 @@ fn main() -> u8 {
 
 #[test]
 fn exact_width_and_storage_rules_reject_invalid_programs() {
-    for (body, rule) in [
-        ("fix x: u64 = 1\nfix y = x * x * x", "arith.width"),
+    for (source, rule) in [
         (
-            "fix x: u64 = 1\nfix y: u8 = (x * x * x / 0) or 0",
+            "fn f(x: u64) -> void { fix y = x * x * x }\nfn main() -> u8 { return 0 }",
             "arith.width",
         ),
         (
-            "fix x: u8 = 2\nfix y = x / (x % 1)",
+            "fn f(x: u64) -> void { fix y: u8 = (x * x * x / 0) or 0 }\nfn main() -> u8 { return 0 }",
+            "arith.width",
+        ),
+        (
+            "fn main() -> u8 { fix x: u8 = 2\nfix y = x / (x % 1)\nreturn 0 }",
             "arith.div-zero-always",
         ),
-        ("fix x: u16 = 1\nfix y: u8 = x", "type.expected"),
-        ("fix x: u32 = 1\nfix y: f32 = x * 2", "arith.store-float"),
         (
-            "fix x: u32 = 1\nfix y: f32 = 2.0\nfix z = x + y",
+            "fn main() -> u8 { fix x: u16 = 1\nfix y: u8 = x\nreturn 0 }",
+            "type.expected",
+        ),
+        (
+            "fn f(x: u32) -> void { fix y: f32 = x * 2 }\nfn main() -> u8 { return 0 }",
+            "arith.store-float",
+        ),
+        (
+            "fn main() -> u8 { fix x: u32 = 1\nfix y: f32 = 2.0\nfix z = x + y\nreturn 0 }",
             "arith.mix",
         ),
-        ("fix x: u64 = 1\nfix y: i8 = 2\nfix z = x + y", "conv.join"),
         (
-            "fix x: u8 = 1\nfix y: u16 = 2\nfix z = x & y",
+            "fn main() -> u8 { fix x: u64 = 1\nfix y: i8 = 2\nfix z = x + y\nreturn 0 }",
+            "conv.join",
+        ),
+        (
+            "fn main() -> u8 { fix x: u8 = 1\nfix y: u16 = 2\nfix z = x & y\nreturn 0 }",
             "width.same-type",
         ),
         (
-            "fix x: u8 = 1\nfix y = (x + 255) as u8",
+            "fn f(x: u8) -> void { fix y = (x + 255) as u8 }\nfn main() -> u8 { return 0 }",
             "expr.cast-handler",
         ),
     ] {
-        let source = format!("fix SMALL: u8 = 1\nfn main() -> u8 {{\n{body}\nreturn 0\n}}");
         let err = suz::compile(source.as_bytes()).unwrap_err();
         assert!(
             err.message().contains(&format!("[{rule}]")),
@@ -206,13 +217,12 @@ fn main() -> u8 {
         String::from_utf8(out.stderr).unwrap(),
         "info mixed.suz:13: 0.0,0.6,-2.0,3.5,0.0,0.0\n"
     );
-    for body in [
-        "fix n: i32 = 1\nfix f: f32 = 0.5\nfix bad = n + f",
-        "fix n: i64 = 1\nfix bad = n + 0.5",
-        "fix n: u32 = 1\nfix f: f32 = 0.5\nfix bad = n * 2 + f",
+    for source in [
+        "fn main() -> u8 {\nfix n: i32 = 1\nfix f: f32 = 0.5\nfix bad = n + f\nreturn 0\n}",
+        "fn main() -> u8 {\nfix n: i64 = 1\nfix bad = n + 0.5\nreturn 0\n}",
+        "fn g(n: u32) -> void {\nfix f: f32 = 0.5\nfix bad = n * 2 + f\n}\nfn main() -> u8 { return 0 }",
     ] {
-        let err = suz::compile(format!("fn main() -> u8 {{\n{body}\nreturn 0\n}}").as_bytes())
-            .unwrap_err();
+        let err = suz::compile(source.as_bytes()).unwrap_err();
         assert!(
             err.message().contains("[arith.mix]") || err.message().contains("[arith.store-float]"),
             "{err}"

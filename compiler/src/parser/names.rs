@@ -18,6 +18,17 @@ pub(crate) fn is_type_spelling(name: &str) -> bool {
     bytes.first().is_some_and(u8::is_ascii_uppercase) && bytes.iter().any(u8::is_ascii_lowercase)
 }
 
+pub(crate) fn is_value_spelling(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let first = bytes.first().copied().unwrap_or_default();
+    let separated = !name.ends_with('_') && !name.contains("__");
+    first.is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+        && separated
+}
+
 pub(super) fn check(shape: Shape, name: &str, location: Location) -> Result<(), Diagnostic> {
     let bytes = name.as_bytes();
     let first = bytes.first().copied().unwrap_or_default();
