@@ -53,12 +53,12 @@ pub struct Presentation {
     pub helps: Vec<Help>,
 }
 
-/// 選択された診断だけに元ソースの範囲を付ける。正常・警告なしの経路には追加走査をしない。
-/// ASTとトークンの通常格納サイズを増やさず、意味検査中にトークンを保持しない。
+/// 選択された診断だけに元ソースの範囲を付ける。字句解析を再実行しない。
 pub(crate) fn attach(
     bytes: &[u8],
     error: Option<&mut crate::Diagnostic>,
     warnings: &mut [crate::Warning],
+    spans: &[((usize, usize), usize)],
 ) {
     use std::collections::BTreeMap;
     let source = SourceFile::new("<input>", bytes);
@@ -80,14 +80,10 @@ pub(crate) fn attach(
     }
     // 字句が完成している場合は、推測ではなく実際のトークン長を利用する。
     // 不正な字句・UTF-8の場合は主位置の1スカラー値（不正バイトなら1バイト）を示す。
-    if let Ok(normalized) = crate::lexer::source::normalize(bytes)
-        && let Ok(tokens) = crate::lexer::lex(&normalized)
-    {
-        tokens.visit_tokens(&mut |token| {
-            if let Some(length) = locations.get_mut(&(token.line, token.column)) {
-                *length = token.span.len();
-            }
-        });
+    for &(location, length) in spans {
+        if let Some(selected) = locations.get_mut(&location) {
+            *selected = length;
+        }
     }
     let presentation = |line, column| {
         let start = source.offset(line, column)?;

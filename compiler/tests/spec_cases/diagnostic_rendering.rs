@@ -108,6 +108,157 @@ fn display_information_does_not_change_diagnostic_priority() {
         (broader.line, broader.column),
         (checked.line, checked.column)
     );
+    let files = [SourceFile::new("wide.suz", source)];
+    let renderer = Renderer {
+        sources: &files,
+        color: false,
+    };
+    assert_eq!(
+        renderer.diagnostic(&broader).lines().next(),
+        renderer.diagnostic(&checked).lines().next()
+    );
+    assert!(
+        renderer
+            .diagnostic(&broader)
+            .contains("1 | fn main() -> u8 {")
+    );
+}
+
+#[test]
+fn short_lines_and_windows_at_the_right_edge_use_the_available_width() {
+    for prefix in [
+        "a".repeat(48),
+        format!("\t{}", "日".repeat(24)),
+        "e\u{301}".repeat(100),
+    ] {
+        let text = format!("{prefix}X");
+        let files = [SourceFile::new("short", text.as_bytes())];
+        let output = Renderer {
+            sources: &files,
+            color: false,
+        }
+        .diagnostic(&diagnostic(
+            1,
+            text.chars().count(),
+            0,
+            prefix.len()..text.len(),
+        ));
+        assert!(
+            output.contains(&format!("1 | {}", text.replace('\t', "    "))),
+            "{output}"
+        );
+        assert!(!output.contains("..."), "{output}");
+    }
+    let text = format!("{}X", "a".repeat(200));
+    let files = [SourceFile::new("long", text.as_bytes())];
+    let output = Renderer {
+        sources: &files,
+        color: false,
+    }
+    .diagnostic(&diagnostic(1, 201, 0, 200..201));
+    assert!(
+        output.contains(&format!("1 | ... {}X\n", "a".repeat(119))),
+        "{output}"
+    );
+}
+
+#[test]
+fn headers_preserve_filenames_and_allowed_reasons() {
+    use std::{fs, process::Command};
+    let directory = crate::test_util::TemporaryDirectory::new();
+    for name in ["a\tb.suz", "❤️.suz", "a\u{200b}.suz"] {
+        let path = directory.0.join(name);
+        fs::write(
+            &path,
+            "fn main() -> u8 {\n return 1 + 2 allow [diagnostic.arithmetic: ok ❤️]\n}",
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+            .args([
+                "check",
+                "--color",
+                "never",
+                "--warn-unhandled-arithmetic",
+                "--log-allow",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            text.lines().next().unwrap(),
+            format!(
+                "{}:2:11: allowed: integer arithmetic has no 'or' handler [diagnostic.arithmetic] ok ❤️",
+                path.display()
+            )
+        );
+        let files = [SourceFile::new(name, b"x")];
+        let mut error = diagnostic(1, 1, 0, 0..1);
+        error.related.push(diagnostic(1, 1, 0, 0..1));
+        assert!(
+            Renderer {
+                sources: &files,
+                color: false
+            }
+            .diagnostic(&error)
+            .contains(&format!("  note: {name}:1:1:"))
+        );
+    }
+}
+
+#[test]
+fn forced_color_does_not_rewrite_clang_or_program_output() {
+    use std::{fs, process::Command};
+    let directory = crate::test_util::TemporaryDirectory::new();
+    let input = directory.0.join("input.suz");
+    let environment = directory.0.join("env.c");
+    fs::write(&input, "fn main() -> u8 { log info \"trigger\"\nreturn 7 }").unwrap();
+    fs::write(&environment, "#error external_diagnostic\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .args(["build", "--color", "always", "--env"])
+        .arg(&environment)
+        .arg(&input)
+        .arg("-o")
+        .arg(directory.0.join("program"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("error: external_diagnostic"), "{text}");
+    assert!(
+        !text.contains('\x1b') && !text.contains("input.suz:"),
+        "{text}"
+    );
+    fs::write(
+        &environment,
+        r#"#include "suz_env.h"
+#include <stdio.h>
+#include <stdlib.h>
+void *suz_env_alloc(size_t size) { return malloc(size); }
+void suz_env_free(void *ptr) { free(ptr); }
+void suz_env_log(suz_log_level level, const char *s, size_t n) {
+    (void)level; (void)s; (void)n;
+    static int written;
+    if (written) return;
+    written = 1;
+    fputs("stdout\t❤️\n", stdout);
+    fputs("stderr\033[32mraw\033[0m\n", stderr);
+}
+_Noreturn void suz_env_panic(void) { exit(101); }
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .args(["run", "--color", "always", "--env"])
+        .arg(&environment)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert_eq!(output.stdout, "stdout\t❤️\n".as_bytes());
+    assert_eq!(output.stderr, b"stderr\x1b[32mraw\x1b[0m\n");
 }
 
 fn diagnostic(

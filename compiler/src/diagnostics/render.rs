@@ -1,8 +1,8 @@
 //! 共通診断表示。位置番号はソースのスカラー列、下線だけは表示セル幅で計算する。
 
+use super::source::visible;
 use super::{Applicability, Presentation, SourceFile, SourceId, Span};
 use std::fmt::Write;
-use unicode_width::UnicodeWidthChar;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorChoice {
@@ -101,10 +101,9 @@ impl Renderer<'_> {
         let name = self
             .sources
             .get(file.0)
-            .map(|s| safe(s.name))
+            .map(|s| s.name.to_owned())
             .unwrap_or_else(|| format!("<source:{}>", file.0));
         let located = line != 0 && column != 0 && presentation.is_none_or(|p| p.file.is_some());
-        let message = safe(message);
         let line = if level == "note" {
             if located {
                 format!("  note: {name}:{line}:{column}: {message}")
@@ -181,8 +180,7 @@ impl Renderer<'_> {
                 writeln!(
                     out,
                     "    {}:{line}:{column}-{end_line}:{end_column}: replace with {:?}",
-                    safe(source.name),
-                    edit.replacement
+                    source.name, edit.replacement
                 )
                 .unwrap();
             }
@@ -227,35 +225,7 @@ impl Renderer<'_> {
         let focus = focus
             .filter(|v| *v >= start && *v <= end)
             .unwrap_or(span.range.start.clamp(start, end));
-        let mut units = std::collections::VecDeque::new();
-        let (mut at, mut cell) = (start, 0);
-        while at < end {
-            let (ch, len) = super::source::scalar(&source.bytes[at..end]).unwrap();
-            let (text, width) = match ch {
-                Some('\t') => {
-                    let width = 4 - cell % 4;
-                    (" ".repeat(width), width)
-                }
-                Some(ch) if !visible(ch) => {
-                    let text = format!("\\u{{{:x}}}", ch as u32);
-                    let width = text.len();
-                    (text, width)
-                }
-                Some(ch) => (ch.to_string(), ch.width().unwrap_or(1)),
-                None => (format!("\\x{:02x}", source.bytes[at]), 4),
-            };
-            units.push_back((at, at + len, cell, width, text));
-            cell += width;
-            at += len;
-            if at <= focus {
-                while units.len() > 128 || units.front().is_some_and(|unit| cell - unit.2 > 40) {
-                    units.pop_front();
-                }
-            } else if units.len() >= 256 || units.front().is_some_and(|unit| cell - unit.2 >= 120) {
-                break;
-            }
-        }
-        let units: Vec<_> = units.into_iter().collect();
+        let (units, cell) = source.window_units(line, focus);
         let point = units.partition_point(|unit| unit.1 <= focus);
         let focus_cell = units.get(point).map_or(cell, |unit| unit.2);
         let mut left = point;
@@ -275,21 +245,36 @@ impl Renderer<'_> {
             left = point;
             right = (point + 1).min(units.len());
         }
+        // 行末まで届いた場合は余った予算を左へ使う。短い行は全文を引用する。
+        if right == units.len() && units.last().is_none_or(|unit| unit.1 == end) {
+            while left > 0 && right - left < 256 && cell - units[left - 1].2 <= 120 {
+                left -= 1;
+            }
+        }
         let origin = units.get(left).map_or(cell, |unit| unit.2);
-        let prefix = if left > 0 || units.first().is_some_and(|unit| unit.0 > start) {
+        let prefix = if units.get(left).is_some_and(|unit| unit.0 > start) {
             "... "
         } else {
             ""
         };
-        let suffix = if right < units.len() || at < end {
+        let suffix = if units
+            .get(right.saturating_sub(1))
+            .is_some_and(|unit| unit.1 < end)
+        {
             " ..."
         } else {
             ""
         };
-        let text: String = units[left..right]
-            .iter()
-            .map(|unit| unit.4.as_str())
-            .collect();
+        let mut text = String::new();
+        for unit in &units[left..right] {
+            let (ch, _) = super::source::scalar(&source.bytes[unit.0..unit.1]).unwrap();
+            match ch {
+                Some('\t') => text.push_str(&" ".repeat(unit.3)),
+                Some(ch) if !visible(ch) => write!(text, "\\u{{{:x}}}", ch as u32).unwrap(),
+                Some(ch) => text.push(ch),
+                None => write!(text, "\\x{:02x}", source.bytes[unit.0]).unwrap(),
+            }
+        }
         writeln!(out, "{:>gutter$} | {prefix}{text}{suffix}", line + 1).unwrap();
         let start_cell = units
             .iter()
@@ -300,7 +285,9 @@ impl Renderer<'_> {
             .take_while(|unit| unit.0 < span.range.end.min(end))
             .last()
             .map_or(start_cell, |unit| unit.2 + unit.3);
-        let window_end = units.get(right).map_or(cell, |unit| unit.2);
+        let window_end = units
+            .get(right.saturating_sub(1))
+            .map_or(origin, |unit| unit.2 + unit.3);
         let marker_start = start_cell.clamp(origin, window_end);
         let marker_end = end_cell.clamp(marker_start, window_end);
         let indent = prefix.len() + marker_start - origin;
@@ -323,15 +310,6 @@ impl Renderer<'_> {
 
 fn valid(source: &SourceFile<'_>, span: &Span) -> bool {
     span.range.start <= span.range.end && span.range.end <= source.bytes.len()
-}
-
-// 制御列・絵文字の結合制御は可視化し、端末による不可視の位置移動を防ぐ。
-// 通常の結合文字はそのまま表示し、Unicodeのスカラー幅を使う。
-fn visible(ch: char) -> bool {
-    !ch.is_control()
-        && !matches!(ch as u32,
-        0x061c | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f |
-        0xfe0e..=0xfe0f | 0xfeff | 0x1f3fb..=0x1f3ff | 0xe0000..=0xe007f)
 }
 
 fn safe(text: &str) -> String {

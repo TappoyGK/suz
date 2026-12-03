@@ -309,10 +309,13 @@ fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    let mut result = analyze_inner(bytes, options);
+    let mut spans = Vec::new();
+    let mut result = analyze_inner(bytes, options, &mut spans);
     match &mut result {
-        Err(error) => diagnostics::attach(bytes, Some(error), &mut []),
-        Ok((_, warnings)) if !warnings.is_empty() => diagnostics::attach(bytes, None, warnings),
+        Err(error) => diagnostics::attach(bytes, Some(error), &mut [], &spans),
+        Ok((_, warnings)) if !warnings.is_empty() => {
+            diagnostics::attach(bytes, None, warnings, &spans)
+        }
         _ => {}
     }
     result
@@ -321,9 +324,11 @@ fn analyze(
 fn analyze_inner(
     bytes: &[u8],
     options: &CompilationOptions,
+    spans: &mut Vec<((usize, usize), usize)>,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
     let source = lexer::source::normalize(bytes)?;
     let tokens = lexer::lex(&source)?;
+    tokens.visit_tokens(&mut |token| spans.push(((token.line, token.column), token.span.len())));
     let program = parser::parse(&tokens)?;
     // ASTは必要な名前や値を所有している。検査中にトークン列を保持しない。
     drop(tokens);

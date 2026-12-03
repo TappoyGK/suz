@@ -78,12 +78,13 @@ pub fn run() -> Result<Outcome> {
             })?;
             let source_name = options.input.display().to_string();
             let sources = std::cell::OnceCell::new();
+            let color = options.color.enabled(
+                io::stderr().is_terminal(),
+                std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()),
+            );
             let renderer = || suz::diagnostics::Renderer {
                 sources: sources.get_or_init(|| [suz::diagnostics::SourceFile::new(&source_name, &bytes)]),
-                color: options.color.enabled(
-                    io::stderr().is_terminal(),
-                    std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()),
-                ),
+                color,
             };
             let diagnostic = |error: suz::Diagnostic| match error.kind {
                 suz::ErrorKind::InvalidSource => Failure {
