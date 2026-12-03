@@ -37,8 +37,16 @@ pub(super) fn check(program: &Program, failures: &ParseFailures) {
         .chain(program.ranges.iter().map(|d| (&d.name, d.location)))
         .chain(program.fnshapes.iter().map(|d| (&d.name, d.location)))
         .chain(program.need_groups.iter().map(|d| (&d.name, d.location)))
-        .map(|(name, location)| (name.clone(), location))
-        .collect();
+        .fold(
+            BTreeMap::<String, Location>::new(),
+            |mut names, (name, location)| {
+                names
+                    .entry(name.clone())
+                    .and_modify(|first| *first = (*first).min(location))
+                    .or_insert(location);
+                names
+            },
+        );
     let mut names = Names {
         failures,
         globals,

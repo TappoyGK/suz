@@ -4,6 +4,185 @@
 
 警告設定は `--warn-unhandled-arithmetic`、強制設定は `--deny-unhandled-arithmetic`。
 
+### diag-067 括弧付き引数の型不一致は外側の式の先頭を指す
+- 主根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[type.expected]` 2:35
+
+```suz
+fn take(value: u8) -> u8 { return value }
+fn main() -> u8 { return take(    ((true))) }
+```
+
+### diag-068 メソッドの所有型が不正でも構文違反を先に報告する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:32
+
+```suz
+fn Missing.read() -> u8 { return 0 }
+fn main() -> u8 { fix broken = }
+```
+
+### diag-069 禁止した演算子の定義でも本体の構文を検査する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:52
+
+```suz
+struct Item { value: u8 }
+fn Item.==(other: Item) -> bool { fix broken =     }
+fn main() -> u8 { return 0 }
+```
+
+### diag-064 不正なUTF-8より前の不正文字を報告する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:1
+
+**入力図：**
+
+```text
+$ <FF><EOF>
+```
+
+**保存用のバイト列（16進数）：**
+
+```text
+24 20 ff
+```
+
+### diag-065 単独のCRより前の不正文字を報告する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:1
+
+**入力図：**
+
+```text
+$ <CR><EOF>
+```
+
+**保存用のバイト列（16進数）：**
+
+```text
+24 20 0d
+```
+
+### diag-066 不正バイトによる切断を文字列の閉じ忘れと扱わない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[src.encoding]` 1:3
+
+**入力図：**
+
+```text
+"a<FF>"<EOF>
+```
+
+**保存用のバイト列（16進数）：**
+
+```text
+22 61 ff 22
+```
+
+### diag-062 代入後の値が未確定でも宣言済みの型を失わない
+- 主根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[type.expected]` 4:22
+
+```suz
+fn first() -> void {
+    var value: u8 = 0
+    value = BROKEN
+    fix next: bool = value
+}
+fix BROKEN: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-063 初期値が未確定でも明示した型の不一致は独立に検査する
+- 主根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[type.expected]` 3:22
+
+```suz
+fn first() -> void {
+    fix value: u8 = BROKEN
+    fix next: bool = value
+}
+fix BROKEN: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-060 不正な定数の参照後も独立した本体違反を検査する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[type.expected]` 3:20
+
+```suz
+fn first() -> void {
+    fix value = BROKEN
+    fix flag: u8 = true
+}
+fix BROKEN: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-061 初期値が未確定の局所名から派生診断を作らない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 5:18
+
+```suz
+fn first() -> void {
+    fix value = BROKEN
+    fix next: u8 = value
+}
+fix BROKEN: u8 = false
+fn main() -> u8 { return 0 }
+```
+
+### diag-059 範囲演算子の空白違反と不正文字を主位置で選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[for.range-spacing]` 2:16
+
+```suz
+fn main() -> u8 {
+    for i in 0 ..<1 {}
+    $
+    return 0
+}
+```
+
+### diag-056 要求一覧の循環より構文違反を優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+```suz
+fn first() -> void { fix x = }
+needs Cycle[T] {
+    Cycle[T]
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-057 局所名の重複と要求一覧の循環を主位置で選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[decl.duplicate]` 3:9
+
+```suz
+fn first() -> void {
+    fix value = 0
+    fix value = 1
+}
+needs Cycle[T] {
+    Cycle[T]
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-058 循環する要求一覧も構文を検査する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[generic.needs-group]` 2:14
+
+```suz
+needs Cycle[T] {
+    Cycle[T] junk
+}
+fn main() -> u8 { return 0 }
+```
+
 ### diag-053 関数型の先行収集より構文違反の主位置を優先する
 - 主根拠：`[diagnostic.selection]`
 - 結果：コンパイルエラー `[syntax.grammar]` 1:30

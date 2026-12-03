@@ -58,7 +58,8 @@ pub(super) fn scan(
             column,
             ErrorKind::InvalidSource,
             crate::diagnostic!("allow.item", "unclosed allow item"),
-        ));
+        )
+        .incomplete(true));
     }
-    Err(invalid())
+    Err(invalid().incomplete(true))
 }

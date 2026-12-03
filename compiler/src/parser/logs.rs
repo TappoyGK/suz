@@ -85,7 +85,7 @@ impl Parser<'_, '_> {
             if let TemplatePart::Value(value) = part
                 && !readable(value)
             {
-                return Err(value.location.error(
+                return Err(value.start_location().error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "output.embed-value",

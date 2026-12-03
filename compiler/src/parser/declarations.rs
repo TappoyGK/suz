@@ -13,6 +13,7 @@ pub(super) fn names(program: &Program, failures: &ParseFailures) {
     declarations.extend(program.ranges.iter().map(|d| (&d.name, d.location)));
     declarations.extend(program.structs.iter().map(|d| (&d.name, d.location)));
     declarations.extend(program.fnshapes.iter().map(|d| (&d.name, d.location)));
+    declarations.extend(program.need_groups.iter().map(|d| (&d.name, d.location)));
     declarations.extend(program.bindings.iter().map(|d| (&d.name, d.location)));
     declarations.extend(
         program

@@ -145,7 +145,7 @@ fn main() -> u8 {
 
 ### flow-075 型に依存する判定を保留して外側の演算を検査する
 - 主根拠：`[num.fn-check-judge]`
-- 結果：コンパイルエラー `[expr.operator-types]` 2:35
+- 結果：コンパイルエラー `[expr.operator-types]` 2:33
 
 300が収まるかは具体型に依存するため保留する。その式とboolの加算はどの具体型でもできないため、本体で診断する。
 
@@ -654,7 +654,7 @@ fn main() -> u8 {
 
 ### generic-017 要求一覧を循環させない
 - 主根拠：`[generic.needs-expand]`
-- 結果：コンパイルエラー `[generic.needs-expand]` 1:1
+- 結果：コンパイルエラー `[generic.needs-expand]` 1:7
 
 ```suz
 needs Cycle[T] {
@@ -709,7 +709,7 @@ fn main() -> u8 {
 
 ### generic-021 名前付き型引数と匿名汎用を混ぜない
 - 主根拠：`[generic.numeric-existing]`
-- 結果：コンパイルエラー `[generic.numeric-existing]` 1:32
+- 結果：コンパイルエラー `[generic.numeric-existing]` 1:29
 
 ```suz
 fn mix[T](value: T, number: int) -> T { return value }

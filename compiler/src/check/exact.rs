@@ -113,10 +113,13 @@ fn declared_operation(expr: &Expression, bindings: &Scope) -> bool {
 fn build<const DECLARED_OPERATIONS: bool>(
     expr: &Expression,
     bindings: &Scope,
+    operator_location: Option<Location>,
 ) -> Result<Exact, Diagnostic> {
     let location = expr.location;
     let (kind, range) = match &expr.kind {
-        ExpressionKind::Group(e) => return build::<DECLARED_OPERATIONS>(e, bindings),
+        ExpressionKind::Group(e) => {
+            return build::<DECLARED_OPERATIONS>(e, bindings, operator_location);
+        }
         ExpressionKind::ArrayReduction(_) => {
             return super::arrays::reduction::build_exact(expr, bindings);
         }
@@ -127,7 +130,7 @@ fn build<const DECLARED_OPERATIONS: bool>(
         ExpressionKind::Negate(e)
             if !DECLARED_OPERATIONS || !declared_operation(expr, bindings) =>
         {
-            let e = build::<DECLARED_OPERATIONS>(e, bindings)?;
+            let e = build::<DECLARED_OPERATIONS>(e, bindings, Some(location))?;
             let range = e.range.map(|r| Range {
                 min: r.max.neg(),
                 max: r.min.neg(),
@@ -139,8 +142,8 @@ fn build<const DECLARED_OPERATIONS: bool>(
             left,
             right,
         } if is_operator(expr) && (!DECLARED_OPERATIONS || !declared_operation(expr, bindings)) => {
-            let left = build::<DECLARED_OPERATIONS>(left, bindings)?;
-            let right = build::<DECLARED_OPERATIONS>(right, bindings)?;
+            let left = build::<DECLARED_OPERATIONS>(left, bindings, Some(location))?;
+            let right = build::<DECLARED_OPERATIONS>(right, bindings, Some(location))?;
             let range = if left.domains.is_some() || right.domains.is_some() {
                 None
             } else {
@@ -157,7 +160,12 @@ fn build<const DECLARED_OPERATIONS: bool>(
         _ => {
             let value = super::expression::expression(expr, None, bindings)?;
             if !value.ty.is_integer() {
-                return Err(location.error(
+                let primary = if matches!(value.ty, Type::Float(_)) {
+                    expr.start_location()
+                } else {
+                    operator_location.unwrap_or_else(|| expr.start_location())
+                };
+                return Err(primary.error(
                     ErrorKind::InvalidSource,
                     if matches!(value.ty, Type::Float(_)) {
                         crate::diagnostic!(
@@ -278,9 +286,9 @@ pub(super) fn check(
     let exact = if bindings.has_operator_methods
         || (bindings.named.type_arguments.is_none() && !bindings.named.needs.is_empty())
     {
-        build::<true>(expr, bindings)?
+        build::<true>(expr, bindings, None)?
     } else {
-        build::<false>(expr, bindings)?
+        build::<false>(expr, bindings, None)?
     };
     if exact.range.is_none() && !handled {
         return Err(exact.location.error(

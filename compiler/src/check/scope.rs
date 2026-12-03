@@ -173,8 +173,10 @@ pub(super) struct Scope {
     pub uncaptured: std::collections::BTreeSet<String>,
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
     pub constants: Rc<BTreeMap<String, Binding>>,
-    /// 初期値を確定できなかった定数。利用箇所で型や値を仮定せず、元の違反を返す。
+    /// 値を確定できなかった束縛。利用箇所で値を仮定せず、元の違反を返す。
     pub invalid_constants: Rc<BTreeMap<String, crate::Diagnostic>>,
+    /// 値が未確定でも、明示注釈や既存の束縛から独立に分かる型。
+    pub unavailable_types: Rc<BTreeMap<String, Type>>,
     /// 上下限を確定できなかった値域。仮の上下限を意味検査へ渡さない。
     pub invalid_ranges: Rc<BTreeMap<usize, crate::Diagnostic>>,
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
@@ -223,6 +225,7 @@ impl Scope {
             uncaptured: Default::default(),
             constants: self.constants.clone(),
             invalid_constants: self.invalid_constants.clone(),
+            unavailable_types: self.unavailable_types.clone(),
             invalid_ranges: self.invalid_ranges.clone(),
             enums: self.enums.clone(),
             enum_names: self.enum_names.clone(),
@@ -269,6 +272,7 @@ impl Scope {
             .get(name)
             .or_else(|| self.constants.get(name))
             .map(|b| b.ty)
+            .or_else(|| self.unavailable_types.get(name).copied())
     }
     #[inline(never)]
     pub fn get(&self, name: &str) -> Option<Binding> {
@@ -532,6 +536,7 @@ impl Default for Scope {
             uncaptured: Default::default(),
             constants: Rc::default(),
             invalid_constants: Rc::default(),
+            unavailable_types: Rc::default(),
             invalid_ranges: Rc::default(),
             enums: Rc::default(),
             enum_names: Rc::default(),

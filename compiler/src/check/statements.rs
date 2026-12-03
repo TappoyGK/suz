@@ -14,6 +14,8 @@ use crate::{
     ast::{Location, Statement, Type},
 };
 
+mod recovery;
+
 #[derive(Clone)]
 pub(super) struct Binding {
     pub(super) constant: Option<CheckedExpression>,
@@ -89,9 +91,15 @@ pub(super) fn check_statements(
     };
     let saved_loop = context.bindings.loop_depth;
     context.bindings.loop_depth = loop_depth;
-    let result = input
-        .iter()
-        .try_for_each(|statement| check_statement(statement, &mut context));
+    let result = if context.bindings.invalid_constants.is_empty()
+        && context.bindings.invalid_ranges.is_empty()
+    {
+        input
+            .iter()
+            .try_for_each(|statement| check_statement(statement, &mut context))
+    } else {
+        recovery::check(input, &mut context)
+    };
     context.bindings.loop_depth = saved_loop;
     result?;
     Ok(context.output)
@@ -812,6 +820,11 @@ fn check_assign(
         unreachable!("matching statement handler")
     };
 
+    if !context.bindings.contains_key(name)
+        && let Some(error) = context.bindings.invalid_constants.get(name)
+    {
+        return Err(error.clone());
+    }
     let binding = context.bindings.get(name).ok_or_else(|| {
         location.error(
             ErrorKind::InvalidSource,

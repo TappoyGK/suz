@@ -105,7 +105,7 @@ impl Parser<'_, '_> {
             self.pending_needs.push((start, self.cursor));
         }
         if !self.token().kind.is_newline() {
-            return Err(self.error(
+            self.failures.record_syntax(self.error(
                 ErrorKind::InvalidSource,
                 if is_contract {
                     crate::diagnostic!(
@@ -119,11 +119,12 @@ impl Parser<'_, '_> {
                     )
                 },
             ));
+            return Ok(());
         }
         self.cursor += 1;
         while self.token().kind.is_newline() {
             if self.token().kind == Kind::BlankLine {
-                return Err(self.error(
+                self.failures.record_syntax(self.error(
                     ErrorKind::InvalidSource,
                     if is_contract {
                         crate::diagnostic!(
@@ -141,7 +142,7 @@ impl Parser<'_, '_> {
             self.cursor += 1;
         }
         if self.token().kind == Kind::End {
-            return Err(self.error(
+            self.failures.record_syntax(self.error(
                 ErrorKind::InvalidSource,
                 if is_contract {
                     crate::diagnostic!("contract.decl", "a contract must precede its declaration")
@@ -210,22 +211,28 @@ impl Parser<'_, '_> {
         for (start, end) in std::mem::take(&mut self.pending_needs) {
             self.cursor = start + 1;
             if self.token().kind != Kind::Keyword("needs") {
-                return Err(self.error(
+                self.failures.record_syntax(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "syntax.grammar",
                         "expected 'needs', 'expects', or 'ensures'"
                     ),
                 ));
+                continue;
             }
             self.cursor += 1;
             if self.type_parameters.is_empty() {
-                return Err(self.error(
+                self.failures.record(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("generic.needs", "this declaration has no type parameters"),
                 ));
             }
-            self.need_item(end, &mut needs)?;
+            if let Err(error) = self.need_item(end, &mut needs) {
+                if error.rule() == "src.nesting-limit" {
+                    return Err(error);
+                }
+                self.failures.record_syntax(error);
+            }
         }
         self.cursor = saved;
         Ok(needs.into_vec())
@@ -241,7 +248,9 @@ impl Parser<'_, '_> {
             .get(self.cursor + 1)
             .is_some_and(|t| t.kind == Kind::Symbol(":"))
         {
-            needs.insert(self.direct_need(end)?);
+            if let Some(need) = self.direct_need(end)? {
+                needs.insert(need);
+            }
         } else {
             for need in self.named_need(end)? {
                 needs.insert(need);
@@ -250,7 +259,10 @@ impl Parser<'_, '_> {
         Ok(())
     }
 
-    fn direct_need(&mut self, end: usize) -> Result<crate::ast::generics::Need, Diagnostic> {
+    fn direct_need(
+        &mut self,
+        end: usize,
+    ) -> Result<Option<crate::ast::generics::Need>, Diagnostic> {
         use super::FixedToken;
         use crate::ast::{
             IntegerType, Type,
@@ -263,19 +275,16 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("generic.needs", "a requirement targets a type parameter"),
             ));
         };
-        let parameter = self
-            .type_parameters
-            .iter()
-            .position(|p| p.name == target)
-            .ok_or_else(|| {
-                self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "generic.needs",
-                        "'{target}' is not a type parameter of this declaration"
-                    ),
-                )
-            })?;
+        let parameter = self.type_parameters.iter().position(|p| p.name == target);
+        if parameter.is_none() {
+            self.failures.record(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.needs",
+                    "'{target}' is not a type parameter of this declaration"
+                ),
+            ));
+        }
         self.cursor += 1;
         self.expect(FixedToken::Symbol(":"))?;
         let operation = match self.token().kind {
@@ -324,7 +333,7 @@ impl Parser<'_, '_> {
         };
         let parameters = self.list(Self::type_atom)?;
         if parameters.contains(&Type::Void) {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.void", "parameters cannot have type void"),
             ));
@@ -354,12 +363,15 @@ impl Parser<'_, '_> {
                 result != Type::Void
             };
             if !valid_arity || (!valid_result && result != Type::Unresolved) || !errors.is_empty() {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("generic.needs", "invalid operator requirement signature"),
                 ));
             }
         }
+        let Some(parameter) = parameter else {
+            return Ok(None);
+        };
         let need = Need {
             definition: location,
             parameter,
@@ -369,7 +381,7 @@ impl Parser<'_, '_> {
             errors,
             location,
         };
-        Ok(need)
+        Ok(Some(need))
     }
 }
 

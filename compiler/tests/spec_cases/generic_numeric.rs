@@ -528,7 +528,7 @@ fn generic_check_reports_symbolic_types_and_preserves_ordinary_error_order() {
 #[test]
 fn generic_deferred_rules_do_not_hide_independent_expression_errors() {
     for (body, rule) in [
-        ("fix k = (n +% 300) + @true", "expr.operator-types"),
+        ("fix k = (n +% 300) @+ true", "expr.operator-types"),
         ("fix k = g(n +% 300, @true)", "type.expected"),
         (
             "fix k = ifexpr n == 0 { n +% 300 } else { @true }",

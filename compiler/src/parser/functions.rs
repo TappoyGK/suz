@@ -275,6 +275,7 @@ impl Parser<'_, '_> {
             }
             layers.push((readonly, nilable));
         }
+        let type_location = self.location();
         let mut ty = if self.token().kind == Kind::Keyword("soa") {
             self.cursor += 1;
             self.array_type(true)?
@@ -289,7 +290,7 @@ impl Parser<'_, '_> {
             self.type_leaf()?
         };
         if !self.type_parameters.is_empty() && ty.generic() {
-            self.failures.record(self.error(
+            self.failures.record(type_location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "generic.numeric-existing",
@@ -503,15 +504,16 @@ impl Parser<'_, '_> {
                         .contains_key(owner_name)
                         .then_some(Type::Unresolved)
                 })
-                .ok_or_else(|| {
-                    location.error(
+                .unwrap_or_else(|| {
+                    self.failures.record(location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "method.target-type",
                             "methods require a struct or enum declared in this source"
                         ),
-                    )
-                })?;
+                    ));
+                    Type::Unresolved
+                });
             let owner_token = &self.tokens[self.cursor - 1];
             let separator = self.token();
             self.cursor += 1;
@@ -557,14 +559,15 @@ impl Parser<'_, '_> {
                     };
                     (op, Some(symbol))
                 }
-                Kind::Symbol("==" | "!=") => {
-                    return Err(self.error(
+                Kind::Symbol(op @ ("==" | "!=")) => {
+                    self.failures.record(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "operator.no-equality",
                             "equality operators cannot be defined"
                         ),
                     ));
+                    (op, Some(if op == "==" { "==" } else { "!=" }))
                 }
                 _ => {
                     return Err(self.error(

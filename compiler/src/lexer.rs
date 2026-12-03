@@ -5,6 +5,7 @@
 
 use crate::{Diagnostic, ErrorKind};
 mod reasons;
+pub(crate) mod source;
 pub(crate) mod templates;
 mod unicode_display;
 use std::ops::Range;
@@ -140,7 +141,7 @@ fn valid_digit_separators(text: &str) -> bool {
     })
 }
 
-fn number(rest: &str) -> Result<(Kind<'_>, usize), crate::DiagnosticMessage> {
+fn number(rest: &str) -> Result<(Kind<'_>, usize), (crate::DiagnosticMessage, bool)> {
     let integer_end = rest
         .bytes()
         .take_while(|b| b.is_ascii_digit() || *b == b'_')
@@ -168,31 +169,40 @@ fn number(rest: &str) -> Result<(Kind<'_>, usize), crate::DiagnosticMessage> {
                 .take_while(|b| b.is_ascii_digit() || **b == b'_')
                 .count();
             if start == end {
-                return Err(crate::diagnostic!(
-                    "lit.float",
-                    "a floating-point exponent requires digits"
+                return Err((
+                    crate::diagnostic!("lit.float", "a floating-point exponent requires digits"),
+                    end == bytes.len(),
                 ));
             }
         }
         if !valid_digit_separators(&rest[..end]) {
-            return Err(crate::diagnostic!(
-                "lit.float",
-                "a floating-point separator must be a single underscore between digits"
+            return Err((
+                crate::diagnostic!(
+                    "lit.float",
+                    "a floating-point separator must be a single underscore between digits"
+                ),
+                incomplete_separator(rest, end),
             ));
         }
         return Ok((Kind::Float(&rest[..end]), end));
     }
     let text = &rest[..end];
     if !valid_digit_separators(text) {
-        return Err(crate::diagnostic!(
-            "lit.integer",
-            "an integer separator must be a single underscore between digits"
+        return Err((
+            crate::diagnostic!(
+                "lit.integer",
+                "an integer separator must be a single underscore between digits"
+            ),
+            incomplete_separator(rest, end),
         ));
     }
     if bytes.get(end) == Some(&b'e') {
-        return Err(crate::diagnostic!(
-            "lit.float",
-            "a floating-point exponent requires a decimal point"
+        return Err((
+            crate::diagnostic!(
+                "lit.float",
+                "a floating-point exponent requires a decimal point"
+            ),
+            false,
         ));
     }
     // 範囲演算子と名前によるフィールド参照を、数値から分離する。
@@ -201,12 +211,23 @@ fn number(rest: &str) -> Result<(Kind<'_>, usize), crate::DiagnosticMessage> {
             .get(end + 1)
             .is_some_and(|next| *next == b'.' || next.is_ascii_alphabetic() || *next == b'_')
     {
-        return Err(crate::diagnostic!(
-            "lit.float",
-            "a decimal point requires digits on both sides"
+        return Err((
+            crate::diagnostic!("lit.float", "a decimal point requires digits on both sides"),
+            end + 1 == bytes.len(),
         ));
     }
     Ok((Kind::Integer(text), end))
+}
+
+// 切断点に数字が続けば成立する末尾の区切りだけを、未完として扱う。
+fn incomplete_separator(rest: &str, end: usize) -> bool {
+    end == rest.len()
+        && rest.ends_with('_')
+        && rest
+            .as_bytes()
+            .get(end.wrapping_sub(2))
+            .is_some_and(u8::is_ascii_digit)
+        && valid_digit_separators(&rest[..end - 1])
 }
 
 fn can_end_operand(kind: Option<Kind<'_>>) -> bool {
@@ -362,8 +383,9 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
                 continue;
             }
             '\\' => {
-                let (value, length) = char_literal(rest)
-                    .map_err(|message| error(line, column, ErrorKind::InvalidSource, message))?;
+                let (value, length) = char_literal(rest).map_err(|(message, incomplete)| {
+                    error(line, column, ErrorKind::InvalidSource, message).incomplete(incomplete)
+                })?;
                 tokens.push(Token {
                     kind: Kind::Char(value),
                     line,
@@ -401,7 +423,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
                         column,
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("ffi.header", "unterminated header name"),
-                    ));
+                    )
+                    .incomplete(true));
                 };
                 let header = &rest[1..end + 1];
                 if header.is_empty()
@@ -470,8 +493,9 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
                 (kind, length)
             }
         } else if ch.is_ascii_digit() {
-            number(rest)
-                .map_err(|message| error(line, column, ErrorKind::InvalidSource, message))?
+            number(rest).map_err(|(message, incomplete)| {
+                error(line, column, ErrorKind::InvalidSource, message).incomplete(incomplete)
+            })?
         } else if ch == '.' && rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
             return Err(error(
                 line,
@@ -498,6 +522,26 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
                 ),
             ));
         };
+        if matches!(kind, Kind::Symbol("..<" | "..=")) {
+            // 後の不正文字より前の空白違反を先に選ぶ。入力の端は空白ではない。
+            let touches_left = tokens.last().map_or(offset == 0, |previous| {
+                !previous.kind.is_newline() && previous.span.end == offset
+            });
+            let following = &source[offset + length..];
+            let touches_right =
+                !following.starts_with([' ', '\t', '\n']) && !following.starts_with("//");
+            if !touches_left || !touches_right {
+                return Err(error(
+                    line,
+                    column,
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "for.range-spacing",
+                        "range bounds must touch the range operator"
+                    ),
+                ));
+            }
+        }
         continuation = continues_line(kind, tokens.last().map(|token| token.kind));
         match kind {
             Kind::Symbol("(" | "[" | "{") => {
@@ -531,39 +575,11 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
         column,
         span: offset..offset,
     });
-    for (index, token) in tokens.iter().enumerate() {
-        if matches!(token.kind, Kind::Symbol("..<" | "..=")) {
-            // 入力の端は空白ではない。単独で解析する補間式でも、
-            // 境界値の欠落は構文解析側で構文エラーにする。
-            let touches_left = if index == 0 {
-                token.span.start == 0
-            } else {
-                !matches!(
-                    tokens[index - 1].kind,
-                    Kind::Newline | Kind::BlankLine | Kind::End
-                ) && tokens[index - 1].span.end == token.span.start
-            };
-            let touches_right = tokens
-                .get(index + 1)
-                .is_some_and(|next| !next.kind.is_newline() && next.span.start == token.span.end);
-            if !touches_left || !touches_right {
-                return Err(error(
-                    token.line,
-                    token.column,
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "for.range-spacing",
-                        "range bounds must touch the range operator"
-                    ),
-                ));
-            }
-        }
-    }
     Ok(tokens)
 }
 
 // リテラルの解析を、実行時の文字列から構造体への変換と共有する。
-pub(crate) fn char_literal(input: &str) -> Result<(u32, usize), crate::DiagnosticMessage> {
+pub(crate) fn char_literal(input: &str) -> Result<(u32, usize), (crate::DiagnosticMessage, bool)> {
     unsafe extern "C" {
         fn suz_parse_char_literal_status(
             bytes: *const u8,
@@ -583,6 +599,14 @@ pub(crate) fn char_literal(input: &str) -> Result<(u32, usize), crate::Diagnosti
             &mut consumed,
         )
     };
+    let incomplete = input == "\\"
+        || input.strip_prefix("\\u{").is_some_and(|digits| {
+            digits.len() <= 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
+        })
+        || (status == 7
+            && ["nul", "tab", "newline", "return", "space"]
+                .iter()
+                .any(|name| name.starts_with(&input[1..]) && name.len() > input.len() - 1));
     match status {
         0 => Ok((value, consumed as usize)),
         2 => Err(crate::diagnostic!(
@@ -613,7 +637,7 @@ pub(crate) fn char_literal(input: &str) -> Result<(u32, usize), crate::Diagnosti
             "char.literal",
             "expected one Unicode scalar in a character literal"
         )),
-    }
+    }.map_err(|message| (message, incomplete))
 }
 
 /// 値を文字リテラルの形で表示する（`[lit.display]`）。

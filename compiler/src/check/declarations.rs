@@ -512,6 +512,14 @@ impl Resolver<'_> {
                 self.visiting.remove(name);
                 std::rc::Rc::make_mut(&mut self.bindings.invalid_constants)
                     .insert(name.to_owned(), error.clone());
+                if let Some(annotation) = declaration.annotation
+                    && let Ok(ty) = self
+                        .bindings
+                        .resolve_type_at(annotation, declaration.location)
+                {
+                    std::rc::Rc::make_mut(&mut self.bindings.unavailable_types)
+                        .insert(name.to_owned(), ty);
+                }
                 return Err(error);
             }
         };
