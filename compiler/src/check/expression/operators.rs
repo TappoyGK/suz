@@ -424,6 +424,9 @@ pub(super) fn check(
                     .map(|operand| operand_type(operand, bindings).filter(|ty| ty.is_float())),
             )
             .unwrap_or(Type::Float(FloatType::F64));
+            // 配列比較の禁止は、ほかのオペランドの型に依存しない。
+            // 成功したオペランドだけを根拠に禁止を作り、子式の診断と主位置で比較する。
+            // 型ヒントだけから候補を作ると、引数が不正な呼び出し等の派生診断になる。
             let mut first_empty_array: Option<usize> = None;
             let operands = operands
                 .iter()
@@ -454,47 +457,42 @@ pub(super) fn check(
                         expression(operand, Some(ty), bindings)
                     }
                 })
-                .collect::<Result<Vec<_>, _>>()?;
-            if has_array_operand {
-                let mut first_index = first_empty_array;
-                for (index, operand) in operands.iter().enumerate() {
-                    if first_index.is_some_and(|first| index >= first) {
-                        break;
-                    }
-                    if !operand.ty.is_numeric()
-                        && operand.ty != Type::Exact
-                        && operand.ty != Type::Void
-                        && crate::check::arrays::contains_reference(operand.ty, bindings)
+                .collect::<Vec<_>>();
+            let mut first_error = None;
+            for (index, operand) in operands.iter().enumerate() {
+                let candidate = match operand {
+                    Err(error) => Some(error.clone()),
+                    Ok(operand)
+                        if first_empty_array == Some(index)
+                            || (!operand.ty.is_numeric()
+                                && operand.ty != Type::Exact
+                                && operand.ty != Type::Void
+                                && crate::check::arrays::contains_reference(
+                                    operand.ty, bindings,
+                                )) =>
                     {
-                        first_index = Some(index);
-                        break;
-                    }
-                }
-                let location = locations[first_index.unwrap_or(0).saturating_sub(1)];
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "array.value",
-                        "array references and structs containing them cannot be compared"
-                    ),
-                ));
-            }
-            if numeric {
-                for (index, operand) in operands.iter().enumerate() {
-                    if !(operand.ty.is_numeric() || operand.ty == Type::Exact)
-                        && crate::check::arrays::contains_reference(operand.ty, bindings)
-                    {
-                        let location = locations[index.saturating_sub(1)];
-                        return Err(location.error(
+                        Some(locations[index.saturating_sub(1)].error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "array.value",
                                 "array references and structs containing them cannot be compared"
                             ),
-                        ));
+                        ))
                     }
+                    _ => None,
+                };
+                if let Some(candidate) = candidate
+                    && first_error.as_ref().is_none_or(|first: &Diagnostic| {
+                        (candidate.line, candidate.column) < (first.line, first.column)
+                    })
+                {
+                    first_error = Some(candidate);
                 }
             }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            let operands = operands.into_iter().collect::<Result<Vec<_>, _>>()?;
             if numeric
                 && operands
                     .iter()

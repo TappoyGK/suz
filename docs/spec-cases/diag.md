@@ -4,6 +4,53 @@
 
 警告設定は `--warn-unhandled-arithmetic`、強制設定は `--deny-unhandled-arithmetic`。
 
+### diag-016 配列比較の禁止は右辺の名前解決に依存しない
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[array.value]`
+- 結果：コンパイルエラー `[array.value]` 3:19
+
+配列参照である左辺だけで比較禁止が成立する。主位置は右辺の未定義名より前の比較演算子となる。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1]
+    fix value = a < missing
+    return 0
+}
+```
+
+### diag-017 比較演算子より前の未定義名を報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[decl.local-scope]`
+- 結果：コンパイルエラー `[decl.local-scope]` 3:17
+
+右辺の配列参照による比較禁止も成立するが、左辺の未定義名の主位置が先にある。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1]
+    fix value = missing < a
+    return 0
+}
+```
+
+### diag-018 不正な呼び出しの戻り値型から比較禁止を作らない
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 5:28
+
+呼び出しは引数の型不一致で成立しない。戻り値の型ヒントを根拠に、より前の比較演算子へ派生診断を作らない。
+
+```suz
+fn values(n: u8) -> #[u8] {
+    return new #[n]
+}
+fn main() -> u8 {
+    fix value = 1 < values(true)
+    return 0
+}
+```
+
 ### diag-001 安全な値でもorなしの整数演算を診断
 - 主根拠：`[diagnostic.arithmetic]`
 - 補助根拠：`[diagnostic.arithmetic-target]`
