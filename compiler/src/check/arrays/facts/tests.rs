@@ -183,3 +183,49 @@ fn captured_range_aliases_keep_only_representative_vertices() {
     });
     assert_eq!(detached.proven_bounds(&Term::Local(10)), (Some(0), Some(9)));
 }
+
+#[test]
+fn forgetting_captured_locals_preserves_unrelated_bounds_and_aliases() {
+    let mut facts = Facts::default();
+    facts.record_binding(1, Affine::term(Term::Local(0)), loc(1));
+    facts.record_binding(2, Affine::term(Term::Local(0)), loc(2));
+    facts.record_binding(4, Affine::term(Term::PathDim(3, vec![0], 0)), loc(3));
+    facts.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::Equal,
+        &Affine::constant(10),
+        false,
+        loc(4),
+    );
+    facts.add_comparison(
+        &Affine::term(Term::Local(9)),
+        ComparisonOperator::Equal,
+        &Affine::constant(7),
+        false,
+        loc(5),
+    );
+    let predicate = PredExpr::compare(
+        ComparisonOperator::NotEqual,
+        PredExpr::Local(8),
+        PredExpr::Int(0),
+        true,
+    );
+    facts.add_predicate(predicate.clone(), loc(6));
+    let mut expected = facts.clone();
+    let captured = [0, 3, 8, 20, 21, 22].into_iter().collect();
+    for &id in &captured {
+        expected.forget_local(id);
+    }
+    facts.forget_locals(&captured);
+    for id in 0..=9 {
+        let term = Term::Local(id);
+        assert_eq!(facts.proven_bounds(&term), expected.proven_bounds(&term));
+        assert_eq!(
+            facts.normalize(&Affine::term(term.clone())).map(|v| v.0),
+            expected.normalize(&Affine::term(term)).map(|v| v.0)
+        );
+    }
+    assert_eq!(facts.has_predicate(&predicate), None);
+    assert_eq!(facts.proven_bounds(&Term::Local(9)), (Some(7), Some(7)));
+    assert_eq!(facts.proven_bounds(&Term::Local(1)), (Some(10), Some(10)));
+}

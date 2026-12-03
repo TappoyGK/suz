@@ -170,6 +170,8 @@ pub(super) struct Scope {
     // 未確定の宣言を含む本体だけ、回復時の削除と別名更新に使う索引を保持する。
     pub recovery_locals: BTreeMap<usize, String>,
     pub recovery_references: std::collections::BTreeSet<usize>,
+    // 入れ子の失敗で無効化した実束縛。外側の回復へ渡す差分を失敗時だけ記録する。
+    pub recovery_removed: Vec<(String, Binding)>,
     /// 一括配列生成の検査中だけ一時的に束縛する軸変数・仮ローカルと ID カウンタ（`Scope::clone` を避ける）。
     pub bulk_scope: Rc<std::cell::RefCell<BulkScope>>,
     pub value_captures: std::collections::BTreeSet<String>,
@@ -225,6 +227,7 @@ impl Scope {
             locals: Default::default(),
             recovery_locals: Default::default(),
             recovery_references: Default::default(),
+            recovery_removed: Default::default(),
             bulk_scope: self.bulk_scope.clone(),
             value_captures: Default::default(),
             uncaptured: Default::default(),
@@ -580,6 +583,7 @@ impl Default for Scope {
             locals: BTreeMap::new(),
             recovery_locals: Default::default(),
             recovery_references: Default::default(),
+            recovery_removed: Default::default(),
             bulk_scope: Rc::new(std::cell::RefCell::new(BulkScope::default())),
             value_captures: Default::default(),
             uncaptured: Default::default(),

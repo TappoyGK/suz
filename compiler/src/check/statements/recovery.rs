@@ -33,7 +33,7 @@ pub(super) fn check(
         writes
             .statement(statement)
             .expect("write collection does not diagnose");
-        let mut saved_bindings: Vec<_> = writes
+        let saved_bindings: Vec<_> = writes
             .names
             .iter()
             .filter_map(|name| {
@@ -44,20 +44,8 @@ pub(super) fn check(
                     .map(|binding| (name.clone(), binding.clone(), binding.assigned.get()))
             })
             .collect();
-        if writes.calls || writes.shared {
-            saved_bindings.extend(
-                context
-                    .bindings
-                    .aliased_locals(writes.calls)
-                    .into_iter()
-                    .filter(|name| !writes.names.contains(*name))
-                    .map(|name| {
-                        let binding = &context.bindings.locals[name];
-                        (name.clone(), binding.clone(), binding.assigned.get())
-                    }),
-            );
-        }
-        // ローカル表は複製せず、変更対象だけを保存する。条件集合は永続データ構造を
+        // 明示的な書き込み先だけを保存する。別名経由の変更対象は失敗時に無効化するため、
+        // 成功する文では列挙も退避もしない。条件集合は永続データ構造を
         // 共有して退避し、失敗した文が追加した範囲保証を後続へ持ち越さない。
         let bounds = save_bounds(context.bindings, &saved_bindings);
         let invalid = context.bindings.invalid_constants.clone();
@@ -66,6 +54,7 @@ pub(super) fn check(
             context.declared.len(),
             context.output.len(),
             *context.next_id,
+            context.bindings.recovery_removed.len(),
         );
         if let Err(error) = check_statement(statement, context) {
             let bounds_state = &mut context.bindings.array_bounds;
@@ -84,6 +73,13 @@ pub(super) fn check(
             bounds_state.facts = bounds.facts;
             bounds_state.loop_breaks = bounds.loop_breaks;
             context.bindings.rollback_locals(mark.2);
+            // 内側の回復が既存の別名を除いた場合も、外側のpoisonが原因を引き継げるようにする。
+            // 成功した文では記録も走査も行わない。
+            for (name, binding) in context.bindings.recovery_removed.split_off(mark.3) {
+                if binding.id < mark.2 {
+                    context.bindings.insert_local(name, binding);
+                }
+            }
             for (name, binding, assigned) in saved_bindings {
                 binding.assigned.set(assigned);
                 context.bindings.insert_local(name, binding);
@@ -264,11 +260,15 @@ fn poison(
     for name in unavailable {
         if let Some(binding) = scope.remove_local(&name) {
             std::rc::Rc::make_mut(&mut scope.unavailable_types).insert(name.clone(), binding.ty);
+            scope.array_bounds.arrays.remove(&binding.id);
+            scope.array_bounds.names.remove(&binding.id);
+            scope.array_bounds.loops.remove(&binding.id);
             scope
                 .array_bounds
                 .facts
                 .borrow_mut()
                 .forget_local(binding.id);
+            scope.recovery_removed.push((name.clone(), binding));
         }
         std::rc::Rc::make_mut(&mut scope.invalid_constants).insert(name, error.clone());
     }

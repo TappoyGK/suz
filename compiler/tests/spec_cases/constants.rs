@@ -267,3 +267,23 @@ fn unresolved_constants_do_not_leak_failed_loop_or_block_bindings() {
         );
     }
 }
+
+#[test]
+fn nested_failed_calls_preserve_the_cause_for_invalidated_references() {
+    for statement in [
+        "fix q = g(BAD)",
+        "if true { fix q = g(BAD) }",
+        "for i in 0..<1 { fix q = g(BAD) }",
+        "arena { fix q = g(BAD) }",
+    ] {
+        let source = format!(
+            "fn g(x: u8) -> u8 {{ return x }}\nfn main() -> u8 {{\n    fix p: #[u8] = new #[1]\n    {statement}\n    fix z: u8 = p.[2]\n    return 0\n}}\nfix BAD: u8 = 300 + 1"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("const.evaluation", 8, 19),
+            "{source}: {error:?}"
+        );
+    }
+}

@@ -20,9 +20,7 @@ pub(in crate::check) fn forget_call(scope: &Scope) {
     if captured.is_empty() {
         return;
     }
-    for &id in captured.iter() {
-        facts.forget_local(id);
-    }
+    facts.forget_locals(&captured);
 }
 
 /// `#` メソッドの受け手が `var` 変数またはそのフィールド経路であれば、その条件と共有参照先の条件を忘れる。
@@ -100,9 +98,7 @@ struct WriteForgetter<'a> {
 
 impl WriteForgetter<'_> {
     fn forget_ref_captured(&mut self) {
-        for &id in self.scope.ref_captured.borrow().iter() {
-            self.facts.forget_local(id);
-        }
+        self.facts.forget_locals(&self.scope.ref_captured.borrow());
     }
 }
 

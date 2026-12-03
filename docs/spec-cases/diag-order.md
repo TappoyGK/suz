@@ -148,6 +148,17 @@ fn main() -> u8 {
 }
 ```
 
+### diag-087 boolの順序比較禁止は後続の未定義名によらず成立する
+- 主根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[expr.operator-types]` 2:18
+
+```suz
+fn main() -> u8 {
+    fix q = true < nope
+    return 0
+}
+```
+
 ### diag-020 不正な定数の参照から未定義名の違反を作らない
 - 主根拠：`[diagnostic.body-order]`
 - 補助根拠：`[type.expected]`
@@ -249,6 +260,18 @@ fn main() -> u8 {
     fix a: i32 = 1
     fix q: i32 = true + a
     return 0
+}
+```
+
+### diag-088 幅付き演算の右辺がboolでも演算子を主位置とする
+- 主根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[expr.operator-types]` 3:15
+
+```suz
+fn main() -> u8 {
+    fix a: u8 = 1
+    fix q = a & true
+    return q
 }
 ```
 
@@ -497,6 +520,32 @@ fn main() -> u8 { log info "${$}\q"
 return 0 }
 ```
 
+### diag-080 算術式の独立した違反では先行する未定義名を選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 補助根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[decl.local-scope]` 2:17
+
+```suz
+fn main() -> u8 {
+    fix q: u8 = nope + true
+    return 0
+}
+```
+
+### diag-086 幅付き演算の独立した違反では先行する未定義名を選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 補助根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[decl.local-scope]` 2:13
+
+右辺のboolによる演算子の違反も独立した候補だが、主位置が先の未定義名を選ぶ。
+
+```suz
+fn main() -> u8 {
+    fix q = nope & true
+    return 0
+}
+```
+
 ### diag-036 引数の型不一致から契約の証明失敗を派生させない
 - 主根拠：`[diagnostic.dependent]`
 - 結果：コンパイルエラー `[type.expected]` 3:28
@@ -596,26 +645,15 @@ fn main() -> u8 { return 0 }
 22 61 ff 22
 ```
 
-### diag-080 未定義のオペランドから整数幅の違反を派生させない
+### diag-089 未定義の右オペランドから整数幅の違反を派生させない
 - 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[decl.local-scope]` 2:17
+- 結果：コンパイルエラー `[decl.local-scope]` 2:18
+
+左辺の整数だけではラップ加算の禁止は成立しない。未定義の右辺に型を仮定して整数幅の違反を作らない。
 
 ```suz
 fn main() -> u8 {
-    fix q: u8 = nope + true
-    return 0
-}
-```
-
-### diag-086 幅付き演算でも未定義のオペランドの診断を残す
-- 主根拠：`[diagnostic.dependent]`
-- 結果：コンパイルエラー `[decl.local-scope]` 2:13
-
-右辺の型だけで演算子の違反を先に報告せず、先行する未定義名の違反を選ぶ。
-
-```suz
-fn main() -> u8 {
-    fix q = nope & true
+    fix q = 1 +% nope
     return 0
 }
 ```

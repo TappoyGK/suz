@@ -733,3 +733,72 @@ fn unavailable_bool_keeps_its_declared_type_for_operator_checks() {
         }
     }
 }
+
+#[test]
+fn unavailable_types_keep_comparison_shift_and_not_diagnostics() {
+    for condition in ["BAD > 0", "1 > 0"] {
+        for branches in ["{ x = 1 }", "{ x = 1 } else { x = 1 }"] {
+            for (operand, rule, marker) in [
+                ("x == true", "expr.operator-types", "=="),
+                ("x != true", "expr.operator-types", "!="),
+                ("x << true", "expr.operator-types", "<<"),
+                ("x >> true", "expr.operator-types", ">>"),
+                ("not x", "expr.not", "not"),
+            ] {
+                let statement = format!("    fix q = {operand}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    var x: u8 = 0\n    if {condition} {branches}\n{statement}\n    return x\n}}\nfix BAD: u8 = 300 + 1"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (rule, 4, statement.find(marker).unwrap() + 1),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn width_operator_bool_errors_point_at_the_operator_on_either_side() {
+    for operator in ["&", "|", "^", "+%", "-%", "*%", "+|", "-|", "*|"] {
+        for ty in ["u8", "i32"] {
+            for (left, right) in [("a", "true"), ("true", "a")] {
+                let statement = format!("    fix q = {left} {operator} {right}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    fix a: {ty} = 1\n{statement}\n    return 0\n}}"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        3,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_boolean_ordering_respects_the_comparison_position() {
+    for operator in ["<", "<=", ">", ">="] {
+        for (left, right, rule, marker) in [
+            ("true", "nope", "expr.operator-types", operator),
+            ("nope", "true", "decl.local-scope", "nope"),
+        ] {
+            let statement = format!("    fix q = {left} {operator} {right}");
+            let source = format!("fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                (rule, 2, statement.find(marker).unwrap() + 1),
+                "{source}: {error:?}"
+            );
+        }
+    }
+}
