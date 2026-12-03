@@ -24,6 +24,19 @@ use types::literal;
 pub(super) use types::{default_type, has_float_source, joined_type, operand_type};
 pub(in crate::check) use types::{integer_literal, scalar_literal};
 
+/// 未確定の値について、成功した宣言から保持した型だけを返す。式の型ヒントは使わない。
+pub(super) fn unavailable_type(expr: &Expression, scope: &Scope) -> Option<Type> {
+    match &expr.kind {
+        ExpressionKind::Group(inner) => unavailable_type(inner, scope),
+        ExpressionKind::Name(name)
+            if scope.invalid_constants.contains_key(name) && !scope.contains_key(name) =>
+        {
+            scope.unavailable_types.get(name).copied()
+        }
+        _ => None,
+    }
+}
+
 // ポインターを鍵とする項目が式や束縛より長く残らないようにする。
 struct HintSession<'a>(&'a Scope);
 impl<'a> HintSession<'a> {
@@ -86,8 +99,8 @@ fn check_name(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    if !bindings.contains_key(name)
-        && let Some(error) = bindings.invalid_constants.get(name)
+    if let Some(error) = bindings.invalid_constants.get(name)
+        && !bindings.contains_key(name)
     {
         if let (Some(&from), Some(to)) = (bindings.unavailable_types.get(name), required)
             && from != to

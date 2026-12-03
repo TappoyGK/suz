@@ -715,11 +715,11 @@ pub(super) fn check_with_captures(
             binding.id = parameter_id;
             binding.ty = parameter_type;
             scope.ref_captured.borrow_mut().insert(parameter_id);
-            scope.locals.insert(parameter.name.clone(), binding);
+            scope.insert_local(parameter.name.clone(), binding);
             continue;
         }
         declared.push(parameter.name.clone());
-        scope.locals.insert(
+        scope.insert_local(
             parameter.name.clone(),
             Binding {
                 id: parameter_id,

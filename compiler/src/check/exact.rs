@@ -145,7 +145,20 @@ fn build<const DECLARED_OPERATIONS: bool>(
             left,
             right,
         } if is_operator(expr) && (!DECLARED_OPERATIONS || !declared_operation(expr, bindings)) => {
-            let left = build::<DECLARED_OPERATIONS>(left, bindings, Some(location))?;
+            let left = match build::<DECLARED_OPERATIONS>(left, bindings, Some(location)) {
+                Ok(left) => left,
+                Err(error) => {
+                    // 値が未確定でも、他方だけで成立する型違反は独立した候補になる。
+                    let mut failures = super::failures::Failures::default();
+                    failures.record(error);
+                    failures.accept(build::<DECLARED_OPERATIONS>(
+                        right,
+                        bindings,
+                        Some(location),
+                    ));
+                    return Err(failures.finish().unwrap_err());
+                }
+            };
             let right = build::<DECLARED_OPERATIONS>(right, bindings, Some(location))?;
             let range = if left.domains.is_some() || right.domains.is_some() {
                 None
@@ -161,16 +174,15 @@ fn build<const DECLARED_OPERATIONS: bool>(
             )
         }
         _ => {
-            let value = super::expression::expression(expr, None, bindings)?;
-            if !value.ty.is_integer() {
-                let primary = if matches!(value.ty, Type::Float(_)) {
+            let type_error = |ty: Type| {
+                let primary = if matches!(ty, Type::Float(_)) {
                     expr.start_location()
                 } else {
                     operator_location.unwrap_or_else(|| expr.start_location())
                 };
-                return Err(primary.error(
+                primary.error(
                     ErrorKind::InvalidSource,
-                    if matches!(value.ty, Type::Float(_)) {
+                    if matches!(ty, Type::Float(_)) {
                         crate::diagnostic!(
                             "arith.exact",
                             "integer arithmetic requires an integer operand"
@@ -181,7 +193,23 @@ fn build<const DECLARED_OPERATIONS: bool>(
                             "integer arithmetic requires integer operands"
                         )
                     },
-                ));
+                )
+            };
+            let value = match super::expression::expression(expr, None, bindings) {
+                Ok(value) => value,
+                Err(error) => {
+                    let mut failures = super::failures::Failures::default();
+                    failures.record(error);
+                    if let Some(ty) = super::expression::unavailable_type(expr, bindings)
+                        && !ty.is_integer()
+                    {
+                        failures.record(type_error(ty));
+                    }
+                    return Err(failures.finish().unwrap_err());
+                }
+            };
+            if !value.ty.is_integer() {
+                return Err(type_error(value.ty));
             }
             let (min, max) = domain::bounds(value.ty).unwrap();
             let range = if !value.ty.symbolic() {

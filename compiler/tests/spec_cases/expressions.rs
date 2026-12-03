@@ -659,3 +659,77 @@ fn arithmetic_operand_failures_keep_the_name_or_operator_position() {
         }
     }
 }
+
+#[test]
+fn width_operator_failures_preserve_independent_operand_diagnostics() {
+    for operator in ["&", "|", "^", "+%", "-%", "+|", "*|", "<<", ">>"] {
+        for (operand, rule, marker) in [
+            ("nope", "decl.local-scope", "nope"),
+            ("p.nope", "struct.access", "nope"),
+        ] {
+            for annotation in ["", ": i32"] {
+                let statement = format!("    fix q{annotation} = {operand} {operator} true");
+                let source = format!(
+                    "struct Pt {{ x: u8 }}\nfn main() -> u8 {{\n    fix p = Pt {{ x: 1 }}\n{statement}\n    return 0\n}}"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (rule, 4, statement.find(marker).unwrap() + 1),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unavailable_values_do_not_hide_independent_arithmetic_type_errors() {
+    for branch in [
+        "if BAD > 0 { x = 1 }",
+        "if BAD > 0 { x = 1 } else { x = 1 }",
+    ] {
+        for operator in ["+", "-", "*", "/", "%"] {
+            for (left, right) in [("x", "true"), ("true", "x")] {
+                let statement = format!("    fix q: u8 = {left} {operator} {right}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    var x: u8 = 0\n    {branch}\n{statement}\n    return x\n}}\nfix BAD: u8 = 300 + 1"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        4,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unavailable_bool_keeps_its_declared_type_for_operator_checks() {
+    for operator in [
+        "+", "-", "*", "/", "%", "&", "|", "^", "+%", "-%", "+|", "*|",
+    ] {
+        for (left, right) in [("x", "1"), ("1", "x")] {
+            let statement = format!("    fix q = {left} {operator} {right}");
+            let source = format!(
+                "fn main() -> u8 {{\n    var x: bool = false\n    if BAD > 0 {{ x = true }}\n{statement}\n    return 0\n}}\nfix BAD: u8 = 300 + 1"
+            );
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                (
+                    "expr.operator-types",
+                    4,
+                    statement.find(operator).unwrap() + 1
+                ),
+                "{source}: {error:?}"
+            );
+        }
+    }
+}

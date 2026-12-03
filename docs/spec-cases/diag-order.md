@@ -119,6 +119,35 @@ return 0
 }
 ```
 
+### diag-084 値が未確定でも独立した演算子型違反は残す
+- 主根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[expr.operator-types]` 4:19
+
+xの値は不正な定数に依存するが、boolを加算できないことはその値によらない。
+
+```suz
+fn main() -> u8 {
+    var x: u8 = 0
+    if BAD > 0 { x = 1 }
+    fix q: u8 = x + true
+    return x
+}
+fix BAD: u8 = 300 + 1
+```
+
+### diag-085 算術式の型違反が後続の未定義名より先なら型違反を選ぶ
+- 主根拠：`[diagnostic.independent]`
+- 結果：コンパイルエラー `[expr.operator-types]` 2:22
+
+diag-080とオペランドを入れ替えた例。boolの加算禁止はnopeの検査結果によらず成立する。
+
+```suz
+fn main() -> u8 {
+    fix q: u8 = true + nope
+    return 0
+}
+```
+
 ### diag-020 不正な定数の参照から未定義名の違反を作らない
 - 主根拠：`[diagnostic.body-order]`
 - 補助根拠：`[type.expected]`
@@ -574,6 +603,19 @@ fn main() -> u8 { return 0 }
 ```suz
 fn main() -> u8 {
     fix q: u8 = nope + true
+    return 0
+}
+```
+
+### diag-086 幅付き演算でも未定義のオペランドの診断を残す
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[decl.local-scope]` 2:13
+
+右辺の型だけで演算子の違反を先に報告せず、先行する未定義名の違反を選ぶ。
+
+```suz
+fn main() -> u8 {
+    fix q = nope & true
     return 0
 }
 ```

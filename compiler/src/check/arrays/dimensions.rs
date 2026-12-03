@@ -69,7 +69,7 @@ pub(in crate::check) fn bind(
         let id = *next_id;
         scope.array_bounds.names.insert(id, fact);
         *next_id += 1;
-        scope.locals.insert(
+        scope.insert_local(
             dimension.name.clone(),
             Binding::local(id, length.ty, false, false, dimension.location),
         );

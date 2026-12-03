@@ -253,6 +253,23 @@ pub(super) fn check(
             };
             let judgment = domain::judge_one(ty, |ty| type_error(ty).is_none());
             if !judgment.possible() {
+                // 型ヒントだけで演算子違反を作らず、各オペランド自身の診断を残す。
+                // この経路は不正な型に限り、通常の式を二重に検査しない。
+                if let ExpressionKind::Binary { left, right, .. } = &expr.kind {
+                    let mut failures = super::super::failures::Failures::default();
+                    for operand in [left, right] {
+                        let known = failures
+                            .accept(expression(operand, None, bindings))
+                            .map(|checked| checked.ty)
+                            .or_else(|| super::unavailable_type(operand, bindings));
+                        if let Some(ty) = known
+                            && let Some(error) = type_error(ty)
+                        {
+                            failures.record(error);
+                        }
+                    }
+                    failures.finish()?;
+                }
                 return Err(domain::indices()
                     .find_map(|i| type_error(domain::at(ty, i)?))
                     .expect("invalid operator type has a diagnostic"));
@@ -303,8 +320,22 @@ pub(super) fn check(
                             if operator.is_shift() && std::ptr::eq(operand, right) {
                                 continue;
                             }
-                            if !super::super::exact::is_operator(operand) {
-                                same_width(known, ty, operand.location, bindings)?;
+                            if !super::super::exact::is_operator(operand)
+                                && let Err(error) =
+                                    same_width(known, ty, operand.location, bindings)
+                            {
+                                let mut failures = super::super::failures::Failures::default();
+                                for child in [left, right] {
+                                    let checked =
+                                        failures.accept(expression(child, None, bindings));
+                                    if std::ptr::eq(child, operand)
+                                        && (checked.is_some()
+                                            || super::unavailable_type(child, bindings).is_some())
+                                    {
+                                        failures.record(error.clone());
+                                    }
+                                }
+                                return Err(failures.finish().unwrap_err());
                             }
                         }
                     }

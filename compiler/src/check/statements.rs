@@ -583,7 +583,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         if let (Some((index_name, index_location)), Some(idx_ty)) = (index, index_type) {
             let index_id = *context.next_id;
             *context.next_id += 1;
-            context.bindings.locals.insert(
+            context.bindings.insert_local(
                 index_name.clone(),
                 Binding::local(index_id, idx_ty, false, true, *index_location),
             );
@@ -594,7 +594,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         };
     let id = *context.next_id;
     *context.next_id += 1;
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, variable_type, false, true, *location),
     );
@@ -783,7 +783,7 @@ fn check_binding(
     *context.next_id += 1;
     context.declared.push(name.clone());
     let ty = initializer.ty;
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, ty, *mutable, false, *location),
     );
@@ -827,8 +827,8 @@ fn check_assign(
         unreachable!("matching statement handler")
     };
 
-    if !context.bindings.contains_key(name)
-        && let Some(error) = context.bindings.invalid_constants.get(name)
+    if let Some(error) = context.bindings.invalid_constants.get(name)
+        && !context.bindings.contains_key(name)
     {
         return Err(error.clone());
     }
@@ -906,7 +906,7 @@ pub(super) fn finish_scope(bindings: &mut Scope, declared: Vec<String>) -> Resul
     let mut removed = Vec::with_capacity(declared.len());
     let mut first_unused = None;
     for name in declared {
-        let binding = bindings.locals.remove(&name).unwrap();
+        let binding = bindings.remove_local(&name).unwrap();
         if binding.mutable && !binding.assigned.get() && first_unused.is_none() {
             first_unused = Some(binding.location.error(
                 ErrorKind::InvalidSource,

@@ -155,7 +155,7 @@ pub(in crate::check) fn check(
         let id = *lowerer.context.next_id;
         *lowerer.context.next_id += 1;
         let name = format!("$bulk_out_elem_{id}");
-        lowerer.context.bindings.locals.insert(
+        lowerer.context.bindings.insert_local(
             name.clone(),
             Binding::local(id, out_elem_ty, false, false, bulk.location),
         );
@@ -377,7 +377,7 @@ pub(in crate::check) fn check_mask(
         let id = *lowerer.context.next_id;
         *lowerer.context.next_id += 1;
         let name = format!("$bulk_out_elem_{id}");
-        lowerer.context.bindings.locals.insert(
+        lowerer.context.bindings.insert_local(
             name.clone(),
             Binding::local(id, out_elem_ty, false, false, location),
         );
@@ -472,7 +472,7 @@ struct Lowerer<'a, 'b> {
 impl Lowerer<'_, '_> {
     fn cleanup(&mut self) {
         for name in self.temp_names.drain(..) {
-            self.context.bindings.locals.remove(&name);
+            self.context.bindings.remove_local(&name);
         }
     }
 
@@ -738,7 +738,7 @@ impl Lowerer<'_, '_> {
         let elem_id = *self.context.next_id;
         *self.context.next_id += 1;
         let name = format!("$bulk_elem_{elem_id}");
-        self.context.bindings.locals.insert(
+        self.context.bindings.insert_local(
             name.clone(),
             Binding::local(elem_id, elem_ty, false, false, expr.location),
         );
@@ -773,7 +773,7 @@ impl Lowerer<'_, '_> {
         let local_id = *self.context.next_id;
         *self.context.next_id += 1;
         let name = format!("$bulk_scalar_{local_id}");
-        self.context.bindings.locals.insert(
+        self.context.bindings.insert_local(
             name.clone(),
             Binding::local(local_id, checked.ty, false, false, expr.location),
         );

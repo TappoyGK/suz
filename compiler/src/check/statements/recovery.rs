@@ -48,22 +48,13 @@ pub(super) fn check(
             saved_bindings.extend(
                 context
                     .bindings
-                    .locals
-                    .iter()
-                    .filter(|(name, binding)| {
-                        !writes.names.contains(*name)
-                            && (context
-                                .bindings
-                                .structs
-                                .contains_arena_references(binding.ty)
-                                || (writes.calls
-                                    && context
-                                        .bindings
-                                        .ref_captured
-                                        .borrow()
-                                        .contains(&binding.id)))
-                    })
-                    .map(|(name, binding)| (name.clone(), binding.clone(), binding.assigned.get())),
+                    .aliased_locals(writes.calls)
+                    .into_iter()
+                    .filter(|name| !writes.names.contains(*name))
+                    .map(|name| {
+                        let binding = &context.bindings.locals[name];
+                        (name.clone(), binding.clone(), binding.assigned.get())
+                    }),
             );
         }
         // ローカル表は複製せず、変更対象だけを保存する。条件集合は永続データ構造を
@@ -92,16 +83,13 @@ pub(super) fn check(
             bounds_state.loops.extend(bounds.loops);
             bounds_state.facts = bounds.facts;
             bounds_state.loop_breaks = bounds.loop_breaks;
-            let mut locals = std::mem::take(&mut context.bindings.locals);
-            // for の一時束縛も、途中で失敗したときは同じ ID 境界で除く。
-            locals.retain(|_, binding| binding.id < mark.2);
+            context.bindings.rollback_locals(mark.2);
             for (name, binding, assigned) in saved_bindings {
                 binding.assigned.set(assigned);
-                locals.insert(name, binding);
+                context.bindings.insert_local(name, binding);
             }
             context.bindings.invalid_constants = invalid;
             context.bindings.unavailable_types = unavailable;
-            context.bindings.locals = locals;
             context.declared.truncate(mark.0);
             context.output.truncate(mark.1);
             *context.next_id = mark.2;
@@ -264,17 +252,17 @@ fn poison(
     {
         std::rc::Rc::make_mut(&mut scope.unavailable_types).insert(name.clone(), ty);
     }
-    for (name, binding) in &scope.locals {
-        if writes.names.contains(name)
-            || ((writes.shared || writes.calls)
-                && scope.structs.contains_arena_references(binding.ty))
-            || (writes.calls && scope.ref_captured.borrow().contains(&binding.id))
-        {
-            unavailable.insert(name.clone());
-        }
+    unavailable.extend(
+        writes
+            .names
+            .into_iter()
+            .filter(|name| scope.locals.contains_key(name)),
+    );
+    if writes.shared || writes.calls {
+        unavailable.extend(scope.aliased_locals(writes.calls).into_iter().cloned());
     }
     for name in unavailable {
-        if let Some(binding) = scope.locals.remove(&name) {
+        if let Some(binding) = scope.remove_local(&name) {
             std::rc::Rc::make_mut(&mut scope.unavailable_types).insert(name.clone(), binding.ty);
             scope
                 .array_bounds

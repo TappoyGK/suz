@@ -37,10 +37,10 @@ impl AxisLowerer<'_, '_> {
         pre_loop_facts: Option<super::super::facts::Facts>,
     ) {
         for name in self.temp_names.drain(..) {
-            self.context.bindings.locals.remove(&name);
+            self.context.bindings.remove_local(&name);
         }
         for (name, _) in axes {
-            self.context.bindings.locals.remove(name);
+            self.context.bindings.remove_local(name);
         }
         self.context.bindings.loop_depth = saved_loop_depth;
         if let Some(facts) = pre_loop_facts {
@@ -225,7 +225,7 @@ impl AxisLowerer<'_, '_> {
         let elem_id = *self.context.next_id;
         *self.context.next_id += 1;
         let temp_name = format!("$axis_elem_{elem_id}");
-        self.context.bindings.locals.insert(
+        self.context.bindings.insert_local(
             temp_name.clone(),
             Binding::local(elem_id, in_elem_ty, false, true, location),
         );

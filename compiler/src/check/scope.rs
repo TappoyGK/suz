@@ -167,6 +167,9 @@ pub(super) struct Scope {
     pub hint_depth: Rc<std::cell::Cell<usize>>,
     pub outputs: Outputs,
     pub locals: BTreeMap<String, Binding>,
+    // 未確定の宣言を含む本体だけ、回復時の削除と別名更新に使う索引を保持する。
+    pub recovery_locals: BTreeMap<usize, String>,
+    pub recovery_references: std::collections::BTreeSet<usize>,
     /// 一括配列生成の検査中だけ一時的に束縛する軸変数・仮ローカルと ID カウンタ（`Scope::clone` を避ける）。
     pub bulk_scope: Rc<std::cell::RefCell<BulkScope>>,
     pub value_captures: std::collections::BTreeSet<String>,
@@ -220,6 +223,8 @@ impl Scope {
             hint_depth: Default::default(),
             outputs: self.outputs.clone(),
             locals: Default::default(),
+            recovery_locals: Default::default(),
+            recovery_references: Default::default(),
             bulk_scope: self.bulk_scope.clone(),
             value_captures: Default::default(),
             uncaptured: Default::default(),
@@ -239,6 +244,48 @@ impl Scope {
             errors: self.errors.clone(),
             current_ensures: self.current_ensures.clone(),
         }
+    }
+
+    pub fn insert_local(&mut self, name: String, binding: Binding) -> Option<Binding> {
+        if !self.invalid_constants.is_empty() || !self.invalid_ranges.is_empty() {
+            if let Some(previous) = self.locals.get(&name) {
+                self.recovery_locals.remove(&previous.id);
+                self.recovery_references.remove(&previous.id);
+            }
+            self.recovery_locals.insert(binding.id, name.clone());
+            if self.structs.contains_arena_references(binding.ty) {
+                self.recovery_references.insert(binding.id);
+            }
+        }
+        self.locals.insert(name, binding)
+    }
+
+    pub fn remove_local(&mut self, name: &str) -> Option<Binding> {
+        let binding = self.locals.remove(name)?;
+        self.recovery_locals.remove(&binding.id);
+        self.recovery_references.remove(&binding.id);
+        Some(binding)
+    }
+
+    /// 失敗した文が導入した束縛だけを除く。forの一時変数も同じID空間に属する。
+    pub fn rollback_locals(&mut self, first_id: usize) {
+        for (_, name) in self.recovery_locals.split_off(&first_id) {
+            self.locals.remove(&name);
+        }
+        self.recovery_references.split_off(&first_id);
+    }
+
+    pub fn aliased_locals(&self, calls: bool) -> Vec<&String> {
+        let captured = self.ref_captured.borrow();
+        self.recovery_references
+            .iter()
+            .chain(
+                captured
+                    .iter()
+                    .filter(|id| calls && !self.recovery_references.contains(id)),
+            )
+            .filter_map(|id| self.recovery_locals.get(id))
+            .collect()
     }
 
     pub fn contains_function(&self, ty: Type) -> bool {
@@ -531,6 +578,8 @@ impl Default for Scope {
             float_hints: Rc::default(),
             outputs: Default::default(),
             locals: BTreeMap::new(),
+            recovery_locals: Default::default(),
+            recovery_references: Default::default(),
             bulk_scope: Rc::new(std::cell::RefCell::new(BulkScope::default())),
             value_captures: Default::default(),
             uncaptured: Default::default(),
