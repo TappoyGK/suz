@@ -133,20 +133,6 @@ impl<'a> SourceFile<'a> {
             end
         }
     }
-    pub(crate) fn scalar_end(&self, start: usize) -> usize {
-        start + scalar(&self.bytes[start..]).map_or(0, |(_, len)| len)
-    }
-    pub(crate) fn normalized_end(&self, start: usize, length: usize) -> usize {
-        let mut at = start;
-        for _ in 0..length {
-            if self.bytes.get(at..at.saturating_add(2)) == Some(b"\r\n") {
-                at += 2;
-            } else if at < self.bytes.len() {
-                at += 1;
-            }
-        }
-        at
-    }
 }
 
 /// 有効なスカラー値はその長さ、不正UTF-8は1バイトずつ消費する。

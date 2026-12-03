@@ -53,18 +53,24 @@ pub struct Presentation {
     pub helps: Vec<Help>,
 }
 
-/// 選択された診断だけに元ソースの範囲を付ける。字句解析を再実行しない。
+/// 構文エラーは生存中のトークンを使い、意味検査後だけ必要な行まで再走査する。
+pub(crate) enum TokenSource<'a, 's> {
+    Unavailable,
+    Known(&'a crate::lexer::source::Lexed<'s>),
+    Rescan,
+}
+
+/// 選択された診断の位置だけを保持する。表示幅や行索引は表示側で作る。
 pub(crate) fn attach(
     bytes: &[u8],
     error: Option<&mut crate::Diagnostic>,
     warnings: &mut [crate::Warning],
-    spans: &[((usize, usize), usize)],
+    tokens: TokenSource<'_, '_>,
 ) {
     use std::collections::BTreeMap;
-    let source = SourceFile::new("<input>", bytes);
     let mut locations = BTreeMap::new();
-    fn gather(error: &crate::Diagnostic, locations: &mut BTreeMap<(usize, usize), usize>) {
-        locations.insert((error.line, error.column), 0);
+    fn gather(error: &crate::Diagnostic, locations: &mut BTreeMap<(usize, usize), Option<usize>>) {
+        locations.insert((error.line, error.column), None);
         for note in &error.related {
             gather(note, locations);
         }
@@ -73,32 +79,86 @@ pub(crate) fn attach(
         gather(error, &mut locations);
     }
     for warning in warnings.iter() {
-        locations.insert((warning.line, warning.column), 0);
+        locations.insert((warning.line, warning.column), None);
         for note in &warning.related {
             gather(note, &mut locations);
         }
     }
-    // 字句が完成している場合は、推測ではなく実際のトークン長を利用する。
-    // 不正な字句・UTF-8の場合は主位置の1スカラー値（不正バイトなら1バイト）を示す。
-    for &(location, length) in spans {
-        if let Some(selected) = locations.get_mut(&location) {
-            *selected = length;
+    let last_line = locations
+        .last_key_value()
+        .map_or(0, |(position, _)| position.0);
+    let mut lengths = |tokens: &crate::lexer::source::Lexed<'_>| {
+        // 主トークン列は位置順なので、選択した位置だけを二分探索する。
+        for (position, length) in &mut locations {
+            *length = tokens
+                .binary_search_by_key(position, |token| (token.line, token.column))
+                .ok()
+                .map(|index| tokens[index].span.len());
+        }
+        // 補間内の位置は別の断片列にある。未解決の位置がある場合だけ全断片を調べる。
+        if locations.values().any(Option::is_none) {
+            tokens.visit_tokens(&mut |token| {
+                if let Some(length) = locations.get_mut(&(token.line, token.column))
+                    && length.is_none()
+                {
+                    *length = Some(token.span.len());
+                }
+            });
+        }
+    };
+    match tokens {
+        TokenSource::Known(tokens) => lengths(tokens),
+        TokenSource::Rescan if last_line > 0 => {
+            // 字句は行をまたがない。改行を含めて切り、最後のトークンと補間を完成させる。
+            let mut line = 0;
+            let end = bytes
+                .iter()
+                .position(|byte| {
+                    line += usize::from(*byte == b'\n');
+                    line == last_line
+                })
+                .map_or(bytes.len(), |at| at + 1);
+            if let Ok(normalized) = crate::lexer::source::normalize(&bytes[..end])
+                && let Ok(tokens) = crate::lexer::lex(&normalized)
+            {
+                lengths(&tokens);
+            }
+        }
+        TokenSource::Unavailable | TokenSource::Rescan => {}
+    }
+    // 位置順に1回進める。CRLFは2バイトで1改行、不正UTF-8は1バイトで1列。
+    let (mut at, mut line, mut column) = (0, 1, 1);
+    let mut ranges = BTreeMap::new();
+    for (&target, &length) in &locations {
+        while (line, column) < target && at < bytes.len() {
+            if bytes.get(at..at.saturating_add(2)) == Some(b"\r\n") {
+                at += 2;
+                line += 1;
+                column = 1;
+            } else if bytes[at] == b'\n' {
+                at += 1;
+                line += 1;
+                column = 1;
+            } else {
+                at += source::scalar(&bytes[at..]).unwrap().1;
+                column += 1;
+            }
+        }
+        if (line, column) == target {
+            let end = match length {
+                Some(length) => raw_end(bytes, at, length),
+                None => at + source::scalar(&bytes[at..]).map_or(0, |(_, length)| length),
+            };
+            ranges.insert(target, at..end);
         }
     }
     let presentation = |line, column| {
-        let start = source.offset(line, column)?;
-        let length = locations.get(&(line, column)).copied().unwrap_or(0);
-        let end = if length == 0 {
-            source.scalar_end(start)
-        } else {
-            source.normalized_end(start, length)
-        };
         Some(Box::new(Presentation {
             file: Some(SourceId(0)),
             primary: Some(Label {
                 span: Span {
                     file: SourceId(0),
-                    range: start..end,
+                    range: ranges.get(&(line, column))?.clone(),
                 },
                 text: String::new(),
             }),
@@ -126,3 +186,20 @@ pub(crate) fn attach(
         }
     }
 }
+
+/// 正規化後の字句の長さを、元ソースの半開区間の終端へ戻す。
+fn raw_end(bytes: &[u8], start: usize, length: usize) -> usize {
+    let mut at = start;
+    for _ in 0..length {
+        if bytes.get(at..at.saturating_add(2)) == Some(b"\r\n") {
+            at += 2;
+        } else if at < bytes.len() {
+            at += 1;
+        }
+    }
+    at
+}
+
+#[cfg(test)]
+#[path = "diagnostics/attach_tests.rs"]
+mod tests;

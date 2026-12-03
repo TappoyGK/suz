@@ -309,32 +309,40 @@ fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    let mut spans = Vec::new();
-    let mut result = analyze_inner(bytes, options, &mut spans);
+    use diagnostics::TokenSource;
+    let lexical_error = |mut error| {
+        diagnostics::attach(bytes, Some(&mut error), &mut [], TokenSource::Unavailable);
+        error
+    };
+    let source = lexer::source::normalize(bytes).map_err(lexical_error)?;
+    let tokens = lexer::lex(&source).map_err(lexical_error)?;
+    let program = parser::parse(&tokens).map_err(|mut error| {
+        diagnostics::attach(
+            bytes,
+            Some(&mut error),
+            &mut [],
+            TokenSource::Known(&tokens),
+        );
+        error
+    })?;
+    // ASTは必要な名前や値を所有する。正常入力に診断用の全トークン表を残さない。
+    drop(tokens);
+    drop(source);
+    let mut result = (|| {
+        let checked = check::check(&program)?;
+        let warnings = warnings::collect(&checked, &program.allows, options)?;
+        Ok((checked, warnings))
+    })();
+    // 診断用の再走査と、検査が終わったASTの保持期間を重ねない。
+    drop(program);
     match &mut result {
-        Err(error) => diagnostics::attach(bytes, Some(error), &mut [], &spans),
+        Err(error) => diagnostics::attach(bytes, Some(error), &mut [], TokenSource::Rescan),
         Ok((_, warnings)) if !warnings.is_empty() => {
-            diagnostics::attach(bytes, None, warnings, &spans)
+            diagnostics::attach(bytes, None, warnings, TokenSource::Rescan)
         }
         _ => {}
     }
     result
-}
-
-fn analyze_inner(
-    bytes: &[u8],
-    options: &CompilationOptions,
-    spans: &mut Vec<((usize, usize), usize)>,
-) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    let source = lexer::source::normalize(bytes)?;
-    let tokens = lexer::lex(&source)?;
-    tokens.visit_tokens(&mut |token| spans.push(((token.line, token.column), token.span.len())));
-    let program = parser::parse(&tokens)?;
-    // ASTは必要な名前や値を所有している。検査中にトークン列を保持しない。
-    drop(tokens);
-    let checked = check::check(&program)?;
-    let warnings = warnings::collect(&checked, &program.allows, options)?;
-    Ok((checked, warnings))
 }
 
 #[cfg(test)]
