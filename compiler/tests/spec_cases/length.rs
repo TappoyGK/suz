@@ -119,7 +119,7 @@ fn length_rejects_width_operations_and_invalid_targets() {
         ("fix len = 1", "src.ident"),
         ("fix len_t = 1", "src.ident"),
     ] {
-        let source = format!("fn main() -> u8 {{ var n: len_t = 2\n{body}\nreturn 0 }}");
+        let source = format!("fn main() -> u8 {{ var n: len_t = 2\n{body}\nn = 3\nreturn 0 }}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert!(
             error.message().contains(&format!("[{rule}]")),

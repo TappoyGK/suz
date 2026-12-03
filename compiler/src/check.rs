@@ -40,6 +40,11 @@ pub(crate) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     functions::check(program)
 }
 
+/// 数値型名を使える場所は、式の値に依存しない宣言の制約として収集する。
+pub(crate) fn validate_declarations(program: &Program) -> Result<(), Diagnostic> {
+    generic::validate(program)
+}
+
 #[cfg(test)]
 #[path = "check/tests/bools.rs"]
 mod bool_tests;

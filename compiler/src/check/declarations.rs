@@ -241,6 +241,17 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    fn resolve_dependencies(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        let mut names = Vec::new();
+        let mut failures = super::failures::Failures::default();
+        failures.accept(dependencies(expr, &mut names));
+        // 非定数の構文を見つける前に読んだ名前にも、独立した違反があり得る。
+        for (dependency, location) in names {
+            failures.accept(self.resolve(&dependency, location));
+        }
+        failures.finish()
+    }
+
     fn resolve_range(&mut self, id: usize) -> Result<(), Diagnostic> {
         if let Some(error) = self.bindings.invalid_ranges.get(&id) {
             return Err(error.clone());
@@ -449,11 +460,7 @@ impl Resolver<'_> {
         &mut self,
         expr: &Expression,
     ) -> Result<crate::numeric::Int, Diagnostic> {
-        let mut names = Vec::new();
-        dependencies(expr, &mut names)?;
-        for (dependency, location) in names {
-            self.resolve(&dependency, location)?;
-        }
+        self.resolve_dependencies(expr)?;
         let mut scope = self.bindings.clone();
         scope.constant_initializer = true;
         let checked = super::exact::comparison_value(expr, &scope)?;
@@ -548,11 +555,7 @@ impl Resolver<'_> {
     ) -> Result<CheckedExpression, Diagnostic> {
         // 選択されない分岐も含めて、すべての依存を解決する。
         // 定数式の文法・型・循環の判定は短絡評価に左右されない。
-        let mut names = Vec::new();
-        dependencies(&declaration.initializer, &mut names)?;
-        for (dependency, location) in names {
-            self.resolve(&dependency, location)?;
-        }
+        self.resolve_dependencies(&declaration.initializer)?;
         if let Some(ty) = declaration.annotation {
             self.resolve_type_ranges(ty, declaration.location)?;
         }

@@ -71,11 +71,11 @@ fn character_literals_and_conversions_reject_invalid_values_and_operations() {
         ("fix n: u32 = 65\nfix x = n as char", "expr.cast-handler"),
         ("fix x = \"a\" as char", "symbol.cast-handler"),
         (
-            "var message = \"a\"\nfor ch in message {}",
+            "var message = \"a\"\nfor ch in message {}\nmessage = \"next\"",
             "for.bound-reference",
         ),
         (
-            "var message = \"a\"\nrev ch in \"${message}\" {}",
+            "var message = \"a\"\nrev ch in \"${message}\" {}\nmessage = \"next\"",
             "for.bound-reference",
         ),
         ("for ch in 12 {}", "char.for-type"),
@@ -293,7 +293,7 @@ fn mutable_loop_inputs_have_a_diagnostic_shared_by_symbol_and_ranges() {
             ("var value = 3", "0..<value"),
         ] {
             let source = format!(
-                "fn main() -> u8 {{\n{declaration}\n{keyword} ch in {input} {{}}\nreturn 0 }}"
+                "fn main() -> u8 {{\n{declaration}\n{keyword} ch in {input} {{}}\nvalue = value\nreturn 0 }}"
             );
             let error = suz::compile(source.as_bytes()).unwrap_err();
             assert_eq!(

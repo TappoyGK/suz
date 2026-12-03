@@ -150,7 +150,7 @@ fn main() -> u8 {
 
 ### arena-012 必須の再帰ポインタは初期化できない
 - 主根拠：`[arena.recursive-struct]`
-- 結果：コンパイルエラー `[arena.recursive-struct]` 1:15
+- 結果：コンパイルエラー `[arena.recursive-struct]` 1:8
 
 ```suz
 struct Node { next: mut Node }

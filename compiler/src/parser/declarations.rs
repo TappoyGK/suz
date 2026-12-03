@@ -32,6 +32,67 @@ pub(super) fn names(program: &Program, failures: &ParseFailures) {
             failures,
         );
     }
+    methods(program, failures);
+}
+
+fn methods(program: &Program, failures: &ParseFailures) {
+    use crate::ast::Type;
+    let mut names: BTreeMap<&String, Location> = BTreeMap::new();
+    for function in &program.functions {
+        let Some(method) = function.method else {
+            continue;
+        };
+        if method.owner == Type::Unresolved {
+            continue;
+        }
+        let member = function.name.rsplit('.').next().unwrap();
+        let field_collision = match method.owner {
+            Type::Struct(id) => program.structs[id]
+                .fields
+                .iter()
+                .any(|field| field.name == member),
+            Type::Application(id) => program.structs[program.applications[id].declaration]
+                .fields
+                .iter()
+                .any(|field| field.name == member),
+            Type::Enum(ty) => program.enums[ty.id]
+                .variants
+                .iter()
+                .any(|variant| variant == member),
+            _ => false,
+        };
+        if field_collision {
+            failures.record(function.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "method.name",
+                    "method name conflicts with a field or variant"
+                ),
+            ));
+        }
+        if let Some(first) = names.get(&function.name) {
+            let rule = if method.operator.is_some() {
+                if function.parameters.len() == 1 {
+                    "operator.unary"
+                } else {
+                    "operator.overload"
+                }
+            } else {
+                "method.name"
+            };
+            let mut error = function.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(rule, "duplicate method definition"),
+            );
+            error.related.push(first.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(rule, "first declared here"),
+            ));
+            failures.record_ranked(error, super::DeclarationPriority::Duplicate);
+        } else {
+            names.insert(&function.name, function.location);
+        }
+    }
 }
 
 pub(super) fn duplicates<'a>(

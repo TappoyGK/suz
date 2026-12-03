@@ -15,6 +15,16 @@ pub(crate) fn scan(
     line: usize,
     column: usize,
 ) -> Result<(usize, Vec<Segment<'_>>), Diagnostic> {
+    scan_collect(source, line, column, |_, _| {})
+}
+
+/// 後方の文字列部分が不正でも、読み終えた補間式の字句違反を失わない。
+pub(super) fn scan_collect<'a>(
+    source: &'a str,
+    line: usize,
+    column: usize,
+    mut expression: impl FnMut(&'a str, usize),
+) -> Result<(usize, Vec<Segment<'a>>), Diagnostic> {
     let fail = |offset, message| {
         error(
             line,
@@ -269,6 +279,10 @@ pub(crate) fn scan(
                     if braces == 1 {
                         modes.pop();
                         if modes.len() == 1 {
+                            expression(
+                                &source[start..cursor],
+                                column + source[..start].chars().count(),
+                            );
                             parts.push(Segment::Expression {
                                 source: &source[start..cursor],
                                 column: column + source[..start].chars().count(),

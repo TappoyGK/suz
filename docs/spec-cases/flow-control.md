@@ -999,6 +999,7 @@ fn main() -> u8 {
 fn main() -> u8 {
     var message = "abc"
     for ch in message {}
+    message = "next"
     return 0
 }
 ```

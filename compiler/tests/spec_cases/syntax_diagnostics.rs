@@ -20,6 +20,7 @@ fn invalid_source_bytes_do_not_finish_partial_lexemes() {
         ("\\u{g", "char.literal", 1),
         ("\"\\q", "symbol.escape", 2),
         ("\"\\u{g", "symbol.escape", 2),
+        ("\"${$} abc", "syntax.grammar", 4),
     ] {
         for (suffix, expected_rule) in [
             (0xff, rule),

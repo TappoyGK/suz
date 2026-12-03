@@ -305,12 +305,20 @@ fn continues_line(kind: Kind<'_>, previous: Option<Kind<'_>>) -> bool {
     }
 }
 
-/// 入力の改行は正規化済みでなければならない。
-pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
+pub(crate) use source::{fragment, lex};
+
+/// 補間式は待ち行列へ渡し、深いテンプレートでも再帰せず字句を検査する。
+fn lex_part<'a>(
+    source: &'a str,
+    mut line: usize,
+    mut column: usize,
+    depth: usize,
+    pending: &mut Vec<source::Input<'a>>,
+) -> Result<Vec<Token<'a>>, Diagnostic> {
     let mut tokens: Vec<Token<'_>> = Vec::new();
     let mut delimiters = Vec::new();
     let mut continuation = false;
-    let (mut offset, mut line, mut column) = (0, 1, 1);
+    let mut offset = 0;
     while offset < source.len() {
         let rest = &source[offset..];
         let ch = rest.chars().next().unwrap();
@@ -456,7 +464,10 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
                 continue;
             }
             '"' => {
-                let length = templates::scan(rest, line, column)?.0;
+                let length = templates::scan_collect(rest, line, column, |source, column| {
+                    pending.push((source, line, column, depth + 1));
+                })?
+                .0;
                 tokens.push(Token {
                     kind: Kind::Template(&rest[..length]),
                     line,

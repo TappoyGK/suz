@@ -200,7 +200,6 @@ fn declaration_scope(
 }
 
 pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
-    super::generic::validate(program)?;
     let binding_names: BTreeSet<&str> = program.bindings.iter().map(|b| b.name.as_str()).collect();
     let enum_names: Rc<BTreeMap<String, usize>> = Rc::new(
         program

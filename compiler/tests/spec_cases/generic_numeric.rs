@@ -504,7 +504,7 @@ fn generic_check_reports_symbolic_types_and_preserves_ordinary_error_order() {
             "integer literal",
         ),
         (
-            "fn f(n: int) -> int { var x: int = 0\nfix b: bool = @n\nreturn n }\nfn main() -> u8 { return 0 }",
+            "fn f(n: int) -> int { var x: int = 0\nfix b: bool = @n\nx = n\nreturn n }\nfn main() -> u8 { return 0 }",
             "type.expected",
             "expected bool, found int",
         ),

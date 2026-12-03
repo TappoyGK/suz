@@ -443,21 +443,21 @@ fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Progra
     };
     declarations::names(&program, &failures);
     local_names::check(&program, &failures);
+    if let Err(error) = crate::check::validate_declarations(&program) {
+        failures.record(error);
+    }
     if !main {
         failures.record(end.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("prog.main", "main must be declared exactly once"),
         ));
     }
-    let declarations_valid = failures.declarations.borrow().is_none();
-    if declarations_valid
-        && let Err(error) = structs::validate_layout_range(
-            0,
-            program.structs.len(),
-            |id| &program.structs[id],
-            &program.arrays,
-        )
-    {
+    if let Err(error) = structs::validate_layout_range(
+        0,
+        program.structs.len(),
+        |id| &program.structs[id],
+        &program.arrays,
+    ) {
         failures.record(error);
     }
     Ok(program)

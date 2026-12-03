@@ -82,12 +82,13 @@ struct Writes {
     names: BTreeSet<String>,
     shared: bool,
     calls: bool,
+    closures: bool,
 }
 
 impl Visitor for Writes {
     fn expression(&mut self, expression: &Expression) -> Result<(), Diagnostic> {
         match &expression.kind {
-            ExpressionKind::Closure(_) => return Ok(()),
+            ExpressionKind::Closure(_) if !self.closures => return Ok(()),
             ExpressionKind::Call { .. } | ExpressionKind::Invoke { .. } => self.calls = true,
             ExpressionKind::MethodCall {
                 target, mutable, ..
@@ -112,6 +113,41 @@ impl Visitor for Writes {
         }
         visit::walk_statement(self, statement)
     }
+}
+
+/// 型の決まった先行varについて、構文上の再代入が全くなければ後続の値の検査に依存しない。
+/// 未検査の書き換えや同名の内側束縛は、再代入の可能性として残し、未確定から違反を作らない。
+pub(super) fn independent_unused(
+    input: &[Statement],
+    scope: &crate::check::scope::Scope,
+    declared: &[String],
+    error: Diagnostic,
+) -> Diagnostic {
+    let mut writes = Writes {
+        closures: true,
+        ..Writes::default()
+    };
+    writes
+        .scope(input, None)
+        .expect("write collection does not diagnose");
+    let mut first = error;
+    for name in declared {
+        if let Some(binding) = scope.locals.get(name)
+            && binding.mutable
+            && !binding.assigned.get()
+            && !writes.names.contains(name)
+            && (binding.location.line, binding.location.column) < (first.line, first.column)
+        {
+            first = binding.location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "var.never-reassigned",
+                    "var binding '{name}' is never reassigned; declare it with fix"
+                ),
+            );
+        }
+    }
+    first
 }
 
 fn poison(statement: &Statement, context: &mut StatementContext<'_>, error: &Diagnostic) {

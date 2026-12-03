@@ -412,6 +412,7 @@ pub(crate) fn validate_layout_range<'a>(
     if start == end {
         return Ok(());
     }
+    let mut first: Option<Diagnostic> = None;
     for include_pointers in [false, true] {
         // 先に値だけの循環を調べ、その後に非nilポインタを含む初期化の循環を調べる。
         // nilableの辺は初期化をnilで打ち切れるため、後者の依存から除く。
@@ -469,35 +470,59 @@ pub(crate) fn validate_layout_range<'a>(
                 let (child, field) = dependencies[id - start][*next];
                 *next += 1;
                 if states[child - start] == 1 {
-                    if !include_pointers {
-                        return Err(field.location.error(
+                    let cycle_start = stack.iter().position(|&(id, _)| id == child).unwrap();
+                    let location = stack[cycle_start..]
+                        .iter()
+                        .map(|&(id, _)| declaration(id).location)
+                        .min_by_key(|location| (location.line, location.column))
+                        .unwrap();
+                    let mut error = if !include_pointers {
+                        location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "struct.recursion",
                                 "struct contains itself by value"
                             ),
-                        ));
-                    }
-                    let cycle_start = stack.iter().position(|&(id, _)| id == child).unwrap();
-                    let fields = stack[cycle_start..]
-                        .iter()
-                        .map(|&(id, next)| {
-                            format!(
-                                "{}.{}",
-                                declaration(id).name,
-                                dependencies[id - start][next - 1].1.name
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" -> ");
-                    return Err(field.location.error(
+                        )
+                    } else {
+                        let fields = stack[cycle_start..]
+                            .iter()
+                            .map(|&(id, next)| {
+                                format!(
+                                    "{}.{}",
+                                    declaration(id).name,
+                                    dependencies[id - start][next - 1].1.name
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" -> ");
+                        location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "arena.recursive-struct",
+                                "non-nil initialization cycle: {}",
+                                fields
+                            ),
+                        )
+                    };
+                    error.related.push(field.location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
-                            "arena.recursive-struct",
-                            "non-nil initialization cycle: {}",
-                            fields
+                            if include_pointers {
+                                "arena.recursive-struct"
+                            } else {
+                                "struct.recursion"
+                            },
+                            "field closes this type dependency cycle"
                         ),
                     ));
+                    // 同じ宣言で値による循環と必須初期化の循環が成立すれば、値による循環を優先する。
+                    if first
+                        .as_ref()
+                        .is_none_or(|old| (error.line, error.column) < (old.line, old.column))
+                    {
+                        first = Some(error);
+                    }
                 }
                 if states[child - start] == 0 {
                     states[child - start] = 1;
@@ -506,5 +531,5 @@ pub(crate) fn validate_layout_range<'a>(
             }
         }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }

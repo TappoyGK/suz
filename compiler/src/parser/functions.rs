@@ -316,19 +316,23 @@ impl Parser<'_, '_> {
 
     fn type_leaf(&mut self) -> Result<Type, Diagnostic> {
         if self.token().kind == Kind::Symbol("*") {
+            let location = self.location();
             self.cursor += 1;
-            if self.token().kind != Kind::Ident("const") {
+            let readonly = self.token().kind == Kind::Ident("const");
+            if !readonly && self.token().kind != Kind::Keyword("mut") {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters; use mut T for Suz pointers"),
                 ));
             }
             self.cursor += 1;
-            if self.token().kind != Kind::TypeName("void") {
-                return Err(self.error(
+            if !readonly || self.token().kind != Kind::TypeName("void") {
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters; use mut T for Suz pointers"),
                 ));
+                self.parse_type()?;
+                return Ok(Type::Unresolved);
             }
             self.cursor += 1;
             return Ok(Type::CPointer);

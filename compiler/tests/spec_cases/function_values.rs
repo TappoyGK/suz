@@ -385,8 +385,13 @@ fn function_values_distinguish_declarations_from_misplaced_fn_marks() {
         assert!(error.to_string().contains("[fn.value-mark]"), "{error}");
     }
     for binding in ["fix f = fn pick", "fix f = 1", "var f = fn pick"] {
+        let assignment = if binding.starts_with("var ") {
+            "f = fn pick\n"
+        } else {
+            ""
+        };
         let source = format!(
-            "fn pick(n: i32) -> i32 {{ return n }}\nfn main() -> u8 {{\n{binding}\nfix g = fn f\nreturn 0\n}}"
+            "fn pick(n: i32) -> i32 {{ return n }}\nfn main() -> u8 {{\n{binding}\nfix g = fn f\n{assignment}return 0\n}}"
         );
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert_eq!(

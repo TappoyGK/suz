@@ -70,7 +70,14 @@ pub(super) fn block_with_bindings(
     loop_depth: usize,
     mut declared: Vec<String>,
 ) -> Result<Vec<CheckedStatement>, Diagnostic> {
-    let statements = check_statements(input, bindings, next_id, loop_depth, &mut declared)?;
+    let statements = match check_statements(input, bindings, next_id, loop_depth, &mut declared) {
+        Ok(statements) => statements,
+        Err(error) => {
+            return Err(recovery::independent_unused(
+                input, bindings, &declared, error,
+            ));
+        }
+    };
     finish_scope(bindings, declared)?;
     Ok(statements)
 }

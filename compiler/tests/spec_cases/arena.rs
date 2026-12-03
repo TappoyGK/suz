@@ -366,7 +366,7 @@ fn arena_rejects_invalid_pointer_operations_and_function_boundaries() {
         ("fix p = nil", "arena.nil"),
         ("arena { fix p: ptr i32 = new 1 }", "var.initializer"),
         (
-            "arena { var p: mut? i64 = new 1\nfix n = .p }",
+            "arena { var p: mut? i64 = new 1\nfix n = .p\np = nil }",
             "arena.nil-deref",
         ),
         (

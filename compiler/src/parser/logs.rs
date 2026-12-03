@@ -115,7 +115,7 @@ impl Parser<'_, '_> {
                             },
                         )));
                     }
-                    let mut tokens = lexer::lex(source).map_err(|mut error| {
+                    let mut tokens = lexer::fragment(source).map_err(|mut error| {
                         error.line = token.line;
                         error.column += column - 1;
                         error
