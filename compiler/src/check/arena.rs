@@ -384,7 +384,6 @@ fn store(
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
     if let ExpressionKind::Slice {
-        target: base,
         start: Some(selector),
         end: None,
         index: true,
@@ -392,7 +391,9 @@ fn store(
     } = &target.kind
         && super::arrays::bulk::is_mask_expr(selector, context.bindings)
     {
-        return super::arrays::bulk::check_mask(base, selector, value, operator, location, context);
+        return super::arrays::bulk::check_mask(
+            target, selector, value, operator, location, context,
+        );
     }
     super::writes::array(value, target)?;
     let target = super::arrays::write_target(target, context.bindings)?;

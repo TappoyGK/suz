@@ -118,6 +118,7 @@ struct Parser<'a, 's> {
     restricted_condition: bool,
     cursor: usize,
     in_value: bool,
+    statement_start: Option<Location>,
     depth: usize,
     limit_location: Option<Location>,
 }
@@ -314,6 +315,7 @@ fn parse_program(
         templates: &tokens.templates,
         cursor: 0,
         in_value: false,
+        statement_start: None,
         depth: 0,
         limit_location: None,
     };

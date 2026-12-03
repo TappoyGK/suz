@@ -62,11 +62,13 @@ impl Parser<'_, '_> {
     ) -> Result<Statement, Diagnostic> {
         // 関数の返したポインタや括弧付きの対象にも、最後の#fieldだけを認める。
         let mut bulk_selector = None;
+        let mut access_location = target.location;
         if !write_target && self.token().kind == Kind::Symbol("#") {
             let location = self.location();
             self.cursor += 1;
             if self.token().kind == Kind::Symbol("[") {
                 let location = self.location();
+                access_location = location;
                 self.cursor += 1;
                 if self.token().kind == Kind::Symbol("]") {
                     self.cursor += 1;
@@ -209,6 +211,7 @@ impl Parser<'_, '_> {
         if let Some(selector) = bulk_selector {
             return Ok(Statement::ArrayBulkWrite(Box::new(
                 crate::ast::ArrayBulkWrite {
+                    access_location,
                     target,
                     selector,
                     value,

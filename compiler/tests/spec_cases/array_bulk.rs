@@ -109,7 +109,7 @@ fn main() -> u8 {
         ),
         (
             "fn main() -> u8 {\nfix out: .[i32] = .[1, 2]\nout#[] = 0\nreturn 0\n}",
-            "array.write",
+            "array.readonly",
         ),
     ] {
         let err = suz::compile(code.as_bytes()).unwrap_err();

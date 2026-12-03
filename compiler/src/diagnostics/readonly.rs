@@ -168,14 +168,8 @@ fn block<'a>(
                     );
                     None
                 }
-                Statement::Store {
-                    target, location, ..
-                } => {
-                    // マスク付き一括書き込みは代入演算子を主位置にする。
-                    let target_at = if *location == at { target.location } else { at };
-                    target_origin(target, target_at, names)
-                }
-                Statement::ArrayBulkWrite(write) if write.location == at => {
+                Statement::Store { target, .. } => target_origin(target, at, names),
+                Statement::ArrayBulkWrite(write) if write.access_location == at => {
                     origin(&write.target, names)
                 }
                 Statement::Block(body)
@@ -242,7 +236,7 @@ fn block<'a>(
 
 /// エラー時のみ呼ぶ。型検査結果を変えず、確証のあるnoteとhelpだけを追加する。
 pub(crate) fn enrich(program: &Program, error: &mut Diagnostic, bytes: &[u8]) {
-    if error.rule() != "array.readonly" && !error.message.readonly_array {
+    if error.rule() != "array.readonly" {
         return;
     }
     let at = Location {

@@ -577,7 +577,7 @@ impl Parser<'_, '_> {
                     && self.is_array_reduction()
                 {
                     return self.array_reduction(red_kind, location);
-                } else if let Some(error) = self.missing_array_marker(Some(name)) {
+                } else if let Some(error) = self.missing_array_marker(Some(name), location) {
                     return Err(error);
                 } else if self.explicit_type_arguments(name) {
                     let type_arguments = self.delimited_list("[", "]", Self::type_argument)?;
@@ -645,6 +645,7 @@ impl Parser<'_, '_> {
 
     // 後置式の一時値を、原子式の再帰解析中のスタックに積まない。
     pub(super) fn postfix(&mut self, mut result: Expression) -> Result<Expression, Diagnostic> {
+        let start = result.location;
         while matches!(
             self.token().kind,
             Kind::Symbol("." | "(") | Kind::Keyword("with")
@@ -794,10 +795,13 @@ impl Parser<'_, '_> {
                 location,
             )?;
         }
-        if let Some(error) = self.missing_array_marker(match &result.kind {
-            ExpressionKind::Name(name) => Some(name),
-            _ => None,
-        }) {
+        if let Some(error) = self.missing_array_marker(
+            match &result.kind {
+                ExpressionKind::Name(name) => Some(name),
+                _ => None,
+            },
+            start,
+        ) {
             return Err(error);
         }
         // #fieldは代入先として文の解析へ残す。ただし後ろにメソッド呼び出しが

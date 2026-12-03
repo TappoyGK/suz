@@ -338,7 +338,93 @@ fn malformed_reductions_with_an_arrow_never_get_certain_marker_edits() {
 }
 
 #[test]
-fn bulk_writes_share_readonly_notes_without_changing_the_rule() {
+fn append_marker_repairs_produce_accepted_programs() {
+    for (input, fixed) in [
+        ("texts[0] <- \"G\"", "texts#[0] <- \"G\""),
+        ("tt[0][0] <- \"G\"", "tt.[0]#[0] <- \"G\""),
+        ("tt[0].[0] <- \"G\"", "tt.[0]#[0] <- \"G\""),
+        ("tt.[0][0] <- \"G\"", "tt.[0]#[0] <- \"G\""),
+    ] {
+        let source = format!(
+            "fn main() -> u8 {{\n    fix texts = new #[textbuf \"F\"]\n    fix tt = new #[new #[textbuf \"F\"]]\n    {input}\n    return 0\n}}\n"
+        );
+        let diagnostic = error(&source, "array.write");
+        let help = &diagnostic.presentation.as_ref().unwrap().helps[0];
+        assert_eq!(help.applicability, Applicability::Certain);
+        let mut repaired = source.clone();
+        for edit in help.edits.iter().rev() {
+            repaired.replace_range(edit.span.range.clone(), &edit.replacement);
+        }
+        assert_eq!(repaired, source.replace(input, fixed));
+        suz::compile(repaired.as_bytes()).unwrap_or_else(|error| panic!("{repaired}\n{error}"));
+    }
+}
+
+#[test]
+fn assignment_operators_inside_values_have_no_certain_marker_edits() {
+    for input in [
+        "if nums[0] = 1 { return 1 }",
+        "fix b = nums[0] = 2",
+        "f(nums[0] = 1)",
+        "fix b = grid[0].[1] = 2",
+        "if grid[0].[1] = 1 { return 1 }",
+        "while nums[0] = 1 { break }",
+        "return nums[0] = 1",
+        "nums#[0] = nums[1] = 2",
+        "fix b = nums[0] += 2",
+        "f(texts[0] <- \"G\")",
+        "fix b = (nums[0] = 2)",
+        "fix b = nums.[grid[0] = 2]",
+        "\"日本語 ${nums[0] = 2}\"",
+    ] {
+        let source = format!("fn main() -> u8 {{\n    {input}\n    return 0\n}}\n");
+        let diagnostic = error(&source, "array.index");
+        let helps = &diagnostic.presentation.as_ref().unwrap().helps;
+        assert_eq!(helps.len(), 1, "{source}");
+        assert_eq!(helps[0].applicability, Applicability::Maybe, "{source}");
+        assert!(helps[0].edits.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn marker_repairs_preserve_read_context_and_restore_statement_context() {
+    for (input, fixed, rule) in [
+        ("fix b = nums[0]", "fix b = nums.[0]", "array.index"),
+        (
+            "if nums[0] == 1 { return 1 }",
+            "if nums.[0] == 1 { return 1 }",
+            "array.index",
+        ),
+        (
+            "if true { nums[0] = 1 }",
+            "if true { nums#[0] = 1 }",
+            "array.write",
+        ),
+        (
+            "if true { fix b = 1 }\n    nums[0] = 1",
+            "if true { fix b = 1 }\n    nums#[0] = 1",
+            "array.write",
+        ),
+        ("(nums)[0] = 1", "(nums)#[0] = 1", "array.write"),
+        ("get(nums)[0] = 1", "get(nums)#[0] = 1", "array.write"),
+    ] {
+        let source = format!(
+            "fn get(a: #[i64]) -> #[i64] {{ return a }}\nfn main() -> u8 {{\n    fix nums = new #[1, 2]\n    {input}\n    return 0\n}}\n"
+        );
+        let diagnostic = error(&source, rule);
+        let help = &diagnostic.presentation.as_ref().unwrap().helps[0];
+        assert_eq!(help.applicability, Applicability::Certain, "{source}");
+        let mut repaired = source.clone();
+        for edit in help.edits.iter().rev() {
+            repaired.replace_range(edit.span.range.clone(), &edit.replacement);
+        }
+        assert_eq!(repaired, source.replace(input, fixed));
+        suz::compile(repaired.as_bytes()).unwrap_or_else(|error| panic!("{repaired}\n{error}"));
+    }
+}
+
+#[test]
+fn bulk_writes_report_readonly_at_the_access_with_origin_notes() {
     for selector in ["[0:1]", "[]", "[nums > 0]"] {
         for (prefix, suffix, note_line, edits) in [
             (
@@ -366,18 +452,33 @@ fn bulk_writes_share_readonly_notes_without_changing_the_rule() {
                 0,
             ),
         ] {
-            let source = format!("{prefix}    nums#{selector} += 1\n{suffix}");
-            let error = error(&source, "array.write");
-            assert_eq!(error.line, prefix.lines().count() + 1);
-            if let Some(line) = note_line {
-                assert_eq!(error.related.len(), 1, "{source}\n{error:?}");
-                assert_eq!(error.related[0].line, line);
-                let help = &error.presentation.as_ref().unwrap().helps[0];
-                assert_eq!(help.applicability, Applicability::Maybe);
-                assert_eq!(help.edits.len(), edits);
-            } else {
-                assert!(error.related.is_empty());
-                assert!(error.presentation.unwrap().helps.is_empty());
+            for operator in ["=", "+="] {
+                for newline in ["\n", "\r\n"] {
+                    let source = format!("{prefix}    nums#{selector} {operator} 1\n{suffix}");
+                    let source = source.replace('\n', newline);
+                    let error = error(&source, "array.readonly");
+                    assert_eq!(error.column, 10);
+                    let span = &error
+                        .presentation
+                        .as_ref()
+                        .unwrap()
+                        .primary
+                        .as_ref()
+                        .unwrap()
+                        .span;
+                    assert!(source[span.range.clone()].starts_with("["));
+                    assert_eq!(error.line, prefix.lines().count() + 1);
+                    if let Some(line) = note_line {
+                        assert_eq!(error.related.len(), 1, "{source}\n{error:?}");
+                        assert_eq!(error.related[0].line, line);
+                        let help = &error.presentation.as_ref().unwrap().helps[0];
+                        assert_eq!(help.applicability, Applicability::Maybe);
+                        assert_eq!(help.edits.len(), edits);
+                    } else {
+                        assert!(error.related.is_empty());
+                        assert!(error.presentation.unwrap().helps.is_empty());
+                    }
+                }
             }
         }
     }

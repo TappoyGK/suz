@@ -14,7 +14,11 @@ struct Access {
 
 impl Parser<'_, '_> {
     /// リダクションの判定後に呼び、型適用を除外する。入力を受理するための回復はしない。
-    pub(super) fn missing_array_marker(&self, name: Option<&str>) -> Option<Diagnostic> {
+    pub(super) fn missing_array_marker(
+        &self,
+        name: Option<&str>,
+        expression_start: crate::ast::Location,
+    ) -> Option<Diagnostic> {
         if self.token().kind != Kind::Symbol("[")
             || name.is_some_and(super::names::is_type_spelling)
         {
@@ -138,8 +142,12 @@ impl Parser<'_, '_> {
             }
         }
         let assignment = self.tokens.get(cursor).is_some_and(|token| {
-            matches!(token.kind, Kind::Symbol("=")) || matches!(token.kind, Kind::Symbol(s) if s.strip_suffix('=').and_then(crate::ast::BinaryOperator::from_symbol).is_some())
+            matches!(token.kind, Kind::Symbol("=" | "<-")) || matches!(token.kind, Kind::Symbol(s) if s.strip_suffix('=').and_then(crate::ast::BinaryOperator::from_symbol).is_some())
         });
+        // 値の中の演算子は代入文ではなく、比較などの書き間違いかもしれない。
+        let statement_target = self.statement_start == Some(expression_start);
+        certain &= !assignment || statement_target;
+        let assignment = assignment && statement_target;
         let write = assignment && accesses.last().is_some_and(|access| access.array);
         let rule = if write {
             "array.write"
