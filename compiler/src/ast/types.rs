@@ -140,6 +140,9 @@ pub(crate) struct RangeType {
 }
 
 impl RangeType {
+    pub fn is_resolved(self) -> bool {
+        self.resolved
+    }
     pub fn unresolved(id: usize, base: IntegerType) -> Self {
         Self {
             id,

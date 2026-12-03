@@ -37,30 +37,59 @@ enum FixedToken {
 
 type NameIndex = std::rc::Rc<std::collections::BTreeMap<String, usize>>;
 
-/// 名前や型の違反で構文解析を中断せず、宣言の主位置を比較する。
-#[derive(Clone, Default)]
-struct DeclarationFailures(std::rc::Rc<std::cell::RefCell<Option<Diagnostic>>>);
+/// 同段階・同位置の宣言違反を、仕様の優先表の順で選ぶ。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum DeclarationPriority {
+    Name,
+    Duplicate,
+    Void,
+    GenericParameters,
+    Main,
+    Other,
+}
 
-impl DeclarationFailures {
+/// 回復可能な構文違反と宣言違反を分け、未検査の型を意味検査へ渡さない。
+#[derive(Clone, Default)]
+struct ParseFailures {
+    declarations: std::rc::Rc<std::cell::RefCell<Option<(DeclarationPriority, Diagnostic)>>>,
+    syntax: std::rc::Rc<std::cell::RefCell<Option<Diagnostic>>>,
+}
+
+impl ParseFailures {
     fn record(&self, error: Diagnostic) {
-        let key = |error: &Diagnostic| {
-            // 同じ宣言名で綴りと重複が競合する場合は、名前の綴りを先に報告する。
-            let priority = if error.rule().starts_with("name.") {
-                0
-            } else {
-                1
-            };
-            (error.line, error.column, priority)
+        let priority = match error.rule() {
+            rule if rule.starts_with("name.") => DeclarationPriority::Name,
+            "type.void" => DeclarationPriority::Void,
+            "generic.parameters" => DeclarationPriority::GenericParameters,
+            "prog.main" => DeclarationPriority::Main,
+            _ => DeclarationPriority::Other,
         };
-        let mut first = self.0.borrow_mut();
-        if first.as_ref().is_none_or(|old| key(&error) < key(old)) {
+        self.record_ranked(error, priority);
+    }
+
+    /// 同じ規則IDの別条件（列挙子の重複と個数超過等）も、発見順から切り離す。
+    fn record_ranked(&self, error: Diagnostic, priority: DeclarationPriority) {
+        let mut first = self.declarations.borrow_mut();
+        if first.as_ref().is_none_or(|(old_priority, old)| {
+            (error.line, error.column, priority) < (old.line, old.column, *old_priority)
+        }) {
+            *first = Some((priority, error));
+        }
+    }
+
+    fn record_syntax(&self, error: Diagnostic) {
+        let mut first = self.syntax.borrow_mut();
+        if first
+            .as_ref()
+            .is_none_or(|old| (error.line, error.column) < (old.line, old.column))
+        {
             *first = Some(error);
         }
     }
 }
 
 struct Parser<'a, 's> {
-    declaration_failures: DeclarationFailures,
+    failures: ParseFailures,
     applications: crate::ast::generics::Applications,
     type_parameters: Vec<crate::ast::generics::TypeParameter>,
     pending_needs: Vec<(usize, usize)>,
@@ -89,7 +118,7 @@ struct Parser<'a, 's> {
 impl<'a, 's> Parser<'a, 's> {
     fn check_name(&self, shape: names::Shape, name: &str, location: Location) {
         if let Err(error) = names::check(shape, name, location) {
-            self.declaration_failures.record(error);
+            self.failures.record(error);
         }
     }
 
@@ -160,7 +189,7 @@ impl<'a, 's> Parser<'a, 's> {
             self.cursor += 1;
             let ty = self.stored_type()?;
             if ty == Type::Void {
-                return Err(self.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("type.void", "bindings cannot have type void"),
                 ));
@@ -190,12 +219,31 @@ impl<'a, 's> Parser<'a, 's> {
 }
 
 pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
-    let declaration_failures = DeclarationFailures::default();
-    let need_groups = need_groups::collect(tokens, declaration_failures.clone())?;
-    let (enums, enum_names) = enums::collect(tokens, declaration_failures.clone())?;
-    let (ranges, range_names) =
-        ranges::collect(tokens, &enums, &enum_names, declaration_failures.clone())?;
-    let mut fnshapes = function_types::headers(tokens, declaration_failures.clone())?;
+    let failures = ParseFailures::default();
+    let program = match parse_program(tokens, failures.clone()) {
+        Ok(program) => Some(program),
+        Err(error) => {
+            if error.rule() == "src.nesting-limit" {
+                return Err(error);
+            }
+            failures.record_syntax(error);
+            None
+        }
+    };
+    if let Some(error) = failures.syntax.borrow_mut().take() {
+        return Err(error);
+    }
+    if let Some((_, error)) = failures.declarations.borrow_mut().take() {
+        return Err(error);
+    }
+    Ok(program.expect("a failed parse records a diagnostic"))
+}
+
+fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Program, Diagnostic> {
+    let need_groups = need_groups::collect(tokens, failures.clone())?;
+    let (enums, enum_names) = enums::collect(tokens, failures.clone())?;
+    let (ranges, range_names) = ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
+    let mut fnshapes = function_types::headers(tokens, failures.clone())?;
     let fnshape_names = function_types::name_index(&fnshapes);
     let applications = crate::ast::generics::Applications::default();
     for (id, declaration) in fnshapes.iter_mut().enumerate() {
@@ -218,7 +266,7 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         &fnshape_names,
         applications.clone(),
         need_groups.clone(),
-        declaration_failures.clone(),
+        failures.clone(),
     )?;
     let function_types = function_types::resolve(
         tokens,
@@ -232,10 +280,10 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         &fnshape_names,
         applications.clone(),
         need_groups.clone(),
-        declaration_failures.clone(),
+        failures.clone(),
     )?;
     let mut p = Parser {
-        declaration_failures: declaration_failures.clone(),
+        failures: failures.clone(),
         need_groups: need_groups.clone(),
         applications: applications.clone(),
         type_parameters: Vec::new(),
@@ -340,7 +388,7 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
                 ));
             }
             Kind::Keyword("fn") => {
-                let function = p.function(main)?;
+                let function = p.function()?;
                 main |= function.name == "main";
                 functions.push(function);
             }
@@ -386,21 +434,23 @@ pub(crate) fn parse(tokens: &[Token<'_>]) -> Result<Program, Diagnostic> {
         bindings,
         functions,
     };
-    declarations::names(&program, &declaration_failures);
-    if let Some(error) = declaration_failures.0.borrow_mut().take() {
-        return Err(error);
-    }
+    declarations::names(&program, &failures);
     if !main {
-        return Err(end.error(
+        failures.record(end.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("prog.main", "main must be declared exactly once"),
         ));
     }
-    structs::validate_layout_range(
-        0,
-        program.structs.len(),
-        |id| &program.structs[id],
-        &program.arrays,
-    )?;
+    let declarations_valid = failures.declarations.borrow().is_none();
+    if declarations_valid
+        && let Err(error) = structs::validate_layout_range(
+            0,
+            program.structs.len(),
+            |id| &program.structs[id],
+            &program.arrays,
+        )
+    {
+        failures.record(error);
+    }
     Ok(program)
 }

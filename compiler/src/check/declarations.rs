@@ -242,6 +242,9 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     fn resolve_range(&mut self, id: usize) -> Result<(), Diagnostic> {
+        if let Some(error) = self.bindings.invalid_ranges.get(&id) {
+            return Err(error.clone());
+        }
         if self.resolved_ranges[id] {
             return Ok(());
         }
@@ -251,6 +254,15 @@ impl Resolver<'_> {
                 crate::diagnostic!("const.initializer", "cyclic constant dependency"),
             ));
         }
+        let result = self.range_initializer(id);
+        self.visiting_ranges.remove(&id);
+        if let Err(error) = &result {
+            std::rc::Rc::make_mut(&mut self.bindings.invalid_ranges).insert(id, error.clone());
+        }
+        result
+    }
+
+    fn range_initializer(&mut self, id: usize) -> Result<(), Diagnostic> {
         let decl = self.ranges[id].clone();
         let lo = self.evaluate_range_bound(&decl.start_expr)?;
         let hi_raw = self.evaluate_range_bound(&decl.end_expr)?;
@@ -289,7 +301,6 @@ impl Resolver<'_> {
         let max = hi.to_i128().expect("range max fits in i128");
         self.ranges[id].ty.set_bounds(min, max);
         self.resolved_ranges[id] = true;
-        self.visiting_ranges.remove(&id);
         debug_assert_eq!(std::rc::Rc::strong_count(&self.bindings.ranges), 1);
         std::rc::Rc::make_mut(&mut self.bindings.ranges)[id]
             .ty
@@ -607,7 +618,8 @@ fn prepare_ranges<'a>(
         }
     }
     for id in 0..ranges.len() {
-        resolver.resolve_range(id)?;
+        // 不正な上下限は未確定のまま残し、利用時には原因の診断を返す。
+        let _ = resolver.resolve_range(id);
     }
     Ok(resolver)
 }

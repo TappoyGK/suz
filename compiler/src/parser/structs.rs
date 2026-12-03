@@ -111,7 +111,7 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         let ty = self.stored_type()?;
         if ty == Type::Void {
-            self.declaration_failures.record(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.void", "field type cannot be void"),
             ));
@@ -154,10 +154,10 @@ pub(super) fn collect(
     fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
-    declaration_failures: super::DeclarationFailures,
+    failures: super::ParseFailures,
 ) -> Result<(Vec<StructDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
-        declaration_failures,
+        failures,
         need_groups,
         applications,
         type_parameters: Vec::new(),
@@ -351,7 +351,7 @@ pub(super) fn collect(
         decl.needs = p.declaration_needs()?;
         decl.fields = p.delimited_list("{", "}", Parser::field_declaration)?;
         if decl.fields.is_empty() {
-            p.declaration_failures.record(decl.location.error(
+            p.failures.record(decl.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("struct.nonempty", "struct requires at least one field"),
             ));
@@ -361,7 +361,7 @@ pub(super) fn collect(
                 && field.ty != Type::Unresolved
                 && !super::ffi::numeric_type(field.ty)
             {
-                p.declaration_failures.record(field.location.error(
+                p.failures.record(field.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "ffi.struct",
@@ -373,7 +373,7 @@ pub(super) fn collect(
         super::declarations::duplicates(
             decl.fields.iter().map(|f| (&f.name, f.location)),
             "struct.field",
-            &p.declaration_failures,
+            &p.failures,
         );
     }
     Ok((declarations, struct_names))

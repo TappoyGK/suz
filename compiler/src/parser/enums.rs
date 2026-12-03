@@ -76,7 +76,7 @@ impl Parser<'_, '_> {
         }
         let variants = self.delimited_list("{", "}", Self::variant)?;
         if variants.is_empty() {
-            self.declaration_failures.record(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     if error { "error.decl" } else { "enum.nonempty" },
@@ -87,11 +87,11 @@ impl Parser<'_, '_> {
         super::declarations::duplicates(
             variants.iter().map(|(name, location)| (name, *location)),
             if error { "error.decl" } else { "enum.variant" },
-            &self.declaration_failures,
+            &self.failures,
         );
         for (index, (_, location)) in variants.iter().enumerate() {
             if index as i128 > base.bounds().1 {
-                self.declaration_failures.record(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "enum.variant",
@@ -120,10 +120,10 @@ impl Parser<'_, '_> {
 // 関数と式のブロックは区切りの深さを使って読み飛ばす。
 pub(super) fn collect(
     tokens: &[Token<'_>],
-    declaration_failures: super::DeclarationFailures,
+    failures: super::ParseFailures,
 ) -> Result<(Vec<EnumDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
-        declaration_failures,
+        failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),

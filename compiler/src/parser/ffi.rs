@@ -55,7 +55,7 @@ impl Parser<'_, '_> {
                 ));
             }
             if ty == Type::Void {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("type.void", "parameters cannot have type void"),
                 ));

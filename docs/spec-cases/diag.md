@@ -4,6 +4,197 @@
 
 警告設定は `--warn-unhandled-arithmetic`、強制設定は `--deny-unhandled-arithmetic`。
 
+### diag-045 禁止された追記から保存の寿命違反を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[text.append-arena]` 5:13
+
+外側の作業領域のtextへの追記が禁止されるため、追記結果の保存を独立した違反として前方のメソッド位置へ報告しない。
+
+```suz
+struct Message { body: text }
+fn append(p: mut Message) -> void { p#body <- "!" }
+fn main() -> u8 {
+    fix p = new Message { body: textbuf "outer" }
+    arena { append(p) }
+    return 0
+}
+```
+
+### diag-040 保存と追記の寿命違反は主位置で選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[arena.store]` 3:13
+
+追記先の検査が先に走っても、前方の保存の違反を報告する。
+
+```suz
+fn main() -> u8 {
+    var saved: mut? i32 = nil
+    arena { saved = new (1 as i32) }
+    var buffer = "static"
+    buffer <- ""
+    return 0
+}
+```
+
+### diag-041 関数本体と値域の定数評価を主位置で比較する
+- 主根拠：`[diagnostic.body-order]`
+- 結果：コンパイルエラー `[type.expected]` 1:34
+
+値域を先に評価しても、前方の関数本体の独立した型不一致を報告する。
+
+```suz
+fn first() -> void { fix x: u8 = true }
+range Band: u8 = 4..<2
+fn main() -> u8 { return 0 }
+```
+
+### diag-042 不正な値域から範囲外の値を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[range.bounds]` 2:7
+
+型注釈が前方にあっても、仮の上下限で初期値を検査しない。
+
+```suz
+fn first() -> void { fix x: Band = 1 }
+range Band: u8 = 4..<2
+fn main() -> u8 { return 0 }
+```
+
+### diag-043 不正な値域を使う配列寸法は原因の違反を引き継ぐ
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[range.bounds]` 2:7
+
+```suz
+fn first() -> void { fix xs = new #[0; Band] }
+range Band: u8 = 4..<2
+fn main() -> u8 { return 0 }
+```
+
+### diag-044 不正な定数の呼び出しから未定義関数を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 2:18
+
+```suz
+fn first() -> void { BROKEN() }
+fix BROKEN: u8 = true
+fn main() -> u8 { return 0 }
+```
+
+### diag-033 型宣言の先行収集より構文違反の主位置を優先する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+後方の列挙型にも不正な末尾コンマがあるが、前方の関数にある初期値の欠落を報告する。
+
+```suz
+fn first() -> void { fix x = }
+enum Item: u8 { One, }
+fn main() -> u8 { return 0 }
+```
+
+### diag-034 後方の字句違反は前方の構文違反より優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:1
+
+閉じ丸括弧の欠落より、トークンを作れない入力文字を先に報告する。同じ規則IDでも違反の条件により段階が異なる。
+
+```suz
+fn main() -> u8 { return (1 }
+$
+```
+
+### diag-035 後方の本体の型不一致は前方の寿命違反より優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[type.expected]` 2:27
+
+firstは自身の作業領域に作った値への参照を返すが、先に本体の型不一致を報告する。
+
+```suz
+fn first() -> mut i32 { return new (1 as i32) }
+fn later() -> u8 { return true }
+fn main() -> u8 { return 0 }
+```
+
+### diag-036 引数の型不一致から契約の証明失敗を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 3:28
+
+hを指す位置のほうがtrueより前でも、引数がi32にならない以上、契約の証明を行う前提が成立しない。
+
+```suz
+@expects(x > 0)
+fn h(x: i32) -> u8 { return 0 }
+fn main() -> u8 { return h(true) }
+```
+
+### diag-037 関連位置がより前でも主診断の順序を変えない
+- 主根拠：`[diagnostic.selection]`
+- 補助根拠：`[diagnostic.declaration-order]`
+- 結果：コンパイルエラー `[decl.duplicate]` 3:6
+
+Laterの重複の主位置は3行目で、Earlierの重複の主位置は4行目である。Earlierの最初の宣言が1行目にあっても、Laterの重複を選ぶ。
+
+```suz
+struct Earlier { value: u8 }
+struct Later { value: u8 }
+enum Later: u8 { One }
+enum Earlier: u8 { One }
+fn main() -> u8 { return 0 }
+```
+
+### diag-038 mainの宣言制約があっても後続の構文を検査する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:30
+
+mainの戻り値型は不正だが、後の構文違反を先に報告する。
+
+```suz
+fn main() -> i32 { return 0 }
+fn later() -> void { fix x = }
+```
+
+### diag-039 同位置のフィールド名の重複とvoid型禁止では重複を優先する
+- 主根拠：`[diagnostic.priority]`
+- 結果：コンパイルエラー `[struct.field]` 1:26
+
+後のvalueには名前の重複とvoid型禁止が同じ主位置で成立する。型注釈を先に読んでも、優先表により重複を選ぶ。
+
+```suz
+struct Item { value: u8, value: void }
+fn main() -> u8 { return 0 }
+```
+
+### diag-031 正しいフィールド名の初期値の違反は後続の未定義フィールドより先になる
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[struct.literal]`
+- 結果：コンパイルエラー `[type.expected]` 3:30
+
+valueの型は宣言から決まる。後のabsentの所属が決まらなくても、前のtrueの型不一致は独立した違反として残る。
+
+```suz
+struct Item { value: u8 }
+fn main() -> u8 {
+    fix item = Item { value: true, absent: 0 }
+    return 0
+}
+```
+
+### diag-032 未定義フィールドの初期値へ型を仮定しない
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[struct.with-fields]`
+- 結果：コンパイルエラー `[struct.with-fields]` 4:31
+
+absentはItemのフィールドではない。初期値のtrueにu8等の型を要求せず、フィールド名を指す。
+
+```suz
+struct Item { value: u8 }
+fn main() -> u8 {
+    fix item = Item { value: 0 }
+    fix changed = item with { absent: true }
+    return 0
+}
+```
+
 ### diag-026 異なる種類の重複宣言は後の名前を指す
 - 主根拠：`[diagnostic.declaration-order]`
 - 補助根拠：`[decl.duplicate]`

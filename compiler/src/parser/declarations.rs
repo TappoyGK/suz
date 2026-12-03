@@ -1,13 +1,13 @@
 //! 宣言の収集順と独立に、同じ名前空間の重複をソース順で検査する。
 
-use super::DeclarationFailures;
+use super::ParseFailures;
 use crate::{
     ErrorKind,
     ast::{Location, Program},
 };
 use std::collections::BTreeMap;
 
-pub(super) fn names(program: &Program, failures: &DeclarationFailures) {
+pub(super) fn names(program: &Program, failures: &ParseFailures) {
     let mut declarations = Vec::new();
     declarations.extend(program.enums.iter().map(|d| (&d.name, d.location)));
     declarations.extend(program.ranges.iter().map(|d| (&d.name, d.location)));
@@ -36,10 +36,15 @@ pub(super) fn names(program: &Program, failures: &DeclarationFailures) {
 pub(super) fn duplicates<'a>(
     declarations: impl IntoIterator<Item = (&'a String, Location)>,
     rule: &'static str,
-    failures: &DeclarationFailures,
+    failures: &ParseFailures,
 ) {
     let mut names = BTreeMap::new();
     for (name, location) in declarations {
+        let rule = if rule == "decl.duplicate" && name == "main" {
+            "prog.main"
+        } else {
+            rule
+        };
         match names.entry(name) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(location);
@@ -53,7 +58,7 @@ pub(super) fn duplicates<'a>(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(rule, "first declared here"),
                 ));
-                failures.record(error);
+                failures.record_ranked(error, super::DeclarationPriority::Duplicate);
             }
         }
     }

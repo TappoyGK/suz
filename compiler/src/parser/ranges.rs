@@ -109,10 +109,10 @@ pub(super) fn collect(
     tokens: &[Token<'_>],
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
-    declaration_failures: super::DeclarationFailures,
+    failures: super::ParseFailures,
 ) -> Result<(Vec<RangeDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
-        declaration_failures,
+        failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),

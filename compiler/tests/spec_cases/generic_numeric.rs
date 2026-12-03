@@ -154,7 +154,7 @@ fn generic_numeric_types_reject_invalid_places_names_and_instantiations() {
         marked_error(marked, rule);
     }
     // [num.fn-main] この診断は通常の入口関数の規則で扱う。
-    marked_error("fn main() -> @int { return 0 }", "prog.main");
+    marked_error("fn @main() -> int { return 0 }", "prog.main");
     // 未使用関数内の型に依存するエラーは、呼び出しまで保留する。
     suz::compile(b"fn small(n: int) -> u8 { return n }\nfn main() -> u8 { return 0 }").unwrap();
 }

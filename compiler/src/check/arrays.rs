@@ -30,6 +30,7 @@ pub(super) fn resolve_index_type(
         return Ok(ArrayIndexType::Enum(scope.enums[id].ty));
     }
     if let Some(&id) = scope.range_names.get(name) {
+        scope.require_range(id)?;
         let dim = ArrayIndexType::Range(scope.ranges[id].ty);
         if dim.count_len().is_none() {
             return Err(location.error(

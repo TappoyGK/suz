@@ -20,7 +20,9 @@ pub(in crate::check) fn operand_type(expr: &Expression, bindings: &Scope) -> Opt
     {
         return *ty;
     }
-    let ty = operand_type_inner(expr, bindings);
+    let ty = operand_type_inner(expr, bindings).filter(|ty| {
+        bindings.invalid_ranges.is_empty() || bindings.require_type_ranges(*ty).is_ok()
+    });
     if bindings.hint_depth.get() > 0 {
         bindings.type_hints.borrow_mut().insert(key, ty);
     }

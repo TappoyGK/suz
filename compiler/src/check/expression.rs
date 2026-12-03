@@ -195,7 +195,11 @@ fn expression_inner(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let checked = expression_checked(expr, required, bindings, widen, argument)?;
+    let checked = if bindings.invalid_ranges.is_empty() {
+        expression_checked(expr, required, bindings, widen, argument)
+    } else {
+        expression_with_invalid_ranges(expr, required, bindings, widen, argument)
+    }?;
     super::arena::observe_type(checked.ty, bindings);
     if matches!(
         &checked.value,
@@ -204,6 +208,23 @@ fn expression_inner(
     {
         bindings.calls_used.set(true);
     }
+    Ok(checked)
+}
+
+// 不正な値域がない通常入力では、再帰的な式検査のスタックに失敗伝播の一時値を載せない。
+#[inline(never)]
+fn expression_with_invalid_ranges(
+    expr: &Expression,
+    required: Option<Type>,
+    bindings: &Scope,
+    widen: Widening,
+    argument: Option<super::generic::Family>,
+) -> Result<CheckedExpression, Diagnostic> {
+    if let Some(ty) = required {
+        bindings.require_type_ranges(ty)?;
+    }
+    let checked = expression_checked(expr, required, bindings, widen, argument)?;
+    bindings.require_type_ranges(checked.ty)?;
     Ok(checked)
 }
 

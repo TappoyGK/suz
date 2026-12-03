@@ -14,7 +14,7 @@ impl Failures {
         if self
             .first
             .as_ref()
-            .is_none_or(|first| (error.line, error.column) < (first.line, first.column))
+            .is_none_or(|first| key(&error) < key(first))
         {
             self.first = Some(error);
         }
@@ -40,4 +40,15 @@ impl Failures {
             .as_ref()
             .is_some_and(|error| (error.line, error.column) < (location.line, location.column))
     }
+}
+
+/// 同じ保存で独立して成立する寿命違反は、返却値の利用期間、実体の寿命、追記先の順。
+fn key(error: &Diagnostic) -> (usize, usize, u8) {
+    let priority = match error.rule() {
+        "arena.return-lifetime" => 0,
+        "arena.store" => 1,
+        "text.append-arena" => 2,
+        _ => 0,
+    };
+    (error.line, error.column, priority)
 }

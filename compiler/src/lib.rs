@@ -391,17 +391,17 @@ mod tests {
 
     #[test]
     fn validates_the_main_signature() {
-        for (source, column) in [
-            ("fn main() -> i32 { return 0 }", 14),
-            ("fn main() -> void {}", 14),
-            ("fn main(value: u8) -> u8 { return value }", 9),
-            ("fn main() { return 0 }", 11),
-            ("fn main -> u8 { return 0 }", 9),
+        for (source, column, rule) in [
+            ("fn main() -> i32 { return 0 }", 4, "prog.main"),
+            ("fn main() -> void {}", 4, "prog.main"),
+            ("fn main(value: u8) -> u8 { return value }", 4, "prog.main"),
+            ("fn main() { return 0 }", 11, "fn.return-type"),
+            ("fn main -> u8 { return 0 }", 9, "syntax.grammar"),
         ] {
             let error = compile(source.as_bytes()).unwrap_err();
             assert_eq!(error.kind, ErrorKind::InvalidSource, "{source}");
             assert_eq!((error.line, error.column), (1, column), "{source}");
-            assert!(error.message.contains("[prog.main]"), "{error}");
+            assert_eq!(error.rule(), rule, "{error}");
         }
         let error = compile(b"fn helper() -> u8 { return 0 }").unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidSource);

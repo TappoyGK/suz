@@ -30,10 +30,10 @@ fn parser<'a, 's>(
     fnshape_names: super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
-    declaration_failures: super::DeclarationFailures,
+    failures: super::ParseFailures,
 ) -> Parser<'a, 's> {
     Parser {
-        declaration_failures,
+        failures,
         need_groups,
         applications,
         type_parameters: Vec::new(),
@@ -62,7 +62,7 @@ fn parser<'a, 's>(
 
 pub(super) fn headers(
     tokens: &[Token<'_>],
-    declaration_failures: super::DeclarationFailures,
+    failures: super::ParseFailures,
 ) -> Result<Vec<FnShapeDeclaration>, Diagnostic> {
     let mut result = Vec::new();
     let mut p = parser(
@@ -77,7 +77,7 @@ pub(super) fn headers(
         Default::default(),
         Default::default(),
         Default::default(),
-        declaration_failures,
+        failures,
     );
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
@@ -133,7 +133,7 @@ pub(super) fn resolve(
     fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
-    declaration_failures: super::DeclarationFailures,
+    failures: super::ParseFailures,
 ) -> Result<Vec<FunctionType>, Diagnostic> {
     if declarations.is_empty() {
         return Ok(Vec::new());
@@ -150,7 +150,7 @@ pub(super) fn resolve(
         fnshape_names.clone(),
         applications.clone(),
         need_groups,
-        declaration_failures,
+        failures,
     );
     let mut ranges = std::collections::BTreeMap::new();
     // @needsを持たないソースでは、要求の位置を探す二度目の構文走査を行わない。
@@ -203,7 +203,7 @@ pub(super) fn resolve(
             ));
         }
         if parameters.contains(&Type::Void) {
-            return Err(d.location.error(
+            p.failures.record(d.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.void", "parameters cannot have type void"),
             ));

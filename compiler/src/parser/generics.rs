@@ -5,7 +5,7 @@ use crate::{Diagnostic, ErrorKind, ast::generics::TypeParameter, lexer::Kind};
 impl Parser<'_, '_> {
     pub(super) fn generic_parameters(&mut self) -> Result<Vec<TypeParameter>, Diagnostic> {
         let parameters = self.delimited_list("[", "]", Self::generic_parameter)?;
-        if parameters.is_empty() {
+        if parameters.is_empty() && self.failures.syntax.borrow().is_none() {
             return Err(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(

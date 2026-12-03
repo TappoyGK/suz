@@ -231,6 +231,9 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         let mut cloned = program.clone();
         cloned.patch_ranges(&resolved_ranges);
         for &(range_id, loc) in &cloned.arrays.range_dim_uses {
+            if !resolved_ranges[range_id].ty.is_resolved() {
+                continue;
+            }
             let dim = crate::ast::arrays::ArrayIndexType::Range(resolved_ranges[range_id].ty);
             if dim.count_len().is_none() {
                 return Err(loc.error(
@@ -246,6 +249,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         for array in &cloned.arrays.entries {
             for dim in array.dims.iter().flatten() {
                 if let crate::ast::arrays::ArrayIndexType::Range(r) = dim
+                    && r.is_resolved()
                     && dim.count_len().is_none()
                 {
                     return Err(resolved_ranges[r.id].location.error(
@@ -273,6 +277,9 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     for error in globals.invalid_constants.values() {
         failures.record(error.clone());
     }
+    for error in globals.invalid_ranges.values() {
+        failures.record(error.clone());
+    }
     for group in &program.need_groups {
         definition_scope(
             &globals,
@@ -297,7 +304,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         };
         let signature = &program.function_types[declaration.type_id];
         for &ty in signature.parameters.iter().chain([&signature.result]) {
-            scope.resolve_type_at(ty, declaration.location)?;
+            failures.accept(scope.resolve_type_at(ty, declaration.location));
         }
     }
     // フィールドの型はprepare/applyで解決済み。ここでは宣言に書かれた要求を確認する。
@@ -816,6 +823,9 @@ pub(super) fn call(
         };
         return super::function_values::invoke(expr, &target, arguments, scope, handler);
     }
+    if let Some(error) = scope.invalid_constants.get(name) {
+        return Err(error.clone());
+    }
     let signature = scope.functions.get(name).ok_or_else(|| {
         expr.location.error(
             ErrorKind::InvalidSource,
@@ -844,6 +854,9 @@ pub(super) fn call(
                 "argument count does not match the function declaration"
             ),
         ));
+    }
+    for &ty in signature.parameters.iter().chain([&signature.result]) {
+        scope.require_type_ranges(ty)?;
     }
     let explicit = match &expr.kind {
         ExpressionKind::Call { type_arguments, .. } => type_arguments.as_slice(),

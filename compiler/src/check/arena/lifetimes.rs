@@ -100,6 +100,9 @@ pub(crate) struct Analysis {
     kept: Vec<Node>,
     // 追記先の実体が現在のArenaに属するという前提。呼び出し先の前提もここへ合流する。
     append_requirements: Vec<(Node, usize, Location)>,
+    /// 追記結果の保存は、追記先の所属が正しい場合に限って検査する。
+    append_store_requirements: BTreeMap<usize, Vec<(Node, usize)>>,
+    local_append_requirements: BTreeMap<Location, (Node, usize)>,
     permanent: BTreeMap<Type, Node>,
     returned: Shape,
     direct_calls: Vec<summaries::Call>,
@@ -141,6 +144,8 @@ impl Analysis {
             discarded_calls: Vec::new(),
             kept: Vec::new(),
             append_requirements: Vec::new(),
+            append_store_requirements: BTreeMap::new(),
+            local_append_requirements: BTreeMap::new(),
             permanent: BTreeMap::new(),
             returned: Shape::new(),
             direct_calls: Vec::new(),
@@ -340,19 +345,36 @@ impl Analysis {
         BTreeMap::from([(vec![], node)])
     }
     fn validate_appends(&self) -> Result<(), Diagnostic> {
+        let mut failures = crate::check::failures::Failures::default();
         for &(source, region, location) in &self.append_requirements {
-            if self.targets[source].is_empty()
-                || self.targets[source].iter().any(|r| {
-                    let cell = &self.cells[&r.target];
-                    matches!(cell.origin, Origin::Permanent) || cell.region != region
-                })
-            {
-                return Err(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
+            if !self.valid_append(source, region) {
+                failures.record(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
                     "text.append-arena", "append destination must belong to the current arena; use textbuf to copy it"
                 )));
             }
         }
-        Ok(())
+        failures.finish()
+    }
+    fn valid_append(&self, source: Node, region: usize) -> bool {
+        !self.targets[source].is_empty()
+            && self.targets[source].iter().all(|r| {
+                let cell = &self.cells[&r.target];
+                !matches!(cell.origin, Origin::Permanent) && cell.region == region
+            })
+    }
+
+    fn store_append_requirements(
+        &self,
+        index: usize,
+        location: Location,
+    ) -> impl Iterator<Item = (Node, usize)> {
+        let inherited = self.append_store_requirements.get(&index);
+        inherited.into_iter().flatten().copied().chain(
+            self.local_append_requirements
+                .get(&location)
+                .filter(|_| inherited.is_none())
+                .copied(),
+        )
     }
     fn text_allocations(&mut self, ty: Type, arena: Option<usize>, location: Location) -> Shape {
         match ty {
@@ -463,14 +485,21 @@ impl Analysis {
     }
 
     fn validate(&mut self, constraints: &[Constraint]) -> Result<(), Diagnostic> {
-        self.validate_appends()?;
+        let mut failures = crate::check::failures::Failures::default();
+        failures.accept(self.validate_appends());
         if self.root_references_only() {
-            return Ok(());
+            return failures.finish();
         }
         for (index, constraint) in constraints.iter().enumerate() {
             let Constraint::Store(place, src, location) = constraint else {
                 continue;
             };
+            if self
+                .store_append_requirements(index, *location)
+                .any(|(node, region)| !self.valid_append(node, region))
+            {
+                continue;
+            }
             let destinations = self.destinations(place);
             // 実行される保存について、非nilで全候補対が違反する場合だけを証明済みとする。
             // 候補の空集合は証明に使わない。集合が変わらない状態で全保存先をまとめて判定する。
@@ -507,7 +536,7 @@ impl Analysis {
                                 "its permitted lifetime ends here"
                             ),
                         ));
-                        return Err(self.call_diagnostic(index, error));
+                        failures.record(self.call_diagnostic(index, error));
                     }
                 }
             }
@@ -523,7 +552,11 @@ impl Analysis {
             }
             for destination in destinations {
                 for &source in &self.targets[*src] {
-                    if !self.reference_outlives(source, self.cells[&destination].region) {
+                    if !self.outlives(
+                        self.cells[&source.target].region,
+                        self.cells[&destination].region,
+                    ) && !matches!(self.cells[&source.target].origin, Origin::Permanent)
+                    {
                         let lifetime = self.cells[&source.target].region;
                         let source = &self.cells[&source.target];
                         let mut error = location.error(
@@ -558,12 +591,12 @@ impl Analysis {
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("arena.lifetime", "its arena ends here"),
                         ));
-                        return Err(self.call_diagnostic(index, error));
+                        failures.record(self.call_diagnostic(index, error));
                     }
                 }
             }
         }
-        Ok(())
+        failures.finish()
     }
 }
 

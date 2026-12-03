@@ -6,6 +6,8 @@ use super::statements::Binding;
 use crate::ast::{IntegerType, Type};
 use std::{collections::BTreeMap, rc::Rc};
 
+mod ranges;
+
 #[derive(Clone)]
 pub(super) struct Signature {
     pub type_parameters: usize,
@@ -173,6 +175,8 @@ pub(super) struct Scope {
     pub constants: Rc<BTreeMap<String, Binding>>,
     /// 初期値を確定できなかった定数。利用箇所で型や値を仮定せず、元の違反を返す。
     pub invalid_constants: Rc<BTreeMap<String, crate::Diagnostic>>,
+    /// 上下限を確定できなかった値域。仮の上下限を意味検査へ渡さない。
+    pub invalid_ranges: Rc<BTreeMap<usize, crate::Diagnostic>>,
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
     pub enum_names: Rc<BTreeMap<String, usize>>,
     pub ranges: Rc<Vec<crate::ast::RangeDeclaration>>,
@@ -219,6 +223,7 @@ impl Scope {
             uncaptured: Default::default(),
             constants: self.constants.clone(),
             invalid_constants: self.invalid_constants.clone(),
+            invalid_ranges: self.invalid_ranges.clone(),
             enums: self.enums.clone(),
             enum_names: self.enum_names.clone(),
             ranges: self.ranges.clone(),
@@ -327,6 +332,7 @@ impl Scope {
         location: crate::ast::Location,
     ) -> Result<Type, crate::Diagnostic> {
         if let Type::Range(r) = ty {
+            self.require_range(r.id)?;
             return Ok(Type::Range(self.ranges[r.id].ty));
         }
         if !matches!(
@@ -365,6 +371,7 @@ impl Scope {
             Mode::Instance(types) => types.resolve(ty),
             Mode::Ordinary | Mode::GenericCheck => ty,
         };
+        self.require_type_ranges(ty)?;
         super::type_parameters::struct_requirements(ty, self, location)?;
         Ok(ty)
     }
@@ -524,6 +531,7 @@ impl Default for Scope {
             uncaptured: Default::default(),
             constants: Rc::default(),
             invalid_constants: Rc::default(),
+            invalid_ranges: Rc::default(),
             enums: Rc::default(),
             enum_names: Rc::default(),
             ranges: Rc::default(),

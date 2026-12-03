@@ -282,7 +282,7 @@ impl Parser<'_, '_> {
                     let (ty, names) = self.annotated_array_type(!mutable, false)?;
                     dimensions = names;
                     if ty == Type::Void {
-                        return Err(self.error(
+                        self.failures.record(location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("type.void", "bindings cannot have type void"),
                         ));

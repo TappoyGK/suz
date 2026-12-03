@@ -33,13 +33,41 @@ impl Parser<'_, '_> {
             return Ok(items);
         }
         loop {
-            items.push(item(self)?);
+            let start = self.cursor;
+            match item(self) {
+                Ok(value) => items.push(value),
+                Err(error) => {
+                    if !matches!(
+                        error.rule(),
+                        "syntax.grammar"
+                            | "src.list-comma"
+                            | "src.trailing-comma"
+                            | "src.ident"
+                            | "fn.parameter"
+                            | "struct.field"
+                            | "enum.variant"
+                    ) {
+                        return Err(error);
+                    }
+                    self.failures.record_syntax(error);
+                    self.recover_list_item(start);
+                    if self.token().kind == Kind::Symbol(",") {
+                        self.cursor += 1;
+                        self.newlines();
+                        continue;
+                    }
+                    if self.token().kind == Kind::Symbol(closing) {
+                        self.cursor += 1;
+                    }
+                    return Ok(items);
+                }
+            }
             let end_line = self.tokens[self.cursor - 1].line;
             let separated = self.token().kind.is_newline();
             self.newlines();
             let comma = self.token().kind == Kind::Symbol(",");
             if separated && comma {
-                return Err(self.error(
+                self.failures.record_syntax(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "syntax.grammar",
@@ -58,7 +86,7 @@ impl Parser<'_, '_> {
                         && (closing != ")" || end_line != close.line)
                         && !comma)
                 {
-                    return Err(self.error(
+                    self.failures.record_syntax(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "src.trailing-comma",
@@ -70,11 +98,35 @@ impl Parser<'_, '_> {
                 return Ok(items);
             }
             if !comma {
-                return Err(self.error(
+                self.failures.record_syntax(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("src.list-comma", "list elements require commas"),
                 ));
             }
+        }
+    }
+
+    /// 不正な要素をASTに補わず、同じリストの区切りまで進める。
+    /// 内側の括弧を越えて外側のコンマを取り違えない。閉じられない領域はEOFまでとする。
+    fn recover_list_item(&mut self, start: usize) {
+        self.cursor = start;
+        let mut delimiters = Vec::new();
+        while self.token().kind != Kind::End {
+            match self.token().kind {
+                Kind::Symbol("(") => delimiters.push(")"),
+                Kind::Symbol("[") => delimiters.push("]"),
+                Kind::Symbol("{") => delimiters.push("}"),
+                Kind::Symbol(",") if delimiters.is_empty() => break,
+                Kind::Symbol(close @ (")" | "]" | "}")) => {
+                    if delimiters.last().copied() == Some(close) {
+                        delimiters.pop();
+                    } else {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            self.cursor += 1;
         }
     }
 
@@ -118,7 +170,7 @@ impl Parser<'_, '_> {
         let (name, location) = self.parameter_name()?;
         let (ty, dimensions) = self.annotated_array_type(true, true)?;
         if ty == Type::Void {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.void", "parameters cannot have type void"),
             ));
@@ -372,7 +424,7 @@ impl Parser<'_, '_> {
                         .map(|&id| Type::Range(self.ranges[id].ty))
                 })
                 .unwrap_or_else(|| {
-                    self.declaration_failures.record(self.error(
+                    self.failures.record(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("type.name", "unknown type '{name}'"),
                     ));
@@ -389,7 +441,7 @@ impl Parser<'_, '_> {
         Ok(ty)
     }
 
-    pub(super) fn function(&mut self, has_main: bool) -> Result<Function, Diagnostic> {
+    pub(super) fn function(&mut self) -> Result<Function, Diagnostic> {
         let keyword_location = self.location();
         self.cursor += 1;
         let location = self.location();
@@ -562,47 +614,29 @@ impl Parser<'_, '_> {
             needs = combined.into_vec();
         }
         if name == "main" && !self.type_parameters.is_empty() {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("generic.parameters", "main cannot have type parameters"),
             ));
         }
-        let (mut parameters, result) = if name == "main" {
-            if has_main {
-                return Err(self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("prog.main", "main must be declared exactly once"),
-                ));
-            }
-            for token in [
-                Kind::Symbol("("),
-                Kind::Symbol(")"),
-                Kind::Symbol("->"),
-                Kind::TypeName("u8"),
-            ] {
-                if self.token().kind != token {
-                    return Err(self.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "prog.main",
-                            "main must have the signature fn main() -> u8"
-                        ),
-                    ));
-                }
-                self.cursor += 1;
-            }
-            (Vec::new(), Type::from_name("u8").unwrap())
-        } else {
-            let parameters = self.list(Self::parameter)?;
-            if self.token().kind != Kind::Symbol("->") {
-                return Err(self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("fn.return-type", "function return type is required"),
-                ));
-            }
-            self.cursor += 1;
-            (parameters, self.parse_type()?)
-        };
+        let mut parameters = self.list(Self::parameter)?;
+        if self.token().kind != Kind::Symbol("->") {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("fn.return-type", "function return type is required"),
+            ));
+        }
+        self.cursor += 1;
+        let result = self.parse_type()?;
+        if name == "main"
+            && (!parameters.is_empty()
+                || (result != Type::Unresolved && result != Type::from_name("u8").unwrap()))
+        {
+            self.failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("prog.main", "main must have the signature fn main() -> u8"),
+            ));
+        }
         if let Some(method) = method {
             if let Some(operator) = method.operator {
                 if method.mutable
@@ -651,13 +685,13 @@ impl Parser<'_, '_> {
             ));
         }
         if name == "main" && !errors.is_empty() {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("prog.main", "main cannot return errors"),
             ));
         }
         if name == "main" && !contracts.is_empty() {
-            return Err(contracts[0].location.error(
+            self.failures.record(contracts[0].location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("contract.decl", "main cannot have contracts"),
             ));

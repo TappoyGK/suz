@@ -610,7 +610,7 @@ impl Parser<'_, '_> {
                     return self.array_reduction(red_kind, location);
                 } else if self.explicit_type_arguments(name) {
                     let type_arguments = self.delimited_list("[", "]", Self::type_argument)?;
-                    if type_arguments.is_empty() {
+                    if type_arguments.is_empty() && self.failures.syntax.borrow().is_none() {
                         return Err(location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
