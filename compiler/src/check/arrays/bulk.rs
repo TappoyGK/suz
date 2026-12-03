@@ -47,13 +47,16 @@ pub(in crate::check) fn check(
         ));
     }
     if target.ty.is_readonly_array() {
-        return Err(bulk.location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "array.write",
-                "cannot write through a readonly array reference"
-            ),
-        ));
+        return Err(bulk
+            .location
+            .error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "array.write",
+                    "cannot write through a readonly array reference"
+                ),
+            )
+            .with_readonly_array_cause());
     }
     let (target_dims, target_index_ty, out_elem_ty) = {
         let arrays = context.bindings.structs.arrays.borrow();
@@ -314,13 +317,15 @@ pub(in crate::check) fn check_mask(
         ));
     }
     if target.ty.is_readonly_array() {
-        return Err(location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!(
-                "array.write",
-                "cannot write through a readonly array reference"
-            ),
-        ));
+        return Err(location
+            .error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "array.write",
+                    "cannot write through a readonly array reference"
+                ),
+            )
+            .with_readonly_array_cause());
     }
     let (target_rank, target_enum, out_elem_ty) = {
         let arrays = context.bindings.structs.arrays.borrow();

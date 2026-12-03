@@ -91,6 +91,12 @@ impl Diagnostic {
         self.incomplete_input = incomplete;
         self
     }
+
+    /// 規則IDを共有する一括書き込みでも、文面を解析せず由来の追跡を選べるようにする。
+    pub(crate) fn with_readonly_array_cause(mut self) -> Self {
+        self.message.readonly_array = true;
+        self
+    }
 }
 
 #[derive(Clone)]

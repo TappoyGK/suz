@@ -18,6 +18,33 @@ fn missing_markers_describe_one_edit_plan_in_original_bytes() {
         ("grid[y][x] = 1", "grid.[y]#[x] = 1", "array.write", "[y]"),
         ("grid[y][x]", "grid.[y].[x]", "array.index", "[y]"),
         ("grid.[y][x] = 1", "grid.[y]#[x] = 1", "array.write", "[x]"),
+        ("grid[y].[x] = 1", "grid.[y]#[x] = 1", "array.write", "[y]"),
+        (
+            "grid[0].[1] += 1",
+            "grid.[0]#[1] += 1",
+            "array.write",
+            "[0]",
+        ),
+        (
+            "grid[0].[1:2] = 1",
+            "grid.[0]#[1:2] = 1",
+            "array.write",
+            "[0]",
+        ),
+        (
+            "items[i].field = 2",
+            "items.[i]#field = 2",
+            "array.index",
+            "[i]",
+        ),
+        ("grid[y]#[x] = 1", "grid.[y]#[x] = 1", "array.write", "[y]"),
+        ("grid[y].[x]", "grid.[y].[x]", "array.index", "[y]"),
+        (
+            "items[i].field[0] += 1",
+            "items.[i].field#[0] += 1",
+            "array.write",
+            "[i]",
+        ),
         (
             "items[i]#field = 1",
             "items.[i]#field = 1",
@@ -62,6 +89,7 @@ fn ambiguous_or_incomplete_brackets_have_no_certain_edits() {
         "nums[0",
         "nums[]",
         "nums[(0]",
+        "nums[i => 1]",
     ] {
         let source = format!("fn main() -> u8 {{\n    fix value = {fragment}\n    return 0\n}}\n");
         let error = suz::compile(source.as_bytes()).unwrap_err();
@@ -85,6 +113,9 @@ fn reductions_generics_and_statement_end_keep_their_own_diagnostics() {
         "sum[i: =>]",
         "sum[=>]",
         "sum[i: 3 =>",
+        "sum[i 3 => i]",
+        "min[x 3 => x]",
+        "sum[3 => i]",
         "identity[i32](1)",
         "fn identity[i32]",
         "Pair[i32] { value: 1 }",
@@ -235,4 +266,123 @@ fn valid_generic_calls_and_function_values_are_not_array_accesses() {
             .iter()
             .all(|help| help.edits.is_empty() && help.applicability == Applicability::Maybe)
     );
+}
+
+#[test]
+fn postfix_write_repairs_produce_accepted_programs() {
+    for (input, fixed, rule) in [
+        ("grid[y].[x] = 1", "grid.[y]#[x] = 1", "array.write"),
+        ("grid[0].[1] += 1", "grid.[0]#[1] += 1", "array.write"),
+        ("grid[0].[1:2] = 1", "grid.[0]#[1:2] = 1", "array.write"),
+        ("grid[0]#[1] = 1", "grid.[0]#[1] = 1", "array.write"),
+        ("items[i].field = 2", "items.[i]#field = 2", "array.index"),
+        (
+            "items[0].values[0] += 1",
+            "items.[0].values#[0] += 1",
+            "array.write",
+        ),
+        (
+            "items[0]#values[0] = 1",
+            "items.[0].values#[0] = 1",
+            "array.write",
+        ),
+    ] {
+        let source = format!(
+            "struct Item {{ field: i64, values: #[i64] }}\nfn main() -> u8 {{\n    fix grid = new #[new #[1, 2], new #[3, 4]]\n    fix items = new #[Item {{ field: 0, values: new #[1, 2] }}]\n    fix y = 0\n    fix x = 1\n    fix i = 0\n    {input}\n    return 0\n}}\n"
+        );
+        let error = error(&source, rule);
+        assert_eq!(
+            (error.line, error.column),
+            (8, if input.starts_with("grid") { 9 } else { 10 })
+        );
+        let help = &error.presentation.as_ref().unwrap().helps[0];
+        assert_eq!(help.applicability, Applicability::Certain);
+        let mut repaired = source.clone();
+        for edit in help.edits.iter().rev() {
+            repaired.replace_range(edit.span.range.clone(), &edit.replacement);
+        }
+        assert_eq!(repaired, source.replace(input, fixed));
+        suz::compile(repaired.as_bytes()).unwrap_or_else(|error| panic!("{repaired}\n{error}"));
+    }
+}
+
+#[test]
+fn malformed_reductions_with_an_arrow_never_get_certain_marker_edits() {
+    for input in [
+        "sum[i 3 => i]",
+        "min[x 3 => x]",
+        "sum[3 => i]",
+        "sum[i 3 =>",
+        "nums[i => 1]",
+    ] {
+        let source = format!("fn main() -> u8 {{\n    fix value = {input}\n    return 0\n}}\n");
+        let rule = if input.starts_with("nums") {
+            "array.index"
+        } else {
+            "src.statement-end"
+        };
+        let error = error(&source, rule);
+        assert_eq!(
+            (error.line, error.column),
+            (2, if input.starts_with("nums") { 21 } else { 20 })
+        );
+        assert!(
+            error
+                .presentation
+                .unwrap()
+                .helps
+                .iter()
+                .all(|help| help.applicability == Applicability::Maybe && help.edits.is_empty())
+        );
+    }
+}
+
+#[test]
+fn bulk_writes_share_readonly_notes_without_changing_the_rule() {
+    for selector in ["[0:1]", "[]", "[nums > 0]"] {
+        for (prefix, suffix, note_line, edits) in [
+            (
+                "fn main() -> u8 {\n    fix nums = new .[1, 2]\n",
+                "    return 0\n}\n",
+                Some(2),
+                1,
+            ),
+            (
+                "fn main() -> u8 {\n    fix writable = new #[1, 2]\n    fix nums: .[i64] = writable\n",
+                "    return 0\n}\n",
+                Some(3),
+                0,
+            ),
+            (
+                "fn change(nums: .[i64]) -> void {\n",
+                "}\nfn main() -> u8 { return 0 }\n",
+                Some(1),
+                0,
+            ),
+            (
+                "fn get() -> .[i64] { return .[1, 2] }\nfn main() -> u8 {\n    fix nums = get()\n",
+                "    return 0\n}\n",
+                None,
+                0,
+            ),
+        ] {
+            let source = format!("{prefix}    nums#{selector} += 1\n{suffix}");
+            let error = error(&source, "array.write");
+            assert_eq!(error.line, prefix.lines().count() + 1);
+            if let Some(line) = note_line {
+                assert_eq!(error.related.len(), 1, "{source}\n{error:?}");
+                assert_eq!(error.related[0].line, line);
+                let help = &error.presentation.as_ref().unwrap().helps[0];
+                assert_eq!(help.applicability, Applicability::Maybe);
+                assert_eq!(help.edits.len(), edits);
+            } else {
+                assert!(error.related.is_empty());
+                assert!(error.presentation.unwrap().helps.is_empty());
+            }
+        }
+    }
+    let source = "fn main() -> u8 {\n    fix nums = 1\n    nums#[] = 9\n    return 0\n}\n";
+    let error = error(source, "array.write");
+    assert!(error.related.is_empty());
+    assert!(error.presentation.unwrap().helps.is_empty());
 }

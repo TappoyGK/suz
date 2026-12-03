@@ -24,11 +24,37 @@ struct Origin {
     rank: usize,
 }
 
-type Origins<'a> = BTreeMap<&'a str, Option<Origin>>;
+/// 1つの表を共有し、ブロック内で変更した名前だけを終了時に戻す。
+#[derive(Default)]
+struct Origins<'a> {
+    values: BTreeMap<&'a str, Option<Origin>>,
+    undo: Vec<(&'a str, Option<Option<Origin>>)>,
+}
+
+impl<'a> Origins<'a> {
+    fn insert(&mut self, name: &'a str, value: Option<Origin>) {
+        let previous = self.values.insert(name, value);
+        self.undo.push((name, previous));
+    }
+
+    fn scoped(&mut self, visit: impl FnOnce(&mut Self) -> Option<Origin>) -> Option<Origin> {
+        let checkpoint = self.undo.len();
+        let result = visit(self);
+        while self.undo.len() > checkpoint {
+            let (name, previous) = self.undo.pop().expect("scope has a recorded insertion");
+            if let Some(previous) = previous {
+                self.values.insert(name, previous);
+            } else {
+                self.values.remove(name);
+            }
+        }
+        result
+    }
+}
 
 fn origin(expression: &Expression, names: &Origins<'_>) -> Option<Origin> {
     match &expression.kind {
-        ExpressionKind::Name(name) => names.get(name.as_str()).copied().flatten(),
+        ExpressionKind::Name(name) => names.values.get(name.as_str()).copied().flatten(),
         ExpressionKind::Group(inner) => origin(inner, names),
         ExpressionKind::Slice {
             target,
@@ -125,96 +151,105 @@ fn block<'a>(
     at: Location,
     arrays: &crate::ast::arrays::Types,
 ) -> Option<Origin> {
-    for statement in statements {
-        let found = match statement {
-            Statement::Binding {
-                name,
-                location,
-                annotation,
-                initializer,
-                mutable,
-                ..
-            } => {
-                names.insert(
+    names.scoped(|names| {
+        for statement in statements {
+            let found = match statement {
+                Statement::Binding {
                     name,
-                    binding(*annotation, *location, initializer, names, *mutable, arrays),
-                );
-                None
-            }
-            Statement::Store { target, .. } => target_origin(target, at, names),
-            Statement::ArrayBulkWrite(write) if write.location == at => {
-                origin(&write.target, names)
-            }
-            Statement::Block(body)
-            | Statement::Trusted(body)
-            | Statement::Objection(body)
-            | Statement::Arena { body, .. }
-            | Statement::Loop { body, .. } => block(body, &mut names.clone(), at, arrays),
-            Statement::If {
-                branches,
-                otherwise,
-            } => {
-                let mut found = None;
-                for (_, body) in branches {
-                    found = block(body, &mut names.clone(), at, arrays);
-                    if found.is_some() {
-                        break;
-                    }
+                    location,
+                    annotation,
+                    initializer,
+                    mutable,
+                    ..
+                } => {
+                    names.insert(
+                        name,
+                        binding(*annotation, *location, initializer, names, *mutable, arrays),
+                    );
+                    None
                 }
-                found.or_else(|| {
-                    otherwise
-                        .as_ref()
-                        .and_then(|body| block(body, &mut names.clone(), at, arrays))
-                })
-            }
-            Statement::Match { arms, .. } => arms
-                .iter()
-                .find_map(|arm| block(&arm.body, &mut names.clone(), at, arrays)),
-            Statement::For(loop_) => {
-                let mut inner = names.clone();
-                let source = match &loop_.target {
-                    crate::ast::ForTarget::Expression(value) => {
-                        origin(value, names).and_then(|mut source| {
-                            source.rank = source.rank.checked_sub(1)?;
-                            (source.rank > 0).then_some(source)
-                        })
+                Statement::Store {
+                    target, location, ..
+                } => {
+                    // マスク付き一括書き込みは代入演算子を主位置にする。
+                    let target_at = if *location == at { target.location } else { at };
+                    target_origin(target, target_at, names)
+                }
+                Statement::ArrayBulkWrite(write) if write.location == at => {
+                    origin(&write.target, names)
+                }
+                Statement::Block(body)
+                | Statement::Trusted(body)
+                | Statement::Objection(body)
+                | Statement::Arena { body, .. }
+                | Statement::Loop { body, .. } => block(body, names, at, arrays),
+                Statement::If {
+                    branches,
+                    otherwise,
+                } => {
+                    let mut found = None;
+                    for (_, body) in branches {
+                        found = block(body, names, at, arrays);
+                        if found.is_some() {
+                            break;
+                        }
                     }
-                    _ => None,
-                };
-                inner.insert(&loop_.name, source);
-                block(&loop_.body, &mut inner, at, arrays)
+                    found.or_else(|| {
+                        otherwise
+                            .as_ref()
+                            .and_then(|body| block(body, names, at, arrays))
+                    })
+                }
+                Statement::Match { arms, .. } => arms
+                    .iter()
+                    .find_map(|arm| block(&arm.body, names, at, arrays)),
+                Statement::For(loop_) => {
+                    let source = match &loop_.target {
+                        crate::ast::ForTarget::Expression(value) => {
+                            origin(value, names).and_then(|mut source| {
+                                source.rank = source.rank.checked_sub(1)?;
+                                (source.rank > 0).then_some(source)
+                            })
+                        }
+                        _ => None,
+                    };
+                    names.scoped(|names| {
+                        names.insert(&loop_.name, source);
+                        block(&loop_.body, names, at, arrays)
+                    })
+                }
+                Statement::Let {
+                    name,
+                    value,
+                    body,
+                    otherwise,
+                    ..
+                } => names
+                    .scoped(|names| {
+                        names.insert(name, origin(value, names));
+                        block(body, names, at, arrays)
+                    })
+                    .or_else(|| block(otherwise, names, at, arrays)),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
             }
-            Statement::Let {
-                name,
-                value,
-                body,
-                otherwise,
-                ..
-            } => {
-                let mut inner = names.clone();
-                inner.insert(name, origin(value, names));
-                block(body, &mut inner, at, arrays)
-                    .or_else(|| block(otherwise, &mut names.clone(), at, arrays))
-            }
-            _ => None,
-        };
-        if found.is_some() {
-            return found;
         }
-    }
-    None
+        None
+    })
 }
 
 /// エラー時のみ呼ぶ。型検査結果を変えず、確証のあるnoteとhelpだけを追加する。
 pub(crate) fn enrich(program: &Program, error: &mut Diagnostic, bytes: &[u8]) {
-    if error.rule() != "array.readonly" {
+    if error.rule() != "array.readonly" && !error.message.readonly_array {
         return;
     }
     let at = Location {
         line: error.line,
         column: error.column,
     };
-    let mut globals = Origins::new();
+    let mut globals = Origins::default();
     for item in &program.bindings {
         globals.insert(
             &item.name,
@@ -232,21 +267,22 @@ pub(crate) fn enrich(program: &Program, error: &mut Diagnostic, bytes: &[u8]) {
         if at < function.location || at > function.end {
             return None;
         }
-        let mut names = globals.clone();
-        for parameter in &function.parameters {
-            names.insert(
-                &parameter.name,
-                parameter.ty.is_readonly_array().then_some(Origin {
-                    location: parameter.location,
-                    kind: Kind::Parameter,
-                    rank: parameter
-                        .ty
-                        .array_id()
-                        .map_or(0, |id| program.arrays.get(id).rank()),
-                }),
-            );
-        }
-        block(&function.statements, &mut names, at, &program.arrays)
+        globals.scoped(|names| {
+            for parameter in &function.parameters {
+                names.insert(
+                    &parameter.name,
+                    parameter.ty.is_readonly_array().then_some(Origin {
+                        location: parameter.location,
+                        kind: Kind::Parameter,
+                        rank: parameter
+                            .ty
+                            .array_id()
+                            .map_or(0, |id| program.arrays.get(id).rank()),
+                    }),
+                );
+            }
+            block(&function.statements, names, at, &program.arrays)
+        })
     });
     let Some(found) = found else {
         return;
@@ -345,3 +381,7 @@ fn annotation_marker(bytes: &[u8], offset: usize) -> Option<std::ops::Range<usiz
         && tokens.get(index + 1)?.kind == Token::Symbol("["))
     .then_some(offset + tokens[index].span.start..offset + tokens[index + 1].span.end)
 }
+
+#[cfg(test)]
+#[path = "readonly_tests.rs"]
+mod tests;

@@ -59,6 +59,7 @@ pub struct Presentation {
 pub(crate) struct Message {
     text: String,
     pub pending: Option<TokenPresentation>,
+    pub readonly_array: bool,
 }
 
 /// スパンは同じトークン断片内の座標。各端点の行・列を使って原文へ対応付ける。
@@ -98,6 +99,7 @@ impl Message {
         Self {
             text,
             pending: None,
+            readonly_array: false,
         }
     }
 }
