@@ -484,7 +484,7 @@ fn main() -> u8 {
             "array.access-handler",
         ),
         (
-            "fix JAGGED: .[.[i32]] = .[.[1, 2], .[3]]\nfn main() -> u8 {\n    var i: i64 = 1\n    fix x: i32 = JAGGED.[i].[0]\n    return 0\n}",
+            "fix JAGGED: .[.[i32]] = .[.[1, 2], .[3]]\nfn main() -> u8 {\n    var i: i64 = 1\n    fix x: i32 = JAGGED.[i].[0]\n    i = 0\n    return 0\n}",
             "array.access-handler",
         ),
     ] {

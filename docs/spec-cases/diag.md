@@ -208,7 +208,6 @@ fn main() -> u8 {
     return ifexpr truncated == 0.0 && fraction == 0.6 && intended == 0.0 { 0 } else { 1 }
 }
 ```
-
 ### diag-010 allowは警告を抑え、強制設定のエラーは抑えない
 - 主根拠：`[allow.clause]`
 - 結果（通常）：正常終了 4

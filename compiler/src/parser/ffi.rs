@@ -29,23 +29,25 @@ impl Parser<'_, '_> {
             let target = self.parse_type()?;
             if read_only && target == Type::Void {
                 Type::CPointer // 文字列のバイト列を渡す既存の契約を維持する。
-            } else if numeric_type(target)
+            } else if target == Type::Unresolved
+                || numeric_type(target)
                 || matches!(target, Type::Struct(id) if self.structs[id].external.is_some())
             {
                 target.pointer().with_readonly(read_only)
             } else {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "ffi.pointer-type",
                         "C pointer parameters require a supported numeric type or an extern struct"
                     ),
                 ));
+                Type::Unresolved
             }
         } else {
             let ty = self.function_parameter_type()?;
             if ty.pointee().is_some() {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "ffi.pointer-type",
@@ -54,15 +56,15 @@ impl Parser<'_, '_> {
                 ));
             }
             if ty == Type::Void {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("type.void", "parameters cannot have type void"),
                 ));
             }
             ty
         };
-        if keep && ty.pointee().is_none() && ty != Type::CPointer {
-            return Err(modifier_location.error(
+        if keep && ty.pointee().is_none() && !matches!(ty, Type::CPointer | Type::Unresolved) {
+            self.failures.record(modifier_location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("ffi.keep", "keep requires a C pointer parameter"),
             ));
@@ -91,6 +93,10 @@ impl Parser<'_, '_> {
         self.newlines();
         let mut functions = Vec::new();
         while self.token().kind != Kind::Symbol("}") {
+            if self.skip_rejected_declaration() {
+                self.newlines();
+                continue;
+            }
             if self.token().kind == Kind::Keyword("struct") {
                 let id = self
                     .structs
@@ -124,7 +130,7 @@ impl Parser<'_, '_> {
                 }
             };
             if c_name.starts_with("suz_") {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.name", "C names starting with suz_ are reserved"),
                 ));
@@ -143,10 +149,10 @@ impl Parser<'_, '_> {
             } else {
                 c_name.clone()
             };
-            super::names::check(super::names::Shape::Value, &name, location)?;
+            self.check_name(super::names::Shape::Value, &name, location);
             // 予約語と型名をSuz側の呼び出し名にしない。
             if name == "main" || crate::lexer::reserved(&name) {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.name", "C function requires a non-reserved Suz alias"),
                 ));
@@ -154,24 +160,22 @@ impl Parser<'_, '_> {
             let parameters = self.list(Self::extern_parameter)?;
             self.expect(FixedToken::Symbol("->"))?;
             let result = self.parse_type()?;
-            let supported = |ty| numeric_type(ty) || ty == Type::Bool;
+            let supported = |ty| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);
             if !parameters
                 .iter()
                 .all(|p| p.ty == Type::CPointer || p.ty.pointee().is_some() || supported(p.ty))
                 || !(result == Type::Void || supported(result))
             {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.type", "unsupported C interface type"),
                 ));
             }
-            let mut names = std::collections::BTreeSet::new();
-            if !parameters.iter().all(|p| names.insert(&p.name)) {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("fn.parameter-scope", "duplicate parameter name"),
-                ));
-            }
+            super::declarations::duplicates(
+                parameters.iter().map(|p| (&p.name, p.location)),
+                "fn.parameter-scope",
+                &self.failures,
+            );
             if !matches!(
                 self.token().kind,
                 Kind::Newline | Kind::BlankLine | Kind::Symbol("}")

@@ -3,7 +3,7 @@ use super::{FixedToken, Parser};
 use crate::{
     Diagnostic, ErrorKind,
     ast::{EnumDeclaration, FnShapeDeclaration, FunctionType, StructDeclaration, Type},
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 
 /// 型引数などの情報が増えても、名前の解決で宣言を毎回全件走査しない。
@@ -19,7 +19,7 @@ pub(super) fn name_index(declarations: &[FnShapeDeclaration]) -> super::NameInde
 
 #[allow(clippy::too_many_arguments)]
 fn parser<'a, 's>(
-    tokens: &'a [Token<'s>],
+    tokens: &'a crate::lexer::source::Lexed<'s>,
     enums: &'a [EnumDeclaration],
     enum_names: super::NameIndex,
     ranges: &'a [crate::ast::RangeDeclaration],
@@ -30,8 +30,10 @@ fn parser<'a, 's>(
     fnshape_names: super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
+    failures: super::ParseFailures,
 ) -> Parser<'a, 's> {
     Parser {
+        failures,
         need_groups,
         applications,
         type_parameters: Vec::new(),
@@ -41,6 +43,8 @@ fn parser<'a, 's>(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums,
         enum_names,
         ranges,
@@ -51,14 +55,16 @@ fn parser<'a, 's>(
         fnshape_names,
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
     }
 }
 
-pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, Diagnostic> {
+pub(super) fn headers(
+    tokens: &crate::lexer::source::Lexed<'_>,
+    failures: super::ParseFailures,
+) -> Result<Vec<FnShapeDeclaration>, Diagnostic> {
     let mut result = Vec::new();
     let mut p = parser(
         tokens,
@@ -72,23 +78,35 @@ pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, D
         Default::default(),
         Default::default(),
         Default::default(),
+        failures,
     );
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && p.token().kind == Kind::Keyword("fnshape") {
             let start = p.cursor;
             p.cursor += 1;
             let location = p.location();
             let Kind::Ident(name) = p.token().kind else {
-                return Err(location.error(
+                let error = location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("fnshape.decl", "expected a function type name"),
-                ));
+                );
+                p.recover_type_declaration(start, error)?;
+                continue;
             };
-            super::names::check(super::names::Shape::Type, name, location)?;
+            p.check_name(super::names::Shape::Type, name, location);
             p.cursor += 1;
             let type_parameters = if p.token().kind == Kind::Symbol("[") {
-                p.generic_parameters()?
+                match p.generic_parameters() {
+                    Ok(parameters) => parameters,
+                    Err(error) => {
+                        p.recover_type_declaration(start, error)?;
+                        continue;
+                    }
+                }
             } else {
                 Vec::new()
             };
@@ -116,7 +134,7 @@ pub(super) fn headers(tokens: &[Token<'_>]) -> Result<Vec<FnShapeDeclaration>, D
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     ranges: &[crate::ast::RangeDeclaration],
@@ -127,22 +145,10 @@ pub(super) fn resolve(
     fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
+    failures: super::ParseFailures,
 ) -> Result<Vec<FunctionType>, Diagnostic> {
     if declarations.is_empty() {
         return Ok(Vec::new());
-    }
-    let mut names = std::collections::BTreeSet::new();
-    for d in declarations.iter() {
-        if !names.insert(&d.name)
-            || enum_names.contains_key(&d.name)
-            || range_names.contains_key(&d.name)
-            || struct_names.contains_key(&d.name)
-        {
-            return Err(d.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("decl.duplicate", "duplicate type name"),
-            ));
-        }
     }
     let mut p = parser(
         tokens,
@@ -156,6 +162,7 @@ pub(super) fn resolve(
         fnshape_names.clone(),
         applications.clone(),
         need_groups,
+        failures,
     );
     let mut ranges = std::collections::BTreeMap::new();
     // @needsを持たないソースでは、要求の位置を探す二度目の構文走査を行わない。
@@ -182,43 +189,63 @@ pub(super) fn resolve(
     let mut raw = Vec::new();
     let mut metadata = Vec::new();
     for d in declarations.iter() {
-        p.cursor = d.start + 2;
-        p.type_parameters = if p.token().kind == Kind::Symbol("[") {
-            p.generic_parameters()?
-        } else {
-            Vec::new()
-        };
-        p.pending_needs = ranges.remove(&d.start).unwrap_or_default();
-        let needs = p.declaration_needs()?;
-        let parameters = p.list(Parser::function_parameter_type)?;
-        p.expect(FixedToken::Symbol("->"))?;
-        let result = p.parse_type()?;
-        let errors = p.error_spec()?;
-        if parameters
-            .iter()
-            .chain([&result])
-            .any(|ty| ty.leaf().generic())
-        {
-            return Err(d.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "num.places",
-                    "fnshape requires concrete types; int and float are not allowed"
-                ),
-            ));
+        let parsed = (|| {
+            p.cursor = d.start + 2;
+            p.type_parameters = if p.token().kind == Kind::Symbol("[") {
+                p.generic_parameters()?
+            } else {
+                Vec::new()
+            };
+            p.pending_needs = ranges.remove(&d.start).unwrap_or_default();
+            let needs = p.declaration_needs()?;
+            let parameters = p.list(Parser::function_parameter_type)?;
+            p.expect(FixedToken::Symbol("->"))?;
+            let result = p.parse_type()?;
+            let errors = p.error_spec()?;
+            if parameters
+                .iter()
+                .chain([&result])
+                .any(|ty| ty.leaf().generic())
+            {
+                p.failures.record(d.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "num.places",
+                        "fnshape requires concrete types; int and float are not allowed"
+                    ),
+                ));
+            }
+            if parameters.contains(&Type::Void) {
+                p.failures.record(d.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("type.void", "parameters cannot have type void"),
+                ));
+            }
+            Ok::<_, Diagnostic>((
+                FunctionType {
+                    parameters,
+                    result,
+                    errors,
+                },
+                needs,
+            ))
+        })();
+        match parsed {
+            Ok((signature, needs)) => {
+                raw.push(signature);
+                metadata.push((p.cursor, needs));
+            }
+            Err(error) => {
+                p.recover_type_declaration(d.start, error)?;
+                // 宣言番号を保つだけの未解決署名。構文違反があるため意味検査には渡さない。
+                raw.push(FunctionType {
+                    parameters: Vec::new(),
+                    result: Type::Unresolved,
+                    errors: Vec::new(),
+                });
+                metadata.push((p.cursor, Vec::new()));
+            }
         }
-        if parameters.contains(&Type::Void) {
-            return Err(d.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("type.void", "parameters cannot have type void"),
-            ));
-        }
-        raw.push(FunctionType {
-            parameters,
-            result,
-            errors,
-        });
-        metadata.push((p.cursor, needs));
     }
     // 構造体を経由しない関数型の循環は、型引数の有無によらず拒否する。
     let applications = applications.borrow();
@@ -255,13 +282,15 @@ pub(super) fn resolve(
         }
     }
     if let Some(id) = visited.iter().position(|done| !done) {
-        return Err(declarations[id].location.error(
+        p.failures.record(declarations[id].location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "fnshape.recursion",
                 "function value type contains itself without passing through a struct"
             ),
         ));
+        // 循環する署名を確定せず、後続の構文検査に必要な宣言番号だけを保つ。
+        order.extend((0..raw.len()).filter(|&id| !visited[id]));
     }
     for (d, (end, needs)) in declarations.iter_mut().zip(metadata) {
         d.end = end;

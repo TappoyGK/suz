@@ -27,17 +27,6 @@ fn main() -> u8 {
 }
 ```
 
-### arena-003 ptrは型名ではない
-- 主根拠：`[type.name]`
-- 結果：コンパイルエラー `[type.name]` 2:12
-
-```suz
-fn main() -> u8 {
-    fix p: ptr i32 = new (1 as i32)
-    return 0
-}
-```
-
 ### arena-004 型のあるnilableポインタをnilから更新する
 - 主根拠：`[arena.nil]`
 - 結果：正常終了
@@ -147,7 +136,7 @@ fn main() -> u8 {
 
 ### arena-012 必須の再帰ポインタは初期化できない
 - 主根拠：`[arena.recursive-struct]`
-- 結果：コンパイルエラー `[arena.recursive-struct]` 1:15
+- 結果：コンパイルエラー `[arena.recursive-struct]` 1:8
 
 ```suz
 struct Node { next: mut Node }

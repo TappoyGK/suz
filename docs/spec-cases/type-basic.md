@@ -352,7 +352,7 @@ info type-022.suz:4: 1
 
 ### type-023 構造体が互いをフィールドに持つ
 - 主根拠：`[struct.recursion]`
-- 結果：コンパイルエラー `[struct.recursion]` 2:17
+- 結果：コンパイルエラー `[struct.recursion]` 1:8
 
 FirstはSecondを介して自分自身を値として含むため、間接的な再帰になる。
 

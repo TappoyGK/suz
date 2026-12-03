@@ -154,7 +154,7 @@ fn generic_numeric_types_reject_invalid_places_names_and_instantiations() {
         marked_error(marked, rule);
     }
     // [num.fn-main] この診断は通常の入口関数の規則で扱う。
-    marked_error("fn main() -> @int { return 0 }", "prog.main");
+    marked_error("fn @main() -> int { return 0 }", "prog.main");
     // 未使用関数内の型に依存するエラーは、呼び出しまで保留する。
     suz::compile(b"fn small(n: int) -> u8 { return n }\nfn main() -> u8 { return 0 }").unwrap();
 }
@@ -249,7 +249,24 @@ fn generic_unused_bodies_share_ordinary_diagnostics_and_report_independent_error
             (b.line, b.column, &b.message()),
             "{template}"
         );
-        assert!(a.related.is_empty());
+        let related: Vec<_> = a
+            .related
+            .iter()
+            .map(|note| (note.rule(), note.line, note.column))
+            .collect();
+        let expected = match a.rule() {
+            "fn.parameter-scope" => vec![("fn.parameter-scope", 1, 6)],
+            "decl.shadowing" => vec![("decl.shadowing", 2, 5)],
+            _ => Vec::new(),
+        };
+        assert_eq!(related, expected, "{template}");
+        assert_eq!(
+            related,
+            b.related
+                .iter()
+                .map(|note| (note.rule(), note.line, note.column))
+                .collect::<Vec<_>>()
+        );
     }
     // 一部の型の代入で先に失敗しても、後の型によらないエラーを隠してはならない。束縛の宣言型を保つ。
     let source = b"fn f(n: int) -> u8 {\nfix a: u8 = n\nfix t: text = 5\nreturn a\n}\nfn main() -> u8 { return 0 }";
@@ -487,7 +504,7 @@ fn generic_check_reports_symbolic_types_and_preserves_ordinary_error_order() {
             "integer literal",
         ),
         (
-            "fn f(n: int) -> int { var x: int = 0\nfix b: bool = @n\nreturn n }\nfn main() -> u8 { return 0 }",
+            "fn f(n: int) -> int { var x: int = 0\nfix b: bool = @n\nx = n\nreturn n }\nfn main() -> u8 { return 0 }",
             "type.expected",
             "expected bool, found int",
         ),
@@ -511,7 +528,7 @@ fn generic_check_reports_symbolic_types_and_preserves_ordinary_error_order() {
 #[test]
 fn generic_deferred_rules_do_not_hide_independent_expression_errors() {
     for (body, rule) in [
-        ("fix k = (n +% 300) + @true", "expr.operator-types"),
+        ("fix k = (n +% 300) @+ true", "expr.operator-types"),
         ("fix k = g(n +% 300, @true)", "type.expected"),
         (
             "fix k = ifexpr n == 0 { n +% 300 } else { @true }",

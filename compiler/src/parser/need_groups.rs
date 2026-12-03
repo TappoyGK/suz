@@ -6,7 +6,7 @@ use crate::{
         Location, Type,
         generics::{Need, NeedGroup, NeedList, TypeParameter},
     },
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -25,10 +25,14 @@ pub(super) struct Groups {
     pub starts: BTreeMap<usize, usize>,
     pub declarations: Vec<Declaration>,
     expanded: RefCell<BTreeMap<usize, Vec<Need>>>,
+    cyclic: std::collections::BTreeSet<usize>,
     order: Vec<usize>,
 }
 
-pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
+pub(super) fn collect(
+    tokens: &crate::lexer::source::Lexed<'_>,
+    failures: super::ParseFailures,
+) -> Result<Rc<Groups>, Diagnostic> {
     let mut groups = Groups::default();
     if !tokens.iter().enumerate().any(|(i, t)| {
         t.kind == Kind::Keyword("needs") && (i == 0 || tokens[i - 1].kind != Kind::Symbol("@"))
@@ -36,6 +40,7 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
         return Ok(Rc::new(groups));
     }
     let mut p = Parser {
+        failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
@@ -45,6 +50,8 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums: &[],
         enum_names: Default::default(),
         ranges: &[],
@@ -55,7 +62,6 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
         fnshape_names: Default::default(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
@@ -67,76 +73,97 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
             && (p.cursor == 0 || tokens[p.cursor - 1].kind != Kind::Symbol("@"))
         {
             let start = p.cursor;
-            let location = p.location();
-            p.cursor += 1;
-            let Kind::Ident(name) = p.token().kind else {
-                return Err(p.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("generic.needs-group", "expected a requirement list name"),
-                ));
-            };
-            names::check(names::Shape::Type, name, p.location())?;
-            let name = name.to_owned();
-            p.cursor += 1;
-            let parameters = p.generic_parameters()?;
-            p.expect(FixedToken::Symbol("{"))?;
-            if !p.token().kind.is_newline() {
-                return Err(p.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "generic.needs-group",
-                        "requirements must start on the next line"
-                    ),
-                ));
-            }
-            p.newlines();
-            let mut body = Vec::new();
-            while !matches!(p.token().kind, Kind::Symbol("}") | Kind::End) {
-                let first = p.cursor;
-                let line = p.token().line;
-                while !p.token().kind.is_newline()
-                    && p.token().kind != Kind::End
-                    && p.token().line == line
-                {
-                    p.cursor += 1;
-                }
+            let parsed = (|| {
+                p.cursor += 1;
+                let location = p.location();
+                let Kind::Ident(name) = p.token().kind else {
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs-group",
+                            "expected a requirement list name"
+                        ),
+                    ));
+                };
+                p.check_name(names::Shape::Type, name, p.location());
+                let name = name.to_owned();
+                p.cursor += 1;
+                let parameters = p.generic_parameters()?;
+                p.expect(FixedToken::Symbol("{"))?;
                 if !p.token().kind.is_newline() {
                     return Err(p.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "generic.needs-group",
-                            "each requirement must occupy one line"
+                            "requirements must start on the next line"
                         ),
                     ));
                 }
-                body.push((first, p.cursor));
                 p.newlines();
+                let mut body = Vec::new();
+                while !matches!(p.token().kind, Kind::Symbol("}") | Kind::End) {
+                    let first = p.cursor;
+                    let line = p.token().line;
+                    while !p.token().kind.is_newline()
+                        && p.token().kind != Kind::End
+                        && p.token().line == line
+                    {
+                        p.cursor += 1;
+                    }
+                    if !p.token().kind.is_newline() {
+                        return Err(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "generic.needs-group",
+                                "each requirement must occupy one line"
+                            ),
+                        ));
+                    }
+                    body.push((first, p.cursor));
+                    p.newlines();
+                }
+                p.expect(FixedToken::Symbol("}"))?;
+                if body.is_empty() {
+                    p.failures.record(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs-group",
+                            "a requirement list must not be empty"
+                        ),
+                    ));
+                }
+                Ok::<_, Diagnostic>(Declaration {
+                    name,
+                    location,
+                    parameters,
+                    body,
+                    end: p.cursor,
+                })
+            })();
+            match parsed {
+                Ok(declaration) => {
+                    let id = groups.declarations.len();
+                    if let Some(&previous) = groups.names.get(&declaration.name) {
+                        let mut error = declaration.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!("decl.duplicate", "duplicate requirement list name"),
+                        );
+                        error
+                            .related
+                            .push(groups.declarations[previous].location.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!("decl.duplicate", "first declared here"),
+                            ));
+                        p.failures
+                            .record_ranked(error, super::DeclarationPriority::Duplicate);
+                    } else {
+                        groups.names.insert(declaration.name.clone(), id);
+                    }
+                    groups.starts.insert(start, id);
+                    groups.declarations.push(declaration);
+                }
+                Err(error) => p.recover_type_declaration(start, error)?,
             }
-            p.expect(FixedToken::Symbol("}"))?;
-            if body.is_empty() {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "generic.needs-group",
-                        "a requirement list must not be empty"
-                    ),
-                ));
-            }
-            let id = groups.declarations.len();
-            if groups.names.insert(name.clone(), id).is_some() {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate requirement list name"),
-                ));
-            }
-            groups.starts.insert(start, id);
-            groups.declarations.push(Declaration {
-                name,
-                location,
-                parameters,
-                body,
-                end: p.cursor,
-            });
             continue;
         }
         match p.token().kind {
@@ -173,7 +200,7 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
     }
     if let Some(id) = pending.iter().position(|&n| n != 0) {
         let d = &groups.declarations[id];
-        return Err(d.location.error(
+        p.failures.record(d.location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "generic.needs-expand",
@@ -181,6 +208,13 @@ pub(super) fn collect(tokens: &[Token<'_>]) -> Result<Rc<Groups>, Diagnostic> {
                 d.name
             ),
         ));
+        // 循環した要求を展開せず、各宣言の構文だけは検査する。
+        for (id, &count) in pending.iter().enumerate() {
+            if count != 0 {
+                groups.cyclic.insert(id);
+                groups.order.push(id);
+            }
+        }
     }
     Ok(Rc::new(groups))
 }
@@ -198,18 +232,6 @@ impl Parser<'_, '_> {
         let groups = self.need_groups.clone();
         let mut result = Vec::new();
         for (id, d) in groups.declarations.iter().enumerate() {
-            if self.enum_names.contains_key(&d.name)
-                || self.struct_names.contains_key(&d.name)
-                || self.fnshape_names.contains_key(&d.name)
-            {
-                return Err(d.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "decl.duplicate",
-                        "requirement list name conflicts with a type name"
-                    ),
-                ));
-            }
             result.push(NeedGroup {
                 name: d.name.clone(),
                 location: d.location,
@@ -225,26 +247,15 @@ impl Parser<'_, '_> {
         let Kind::Ident(name) = self.token().kind else {
             return Err(self.error(ErrorKind::InvalidSource, crate::diagnostic!("generic.needs-group", "expected a direct requirement or a requirement list; do not use @needs inside a list")));
         };
-        let id = self.need_groups.names.get(name).copied().ok_or_else(|| {
-            self.error(
+        let id = self.need_groups.names.get(name).copied();
+        if id.is_none() && !self.failures.invalid_types.borrow().contains_key(name) {
+            self.failures.record(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("generic.needs-group", "unknown requirement list '{}'", name),
-            )
-        })?;
-        self.cursor += 1;
-        let arguments = self.delimited_list("[", "]", Self::type_argument)?;
-        let expected = self.need_groups.declarations[id].parameters.len();
-        if expected != arguments.len() {
-            return Err(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "generic.needs-group",
-                    "expected {} type arguments, found {}",
-                    expected,
-                    arguments.len()
-                ),
             ));
         }
+        self.cursor += 1;
+        let arguments = self.delimited_list("[", "]", Self::type_argument)?;
         if self.cursor != end {
             return Err(self.error(
                 ErrorKind::InvalidSource,
@@ -254,17 +265,38 @@ impl Parser<'_, '_> {
                 ),
             ));
         }
+        let Some(id) = id else {
+            return Ok(Vec::new());
+        };
+        let expected = self.need_groups.declarations[id].parameters.len();
+        if expected != arguments.len() {
+            self.failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.needs-group",
+                    "expected {} type arguments, found {}",
+                    expected,
+                    arguments.len()
+                ),
+            ));
+            return Ok(Vec::new());
+        }
+        if self.need_groups.cyclic.contains(&id) || arguments.contains(&Type::Unresolved) {
+            // 未解決の循環から要求を仮定しない。宣言違反は収集時に記録済み。
+            return Ok(Vec::new());
+        }
         let template = self.need_groups.expanded.borrow()[&id].clone();
         let mut needs = NeedList::default();
         for mut need in template {
             let Type::Parameter(parameter) = arguments[need.parameter] else {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "generic.needs",
                         "an expanded requirement must target a type parameter of this declaration"
                     ),
                 ));
+                continue;
             };
             need.parameter = parameter;
             for ty in need.parameters.iter_mut().chain([&mut need.result]) {
@@ -292,7 +324,7 @@ impl Parser<'_, '_> {
                 || self.fnshape_names.contains_key(&parameter.name)
                 || groups.names.contains_key(&parameter.name)
             {
-                return Err(parameter.location.error(
+                self.failures.record(parameter.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("decl.shadowing", "type parameter shadows a top-level name"),
                 ));
@@ -301,7 +333,12 @@ impl Parser<'_, '_> {
         let mut needs = NeedList::default();
         for &(start, end) in &d.body {
             self.cursor = start;
-            self.need_item(end, &mut needs)?;
+            if let Err(error) = self.need_item(end, &mut needs) {
+                if error.rule() == "src.nesting-limit" {
+                    return Err(error);
+                }
+                self.failures.record_syntax(error);
+            }
         }
         self.cursor = saved;
         self.type_parameters = parameters;

@@ -14,6 +14,8 @@ use crate::{
     ast::{Location, Statement, Type},
 };
 
+mod recovery;
+
 #[derive(Clone)]
 pub(super) struct Binding {
     pub(super) constant: Option<CheckedExpression>,
@@ -68,7 +70,14 @@ pub(super) fn block_with_bindings(
     loop_depth: usize,
     mut declared: Vec<String>,
 ) -> Result<Vec<CheckedStatement>, Diagnostic> {
-    let statements = check_statements(input, bindings, next_id, loop_depth, &mut declared)?;
+    let statements = match check_statements(input, bindings, next_id, loop_depth, &mut declared) {
+        Ok(statements) => statements,
+        Err(error) => {
+            return Err(recovery::independent_unused(
+                input, bindings, &declared, error,
+            ));
+        }
+    };
     finish_scope(bindings, declared)?;
     Ok(statements)
 }
@@ -89,9 +98,15 @@ pub(super) fn check_statements(
     };
     let saved_loop = context.bindings.loop_depth;
     context.bindings.loop_depth = loop_depth;
-    let result = input
-        .iter()
-        .try_for_each(|statement| check_statement(statement, &mut context));
+    let result = if context.bindings.invalid_constants.is_empty()
+        && context.bindings.invalid_ranges.is_empty()
+    {
+        input
+            .iter()
+            .try_for_each(|statement| check_statement(statement, &mut context))
+    } else {
+        recovery::check(input, &mut context)
+    };
     context.bindings.loop_depth = saved_loop;
     result?;
     Ok(context.output)
@@ -568,7 +583,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         if let (Some((index_name, index_location)), Some(idx_ty)) = (index, index_type) {
             let index_id = *context.next_id;
             *context.next_id += 1;
-            context.bindings.locals.insert(
+            context.bindings.insert_local(
                 index_name.clone(),
                 Binding::local(index_id, idx_ty, false, true, *index_location),
             );
@@ -579,7 +594,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         };
     let id = *context.next_id;
     *context.next_id += 1;
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, variable_type, false, true, *location),
     );
@@ -768,7 +783,7 @@ fn check_binding(
     *context.next_id += 1;
     context.declared.push(name.clone());
     let ty = initializer.ty;
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, ty, *mutable, false, *location),
     );
@@ -812,6 +827,11 @@ fn check_assign(
         unreachable!("matching statement handler")
     };
 
+    if let Some(error) = context.bindings.invalid_constants.get(name)
+        && !context.bindings.contains_key(name)
+    {
+        return Err(error.clone());
+    }
     let binding = context.bindings.get(name).ok_or_else(|| {
         location.error(
             ErrorKind::InvalidSource,
@@ -886,7 +906,7 @@ pub(super) fn finish_scope(bindings: &mut Scope, declared: Vec<String>) -> Resul
     let mut removed = Vec::with_capacity(declared.len());
     let mut first_unused = None;
     for name in declared {
-        let binding = bindings.locals.remove(&name).unwrap();
+        let binding = bindings.remove_local(&name).unwrap();
         if binding.mutable && !binding.assigned.get() && first_unused.is_none() {
             first_unused = Some(binding.location.error(
                 ErrorKind::InvalidSource,

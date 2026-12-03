@@ -24,6 +24,19 @@ use types::literal;
 pub(super) use types::{default_type, has_float_source, joined_type, operand_type};
 pub(in crate::check) use types::{integer_literal, scalar_literal};
 
+/// 未確定の値について、成功した宣言から保持した型だけを返す。式の型ヒントは使わない。
+pub(super) fn unavailable_type(expr: &Expression, scope: &Scope) -> Option<Type> {
+    match &expr.kind {
+        ExpressionKind::Group(inner) => unavailable_type(inner, scope),
+        ExpressionKind::Name(name)
+            if scope.invalid_constants.contains_key(name) && !scope.contains_key(name) =>
+        {
+            scope.unavailable_types.get(name).copied()
+        }
+        _ => None,
+    }
+}
+
 // ポインターを鍵とする項目が式や束縛より長く残らないようにする。
 struct HintSession<'a>(&'a Scope);
 impl<'a> HintSession<'a> {
@@ -65,7 +78,7 @@ fn check_array_reduction(
             });
         }
         return Err(conversion_error(
-            expr.location,
+            expr.start_location(),
             checked.ty,
             to,
             argument,
@@ -82,7 +95,34 @@ fn check_name(
     name: &str,
     location: crate::ast::Location,
     bindings: &Scope,
+    required: Option<Type>,
+    widen: Widening,
+    argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
+    if let Some(error) = bindings.invalid_constants.get(name)
+        && !bindings.contains_key(name)
+    {
+        if let (Some(&from), Some(to)) = (bindings.unavailable_types.get(name), required)
+            && from != to
+            && !(from == Type::Symbol && to == Type::Text)
+            && domain::judge(from, to, |from, to| widen.accepts(from, to))
+                == domain::Judgment::Invalid
+        {
+            let candidate = conversion_error(
+                location,
+                from,
+                to,
+                argument,
+                false,
+                &bindings.type_name(from),
+                &bindings.type_name(to),
+            );
+            if (candidate.line, candidate.column) < (error.line, error.column) {
+                return Err(candidate);
+            }
+        }
+        return Err(error.clone());
+    }
     let binding = bindings.get(name).ok_or_else(|| {
         location.error(
             ErrorKind::InvalidSource,
@@ -190,7 +230,11 @@ fn expression_inner(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let checked = expression_checked(expr, required, bindings, widen, argument)?;
+    let checked = if bindings.invalid_ranges.is_empty() {
+        expression_checked(expr, required, bindings, widen, argument)
+    } else {
+        expression_with_invalid_ranges(expr, required, bindings, widen, argument)
+    }?;
     super::arena::observe_type(checked.ty, bindings);
     if matches!(
         &checked.value,
@@ -202,6 +246,23 @@ fn expression_inner(
     Ok(checked)
 }
 
+// 不正な値域がない通常入力では、再帰的な式検査のスタックに失敗伝播の一時値を載せない。
+#[inline(never)]
+fn expression_with_invalid_ranges(
+    expr: &Expression,
+    required: Option<Type>,
+    bindings: &Scope,
+    widen: Widening,
+    argument: Option<super::generic::Family>,
+) -> Result<CheckedExpression, Diagnostic> {
+    if let Some(ty) = required {
+        bindings.require_type_ranges(ty)?;
+    }
+    let checked = expression_checked(expr, required, bindings, widen, argument)?;
+    bindings.require_type_ranges(checked.ty)?;
+    Ok(checked)
+}
+
 fn expression_checked(
     expr: &Expression,
     required: Option<Type>,
@@ -209,6 +270,13 @@ fn expression_checked(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
+    // 括弧は期待型を伝えるが、式全体への要求の主位置は外側の開き括弧に保つ。
+    // 内部の名前解決・演算子の違反には、その構文要素自身の位置を使う。
+    let primary = expr.start_location();
+    let mut expr = expr;
+    while let ExpressionKind::Group(inner) = &expr.kind {
+        expr = inner;
+    }
     if required.is_some_and(|ty| ty.pointee().is_some() && matches!(ty.leaf(), Type::Function(_))) {
         return Err(expr.location.error(
             ErrorKind::InvalidSource,
@@ -437,12 +505,9 @@ fn expression_checked(
                         ),
                     ));
                 }
-                check_name(name, expr.location, bindings)?
+                check_name(name, expr.location, bindings, required, widen, argument)?
             }
-            // 括弧は引数の境界を保つ。新しい式の文脈や独立した変換を作らない。
-            ExpressionKind::Group(inner) => {
-                expression_inner(inner, required, bindings, widen, argument)?
-            }
+            ExpressionKind::Group(_) => unreachable!("groups are unwrapped above"),
         }
     };
 
@@ -463,7 +528,7 @@ fn expression_checked(
         }
     });
     if let Some((domain::Judgment::Deferred, failures)) = conversion {
-        let (from, to, location) = (checked.ty, required.unwrap(), expr.location);
+        let (from, to, location) = (checked.ty, required.unwrap(), primary);
         bindings.defer_check(failures, move |i| {
             let (from, to) = (domain::at(from, i).unwrap(), domain::at(to, i).unwrap());
             conversion_error(
@@ -494,7 +559,7 @@ fn expression_checked(
     }
     if required.is_some_and(|ty| !domain::same(ty, checked.ty)) {
         return Err(conversion_error(
-            expr.location,
+            primary,
             checked.ty,
             required.unwrap(),
             argument,

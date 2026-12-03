@@ -91,7 +91,7 @@ pub(super) fn check(
         let ty = target_dims[d]
             .map(ArrayIndexType::ty)
             .unwrap_or(Type::Integer(IntegerType::Len));
-        context.bindings.locals.insert(
+        context.bindings.insert_local(
             name.clone(),
             Binding::local(local_id, ty, false, true, *loc),
         );
@@ -123,7 +123,7 @@ pub(super) fn check(
                 let id = *lowerer.context.next_id;
                 *lowerer.context.next_id += 1;
                 let temp_name = format!("$axis_out_{id}");
-                lowerer.context.bindings.locals.insert(
+                lowerer.context.bindings.insert_local(
                     temp_name.clone(),
                     Binding::local(id, out_elem_ty, false, true, bulk.location),
                 );

@@ -105,9 +105,15 @@ fn length_rejects_width_operations_and_invalid_targets() {
         ("fix x = n | n", "expr.operator-types"),
         ("fix x = n ^ n", "expr.operator-types"),
         ("fix x = ~n", "expr.operator-types"),
+        ("fix x = -%n", "expr.operator-types"),
+        ("fix x = -|n", "expr.operator-types"),
         ("fix x = n +% n", "expr.operator-types"),
         ("fix x = n -% n", "expr.operator-types"),
         ("fix x = n *% n", "expr.operator-types"),
+        ("fix x = n +| n", "expr.operator-types"),
+        ("fix x = n -| n", "expr.operator-types"),
+        ("fix x = n *| n", "expr.operator-types"),
+        ("fix x = n <<| 1", "expr.operator-types"),
         ("fix x = n << 1", "expr.operator-types"),
         ("fix x = n >> 1", "expr.operator-types"),
         ("n &= 1", "expr.operator-types"),
@@ -119,7 +125,7 @@ fn length_rejects_width_operations_and_invalid_targets() {
         ("fix len = 1", "src.ident"),
         ("fix len_t = 1", "src.ident"),
     ] {
-        let source = format!("fn main() -> u8 {{ var n: len_t = 2\n{body}\nreturn 0 }}");
+        let source = format!("fn main() -> u8 {{ var n: len_t = 2\n{body}\nn = 3\nreturn 0 }}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert!(
             error.message().contains(&format!("[{rule}]")),
@@ -129,6 +135,37 @@ fn length_rejects_width_operations_and_invalid_targets() {
     let error =
         suz::compile(b"enum Count: len_t { One }\nfn main() -> u8 { return 0 }").unwrap_err();
     assert!(error.message().contains("[enum.base]"));
+}
+
+#[test]
+fn length_cast_target_restrictions_are_independent_of_source_type() {
+    for (ty, value) in [
+        ("u8", "5"),
+        ("len_t", "5"),
+        ("_int", "5"),
+        ("symbol", "\"5\""),
+        ("text", "\"5\""),
+    ] {
+        for (operator, rule) in [("as%", "expr.as-trunc"), ("as|", "expr.as-sat")] {
+            let fallback = if matches!(ty, "symbol" | "text") {
+                " or 0"
+            } else {
+                ""
+            };
+            let source = format!(
+                "fn main() -> u8 {{\n    fix value: {ty} = {value}\n    fix q = value {operator} len_t{fallback}\n    return 0\n}}"
+            );
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                (rule, 3, 19),
+                "{source}: {error:?}"
+            );
+            // 対象型だけを固定幅整数へ替えれば、同じ変換元と失敗処理で受理する。
+            let allowed = source.replace(&format!("{operator} len_t"), &format!("{operator} u8"));
+            suz::compile(allowed.as_bytes()).unwrap_or_else(|e| panic!("{allowed}: {e}"));
+        }
+    }
 }
 
 #[test]
@@ -145,6 +182,10 @@ fn length_generic_width_failures_are_deferred_to_the_call() {
         "x >> 1",
         "1 as% int",
         "\"1\" as% int or 0",
+        "(textbuf \"1\") as% int or 0",
+        "1 as| int",
+        "\"1\" as| int or 0",
+        "(textbuf \"1\") as| int or 0",
     ] {
         let prefix = format!("fn operation(x: int) -> int {{ return {expr} }}\n");
         let good =
@@ -157,6 +198,8 @@ fn length_generic_width_failures_are_deferred_to_the_call() {
         assert!(error.message().contains("[num.fn-body]"), "{expr}: {error}");
         let rule = if expr.contains("as%") {
             "expr.as-trunc"
+        } else if expr.contains("as|") {
+            "expr.as-sat"
         } else {
             "expr.operator-types"
         };

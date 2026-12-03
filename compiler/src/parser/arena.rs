@@ -17,7 +17,7 @@ impl Parser<'_, '_> {
             ));
         };
         let name = name.to_owned();
-        super::names::check(super::names::Shape::Value, &name, location)?;
+        self.check_name(super::names::Shape::Value, &name, location);
         self.cursor += 1;
         self.expect(FixedToken::Symbol("="))?;
         let value = self.condition()?;
@@ -107,11 +107,7 @@ impl Parser<'_, '_> {
                                 ),
                             ));
                         };
-                        super::names::check(
-                            super::names::Shape::Value,
-                            &first_name,
-                            first.location,
-                        )?;
+                        self.check_name(super::names::Shape::Value, &first_name, first.location);
                         let mut axes = vec![(first_name, first.location)];
                         while self.token().kind == Kind::Symbol(",") {
                             self.cursor += 1;
@@ -125,7 +121,7 @@ impl Parser<'_, '_> {
                                     ),
                                 ));
                             };
-                            super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                            self.check_name(super::names::Shape::Value, axis_name, axis_loc);
                             self.cursor += 1;
                             axes.push((axis_name.into(), axis_loc));
                         }

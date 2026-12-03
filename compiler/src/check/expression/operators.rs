@@ -253,6 +253,23 @@ pub(super) fn check(
             };
             let judgment = domain::judge_one(ty, |ty| type_error(ty).is_none());
             if !judgment.possible() {
+                // 型ヒントだけで演算子違反を作らず、各オペランド自身の診断を残す。
+                // この経路は不正な型に限り、通常の式を二重に検査しない。
+                if let ExpressionKind::Binary { left, right, .. } = &expr.kind {
+                    let mut failures = super::super::failures::Failures::default();
+                    for operand in [left, right] {
+                        let known = failures
+                            .accept(expression(operand, None, bindings))
+                            .map(|checked| checked.ty)
+                            .or_else(|| super::unavailable_type(operand, bindings));
+                        if let Some(ty) = known
+                            && let Some(error) = type_error(ty)
+                        {
+                            failures.record(error);
+                        }
+                    }
+                    failures.finish()?;
+                }
                 return Err(domain::indices()
                     .find_map(|i| type_error(domain::at(ty, i)?))
                     .expect("invalid operator type has a diagnostic"));
@@ -303,19 +320,45 @@ pub(super) fn check(
                             if operator.is_shift() && std::ptr::eq(operand, right) {
                                 continue;
                             }
-                            if !super::super::exact::is_operator(operand) {
-                                same_width(known, ty, operand.location, bindings)?;
+                            if !super::super::exact::is_operator(operand)
+                                && let Err(error) =
+                                    same_width(known, ty, operand.location, bindings)
+                            {
+                                let mut failures = super::super::failures::Failures::default();
+                                for child in [left, right] {
+                                    let checked =
+                                        failures.accept(expression(child, None, bindings));
+                                    let known = checked
+                                        .as_ref()
+                                        .map(|value| value.ty)
+                                        .or_else(|| super::unavailable_type(child, bindings));
+                                    if let Some(invalid) = known.and_then(type_error) {
+                                        failures.record(invalid);
+                                    } else if std::ptr::eq(child, operand) && known.is_some() {
+                                        failures.record(error.clone());
+                                    }
+                                }
+                                return Err(failures.finish().unwrap_err());
                             }
                         }
                     }
-                    let left = Box::new(numeric_operand(left, ty, bindings)?);
-                    let right = Box::new(if operator.is_shift() {
-                        super::super::exact::use_value(right, bindings)?
+                    let left_result = numeric_operand(left, ty, bindings);
+                    let right_result = if operator.is_shift() {
+                        super::super::exact::use_value(right, bindings)
                     } else {
-                        numeric_operand(right, ty, bindings)?
-                    });
-                    if operator.is_shift() && !(right.ty.is_integer() || right.ty == Type::Exact) {
-                        return Err(expr.location.error(
+                        numeric_operand(right, ty, bindings)
+                    };
+                    let mut failures = super::super::failures::Failures::default();
+                    let left = failures.accept(left_result);
+                    let checked_right = failures.accept(right_result);
+                    let right_type = checked_right
+                        .as_ref()
+                        .map(|value| value.ty)
+                        .or_else(|| super::unavailable_type(right, bindings));
+                    if operator.is_shift()
+                        && right_type.is_some_and(|ty| !(ty.is_integer() || ty == Type::Exact))
+                    {
+                        failures.record(expr.location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "expr.operator-types",
@@ -323,6 +366,9 @@ pub(super) fn check(
                             ),
                         ));
                     }
+                    failures.finish()?;
+                    let left = Box::new(left.unwrap());
+                    let right = Box::new(checked_right.unwrap());
                     let saturating_shift_infallible =
                         matches!(*operator, BinaryOperator::SaturatingShiftLeft)
                             && right
@@ -352,11 +398,16 @@ pub(super) fn check(
             CheckedExpression { ty, value }
         }
         ExpressionKind::Not(inner) => {
-            let operand = expression(inner, None, bindings)?;
-            if operand.ty != Type::Bool {
-                return Err(expr.location.error(
+            let mut failures = super::super::failures::Failures::default();
+            let operand = failures.accept(expression(inner, None, bindings));
+            let known = operand
+                .as_ref()
+                .map(|value| value.ty)
+                .or_else(|| super::unavailable_type(inner, bindings));
+            if let Some(ty) = known.filter(|ty| *ty != Type::Bool) {
+                failures.record(expr.location.error(
                     ErrorKind::InvalidSource,
-                    if matches!(operand.ty, Type::Struct(_) | Type::Enum(_)) {
+                    if matches!(ty, Type::Struct(_) | Type::Enum(_)) {
                         crate::diagnostic!(
                             "operator.unary",
                             "no unary operator not defined for this type"
@@ -366,6 +417,8 @@ pub(super) fn check(
                     },
                 ));
             }
+            failures.finish()?;
+            let operand = operand.unwrap();
             CheckedExpression {
                 ty: Type::Bool,
                 value: Value::Not(Box::new(operand)),
@@ -424,8 +477,11 @@ pub(super) fn check(
                     .map(|operand| operand_type(operand, bindings).filter(|ty| ty.is_float())),
             )
             .unwrap_or(Type::Float(FloatType::F64));
+            // 配列比較の禁止は、ほかのオペランドの型に依存しない。
+            // 成功したオペランドだけを根拠に禁止を作り、子式の診断と主位置で比較する。
+            // 型ヒントだけから候補を作ると、引数が不正な呼び出し等の派生診断になる。
             let mut first_empty_array: Option<usize> = None;
-            let operands = operands
+            let checked_operands = operands
                 .iter()
                 .enumerate()
                 .map(|(index, operand)| {
@@ -442,59 +498,107 @@ pub(super) fn check(
                             value: Value::Void,
                         });
                     }
-                    if numeric || has_array_operand {
-                        if operand_type(operand, bindings).is_none()
-                            && has_float_source(operand, bindings)
-                        {
-                            expression(operand, Some(float_type), bindings)
-                        } else {
-                            super::super::exact::comparison_value(operand, bindings)
-                        }
-                    } else {
+                    // C整数リテラルとnilだけは比較相手から型を得る。
+                    // 型の決まった値へ他方の型を要求せず、組合せは演算子で判定する。
+                    if matches!(ty, Type::CInteger(_))
+                        && let Some(value) = super::super::ffi::literal(operand, ty)?
+                    {
+                        Ok(value)
+                    } else if is_nil_literal(operand) && ty.is_reference() {
                         expression(operand, Some(ty), bindings)
+                    } else if operand_type(operand, bindings).is_none()
+                        && has_float_source(operand, bindings)
+                    {
+                        expression(operand, Some(float_type), bindings)
+                    } else {
+                        super::super::exact::comparison_value(operand, bindings)
                     }
                 })
-                .collect::<Result<Vec<_>, _>>()?;
-            if has_array_operand {
-                let mut first_index = first_empty_array;
-                for (index, operand) in operands.iter().enumerate() {
-                    if first_index.is_some_and(|first| index >= first) {
-                        break;
-                    }
-                    if !operand.ty.is_numeric()
-                        && operand.ty != Type::Exact
-                        && operand.ty != Type::Void
-                        && crate::check::arrays::contains_reference(operand.ty, bindings)
+                .collect::<Vec<_>>();
+            let mut failures = super::super::failures::Failures::default();
+            for (index, operand) in checked_operands.iter().enumerate() {
+                let candidate = match operand {
+                    Err(error) => Some(error.clone()),
+                    Ok(operand)
+                        if first_empty_array == Some(index)
+                            || (!operand.ty.is_numeric()
+                                && operand.ty != Type::Exact
+                                && operand.ty != Type::Void
+                                && crate::check::arrays::contains_reference(
+                                    operand.ty, bindings,
+                                )) =>
                     {
-                        first_index = Some(index);
-                        break;
-                    }
-                }
-                let location = locations[first_index.unwrap_or(0).saturating_sub(1)];
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "array.value",
-                        "array references and structs containing them cannot be compared"
-                    ),
-                ));
-            }
-            if numeric {
-                for (index, operand) in operands.iter().enumerate() {
-                    if !(operand.ty.is_numeric() || operand.ty == Type::Exact)
-                        && crate::check::arrays::contains_reference(operand.ty, bindings)
-                    {
-                        let location = locations[index.saturating_sub(1)];
-                        return Err(location.error(
+                        Some(locations[index.saturating_sub(1)].error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "array.value",
                                 "array references and structs containing them cannot be compared"
                             ),
-                        ));
+                        ))
                     }
+                    _ => None,
+                };
+                if let Some(candidate) = candidate {
+                    failures.record(candidate);
                 }
             }
+            // 独立に確定した型だけで比較の禁止を判定する。未確定の値をIRに置かない。
+            let known = |index: usize| {
+                checked_operands[index]
+                    .as_ref()
+                    .ok()
+                    .map(|value| value.ty)
+                    .or_else(|| super::unavailable_type(&operands[index], bindings))
+            };
+            for (index, (operator, location)) in operators.iter().zip(locations).enumerate() {
+                let left = known(index);
+                let right = known(index + 1);
+                let ordering_bool =
+                    !operator.is_equality() && [left, right].contains(&Some(Type::Bool));
+                let mixed_numeric = match (left, right) {
+                    (Some(a), Some(b)) => {
+                        let numeric = |ty: Type| ty.is_numeric() || ty == Type::Exact;
+                        numeric(a) != numeric(b)
+                    }
+                    _ => false,
+                };
+                let mixed_non_numeric = !has_array_operand
+                    && matches!((left, right), (Some(a), Some(b))
+                        if a != b
+                            && !(a.is_numeric() || a == Type::Exact)
+                            && !(b.is_numeric() || b == Type::Exact)
+                            && !(a.is_text() && b.is_text())
+                            && !(a.is_reference() && b.is_reference()
+                                && a.pointee() == b.pointee()));
+                if ordering_bool || mixed_numeric || mixed_non_numeric {
+                    failures.record(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "expr.operator-types",
+                            "comparison requires compatible operand types"
+                        ),
+                    ));
+                }
+            }
+            failures.finish()?;
+            let operands = checked_operands
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?;
+            // text.joinは比較の連鎖全体へ適用する。型の不一致を子式の変換で隠さない。
+            let join_text = operands.iter().any(|operand| operand.ty == Type::Text);
+            let operands: Vec<_> = operands
+                .into_iter()
+                .map(|operand| {
+                    if join_text && operand.ty == Type::Symbol {
+                        CheckedExpression {
+                            ty: Type::Text,
+                            value: Value::TextView(Box::new(operand)),
+                        }
+                    } else {
+                        operand
+                    }
+                })
+                .collect();
             if numeric
                 && operands
                     .iter()

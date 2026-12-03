@@ -203,7 +203,7 @@ fn main() -> u8 {
 
 ### array-125 軸束縛の添字に軸変数を使う算術式は拒否される
 - 主根拠：`[array.bulk-axes]`
-- 結果：コンパイルエラー `[array.index]` 4:23
+- 結果：コンパイルエラー `[array.index]` 4:21
 
 ```suz
 fn main() -> u8 {

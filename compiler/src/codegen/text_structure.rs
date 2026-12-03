@@ -68,6 +68,7 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
             return *slots;
         }
         let (kind, bits, signed, name, fields, count, slots, range_min, range_max) = match ty {
+            Type::Unresolved => unreachable!("unresolved type escaped parsing"),
             Type::Integer(ty) => (
                 "SUZ_PARSE_INTEGER",
                 ty.bits(),

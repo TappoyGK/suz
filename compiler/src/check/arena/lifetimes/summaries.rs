@@ -3,6 +3,7 @@
 use super::*;
 use crate::check::ir::CheckedFunction;
 use std::collections::VecDeque;
+mod components;
 
 /// 仮引数から届く実体は仮引数と型の組、確保は具体化した関数と確保箇所で区別する。
 /// 再帰型の無限な参照経路を列挙せず、同じ仮引数から同じ型へ届く候補を合流させる。
@@ -101,6 +102,7 @@ pub(super) struct StoreInfo {
 struct StoreEffect {
     destinations: BTreeSet<Endpoint>,
     values: BTreeSet<Endpoint>,
+    append_requirements: BTreeSet<Endpoint>,
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Summary {
@@ -142,11 +144,13 @@ impl Summary {
             .returned
             .values()
             .flatten()
-            .chain(
-                self.stores
-                    .values()
-                    .flat_map(|effect| effect.destinations.iter().chain(&effect.values)),
-            )
+            .chain(self.stores.values().flat_map(|effect| {
+                effect
+                    .destinations
+                    .iter()
+                    .chain(&effect.values)
+                    .chain(&effect.append_requirements)
+            }))
             .chain(&self.kept)
             .chain(&self.current_arena)
             .map(|endpoint| endpoint.object)
@@ -224,6 +228,7 @@ impl Summary {
         for (info, mut effect) in std::mem::take(&mut self.stores) {
             endpoints(&mut effect.destinations);
             endpoints(&mut effect.values);
+            endpoints(&mut effect.append_requirements);
             // objectionでは確実な違反と不確かな違反の区別が必要なので、
             // 保存値の候補が異なる保存同士を合流しない。
             let key = (
@@ -231,6 +236,7 @@ impl Summary {
                 info.objection,
                 info.nonnil,
                 info.objection.then(|| effect.values.clone()),
+                effect.append_requirements.clone(),
             );
             combined
                 .entry(key)
@@ -491,6 +497,24 @@ impl Analysis {
             let effect = result.stores.entry(info).or_default();
             effect.destinations.extend(destinations);
             effect.values.extend(values);
+            for (node, region) in self.store_append_requirements(index, *location) {
+                if region != 0 {
+                    continue;
+                }
+                effect
+                    .append_requirements
+                    .extend(self.targets[node].iter().filter_map(|&value| {
+                        let mut endpoint = self.endpoint(value)?;
+                        if matches!(
+                            endpoint.object,
+                            Object::Allocation(..) | Object::RecursiveAllocation(..)
+                        ) {
+                            return None;
+                        }
+                        endpoint.limited = false;
+                        Some(endpoint)
+                    }));
+            }
         }
         result.retain_used_objects();
         self.constraints = constraints;
@@ -625,6 +649,16 @@ impl Analysis {
             self.kept.push(value);
         }
         for (info, effect) in &summary.stores {
+            let required: Vec<_> = effect
+                .append_requirements
+                .iter()
+                .map(|endpoint| {
+                    (
+                        self.call_value(endpoint, &objects, call.region),
+                        call.region,
+                    )
+                })
+                .collect();
             let destination = self.node();
             for value in &effect.destinations {
                 let value = self.call_value(value, &objects, call.region);
@@ -646,6 +680,8 @@ impl Analysis {
             self.effect_calls
                 .insert(self.constraints.len(), call.location);
             self.effect_stores.insert(self.constraints.len(), *info);
+            self.append_store_requirements
+                .insert(self.constraints.len(), required);
             let mut notes = summary.notes.get(info).cloned().unwrap_or_default();
             notes.extend(call.notes.iter().cloned());
             self.effect_notes.insert(self.constraints.len(), notes);
@@ -783,66 +819,6 @@ impl Analysis {
     }
 }
 
-// 呼び出し先の成分を先に並べる。再帰しない連鎖は各関数を一度だけ解けばよい。
-fn components(bodies: &BTreeMap<usize, Rc<Analysis>>) -> Vec<Vec<usize>> {
-    let ids: Vec<_> = bodies.keys().copied().collect();
-    let mut graph = vec![Vec::new(); ids.len()];
-    let mut reverse = vec![Vec::new(); ids.len()];
-    for (index, body) in bodies.values().enumerate() {
-        for call in &body.direct_calls {
-            if let Ok(callee) = ids.binary_search(&call.id) {
-                graph[index].push(callee);
-                reverse[callee].push(index);
-            }
-        }
-    }
-    let mut seen = vec![false; ids.len()];
-    let mut order = Vec::with_capacity(ids.len());
-    let mut stack = Vec::new();
-    for index in 0..ids.len() {
-        if seen[index] {
-            continue;
-        }
-        seen[index] = true;
-        stack.push((index, 0));
-        while let Some((node, next)) = stack.last_mut() {
-            if let Some(&callee) = graph[*node].get(*next) {
-                *next += 1;
-                if !seen[callee] {
-                    seen[callee] = true;
-                    stack.push((callee, 0));
-                }
-            } else {
-                order.push(*node);
-                stack.pop();
-            }
-        }
-    }
-    seen.fill(false);
-    let mut result = Vec::new();
-    let mut pending = Vec::new();
-    for index in order.into_iter().rev() {
-        if seen[index] {
-            continue;
-        }
-        seen[index] = true;
-        let mut component = Vec::new();
-        pending.push(index);
-        while let Some(node) = pending.pop() {
-            component.push(ids[node]);
-            for &caller in &reverse[node] {
-                if !seen[caller] {
-                    seen[caller] = true;
-                    pending.push(caller);
-                }
-            }
-        }
-        result.push(component);
-    }
-    result.reverse();
-    result
-}
-
 struct Inferred {
     #[cfg(test)]
     summaries: BTreeMap<usize, Rc<Summary>>,
@@ -876,7 +852,7 @@ fn infer_checked(
     }
     let exported: BTreeSet<_> = callers.keys().copied().collect();
     let mut pending = VecDeque::new();
-    for component in components(&bodies) {
+    for component in components::components(&bodies) {
         let recursive = component.len() > 1
             || bodies[&component[0]]
                 .direct_calls
@@ -968,15 +944,17 @@ pub(in crate::check) fn check_program(
     }
     let Inferred { checked, .. } = infer_checked(bodies, false, ready)?;
     let mut warnings = Vec::new();
+    let mut failures = crate::check::failures::Failures::default();
     for mut analysis in checked.into_values() {
-        analysis.validate_appends()?;
+        failures.accept(analysis.validate_appends());
         warnings.extend(analysis.loop_warnings());
         if analysis.resolved || analysis.root_references_only() {
             continue;
         }
         let constraints = std::mem::take(&mut analysis.constraints);
-        analysis.validate(&constraints)?;
+        failures.accept(analysis.validate(&constraints));
     }
+    failures.finish()?;
     warnings.sort_by_key(|warning| warning.0);
     warnings.dedup_by_key(|warning| warning.0);
     Ok(warnings)

@@ -112,6 +112,8 @@ impl Analysis {
                 location,
             } => {
                 let source = self.expr(left, region, arena);
+                self.local_append_requirements
+                    .insert(*location, (source[&vec![]], arena.expect("current arena")));
                 self.append_requirements.push((
                     source[&vec![]],
                     arena.expect("current arena"),

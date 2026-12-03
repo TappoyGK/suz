@@ -37,10 +37,10 @@ impl AxisLowerer<'_, '_> {
         pre_loop_facts: Option<super::super::facts::Facts>,
     ) {
         for name in self.temp_names.drain(..) {
-            self.context.bindings.locals.remove(&name);
+            self.context.bindings.remove_local(&name);
         }
         for (name, _) in axes {
-            self.context.bindings.locals.remove(name);
+            self.context.bindings.remove_local(name);
         }
         self.context.bindings.loop_depth = saved_loop_depth;
         if let Some(facts) = pre_loop_facts {
@@ -64,8 +64,8 @@ impl AxisLowerer<'_, '_> {
             axes: &'a HashMap<String, usize>,
             found: bool,
         }
-        impl Visitor for Finder<'_> {
-            fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        impl<'ast> Visitor<'ast> for Finder<'_> {
+            fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
                 if self.found {
                     return Ok(());
                 }
@@ -146,7 +146,7 @@ impl AxisLowerer<'_, '_> {
         for (dim, idx) in indices.iter().enumerate() {
             if let Some(axis_index) = self.bare_axis(idx) {
                 if in_dims[dim] != self.target_dims[axis_index] {
-                    return Err(idx.location.error(
+                    return Err(idx.start_location().error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "array.enum-index",
@@ -190,7 +190,7 @@ impl AxisLowerer<'_, '_> {
                         self.context.bindings,
                     )
                 {
-                    return Err(idx.location.error(
+                    return Err(idx.start_location().error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "array.constant-index",
@@ -225,7 +225,7 @@ impl AxisLowerer<'_, '_> {
         let elem_id = *self.context.next_id;
         *self.context.next_id += 1;
         let temp_name = format!("$axis_elem_{elem_id}");
-        self.context.bindings.locals.insert(
+        self.context.bindings.insert_local(
             temp_name.clone(),
             Binding::local(elem_id, in_elem_ty, false, true, location),
         );
@@ -357,7 +357,7 @@ impl AxisLowerer<'_, '_> {
                     if self.bare_axis(idx).is_some() {
                         axis_count += 1;
                     } else if self.uses_any_axis(idx) {
-                        return Err(idx.location.error(
+                        return Err(idx.start_location().error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "array.index",
@@ -431,7 +431,7 @@ impl AxisLowerer<'_, '_> {
                             .and_then(Type::array_id)
                             .is_some();
                         if is_array {
-                            return Err(idx.location.error(
+                            return Err(idx.start_location().error(
                                 ErrorKind::InvalidSource,
                                 crate::diagnostic!(
                                     "array.index",

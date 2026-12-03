@@ -15,7 +15,7 @@ fn main() -> u8 {
 
 ### prog-002 mainの戻り値型
 - 主根拠：`[prog.main]`
-- 結果：コンパイルエラー `[prog.main]` 1:14
+- 結果：コンパイルエラー `[prog.main]` 1:4
 
 mainの戻り値型はu8である。
 
@@ -38,7 +38,7 @@ fn helper() -> u8 {
 ### prog-004 mainを2つ宣言する
 - 主根拠：`[prog.main]`
 - 補助根拠：`[decl.duplicate]`
-- 結果：コンパイルエラー `[prog.main]` 2:8
+- 結果：コンパイルエラー `[prog.main]` 2:4
 
 ```suz
 fn main() -> u8 { return 0 }

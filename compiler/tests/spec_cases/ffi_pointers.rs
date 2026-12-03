@@ -278,7 +278,14 @@ fn keep_is_a_c_pointer_modifier_not_a_reserved_name() {
             "extern \"f.h\" {{\nstruct state as State {{ value: i32 }}\nfn attach(keep p: {ty}) -> void\n}}\nfn main() -> u8 {{ return 0 }}"
         );
         let error = suz::compile(source.as_bytes()).unwrap_err();
-        assert_eq!(error.rule(), "ffi.keep", "{ty}: {error}");
+        // 構造体の値渡しには独立したABI違反があり、仮引数のkeepより前の関数名を主位置とする。
+        let (rule, column) = if ty == "State" {
+            ("ffi.type", 4)
+        } else {
+            ("ffi.keep", 11)
+        };
+        assert_eq!(error.rule(), rule, "{ty}: {error}");
+        assert_eq!((error.line, error.column), (3, column), "{ty}: {error}");
     }
     // 修飾語と仮引数名が同じ綴りでも、コロンの位置で区別する。
     suz::compile(b"extern \"f.h\" {\nfn scalar(keep: _int) -> void\nfn attach(keep keep: *i32) -> void\n}\nfn main() -> u8 { fix keep = 1\nreturn keep as u8 or 1 }").unwrap();

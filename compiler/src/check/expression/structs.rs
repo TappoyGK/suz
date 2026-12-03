@@ -25,17 +25,7 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
                 ));
             };
             let declaration = &scope.structs.get(id);
-            let indices = field_indices(declaration, fields, expr.location, false)?;
-            let fields = fields
-                .iter()
-                .zip(indices)
-                .map(|(field, index)| {
-                    Ok((
-                        index,
-                        super::coerced(&field.value, Some(declaration.fields[index].ty), scope)?,
-                    ))
-                })
-                .collect::<Result<_, Diagnostic>>()?;
+            let fields = initializers(declaration, fields, expr.location, false, scope)?;
             Ok(CheckedExpression {
                 ty: target.ty,
                 value: Value::With {
@@ -49,17 +39,7 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
                 unreachable!("struct type resolved");
             };
             let declaration = &scope.structs.get(id);
-            let indices = initializer_indices(declaration, fields, expr.location)?;
-            let values = fields
-                .iter()
-                .zip(indices)
-                .map(|(field, index)| {
-                    Ok((
-                        index,
-                        super::coerced(&field.value, Some(declaration.fields[index].ty), scope)?,
-                    ))
-                })
-                .collect::<Result<_, Diagnostic>>()?;
+            let values = initializers(declaration, fields, expr.location, true, scope)?;
             Ok(CheckedExpression {
                 ty: Type::Struct(id),
                 value: Value::Struct { fields: values },
@@ -151,24 +131,17 @@ pub(crate) fn field(
         })
 }
 
-// フィールドの所属と完全性は、数値型の代入に依存しない。
-pub(crate) fn initializer_indices(
-    declaration: &crate::ast::StructDeclaration,
-    fields: &[crate::ast::FieldInitializer],
-    location: crate::ast::Location,
-) -> Result<Vec<usize>, Diagnostic> {
-    field_indices(declaration, fields, location, true)
-}
-
 // リテラルは全フィールドを要求し、withは指定したフィールドだけを差し替える。
-fn field_indices(
+fn initializers(
     declaration: &crate::ast::StructDeclaration,
     fields: &[crate::ast::FieldInitializer],
     location: crate::ast::Location,
     complete: bool,
-) -> Result<Vec<usize>, Diagnostic> {
+    scope: &Scope,
+) -> Result<Vec<(usize, CheckedExpression)>, Diagnostic> {
     let mut seen = BTreeSet::new();
     let mut indices = Vec::new();
+    let mut failures = crate::check::failures::Failures::default();
     for field in fields {
         let index = declaration
             .fields
@@ -183,9 +156,13 @@ fn field_indices(
                         crate::diagnostic!("struct.with-fields", "unknown field in with expression")
                     },
                 )
-            })?;
+            });
+        let Some(index) = failures.accept(index) else {
+            indices.push(None);
+            continue;
+        };
         if !seen.insert(index) {
-            return Err(field.location.error(
+            failures.record(field.location.error(
                 ErrorKind::InvalidSource,
                 if complete {
                     crate::diagnostic!("struct.literal", "duplicate field initializer")
@@ -193,11 +170,14 @@ fn field_indices(
                     crate::diagnostic!("struct.with-fields", "duplicate field initializer")
                 },
             ));
+            indices.push(None);
+            continue;
         }
-        indices.push(index);
+        indices.push(Some(index));
     }
-    if complete && seen.len() != declaration.fields.len() {
-        return Err(location.error(
+    // 所属の決まらないフィールドから、初期化漏れや期待型を仮定しない。
+    if complete && indices.iter().all(Option::is_some) && seen.len() != declaration.fields.len() {
+        failures.record(location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "struct.literal",
@@ -205,5 +185,20 @@ fn field_indices(
             ),
         ));
     }
-    Ok(indices)
+    let mut values = Vec::new();
+    for (field, index) in fields.iter().zip(indices) {
+        if failures.precedes(field.location) {
+            break;
+        }
+        let Some(index) = index else { continue };
+        if let Some(value) = failures.accept(super::coerced(
+            &field.value,
+            Some(declaration.fields[index].ty),
+            scope,
+        )) {
+            values.push((index, value));
+        }
+    }
+    failures.finish()?;
+    Ok(values)
 }

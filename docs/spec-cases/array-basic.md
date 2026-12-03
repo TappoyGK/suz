@@ -364,6 +364,7 @@ fn main() -> u8 {
 fn main() -> u8 {
     var value = 3
     fix a = .[value]
+    value = 4
     return 0
 }
 ```

@@ -37,6 +37,43 @@ impl Bindings {
 }
 
 impl Facts {
+    /// 捕捉済み変数のうち、現在の条件に現れるものだけを忘れる。
+    /// 呼び出しごとに捕捉の履歴全体を走査せず、忘却の順はID順のまま保つ。
+    pub fn forget_locals(&mut self, ids: &BTreeSet<usize>) {
+        // 少数の捕捉では既存の索引検索を使い、大きな条件表の列挙を避ける。
+        if ids.len() <= 4 {
+            for &id in ids {
+                self.forget_local(id);
+            }
+            return;
+        }
+        self.materialize_mut();
+        let mut affected = BTreeSet::new();
+        let mut record = |term: &Term| {
+            if let Term::Local(id) | Term::PathDim(id, ..) = term
+                && ids.contains(id)
+            {
+                affected.insert(*id);
+            }
+        };
+        self.bindings.names.for_each(&mut |id, binding| {
+            record(&Term::Local(*id));
+            record(&binding.value.term);
+        });
+        self.edges.for_each(&mut |(left, right), _| {
+            record(left);
+            record(right);
+        });
+        if let Some(extra) = &self.extra {
+            extra
+                .local_counts
+                .for_each(&mut |id, _| record(&Term::Local(*id)));
+        }
+        for id in affected {
+            self.forget_local(id);
+        }
+    }
+
     pub(super) fn normalize(&self, value: &Affine) -> Option<(Affine, Origins)> {
         if let Term::Local(id) = value.term
             && let Some(binding) = self.bindings.names.get(&id)

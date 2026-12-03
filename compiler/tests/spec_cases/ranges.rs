@@ -470,7 +470,7 @@ fn main() -> u8 {
             "for.variable",
         ),
         (
-            "fn main() -> u8 { var a = new .[1, 2]\nfor i, x in a {}\nreturn 0 }",
+            "fn main() -> u8 { var a = new .[1, 2]\nfor i, x in a {}\na = new .[3]\nreturn 0 }",
             "for.bound-reference",
         ),
         // ポインタ経由の配列では範囲保証を覚えないため、別アクセスに or が必要

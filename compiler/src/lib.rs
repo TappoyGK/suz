@@ -1,7 +1,7 @@
 //! Suzのソースを検査し、C23のソースへ変換するコンパイラ。
 //!
 //! [`compile_with_options`] と [`check_source_with_options`] が公開APIの入口となる。
-//! 入力のUTF-8・改行（src.encoding、src.newline）を検査した後、次の順に処理する。
+//! 入力のUTF-8・改行（src.encoding、src.newline）を含む字句違反は位置順に選び、次の順に処理する。
 //!
 //! 1. [`lexer`] がソースを位置付きの [`lexer::Token`] に分解する。
 //! 2. [`parser`] がトークンから [`ast::Program`] を構築する。
@@ -39,6 +39,8 @@ pub struct Diagnostic {
     pub column: usize,
     message: String,
     rule_id: String,
+    // 不正な入力の手前まで字句を読む際、切断点を本物のEOFとして診断しない。
+    incomplete_input: bool,
 }
 
 impl fmt::Display for Diagnostic {
@@ -67,6 +69,7 @@ impl Diagnostic {
             column,
             message: format!("{} [{}]", message.into(), rule_id),
             rule_id,
+            incomplete_input: false,
         }
     }
     pub fn message(&self) -> &str {
@@ -75,6 +78,10 @@ impl Diagnostic {
     /// 表示用の文面から独立した規則識別子を返す。
     pub fn rule(&self) -> &str {
         &self.rule_id
+    }
+    pub(crate) fn incomplete(mut self, incomplete: bool) -> Self {
+        self.incomplete_input = incomplete;
+        self
     }
 }
 
@@ -297,30 +304,7 @@ fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    let source = std::str::from_utf8(bytes).map_err(|error| {
-        let prefix = std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap();
-        let (line, column) = lexer::position(prefix);
-        Diagnostic::new(
-            ErrorKind::InvalidSource,
-            line,
-            column,
-            "src.encoding",
-            "source is not valid UTF-8",
-        )
-    })?;
-    for (offset, _) in source.match_indices('\r') {
-        if source.as_bytes().get(offset + 1) != Some(&b'\n') {
-            let (line, column) = lexer::position(&source[..offset]);
-            return Err(Diagnostic::new(
-                ErrorKind::InvalidSource,
-                line,
-                column,
-                "src.newline",
-                "CR must be followed by LF",
-            ));
-        }
-    }
-    let source = source.replace("\r\n", "\n");
+    let source = lexer::source::normalize(bytes)?;
     let tokens = lexer::lex(&source)?;
     let program = parser::parse(&tokens)?;
     // ASTは必要な名前や値を所有している。検査中にトークン列を保持しない。
@@ -391,17 +375,17 @@ mod tests {
 
     #[test]
     fn validates_the_main_signature() {
-        for (source, column) in [
-            ("fn main() -> i32 { return 0 }", 14),
-            ("fn main() -> void {}", 14),
-            ("fn main(value: u8) -> u8 { return value }", 9),
-            ("fn main() { return 0 }", 11),
-            ("fn main -> u8 { return 0 }", 9),
+        for (source, column, rule) in [
+            ("fn main() -> i32 { return 0 }", 4, "prog.main"),
+            ("fn main() -> void {}", 4, "prog.main"),
+            ("fn main(value: u8) -> u8 { return value }", 4, "prog.main"),
+            ("fn main() { return 0 }", 11, "fn.return-type"),
+            ("fn main -> u8 { return 0 }", 9, "syntax.grammar"),
         ] {
             let error = compile(source.as_bytes()).unwrap_err();
             assert_eq!(error.kind, ErrorKind::InvalidSource, "{source}");
             assert_eq!((error.line, error.column), (1, column), "{source}");
-            assert!(error.message.contains("[prog.main]"), "{error}");
+            assert_eq!(error.rule(), rule, "{error}");
         }
         let error = compile(b"fn helper() -> u8 { return 0 }").unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidSource);

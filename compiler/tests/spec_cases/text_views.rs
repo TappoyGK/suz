@@ -27,7 +27,7 @@ fn views_reject_missing_handlers_wrong_types_and_hidden_returns() {
             "expr.or-return-position",
         ),
         (
-            "var v: text = \"abc\"\nfor ch in v.[:] {}",
+            "var v: text = \"abc\"\nfor ch in v.[:] {}\nv = \"next\"",
             "for.bound-reference",
         ),
         ("fix x = \"abc\".[0..<1] or \"\"", "text.slice-omit"),

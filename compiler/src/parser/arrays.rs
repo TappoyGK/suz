@@ -31,25 +31,29 @@ impl Parser<'_, '_> {
         self.nested(location, |parser| {
             parser.expect(FixedToken::Symbol("["))?;
             let element = parser.parse_type()?;
+            let mut invalid = element == Type::Unresolved;
             if element.leaf().generic() {
-                return Err(location.error(ErrorKind::InvalidSource, crate::diagnostic!("num.places", "array element types require concrete types or named type parameters; use T instead of int or float")));
+                parser.failures.record(location.error(ErrorKind::InvalidSource, crate::diagnostic!("num.places", "array element types require concrete types or named type parameters; use T instead of int or float")));
+                invalid = true;
             }
             if element == Type::Void {
-                return Err(location.error(
+                parser.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array elements require a stored value type"),
                 ));
+                invalid = true;
             }
             if soa
                 && !matches!(
                     element,
-                    Type::Struct(_) | Type::Application(_) | Type::Parameter(_)
+                    Type::Struct(_) | Type::Application(_) | Type::Parameter(_) | Type::Unresolved
                 )
             {
-                return Err(location.error(
+                parser.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.soa-type", "soa array elements must be structs"),
                 ));
+                invalid = true;
             }
             let mut dimensions = Vec::new();
             let mut dims = vec![None];
@@ -76,18 +80,22 @@ impl Parser<'_, '_> {
                                 range_uses.push((decl.ty.id, parser.location()));
                                 dims.push(Some(crate::ast::arrays::ArrayIndexType::Range(decl.ty)));
                             } else {
-                                return Err(parser.error(
+                                if !parser.failures.invalid_types.borrow().contains_key(name) {
+                                    parser.failures.record(parser.error(
                                     ErrorKind::InvalidSource,
                                     crate::diagnostic!(
                                         "array.enum-dimension",
                                         "unknown index type '{name}' in array dimension"
                                     ),
-                                ));
+                                    ));
+                                }
+                                invalid = true;
+                                dims.push(None);
                             }
                         }
                         Kind::Ident(name) if names => {
                             let location = parser.location();
-                            super::names::check(super::names::Shape::Value, name, location)?;
+                            parser.check_name(super::names::Shape::Value, name, location);
                             dimensions.push(crate::ast::arrays::Dimension {
                                 name: name.into(),
                                 index: dims.len(),
@@ -128,15 +136,19 @@ impl Parser<'_, '_> {
             let nilable = parser.token().kind == Kind::Symbol("?");
             if nilable {
                 if !dimensions.is_empty() {
-                    return Err(parser.error(
+                    parser.failures.record(parser.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "array.dimension-bind",
                             "dimension names require a non-nil array type; use _ here"
                         ),
                     ));
+                    invalid = true;
                 }
                 parser.cursor += 1;
+            }
+            if invalid {
+                return Ok((Type::Unresolved, dimensions));
             }
             let arr_ty = {
                 let mut apps = parser.applications.borrow_mut();
@@ -225,7 +237,7 @@ impl Parser<'_, '_> {
                         crate::diagnostic!("array.bulk", "bulk array axis must be an identifier"),
                     ));
                 };
-                super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                self.check_name(super::names::Shape::Value, axis_name, axis_loc);
                 self.cursor += 1;
                 let length = if self.token().kind == Kind::Symbol(":") {
                     self.cursor += 1;
