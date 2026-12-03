@@ -41,13 +41,18 @@ impl Parser<'_, '_> {
             _ => None,
         }
         .ok_or_else(|| {
-            self.error(
+            let error = self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "range.decl",
                     "range base must be a fixed-width integer type"
                 ),
-            )
+            );
+            if matches!(self.token().kind, Kind::TypeName(_) | Kind::Ident(_)) {
+                self.declaration_abort(error)
+            } else {
+                error
+            }
         })?;
         self.cursor += 1;
         if self.token().kind != Kind::Symbol("=") {
@@ -57,14 +62,12 @@ impl Parser<'_, '_> {
             ));
         }
         self.cursor += 1;
-        self.constant_expression = true;
         let start_expr = self.expression()?;
         let range_location = self.location();
         let inclusive = match self.token().kind {
             Kind::Symbol("..=") => true,
             Kind::Symbol("..<") => false,
             _ => {
-                self.constant_expression = false;
                 return Err(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
@@ -79,7 +82,6 @@ impl Parser<'_, '_> {
             self.token().kind,
             Kind::End | Kind::Newline | Kind::BlankLine
         ) {
-            self.constant_expression = false;
             return Err(range_location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
@@ -89,7 +91,6 @@ impl Parser<'_, '_> {
             ));
         }
         let end_expr = self.expression()?;
-        self.constant_expression = false;
         Ok(RangeDeclaration {
             name,
             location,
@@ -132,7 +133,6 @@ pub(super) fn collect(
         fnshape_names: Default::default(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
@@ -141,8 +141,18 @@ pub(super) fn collect(
     let mut range_names = std::collections::BTreeMap::new();
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && p.token().kind == Kind::Keyword("range") {
-            let declaration = p.range_declaration(ranges.len())?;
+            let start = p.cursor;
+            let declaration = match p.range_declaration(ranges.len()) {
+                Ok(declaration) => declaration,
+                Err(error) => {
+                    p.recover_type_declaration(start, error)?;
+                    continue;
+                }
+            };
             range_names.insert(declaration.name.clone(), ranges.len());
             ranges.push(declaration);
             continue;

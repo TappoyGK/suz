@@ -6,7 +6,7 @@ impl Parser<'_, '_> {
     pub(super) fn generic_parameters(&mut self) -> Result<Vec<TypeParameter>, Diagnostic> {
         let parameters = self.delimited_list("[", "]", Self::generic_parameter)?;
         if parameters.is_empty() && self.failures.syntax.borrow().is_none() {
-            return Err(self.error(
+            self.failures.record(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "generic.parameters",
@@ -14,13 +14,22 @@ impl Parser<'_, '_> {
                 ),
             ));
         }
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeMap::new();
         for p in &parameters {
-            if !names.insert(&p.name) {
-                return Err(p.location.error(
+            if let Some(previous) = names.get(&p.name) {
+                let mut error = p.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("generic.parameters", "duplicate type parameter {}", p.name),
+                );
+                error.related.push(crate::ast::Location::error(
+                    *previous,
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("generic.parameters", "first declared here"),
                 ));
+                self.failures
+                    .record_ranked(error, super::DeclarationPriority::Duplicate);
+            } else {
+                names.insert(&p.name, p.location);
             }
         }
         Ok(parameters)
@@ -40,7 +49,7 @@ impl Parser<'_, '_> {
             || self.fnshape_names.contains_key(name)
             || self.need_groups.names.contains_key(name)
         {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("decl.shadowing", "type parameter shadows a top-level type"),
             ));
@@ -62,13 +71,14 @@ impl Parser<'_, '_> {
         let location = self.location();
         let ty = self.type_atom()?;
         if ty.leaf().generic() || ty.leaf() == crate::ast::Type::Void {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "generic.type-arguments",
                     "type arguments must be complete value types"
                 ),
             ));
+            return Ok(crate::ast::Type::Unresolved);
         }
         Ok(ty)
     }
@@ -420,20 +430,21 @@ impl Parser<'_, '_> {
             if count == 0 {
                 return Ok(crate::ast::Type::Struct(declaration));
             }
-            return Err(self.error(
+            self.failures.record(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "generic.type-arguments",
                     "generic struct requires explicit type arguments"
                 ),
             ));
+            return Ok(crate::ast::Type::Unresolved);
         }
         let location = self.location();
         let arguments = self.nested(location, |p| {
             p.delimited_list("[", "]", Self::type_argument)
         })?;
         if count == 0 || count != arguments.len() {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "generic.type-arguments",
@@ -442,6 +453,7 @@ impl Parser<'_, '_> {
                     arguments.len()
                 ),
             ));
+            return Ok(crate::ast::Type::Unresolved);
         }
         Ok(self.apply_struct(declaration, arguments))
     }

@@ -294,7 +294,7 @@ fn walk_pattern<V: Visitor + ?Sized>(
     }
 }
 
-fn walk_handler<V: Visitor + ?Sized>(
+pub(crate) fn walk_handler<V: Visitor + ?Sized>(
     visitor: &mut V,
     handler: &Option<FailureHandler>,
 ) -> Result<(), Diagnostic> {

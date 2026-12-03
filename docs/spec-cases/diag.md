@@ -4,6 +4,112 @@
 
 警告設定は `--warn-unhandled-arithmetic`、強制設定は `--deny-unhandled-arithmetic`。
 
+### diag-053 関数型の先行収集より構文違反の主位置を優先する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+```suz
+fn first() -> void { fix x = }
+fnshape Broken(u8) u8
+fn main() -> u8 { return 0 }
+```
+
+### diag-054 構造体の先行収集より構文違反の主位置を優先する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+```suz
+fn first() -> void { fix x = }
+struct Broken
+fn main() -> u8 { return 0 }
+```
+
+### diag-055 要求一覧の先行収集より構文違反の主位置を優先する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+```suz
+fn first() -> void { fix x = }
+needs Broken[T]
+fn main() -> u8 { return 0 }
+```
+
+### diag-050 列挙型の基底型制約より関数の構文違反を優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+```suz
+fn first() -> void { fix x = }
+enum Bad: f64 { One }
+fn main() -> u8 { return 0 }
+```
+
+### diag-051 不正な型宣言の参照から未定義型を派生させない
+- 主根拠：`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[enum.base]` 2:11
+
+```suz
+fn first(value: Bad) -> void {}
+enum Bad: f64 { One }
+fn main() -> u8 { return 0 }
+```
+
+### diag-052 値域の先行収集より構文違反の主位置を優先する
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[syntax.grammar]` 1:30
+
+```suz
+fn first() -> void { fix x = }
+range Bad: u8 = 0..<)
+fn main() -> u8 { return 0 }
+```
+
+### diag-046 局所名の重複は別関数の本体違反より優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[decl.duplicate]` 4:9
+
+```suz
+fn first() -> u8 { return true }
+fn later() -> void {
+    fix value = 0
+    fix value = 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-047 局所名の重複と後方の型名違反を主位置で選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[decl.duplicate]` 3:9
+
+```suz
+fn first() -> void {
+    fix value = 0
+    fix value = 1
+}
+fn later(value: Missing) -> void {}
+fn main() -> u8 { return 0 }
+```
+
+### diag-048 定数式の制約は型名の解決より後に検査する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[type.name]` 2:15
+
+```suz
+fix VALUE = ready()
+fn ready() -> Missing { return 0 }
+fn main() -> u8 { return 0 }
+```
+
+### diag-049 定数式の制約より後方の構文欠落を優先する
+- 主根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[syntax.grammar]` 2:30
+
+```suz
+fix VALUE = ready()
+fn ready() -> void { fix x = }
+fn main() -> u8 { return 0 }
+```
+
 ### diag-045 禁止された追記から保存の寿命違反を派生させない
 - 主根拠：`[diagnostic.dependent]`
 - 結果：コンパイルエラー `[text.append-arena]` 5:13

@@ -159,13 +159,14 @@ impl Parser<'_, '_> {
                 .get(self.cursor + 1)
                 .is_some_and(|t| matches!(t.kind, Kind::Ident(_)))
         {
-            return Err(self.error(
+            self.failures.record(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "ffi.keep",
                     "keep is only allowed on extern C pointer parameters"
                 ),
             ));
+            self.cursor += 1;
         }
         let (name, location) = self.parameter_name()?;
         let (ty, dimensions) = self.annotated_array_type(true, true)?;
@@ -218,13 +219,14 @@ impl Parser<'_, '_> {
         let location = self.location();
         let ty = self.type_atom()?;
         if matches!(ty, Type::Function(_) | Type::Shape(_)) {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "fn.type-call",
                     "fn types are only allowed on function parameters and fnshape parameters; use static fn here"
                 ),
             ));
+            return Ok(Type::Unresolved);
         }
         Ok(ty)
     }
@@ -287,21 +289,23 @@ impl Parser<'_, '_> {
             self.type_leaf()?
         };
         if !self.type_parameters.is_empty() && ty.generic() {
-            return Err(self.error(
+            self.failures.record(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "generic.numeric-existing",
                     "named type parameters cannot be combined with int or float"
                 ),
             ));
+            ty = Type::Unresolved;
         }
         if !layers.is_empty()
             && (ty == Type::Void || matches!(ty, Type::Function(_) | Type::Shape(_)))
         {
-            return Err(self.error(
+            self.failures.record(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("arena.ptr-type", "pointer requires a stored value type"),
             ));
+            ty = Type::Unresolved;
         }
         for (readonly, nilable) in layers.into_iter().rev() {
             ty = ty.pointer().with_readonly(readonly).with_nilable(nilable);
@@ -351,7 +355,7 @@ impl Parser<'_, '_> {
         {
             let decl = &self.fnshapes[id];
             if !marked {
-                return Err(self.error(
+                self.failures.record(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "fn.type-mark",
@@ -364,7 +368,7 @@ impl Parser<'_, '_> {
             let plain_application = decl.plain_application;
             let arguments = if self.token().kind == Kind::Symbol("[") {
                 if count == 0 {
-                    return Err(self.error(
+                    self.failures.record(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "generic.type-arguments",
@@ -377,7 +381,7 @@ impl Parser<'_, '_> {
                 Vec::new()
             };
             if arguments.len() != count {
-                return Err(self.error(
+                self.failures.record(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "generic.type-arguments",
@@ -386,6 +390,10 @@ impl Parser<'_, '_> {
                         arguments.len()
                     ),
                 ));
+                return Ok(Type::Unresolved);
+            }
+            if !marked || arguments.contains(&Type::Unresolved) {
+                return Ok(Type::Unresolved);
             }
             let application = plain_application.unwrap_or_else(|| self.apply_type(id, arguments));
             return Ok(if persistent {
@@ -395,10 +403,19 @@ impl Parser<'_, '_> {
             });
         }
         if marked {
-            return Err(self.error(
+            let error = self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("fn.type-mark", "fn requires a declared fnshape name"),
-            ));
+            );
+            if matches!(self.token().kind, Kind::Ident(_) | Kind::TypeName(_)) {
+                self.failures.record(error);
+                self.cursor += 1;
+                if self.token().kind == Kind::Symbol("[") {
+                    self.delimited_list("[", "]", Self::type_argument)?;
+                }
+                return Ok(Type::Unresolved);
+            }
+            return Err(error);
         }
         if let Kind::Ident(name) = self.token().kind
             && let Some(index) = self.type_parameters.iter().position(|p| p.name == name)
@@ -411,6 +428,12 @@ impl Parser<'_, '_> {
         {
             self.cursor += 1;
             return self.struct_type(id);
+        }
+        if let Kind::Ident(name) = self.token().kind
+            && self.failures.invalid_types.borrow().contains_key(name)
+        {
+            self.cursor += 1;
+            return Ok(Type::Unresolved);
         }
         let ty = match self.token().kind {
             Kind::TypeName(name) => Type::from_name(name).unwrap(),
@@ -472,6 +495,13 @@ impl Parser<'_, '_> {
                         .map(|&id| &self.enums[id])
                         .filter(|e| !e.ty.is_error)
                         .map(|e| Type::Enum(e.ty))
+                })
+                .or_else(|| {
+                    self.failures
+                        .invalid_types
+                        .borrow()
+                        .contains_key(owner_name)
+                        .then_some(Type::Unresolved)
                 })
                 .ok_or_else(|| {
                     location.error(
@@ -582,12 +612,13 @@ impl Parser<'_, '_> {
             } else {
                 &[]
             };
-            if !declared
-                .iter()
-                .map(|p| &p.name)
-                .eq(self.type_parameters.iter().map(|p| &p.name))
+            if receiver.owner != Type::Unresolved
+                && !declared
+                    .iter()
+                    .map(|p| &p.name)
+                    .eq(self.type_parameters.iter().map(|p| &p.name))
             {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "generic.receiver-parameters",
@@ -652,7 +683,7 @@ impl Parser<'_, '_> {
                             || (operator == "len"
                                 && result != Type::Integer(crate::ast::IntegerType::Len))))
                 {
-                    return Err(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
+                    self.failures.record(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
                         "operator.method", "operator methods require a read receiver and a value result; binary operators take one parameter, unary operators take none, comparisons and not return bool, len returns len_t")));
                 }
                 // 引数のない単項と二項を区別する。二項の数値は種類ごと、その他は型ごとに一意にする。
@@ -679,7 +710,7 @@ impl Parser<'_, '_> {
         }
         let errors = self.error_spec()?;
         if method.is_some_and(|m| m.operator.is_some()) && !errors.is_empty() {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("operator.method", "operator methods cannot return errors"),
             ));
@@ -734,13 +765,13 @@ impl Parser<'_, '_> {
                 .enum_names
                 .get(name)
                 .map(|&id| &self.enums[id])
-                .filter(|d| d.ty.is_error)
-                .ok_or_else(|| {
-                    self.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!("err.fn-return", "expected an error type"),
-                    )
-                })?;
+                .filter(|d| d.ty.is_error);
+            if declaration.is_none() && !self.failures.invalid_types.borrow().contains_key(name) {
+                self.failures.record(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("err.fn-return", "expected an error type"),
+                ));
+            }
             self.cursor += 1;
             let variants = if self.token().kind == Kind::Symbol(".") {
                 self.cursor += 1;
@@ -751,26 +782,31 @@ impl Parser<'_, '_> {
                     ));
                 };
                 let index = declaration
-                    .variants
-                    .iter()
-                    .position(|v| v == name)
-                    .ok_or_else(|| {
-                        self.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("err.fn-return", "unknown error variant"),
-                        )
-                    })?;
+                    .and_then(|declaration| declaration.variants.iter().position(|v| v == name));
+                if declaration.is_some() && index.is_none() {
+                    self.failures.record(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("err.fn-return", "unknown error variant"),
+                    ));
+                }
                 self.cursor += 1;
-                index..index + 1
+                index.map_or(0..0, |index| index..index + 1)
             } else {
-                0..declaration.ty.count
+                0..declaration.map_or(0, |declaration| declaration.ty.count)
+            };
+            let Some(declaration) = declaration else {
+                if self.token().kind == Kind::Symbol(",") {
+                    self.cursor += 1;
+                    continue;
+                }
+                break;
             };
             for variant in variants {
                 if !errors.insert(crate::ast::ErrorVariant {
                     type_id: declaration.ty.id,
                     variant,
                 }) {
-                    return Err(location.error(
+                    self.failures.record(location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("err.fn-return", "duplicate error variant"),
                     ));

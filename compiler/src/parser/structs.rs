@@ -177,7 +177,6 @@ pub(super) fn collect(
         fnshape_names: fnshape_names.clone(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
@@ -189,6 +188,9 @@ pub(super) fn collect(
     let mut external_header = None;
     let mut c_names = BTreeSet::new();
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && p.token().kind == Kind::Symbol("@") {
             p.collect_need()?;
             continue;
@@ -228,98 +230,112 @@ pub(super) fn collect(
             && p.token().kind == Kind::Keyword("struct")
         {
             let start = p.cursor;
-            p.cursor += 1;
-            let location = p.location();
-            let external = if let Some(header) = &external_header {
-                let c_name = match p.token().kind {
-                    Kind::Ident(name) | Kind::Keyword(name) | Kind::TypeName(name) => {
-                        name.to_owned()
-                    }
-                    _ => {
-                        return Err(p.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("ffi.struct", "expected a C struct tag"),
-                        ));
-                    }
-                };
-                if c_name.starts_with("suz_") {
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!("ffi.name", "C names starting with suz_ are reserved"),
-                    ));
-                }
-                if !c_names.insert(c_name.clone()) {
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!("ffi.duplicate", "duplicate C struct tag"),
-                    ));
-                }
-                if p.tokens
-                    .get(p.cursor + 1)
-                    .is_some_and(|t| t.kind == Kind::Keyword("as"))
-                {
-                    p.cursor += 2;
-                }
-                Some(crate::ast::ExternStruct {
-                    header: header.clone(),
-                    c_name,
-                })
-            } else {
-                None
-            };
-            let Kind::Ident(name) = p.token().kind else {
-                return Err(p.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("src.ident", "expected a struct name or Suz alias"),
-                ));
-            };
-            p.check_name(super::names::Shape::Type, name, p.location());
-            let name = name.to_owned();
-            p.cursor += 1;
-            let type_parameters = if p.token().kind == Kind::Symbol("[") {
-                if external.is_some() {
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "generic.parameters",
-                            "extern structs cannot have type parameters"
-                        ),
-                    ));
-                }
-                p.generic_parameters()?
-            } else {
-                Vec::new()
-            };
-            p.expect(FixedToken::Symbol("{"))?;
-            let mut braces = 1;
-            while braces != 0 {
-                match p.token().kind {
-                    Kind::Symbol("{") => braces += 1,
-                    Kind::Symbol("}") => braces -= 1,
-                    Kind::End => {
-                        return Err(p.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("struct.field", "unclosed struct declaration"),
-                        ));
-                    }
-                    _ => {}
-                }
+            let parsed = (|| {
                 p.cursor += 1;
+                let location = p.location();
+                let external = if let Some(header) = &external_header {
+                    let c_name = match p.token().kind {
+                        Kind::Ident(name) | Kind::Keyword(name) | Kind::TypeName(name) => {
+                            name.to_owned()
+                        }
+                        _ => {
+                            return Err(p.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!("ffi.struct", "expected a C struct tag"),
+                            ));
+                        }
+                    };
+                    if c_name.starts_with("suz_") {
+                        p.failures.record(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "ffi.name",
+                                "C names starting with suz_ are reserved"
+                            ),
+                        ));
+                    }
+                    if !c_names.insert(c_name.clone()) {
+                        p.failures.record(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!("ffi.duplicate", "duplicate C struct tag"),
+                        ));
+                    }
+                    if p.tokens
+                        .get(p.cursor + 1)
+                        .is_some_and(|t| t.kind == Kind::Keyword("as"))
+                    {
+                        p.cursor += 2;
+                    }
+                    Some(crate::ast::ExternStruct {
+                        header: header.clone(),
+                        c_name,
+                    })
+                } else {
+                    None
+                };
+                let Kind::Ident(name) = p.token().kind else {
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("src.ident", "expected a struct name or Suz alias"),
+                    ));
+                };
+                p.check_name(super::names::Shape::Type, name, p.location());
+                let name = name.to_owned();
+                p.cursor += 1;
+                let type_parameters = if p.token().kind == Kind::Symbol("[") {
+                    if external.is_some() {
+                        p.failures.record(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "generic.parameters",
+                                "extern structs cannot have type parameters"
+                            ),
+                        ));
+                    }
+                    p.generic_parameters()?
+                } else {
+                    Vec::new()
+                };
+                p.expect(FixedToken::Symbol("{"))?;
+                let mut braces = 1;
+                while braces != 0 {
+                    match p.token().kind {
+                        Kind::Symbol("{") => braces += 1,
+                        Kind::Symbol("}") => braces -= 1,
+                        Kind::End => {
+                            return Err(p.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!("struct.field", "unclosed struct declaration"),
+                            ));
+                        }
+                        _ => {}
+                    }
+                    p.cursor += 1;
+                }
+                Ok::<_, Diagnostic>(StructDeclaration {
+                    symbolic: !type_parameters.is_empty(),
+                    type_parameters,
+                    needs: Vec::new(),
+                    application: None,
+                    external,
+                    name,
+                    location,
+                    fields: Vec::new(),
+                    start,
+                    end: p.cursor,
+                })
+            })();
+            match parsed {
+                Ok(declaration) => {
+                    requirement_ranges.push(std::mem::take(&mut p.pending_needs));
+                    header_names.insert(declaration.name.clone(), headers.len());
+                    headers.push(declaration);
+                }
+                Err(error) => {
+                    p.recover_type_declaration(start, error)?;
+                    p.pending_needs.clear();
+                }
             }
-            requirement_ranges.push(std::mem::take(&mut p.pending_needs));
-            header_names.insert(name.clone(), headers.len());
-            headers.push(StructDeclaration {
-                symbolic: !type_parameters.is_empty(),
-                type_parameters,
-                needs: Vec::new(),
-                application: None,
-                external,
-                name,
-                location,
-                fields: Vec::new(),
-                start,
-                end: p.cursor,
-            });
             continue;
         }
         match p.token().kind {
@@ -349,7 +365,13 @@ pub(super) fn collect(
         };
         p.pending_needs = ranges;
         decl.needs = p.declaration_needs()?;
-        decl.fields = p.delimited_list("{", "}", Parser::field_declaration)?;
+        decl.fields = match p.delimited_list("{", "}", Parser::field_declaration) {
+            Ok(fields) => fields,
+            Err(error) => {
+                p.recover_type_declaration(decl.start, error)?;
+                continue;
+            }
+        };
         if decl.fields.is_empty() {
             p.failures.record(decl.location.error(
                 ErrorKind::InvalidSource,

@@ -16,11 +16,13 @@ mod ffi;
 mod function_types;
 mod functions;
 mod generics;
+mod local_names;
 mod logs;
 pub(crate) mod names;
 mod need_groups;
 pub(crate) mod nesting;
 mod ranges;
+mod recovery;
 mod statements;
 pub(crate) mod structs;
 
@@ -53,6 +55,9 @@ enum DeclarationPriority {
 struct ParseFailures {
     declarations: std::rc::Rc<std::cell::RefCell<Option<(DeclarationPriority, Diagnostic)>>>,
     syntax: std::rc::Rc<std::cell::RefCell<Option<Diagnostic>>>,
+    skipped: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<usize, usize>>>,
+    invalid_types: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<String, bool>>>,
+    declaration_abort: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl ParseFailures {
@@ -109,7 +114,6 @@ struct Parser<'a, 's> {
     fnshape_names: NameIndex,
     restricted_condition: bool,
     cursor: usize,
-    constant_expression: bool,
     in_value: bool,
     depth: usize,
     limit_location: Option<Location>,
@@ -205,9 +209,7 @@ impl<'a, 's> Parser<'a, 's> {
             ));
         }
         self.cursor += 1;
-        self.constant_expression = true;
         let initializer = self.expression()?;
-        self.constant_expression = false;
         self.allow_clause(start, allows::expression_contains_block(&initializer))?;
         Ok(TopLevelBinding {
             name,
@@ -303,7 +305,6 @@ fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Progra
         restricted_condition: false,
         tokens,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
@@ -315,6 +316,12 @@ fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Progra
     let mut main = false;
     p.newlines();
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            p.pending_needs.clear();
+            p.pending_contracts.clear();
+            p.newlines();
+            continue;
+        }
         if !p.pending_needs.is_empty()
             && !matches!(
                 p.token().kind,
@@ -435,6 +442,7 @@ fn parse_program(tokens: &[Token<'_>], failures: ParseFailures) -> Result<Progra
         functions,
     };
     declarations::names(&program, &failures);
+    local_names::check(&program, &failures);
     if !main {
         failures.record(end.error(
             ErrorKind::InvalidSource,

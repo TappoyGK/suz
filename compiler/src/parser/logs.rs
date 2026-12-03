@@ -145,7 +145,6 @@ impl Parser<'_, '_> {
                         fnshape_names: self.fnshape_names.clone(),
                         restricted_condition: self.restricted_condition,
                         cursor: 0,
-                        constant_expression: self.constant_expression,
                         in_value: self.in_value,
                         depth: self.depth,
                         limit_location: self.limit_location,

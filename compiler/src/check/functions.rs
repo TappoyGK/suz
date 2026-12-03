@@ -847,7 +847,7 @@ pub(super) fn call(
         ));
     }
     if arguments.len() != signature.parameters.len() {
-        return Err(expr.location.error(
+        return Err(expr.start_location().error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "fn.call",
@@ -879,7 +879,12 @@ pub(super) fn call(
             }
         })
         .collect::<Result<_, _>>()?;
-    super::contracts::check_call(signature, &arguments, expr.location, scope)?;
+    let call_location = if matches!(expr.kind, ExpressionKind::MethodCall { .. }) {
+        expr.start_location()
+    } else {
+        expr.location
+    };
+    super::contracts::check_call(signature, &arguments, call_location, scope)?;
     if generic && scope.generic_check() {
         scope.defer_call(signature.id, types.int, types.float, expr.location, false);
     }

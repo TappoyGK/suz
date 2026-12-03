@@ -65,7 +65,7 @@ fn check_array_reduction(
             });
         }
         return Err(conversion_error(
-            expr.location,
+            expr.start_location(),
             checked.ty,
             to,
             argument,
@@ -489,7 +489,7 @@ fn expression_checked(
         }
     });
     if let Some((domain::Judgment::Deferred, failures)) = conversion {
-        let (from, to, location) = (checked.ty, required.unwrap(), expr.location);
+        let (from, to, location) = (checked.ty, required.unwrap(), expr.start_location());
         bindings.defer_check(failures, move |i| {
             let (from, to) = (domain::at(from, i).unwrap(), domain::at(to, i).unwrap());
             conversion_error(
@@ -520,7 +520,7 @@ fn expression_checked(
     }
     if required.is_some_and(|ty| !domain::same(ty, checked.ty)) {
         return Err(conversion_error(
-            expr.location,
+            expr.start_location(),
             checked.ty,
             required.unwrap(),
             argument,

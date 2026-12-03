@@ -354,6 +354,7 @@ impl Scope {
             });
         }
         if let Some(ty) = self.structs.plain_shape(ty) {
+            self.require_type_ranges(ty)?;
             return Ok(ty);
         }
         if self.structs.shapes.has_generics {

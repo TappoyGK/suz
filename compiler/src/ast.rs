@@ -376,6 +376,37 @@ pub(crate) struct Expression {
     pub height: usize,
 }
 
+impl Expression {
+    /// 式全体への要求は、演算子や後置構文の位置ではなく式の先頭を指す。
+    /// 左結合の長い式でも呼び出しスタックを増やさない。
+    pub fn start_location(&self) -> Location {
+        let mut expression = self;
+        loop {
+            expression = match &expression.kind {
+                ExpressionKind::Binary { left, .. }
+                | ExpressionKind::Logical { left, .. }
+                | ExpressionKind::TextAppend { left, .. } => left,
+                ExpressionKind::Comparison { operands, .. } => {
+                    let Some(first) = operands.first() else {
+                        return expression.location;
+                    };
+                    first
+                }
+                ExpressionKind::MethodCall { target, .. }
+                | ExpressionKind::Receiver { target, .. }
+                | ExpressionKind::Invoke { target, .. }
+                | ExpressionKind::Slice { target, .. }
+                | ExpressionKind::MultiIndex { target, .. }
+                | ExpressionKind::With { target, .. }
+                | ExpressionKind::Field { target, .. } => target,
+                ExpressionKind::ArithmeticHandler { operand, .. }
+                | ExpressionKind::Cast { operand, .. } => operand,
+                _ => return expression.location,
+            };
+        }
+    }
+}
+
 /// 文字列テンプレートの文字列部分、または補間する値。
 /// TはASTでは [`Expression`]、IRでは [`crate::check::ir::CheckedExpression`]。
 #[derive(Clone)]

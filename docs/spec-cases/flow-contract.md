@@ -408,7 +408,7 @@ fn main() -> u8 {
 ### flow-165 メソッドの@expectsに書いたlen self.フィールドを条件なしで呼ぶと拒否する
 - 主根拠：`[contract.expects]`
 - 補助根拠：`[method.self-read]`
-- 結果：コンパイルエラー `[contract.expects]` 9:14
+- 結果：コンパイルエラー `[contract.expects]` 9:12
 
 `i < len b.items` を証明できない位置から `@expects(i < len self.items)` を持つメソッドを呼ぶと拒否する。
 

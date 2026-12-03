@@ -60,10 +60,15 @@ impl Parser<'_, '_> {
                 _ => None,
             }
             .ok_or_else(|| {
-                self.error(
+                let error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("enum.base", "enum base must be an integer type"),
-                )
+                );
+                if matches!(self.token().kind, Kind::TypeName(_) | Kind::Ident(_)) {
+                    self.declaration_abort(error)
+                } else {
+                    error
+                }
             })?;
             self.cursor += 1;
             base
@@ -143,7 +148,6 @@ pub(super) fn collect(
         fnshape_names: Default::default(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
@@ -152,8 +156,18 @@ pub(super) fn collect(
     let mut enum_names = std::collections::BTreeMap::new();
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && matches!(p.token().kind, Kind::Keyword("enum" | "error")) {
-            let declaration = p.enum_declaration(enums.len())?;
+            let start = p.cursor;
+            let declaration = match p.enum_declaration(enums.len()) {
+                Ok(declaration) => declaration,
+                Err(error) => {
+                    p.recover_type_declaration(start, error)?;
+                    continue;
+                }
+            };
             enum_names.insert(declaration.name.clone(), enums.len());
             enums.push(declaration);
             continue;

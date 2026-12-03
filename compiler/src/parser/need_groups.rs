@@ -59,7 +59,6 @@ pub(super) fn collect(
         fnshape_names: Default::default(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
         depth: 0,
         limit_location: None,
@@ -71,76 +70,97 @@ pub(super) fn collect(
             && (p.cursor == 0 || tokens[p.cursor - 1].kind != Kind::Symbol("@"))
         {
             let start = p.cursor;
-            let location = p.location();
-            p.cursor += 1;
-            let Kind::Ident(name) = p.token().kind else {
-                return Err(p.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("generic.needs-group", "expected a requirement list name"),
-                ));
-            };
-            p.check_name(names::Shape::Type, name, p.location());
-            let name = name.to_owned();
-            p.cursor += 1;
-            let parameters = p.generic_parameters()?;
-            p.expect(FixedToken::Symbol("{"))?;
-            if !p.token().kind.is_newline() {
-                return Err(p.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "generic.needs-group",
-                        "requirements must start on the next line"
-                    ),
-                ));
-            }
-            p.newlines();
-            let mut body = Vec::new();
-            while !matches!(p.token().kind, Kind::Symbol("}") | Kind::End) {
-                let first = p.cursor;
-                let line = p.token().line;
-                while !p.token().kind.is_newline()
-                    && p.token().kind != Kind::End
-                    && p.token().line == line
-                {
-                    p.cursor += 1;
-                }
+            let parsed = (|| {
+                let location = p.location();
+                p.cursor += 1;
+                let Kind::Ident(name) = p.token().kind else {
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs-group",
+                            "expected a requirement list name"
+                        ),
+                    ));
+                };
+                p.check_name(names::Shape::Type, name, p.location());
+                let name = name.to_owned();
+                p.cursor += 1;
+                let parameters = p.generic_parameters()?;
+                p.expect(FixedToken::Symbol("{"))?;
                 if !p.token().kind.is_newline() {
                     return Err(p.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "generic.needs-group",
-                            "each requirement must occupy one line"
+                            "requirements must start on the next line"
                         ),
                     ));
                 }
-                body.push((first, p.cursor));
                 p.newlines();
+                let mut body = Vec::new();
+                while !matches!(p.token().kind, Kind::Symbol("}") | Kind::End) {
+                    let first = p.cursor;
+                    let line = p.token().line;
+                    while !p.token().kind.is_newline()
+                        && p.token().kind != Kind::End
+                        && p.token().line == line
+                    {
+                        p.cursor += 1;
+                    }
+                    if !p.token().kind.is_newline() {
+                        return Err(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "generic.needs-group",
+                                "each requirement must occupy one line"
+                            ),
+                        ));
+                    }
+                    body.push((first, p.cursor));
+                    p.newlines();
+                }
+                p.expect(FixedToken::Symbol("}"))?;
+                if body.is_empty() {
+                    p.failures.record(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs-group",
+                            "a requirement list must not be empty"
+                        ),
+                    ));
+                }
+                Ok::<_, Diagnostic>(Declaration {
+                    name,
+                    location,
+                    parameters,
+                    body,
+                    end: p.cursor,
+                })
+            })();
+            match parsed {
+                Ok(declaration) => {
+                    let id = groups.declarations.len();
+                    if let Some(&previous) = groups.names.get(&declaration.name) {
+                        let mut error = declaration.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!("decl.duplicate", "duplicate requirement list name"),
+                        );
+                        error
+                            .related
+                            .push(groups.declarations[previous].location.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!("decl.duplicate", "first declared here"),
+                            ));
+                        p.failures
+                            .record_ranked(error, super::DeclarationPriority::Duplicate);
+                    } else {
+                        groups.names.insert(declaration.name.clone(), id);
+                    }
+                    groups.starts.insert(start, id);
+                    groups.declarations.push(declaration);
+                }
+                Err(error) => p.recover_type_declaration(start, error)?,
             }
-            p.expect(FixedToken::Symbol("}"))?;
-            if body.is_empty() {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "generic.needs-group",
-                        "a requirement list must not be empty"
-                    ),
-                ));
-            }
-            let id = groups.declarations.len();
-            if groups.names.insert(name.clone(), id).is_some() {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate requirement list name"),
-                ));
-            }
-            groups.starts.insert(start, id);
-            groups.declarations.push(Declaration {
-                name,
-                location,
-                parameters,
-                body,
-                end: p.cursor,
-            });
             continue;
         }
         match p.token().kind {

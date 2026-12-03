@@ -249,7 +249,24 @@ fn generic_unused_bodies_share_ordinary_diagnostics_and_report_independent_error
             (b.line, b.column, &b.message()),
             "{template}"
         );
-        assert!(a.related.is_empty());
+        let related: Vec<_> = a
+            .related
+            .iter()
+            .map(|note| (note.rule(), note.line, note.column))
+            .collect();
+        let expected = match a.rule() {
+            "fn.parameter-scope" => vec![("fn.parameter-scope", 1, 6)],
+            "decl.shadowing" => vec![("decl.shadowing", 2, 5)],
+            _ => Vec::new(),
+        };
+        assert_eq!(related, expected, "{template}");
+        assert_eq!(
+            related,
+            b.related
+                .iter()
+                .map(|note| (note.rule(), note.line, note.column))
+                .collect::<Vec<_>>()
+        );
     }
     // 一部の型の代入で先に失敗しても、後の型によらないエラーを隠してはならない。束縛の宣言型を保つ。
     let source = b"fn f(n: int) -> u8 {\nfix a: u8 = n\nfix t: text = 5\nreturn a\n}\nfn main() -> u8 { return 0 }";
