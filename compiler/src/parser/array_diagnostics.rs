@@ -10,6 +10,7 @@ struct Access {
     marker: Option<usize>,
     selector: usize,
     array: bool,
+    bulk: bool,
 }
 
 impl Parser<'_, '_> {
@@ -109,6 +110,7 @@ impl Parser<'_, '_> {
                     marker,
                     selector: open,
                     array: true,
+                    bulk: slice || (closed && cursor == open + 1),
                 });
                 if !closed {
                     break;
@@ -119,6 +121,7 @@ impl Parser<'_, '_> {
                     marker,
                     selector: open,
                     array: false,
+                    bulk: false,
                 });
                 cursor += 1;
             }
@@ -148,8 +151,17 @@ impl Parser<'_, '_> {
         let statement_target = self.statement_start == Some(expression_start);
         certain &= !assignment || statement_target;
         let assignment = assignment && statement_target;
+        // 一括書き込みへの追記は禁止なので、記号を補っても受理されない。
+        let bulk_append = self
+            .tokens
+            .get(cursor)
+            .is_some_and(|t| t.kind == Kind::Symbol("<-"))
+            && accesses.last().is_some_and(|access| access.bulk);
+        certain &= !bulk_append;
         let write = assignment && accesses.last().is_some_and(|access| access.array);
-        let rule = if write {
+        let rule = if bulk_append {
+            "array.slice"
+        } else if write {
             "array.write"
         } else if first_slice {
             "array.slice"

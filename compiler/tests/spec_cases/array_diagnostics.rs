@@ -341,6 +341,8 @@ fn malformed_reductions_with_an_arrow_never_get_certain_marker_edits() {
 fn append_marker_repairs_produce_accepted_programs() {
     for (input, fixed) in [
         ("texts[0] <- \"G\"", "texts#[0] <- \"G\""),
+        ("texts[0:1][0] <- \"G\"", "texts.[0:1]#[0] <- \"G\""),
+        ("texts[0:1].[0] <- \"G\"", "texts.[0:1]#[0] <- \"G\""),
         ("tt[0][0] <- \"G\"", "tt.[0]#[0] <- \"G\""),
         ("tt[0].[0] <- \"G\"", "tt.[0]#[0] <- \"G\""),
         ("tt.[0][0] <- \"G\"", "tt.[0]#[0] <- \"G\""),
@@ -357,6 +359,46 @@ fn append_marker_repairs_produce_accepted_programs() {
         }
         assert_eq!(repaired, source.replace(input, fixed));
         suz::compile(repaired.as_bytes()).unwrap_or_else(|error| panic!("{repaired}\n{error}"));
+    }
+}
+
+#[test]
+fn bulk_append_never_has_certain_marker_edits() {
+    for access in [
+        "ts[0:1]",
+        "ts[:1]",
+        "ts[0:]",
+        "ts[:]",
+        "ts[]",
+        "tt[0][0:1]",
+        "tt[0].[0:1]",
+        "tt.[0][0:1]",
+        "tt[0]#[0:1]",
+        "tt[0][]",
+        "tt[0].[:]",
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let source = format!("fn main() -> u8 {{\n  var t = \"a\"\n  fix ts = new #[t, t]\n  fix tt = new #[ts]\n  {access} <- \"x\"\n  return 0\n}}\n").replace('\n', newline);
+            let diagnostic = error(&source, "array.slice");
+            assert_eq!(diagnostic.line, 5);
+            let missing = if access.starts_with("tt.[0]") {
+                6
+            } else {
+                access.find('[').unwrap()
+            };
+            assert_eq!(diagnostic.column, 3 + missing, "{source}");
+            let helps = &diagnostic.presentation.as_ref().unwrap().helps;
+            assert_eq!(helps.len(), 1);
+            assert_eq!(helps[0].applicability, Applicability::Maybe, "{source}");
+            assert!(helps[0].edits.is_empty(), "{source}");
+        }
+    }
+    // 記号をすべて補っても、一括書き込みに追記は許されない。
+    for access in ["ts#[0:1]", "ts#[]", "ts#[:]"] {
+        let source = format!(
+            "fn main() -> u8 {{\n  fix ts = new #[textbuf \"a\"]\n  {access} <- \"x\"\n  return 0\n}}\n"
+        );
+        error(&source, "array.bulk");
     }
 }
 
