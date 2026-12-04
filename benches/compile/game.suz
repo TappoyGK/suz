@@ -1,0 +1,187 @@
+// 固定入力の2Dシミュレーション。ベクトル・衝突・状態遷移・カメラを通す。
+struct Vec { x: f64, y: f64 }
+struct Body { position: Vec, velocity: Vec, radius: f64 }
+struct Box { left: f64, right: f64, bottom: f64, top: f64 }
+struct Input { horizontal: f64, vertical: f64, brake: bool }
+struct Camera { position: Vec, zoom: f64 }
+struct World { player: Body, enemy: Body, camera: Camera, score: u32 }
+
+fn add(a: Vec, b: Vec) -> Vec {
+    return Vec { x: a.x + b.x, y: a.y + b.y }
+}
+
+fn sub(a: Vec, b: Vec) -> Vec {
+    return Vec { x: a.x - b.x, y: a.y - b.y }
+}
+
+fn scale(a: Vec, amount: f64) -> Vec {
+    return Vec { x: a.x * amount, y: a.y * amount }
+}
+
+fn dot(a: Vec, b: Vec) -> f64 {
+    return a.x * b.x + a.y * b.y
+}
+
+fn clamp(value: f64, low: f64, high: f64) -> f64 {
+    if value < low { return low }
+    if value > high { return high }
+    return value
+}
+
+fn blend(a: Vec, b: Vec, amount: f64) -> Vec {
+    return add(scale(a, 1.0 - amount), scale(b, amount))
+}
+
+fn length_squared(a: Vec) -> f64 {
+    return dot(a, a)
+}
+
+fn touches(a: Body, b: Body) -> bool {
+    fix delta = sub(a.position, b.position)
+    fix radius = a.radius + b.radius
+    return length_squared(delta) < radius * radius
+}
+
+fn accelerate(body: Body, force: Vec, dt: f64) -> Body {
+    return Body {
+        position: body.position,
+        velocity: add(body.velocity, scale(force, dt)),
+        radius: body.radius,
+    }
+}
+
+fn damp(body: Body, amount: f64) -> Body {
+    return Body {
+        position: body.position,
+        velocity: scale(body.velocity, amount),
+        radius: body.radius,
+    }
+}
+
+fn integrate(body: Body, dt: f64) -> Body {
+    return Body {
+        position: add(body.position, scale(body.velocity, dt)),
+        velocity: body.velocity,
+        radius: body.radius,
+    }
+}
+
+fn constrain(body: Body, bounds: Box) -> Body {
+    fix low_x = bounds.left + body.radius
+    fix high_x = bounds.right - body.radius
+    fix low_y = bounds.bottom + body.radius
+    fix high_y = bounds.top - body.radius
+    var vx = body.velocity.x
+    var vy = body.velocity.y
+    if body.position.x < low_x || body.position.x > high_x {
+        vx = -vx * 0.8
+    }
+    if body.position.y < low_y || body.position.y > high_y {
+        vy = -vy * 0.8
+    }
+    return Body {
+        position: Vec {
+            x: clamp(body.position.x, low_x, high_x),
+            y: clamp(body.position.y, low_y, high_y),
+        },
+        velocity: Vec { x: vx, y: vy },
+        radius: body.radius,
+    }
+}
+
+fn control(body: Body, input: Input, dt: f64) -> Body {
+    fix force = Vec { x: input.horizontal * 8.0, y: input.vertical * 8.0 }
+    fix moved = accelerate(body, force, dt)
+    if input.brake { return damp(moved, 0.75) }
+    return damp(moved, 0.99)
+}
+
+fn chase(enemy: Body, target: Body, dt: f64) -> Body {
+    fix delta = sub(target.position, enemy.position)
+    fix force = scale(delta, 0.2)
+    return damp(accelerate(enemy, force, dt), 0.98)
+}
+
+fn follow(camera: Camera, target: Vec) -> Camera {
+    return Camera {
+        position: blend(camera.position, target, 0.1),
+        zoom: camera.zoom,
+    }
+}
+
+fn screen(camera: Camera, position: Vec) -> Vec {
+    return add(scale(sub(position, camera.position), camera.zoom), Vec { x: 320.0, y: 240.0 })
+}
+
+fn collide(a: Body, b: Body) -> Body {
+    if not touches(a, b) { return a }
+    return Body {
+        position: a.position,
+        velocity: scale(sub(a.velocity, b.velocity), -0.6),
+        radius: a.radius,
+    }
+}
+
+fn step(world: World, input: Input, bounds: Box, dt: f64) -> World {
+    fix controlled = control(world.player, input, dt)
+    fix chased = chase(world.enemy, world.player, dt)
+    fix player = constrain(integrate(controlled, dt), bounds)
+    fix enemy = constrain(integrate(chased, dt), bounds)
+    var score = world.score
+    if touches(player, enemy) { score +%= 1 }
+    return World {
+        player: collide(player, enemy),
+        enemy: collide(enemy, player),
+        camera: follow(world.camera, player.position),
+        score: score,
+    }
+}
+
+fn input_at(frame: i64) -> Input {
+    if frame < 60 {
+        return Input { horizontal: 1.0, vertical: 0.25, brake: false }
+    }
+    if frame < 120 {
+        return Input { horizontal: -0.5, vertical: 1.0, brake: false }
+    }
+    return Input { horizontal: 0.0, vertical: -0.5, brake: true }
+}
+
+fn initial_world() -> World {
+    return World {
+        player: Body {
+            position: Vec { x: 0.0, y: 0.0 },
+            velocity: Vec { x: 0.5, y: 0.25 },
+            radius: 0.5,
+        },
+        enemy: Body {
+            position: Vec { x: 3.0, y: 2.0 },
+            velocity: Vec { x: -0.2, y: 0.1 },
+            radius: 0.75,
+        },
+        camera: Camera {
+            position: Vec { x: 0.0, y: 0.0 },
+            zoom: 32.0,
+        },
+        score: 0,
+    }
+}
+
+fn checksum(world: World) -> f64 {
+    fix player = screen(world.camera, world.player.position)
+    fix enemy = screen(world.camera, world.enemy.position)
+    return player.x + player.y + enemy.x + enemy.y
+}
+
+fn main() -> u8 {
+    fix bounds = Box { left: -10.0, right: 10.0, bottom: -8.0, top: 8.0 }
+    var world = initial_world()
+    var total: f64 = 0.0
+    for frame in 0..<180 {
+        world = step(world, input_at(frame), bounds, 0.016)
+        total += checksum(world)
+    }
+    log info "${total}"
+    log info "${world.score}"
+    return 0
+}

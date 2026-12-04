@@ -1,0 +1,177 @@
+// オシレーター・ADSR・フィルター・ミキサーを通す固定長の音声処理。
+struct Oscillator { phase: f64, increment: f64, width: f64 }
+struct Envelope { level: f64, stage: u8 }
+struct Filter { low: f64, band: f64 }
+struct Voice { osc: Oscillator, envelope: Envelope, filter: Filter }
+struct Stereo { left: f64, right: f64 }
+struct Parameters { attack: f64, decay: f64, sustain: f64, release: f64, cutoff: f64 }
+
+fn absolute(x: f64) -> f64 {
+    if x < 0.0 { return -x }
+    return x
+}
+
+fn clip(x: f64, low: f64, high: f64) -> f64 {
+    if x < low { return low }
+    if x > high { return high }
+    return x
+}
+
+fn wrap(phase: f64) -> f64 {
+    if phase >= 1.0 { return phase - 1.0 }
+    return phase
+}
+
+fn advance(osc: Oscillator) -> Oscillator {
+    return Oscillator {
+        phase: wrap(osc.phase + osc.increment),
+        increment: osc.increment,
+        width: osc.width,
+    }
+}
+
+fn saw(phase: f64) -> f64 {
+    return 2.0 * phase - 1.0
+}
+
+fn triangle(phase: f64) -> f64 {
+    return 1.0 - 4.0 * absolute(phase - 0.5)
+}
+
+fn pulse(phase: f64, width: f64) -> f64 {
+    if phase < width { return 1.0 }
+    return -1.0
+}
+
+fn soft_clip(value: f64) -> f64 {
+    fix x = clip(value, -1.0, 1.0)
+    return x - x * x * x / 3.0
+}
+
+fn oscillator_sample(osc: Oscillator) -> f64 {
+    fix a = saw(osc.phase)
+    fix b = triangle(osc.phase)
+    fix c = pulse(osc.phase, osc.width)
+    return a * 0.25 + b * 0.5 + c * 0.25
+}
+
+fn attack(envelope: Envelope, parameters: Parameters) -> Envelope {
+    fix level = envelope.level + parameters.attack
+    if level >= 1.0 { return Envelope { level: 1.0, stage: 1 } }
+    return Envelope { level: level, stage: 0 }
+}
+
+fn decay(envelope: Envelope, parameters: Parameters) -> Envelope {
+    fix level = envelope.level - parameters.decay
+    if level <= parameters.sustain {
+        return Envelope { level: parameters.sustain, stage: 2 }
+    }
+    return Envelope { level: level, stage: 1 }
+}
+
+fn release(envelope: Envelope, parameters: Parameters) -> Envelope {
+    fix level = envelope.level - parameters.release
+    if level <= 0.0 { return Envelope { level: 0.0, stage: 3 } }
+    return Envelope { level: level, stage: 3 }
+}
+
+fn envelope_step(envelope: Envelope, parameters: Parameters, gate: bool) -> Envelope {
+    if not gate { return release(envelope, parameters) }
+    if envelope.stage == 0 { return attack(envelope, parameters) }
+    if envelope.stage == 1 { return decay(envelope, parameters) }
+    return Envelope { level: parameters.sustain, stage: 2 }
+}
+
+fn filter_step(filter: Filter, input: f64, cutoff: f64) -> Filter {
+    fix low = filter.low + cutoff * filter.band
+    fix high = input - low - 0.5 * filter.band
+    fix band = filter.band + cutoff * high
+    return Filter { low: low, band: band }
+}
+
+fn voice_step(voice: Voice, parameters: Parameters, gate: bool) -> Voice {
+    fix osc = advance(voice.osc)
+    fix envelope = envelope_step(voice.envelope, parameters, gate)
+    fix sample = oscillator_sample(osc) * envelope.level
+    return Voice {
+        osc: osc,
+        envelope: envelope,
+        filter: filter_step(voice.filter, sample, parameters.cutoff),
+    }
+}
+
+fn pan(sample: f64, position: f64) -> Stereo {
+    fix right = clip(position, 0.0, 1.0)
+    return Stereo { left: sample * (1.0 - right), right: sample * right }
+}
+
+fn mix(a: Stereo, b: Stereo) -> Stereo {
+    return Stereo { left: a.left + b.left, right: a.right + b.right }
+}
+
+fn limit(stereo: Stereo) -> Stereo {
+    return Stereo { left: soft_clip(stereo.left), right: soft_clip(stereo.right) }
+}
+
+fn initial_voice(increment: f64, width: f64) -> Voice {
+    return Voice {
+        osc: Oscillator { phase: 0.0, increment: increment, width: width },
+        envelope: Envelope { level: 0.0, stage: 0 },
+        filter: Filter { low: 0.0, band: 0.0 },
+    }
+}
+
+fn bright_parameters() -> Parameters {
+    return Parameters {
+        attack: 0.002,
+        decay: 0.0004,
+        sustain: 0.6,
+        release: 0.0006,
+        cutoff: 0.15,
+    }
+}
+
+fn dark_parameters() -> Parameters {
+    return Parameters {
+        attack: 0.001,
+        decay: 0.0002,
+        sustain: 0.8,
+        release: 0.0003,
+        cutoff: 0.05,
+    }
+}
+
+fn energy(sample: Stereo) -> f64 {
+    return sample.left * sample.left + sample.right * sample.right
+}
+
+fn peak(sample: Stereo) -> f64 {
+    fix left = absolute(sample.left)
+    fix right = absolute(sample.right)
+    if left > right { return left }
+    return right
+}
+
+fn main() -> u8 {
+    fix bright = bright_parameters()
+    fix dark = dark_parameters()
+    var first = initial_voice(0.01, 0.4)
+    var second = initial_voice(0.015, 0.6)
+    var sum: f64 = 0.0
+    var maximum: f64 = 0.0
+    var checksum: f64 = 0.0
+    for sample in 0..<4096 {
+        fix gate = sample < 3072
+        first = voice_step(first, bright, gate)
+        second = voice_step(second, dark, gate)
+        fix a = pan(first.filter.low, 0.25)
+        fix b = pan(second.filter.low, 0.75)
+        fix output = limit(mix(a, b))
+        sum += energy(output)
+        fix current = peak(output)
+        if current > maximum { maximum = current }
+        checksum += output.left - output.right
+    }
+    log info "${sum} ${maximum} ${checksum}"
+    return 0
+}

@@ -23,6 +23,32 @@ spec.loader.exec_module(ci)
 
 
 class ChangeTests(unittest.TestCase):
+    def test_release_and_manual_benchmarks_run_without_code_changes(self):
+        for name, event, expected in [
+            ('pull_request', {'pull_request': {'base': {'ref': 'main'}}}, True),
+            ('push', {'ref': 'refs/heads/main'}, True),
+            ('pull_request', {'pull_request': {'base': {'ref': 'release/v0.3.11'}}}, False),
+        ]:
+            with self.subTest(name=name, event=event), tempfile.TemporaryDirectory() as directory:
+                event_path = Path(directory, 'event.json')
+                output_path = Path(directory, 'output')
+                event_path.write_text(json.dumps(event))
+                with patch.dict('os.environ', {'GITHUB_EVENT_NAME': name,
+                                               'GITHUB_EVENT_PATH': str(event_path),
+                                               'GITHUB_OUTPUT': str(output_path)}), patch.object(ci, 'changed_paths', return_value=[]):
+                    ci.main()
+                self.assertIn(f'benchmark={str(expected).lower()}\n', output_path.read_text())
+
+    def test_benchmark_inputs_and_documentation(self):
+        self.assertFalse(ci.requires_benchmark(['docs/development.md']))
+        self.assertFalse(ci.requires_benchmark([]))
+        for path in ['compiler/src/lib.rs', 'runtime/suz_arena.c',
+                     'benches/compile/game.suz', 'benches/compile/generate.py',
+                     'scripts/bench_common.py', 'scripts/bench-ci.py',
+                     'scripts/ci-changes.py', 'rust-toolchain.toml',
+                     'Cargo.lock', '.github/workflows/benchmark.yml']:
+            with self.subTest(path=path):
+                self.assertTrue(ci.requires_benchmark([path]))
     def test_documentation_and_executable_inputs(self):
         # 説明文だけなら省略できる。ただし、テストが読む仕様例やビルドに使う
         # 文書は、拡張子が.mdでも検査が必要。コードとの混在時も省略しない。
@@ -85,7 +111,7 @@ class ChangeTests(unittest.TestCase):
                                                'GITHUB_EVENT_PATH': str(event_file),
                                                'GITHUB_OUTPUT': str(output_file)}):
                     ci.main()
-                self.assertEqual(output_file.read_text(), 'required=true\n')
+                self.assertEqual(output_file.read_text(), 'required=true\nbenchmark=true\n')
                 # 現在のコミットまでない場合は検査対象が不明なので、失敗しなければならない。
                 for event in [
                     {'before': base, 'after': 'f' * 40},

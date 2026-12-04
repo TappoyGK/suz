@@ -54,6 +54,8 @@ mod characters;
 mod cli;
 #[path = "spec_cases/closures.rs"]
 mod closures;
+#[path = "spec_cases/compile_bench.rs"]
+mod compile_bench;
 #[path = "spec_cases/constants.rs"]
 mod constants;
 #[path = "spec_cases/diagnostic_rendering.rs"]

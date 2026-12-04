@@ -24,6 +24,15 @@ def requires_checks(paths):
     return False
 
 
+def requires_benchmark(paths):
+    """コンパイラの実行費用または計測手順・入力を変える変更を拾う。"""
+    return any(path.startswith(('compiler/', 'runtime/', 'benches/', '.github/workflows/', '.cargo/'))
+               or path in {'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
+                           'scripts/build-c.sh', 'scripts/cflags.txt', 'scripts/ci-changes.py',
+                           'scripts/test-ci-changes.py'}
+               or path.startswith(('scripts/bench', 'scripts/test-bench')) for path in paths)
+
+
 def changed_paths(event_name, event):
     """変更ファイルの一覧を返す。Noneは絞り込めないため検査が必要、空リストは変更なし。"""
     if event_name == 'pull_request':
@@ -65,8 +74,13 @@ def main():
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     paths = changed_paths(os.environ['GITHUB_EVENT_NAME'], event)
     required = paths is None or requires_checks(paths)
+    event_name = os.environ['GITHUB_EVENT_NAME']
+    release = (event_name == 'pull_request' and event['pull_request']['base'].get('ref') == 'main'
+               or event_name == 'push' and event.get('ref') == 'refs/heads/main')
+    benchmark = paths is None or release or requires_benchmark(paths)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write(f"required={str(required).lower()}\n")
+        output.write(f"benchmark={str(benchmark).lower()}\n")
     print('Build and test checks required.' if required else 'Documentation-only change; build and tests skipped.')
 
 

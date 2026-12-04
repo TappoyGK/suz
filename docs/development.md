@@ -58,3 +58,27 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
 cargo test --locked
 git diff --check
 ```
+
+## コンパイラ時間の計測
+
+`scripts/bench-compile.py` は取得済みのGit履歴から基準版と変更版の正確なコミットを取り出し、同じRustツールチェーンでreleaseビルドする。コンパイラ自身のビルド時間・入力生成・出力先の準備・後片付けは計測に含めない。Python 3.11以降とClangが必要。`--cc` にはClangの絶対パスを指定する。
+
+```sh
+python3 scripts/bench-compile.py --base-ref origin/release/v0.3.11 --head-ref HEAD --head-kind head --cc /usr/bin/clang --output /tmp/suz-compile-results
+```
+
+`--output` は新しいディレクトリにする。`--base-cache /tmp/suz-compile-base` を指定すると基準版バイナリだけを再利用できる。キャッシュはコミット・OS・アーキテクチャ・Rust/Cargo・release設定で識別し、バイナリのハッシュを検証する。測定値をキャッシュで代用しない。
+
+- 標準項目は `check`・`emit-c`・`build -O0`。`--o2` で `build -O2`、`--build-c` で各版が事前生成した出力に含む `scripts/build-c.sh` の実行を追加する。未選択項目は `not_run` と記録する。
+- 同じ入力・設定を両版へ渡す。各項目を1回予備実行し、基準→変更、変更→基準と順番を交代して各3回測る。`--warmups`・`--repeats` で変更できる。これは予備実行後のプロセス全体の壁時計時間であり、コールド起動や内部フェーズの時間ではない。`build - emit-c` をCコンパイラの時間としない。
+- 各反復で未使用の出力先を作る。`build` は `--cc`、生成された `build-c.sh` は `CC` で同じClangを選ぶ。選択中の開発環境・SDK、数値関連の `SUZ_CFLAGS` 等も記録する。`build-c.sh` の時間は生成C・ランタイム・リンク・準備処理を含む別項目であり、buildの厳密な内訳ではない。
+- 基準版がcheckを終了コード1で拒否した入力は `incomparable` とし、変更版の測定は行う。変更版の拒否、クラッシュ、コンパイル・リンク失敗、出力欠落、起動失敗、タイムアウトは `failed` として終了コード1で報告する。タイムアウトは不完全な計測であり、計算量違反と断定しない。
+- 壁時計時間や増分比でCIを失敗させない。増分比はN当たりの時間差どうしの比で、差が正でない場合や各回の測定範囲が重なる場合は判定不能とする。大きな比は調査の入口として表示し、比例・2乗とは断定しない。
+
+[計測入力](../benches/compile/README.md)は固定の実用例と、3軸の規模可変入力を含む。`--sizes 1,16,64` で規模、`--case game`（複数指定可）で対象を選べる。対象の選択は両版に共通で、入力のハッシュ・実サイズを記録する。
+
+成果物は `results.json`、`summary.md`、使用した `inputs/`。JSON形式版1の共通部分は `schema_version`・`kind`・`status`・`revisions`・`head_kind`・`suite`・`environment`・`procedure`・`compilers`・`cases` とする。各項目には予備実行と測定のコマンド・順序・終了状態・生の秒数を保存し、全回成功した測定列だけに中央値・最小最大・中央値絶対偏差を付ける。`increments` に軸・項目・版ごとの増分比を記録する。共通のプロセス管理・集計・要約は `scripts/bench_common.py` に置き、実行速度の計測でも計測種別を区別して使う。
+
+CIはコンパイラ・ランタイム・計測入力・計測スクリプト・Rust設定・ワークフローの変更、およびmain向けリリース・手動実行で計測する。PRは合成mergeではなくhead SHAを測り、base SHAと区別して保存する。`Compiler benchmark` ワークフローは計測だけを手動実行できる。`base_ref` を省略した手動実行では直前のコミットと比較する。結果はActionsの要約と30日保存の成果物に残す。CIの失敗表示は計測基盤の異常と性能差を混同しない。
+
+`python3 scripts/test-bench.py` で交互順・新規出力先・比較不能・異常・集計を検査できる。通常の `cargo test` はこれに実CLIでの入力受理とC生成・コンパイル・リンクの検査を加える。

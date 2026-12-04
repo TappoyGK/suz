@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       required: ${{ steps.filter.outputs.required }}
+      benchmark: ${{ steps.filter.outputs.benchmark }}
     steps:
       - name: Check out source and history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +40,12 @@ jobs:
       - name: Classify changed files
         id: filter
         run: python3 scripts/ci-changes.py
+
+  benchmark:
+    name: compiler timing
+    needs: changes
+    if: needs.changes.outputs.benchmark == 'true'
+    uses: ./.github/workflows/benchmark.yml
 
   work:
     name: work checks
