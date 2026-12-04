@@ -29,6 +29,7 @@ impl Parser<'_, '_> {
         };
         self.cursor += 1;
         self.nested(location, |parser| {
+            let open = parser.location();
             parser.expect(FixedToken::Symbol("["))?;
             let element = parser.parse_type()?;
             let mut invalid = element == Type::Unresolved;
@@ -58,7 +59,9 @@ impl Parser<'_, '_> {
             let mut dimensions = Vec::new();
             let mut dims = vec![None];
             let mut range_uses = Vec::new();
+            let mut next_element = super::diagnostic_help::Start::Type;
             if parser.token().kind == Kind::Symbol(";") {
+                next_element = super::diagnostic_help::Start::Dimension;
                 parser.cursor += 1;
                 dims.clear();
                 loop {
@@ -125,14 +128,16 @@ impl Parser<'_, '_> {
                         break;
                     }
                     if !comma {
-                        return Err(parser.error(
+                        let mut error = parser.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("src.list-comma", "array dimensions require commas"),
-                        ));
+                        );
+                        parser.missing_closer(&mut error, open, super::diagnostic_help::Start::Dimension);
+                        return Err(error);
                     }
                 }
             }
-            parser.expect(FixedToken::Symbol("]"))?;
+            parser.expect_close("]", open, next_element)?;
             let nilable = parser.token().kind == Kind::Symbol("?");
             if nilable {
                 if !dimensions.is_empty() {
@@ -281,7 +286,11 @@ impl Parser<'_, '_> {
             let axes = parser.parse_bulk_init_axes()?;
             parser.expect(FixedToken::Symbol("=>"))?;
             let value = parser.expression()?;
-            parser.expect(FixedToken::Symbol("]"))?;
+            parser.expect_close(
+                "]",
+                bracket_location,
+                super::diagnostic_help::Start::Expression,
+            )?;
             Ok((axes, value))
         })?;
         let base_height = 1 + value.height.max(
@@ -341,7 +350,7 @@ impl Parser<'_, '_> {
                 let axes = parser.parse_bulk_init_axes()?;
                 parser.expect(FixedToken::Symbol("=>"))?;
                 let value = parser.expression()?;
-                parser.expect(FixedToken::Symbol("]"))?;
+                parser.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
                 let height = 1 + value.height.max(
                     axes.iter()
                         .filter_map(|a| a.length.as_ref().map(|e| e.height))
@@ -424,10 +433,12 @@ impl Parser<'_, '_> {
                         break;
                     }
                     if !comma {
-                        return Err(parser.error(
+                        let mut error = parser.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("src.list-comma", "array items require commas"),
-                        ));
+                        );
+                        parser.missing_closer(&mut error, open, super::diagnostic_help::Start::Expression);
+                        return Err(error);
                     }
                     if repeated {
                         lengths.push(parser.expression()?);
@@ -460,7 +471,7 @@ impl Parser<'_, '_> {
                     }
                 }
             }
-            parser.expect(FixedToken::Symbol("]"))?;
+            parser.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
             // 列挙を平坦化しても、元の角括弧の深さは後続の構文検査へ残す。
             let height = 1 + items
                 .iter()

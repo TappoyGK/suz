@@ -14,6 +14,17 @@ fn action() {}
 fn main() -> u8 { return 0 }
 ```
 
+### flow-182 mainの戻り値型を省略する
+- 主根拠：`[fn.return-type]`
+- 補助根拠：`[prog.main]`
+- 結果：コンパイルエラー `[fn.return-type]` 1:11
+
+引数のないmainでは戻り値型がu8に決まるため、`{` の前に `-> u8` を挿入する確実な置換を示す。適用後は[prog-001](prog.md#prog-001-最小のプログラム)と同じ入口になる。
+
+```suz
+fn main() { return 0 }
+```
+
 ### flow-002 仮引数の入れ子のフィールドを変更する
 - 主根拠：`[fn.parameter]`
 - 補助根拠：`[assign.target]`

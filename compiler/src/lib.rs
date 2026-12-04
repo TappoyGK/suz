@@ -321,6 +321,7 @@ fn analyze(
     let source = lexer::source::normalize(bytes).map_err(lexical_error)?;
     let tokens = lexer::lex(&source).map_err(lexical_error)?;
     let program = parser::parse(&tokens).map_err(|mut error| {
+        diagnostics::basic::explain(&mut error);
         diagnostics::attach(
             bytes,
             Some(&mut error),
@@ -338,6 +339,8 @@ fn analyze(
         Ok((checked, warnings))
     })();
     if let Err(error) = &mut result {
+        diagnostics::basic::explain(error);
+        diagnostics::basic::call_declaration(&program, error);
         diagnostics::readonly::enrich(&program, error, bytes);
     }
     // 診断用の再走査と、検査が終わったASTの保持期間を重ねない。
@@ -345,7 +348,7 @@ fn analyze(
     match &mut result {
         Err(error) => diagnostics::attach(bytes, Some(error), &mut [], TokenSource::Rescan),
         Ok((_, warnings)) if !warnings.is_empty() => {
-            diagnostics::attach(bytes, None, warnings, TokenSource::Rescan)
+            diagnostics::attach(bytes, None, warnings, TokenSource::Rescan);
         }
         _ => {}
     }

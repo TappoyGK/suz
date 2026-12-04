@@ -40,7 +40,12 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         self.check_height(target.height, location)?;
         let previous_limit = self.limit_location.replace(location);
-        let fields = self.delimited_list("{", "}", Self::with_field_initializer);
+        let fields = self.delimited_list(
+            "{",
+            "}",
+            super::diagnostic_help::Start::Name,
+            Self::with_field_initializer,
+        );
         self.limit_location = previous_limit;
         let fields = fields?;
         if fields.is_empty() {
@@ -365,7 +370,12 @@ pub(super) fn collect(
         };
         p.pending_needs = ranges;
         decl.needs = p.declaration_needs()?;
-        decl.fields = match p.delimited_list("{", "}", Parser::field_declaration) {
+        decl.fields = match p.delimited_list(
+            "{",
+            "}",
+            super::diagnostic_help::Start::Name,
+            Parser::field_declaration,
+        ) {
             Ok(fields) => fields,
             Err(error) => {
                 p.recover_type_declaration(decl.start, error)?;

@@ -10,6 +10,7 @@ mod arrays;
 mod branches;
 mod closures;
 mod declarations;
+mod diagnostic_help;
 mod enums;
 mod errors;
 mod expressions;

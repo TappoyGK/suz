@@ -81,7 +81,7 @@ impl Parser<'_, '_> {
                     } else {
                         Some(Box::new(self.expression()?))
                     };
-                    self.expect(FixedToken::Symbol("]"))?;
+                    self.expect_close("]", location, super::diagnostic_help::Start::Expression)?;
                     bulk_selector = Some(crate::ast::BulkSelector::Slice { start: None, end });
                     write_target = true;
                 } else {
@@ -93,7 +93,11 @@ impl Parser<'_, '_> {
                         } else {
                             Some(Box::new(self.expression()?))
                         };
-                        self.expect(FixedToken::Symbol("]"))?;
+                        self.expect_close(
+                            "]",
+                            location,
+                            super::diagnostic_help::Start::Expression,
+                        )?;
                         bulk_selector = Some(crate::ast::BulkSelector::Slice {
                             start: Some(Box::new(first)),
                             end,
@@ -127,11 +131,15 @@ impl Parser<'_, '_> {
                             self.cursor += 1;
                             axes.push((axis_name.into(), axis_loc));
                         }
-                        self.expect(FixedToken::Symbol("]"))?;
+                        self.expect_close("]", location, super::diagnostic_help::Start::Name)?;
                         bulk_selector = Some(crate::ast::BulkSelector::Axes(axes));
                         write_target = true;
                     } else {
-                        self.expect(FixedToken::Symbol("]"))?;
+                        self.expect_close(
+                            "]",
+                            location,
+                            super::diagnostic_help::Start::Expression,
+                        )?;
                         target = self.node(
                             ExpressionKind::Slice {
                                 target: Box::new(target),

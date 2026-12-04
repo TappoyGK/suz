@@ -90,6 +90,7 @@ pub(super) fn collect(
                 let name = name.to_owned();
                 p.cursor += 1;
                 let parameters = p.generic_parameters()?;
+                let open = p.location();
                 p.expect(FixedToken::Symbol("{"))?;
                 if !p.token().kind.is_newline() {
                     return Err(p.error(
@@ -123,7 +124,7 @@ pub(super) fn collect(
                     body.push((first, p.cursor));
                     p.newlines();
                 }
-                p.expect(FixedToken::Symbol("}"))?;
+                p.expect_close("}", open, super::diagnostic_help::Start::Name)?;
                 if body.is_empty() {
                     p.failures.record(location.error(
                         ErrorKind::InvalidSource,
@@ -256,7 +257,12 @@ impl Parser<'_, '_> {
             ));
         }
         self.cursor += 1;
-        let arguments = self.delimited_list("[", "]", Self::type_argument)?;
+        let arguments = self.delimited_list(
+            "[",
+            "]",
+            super::diagnostic_help::Start::Type,
+            Self::type_argument,
+        )?;
         if self.cursor != end {
             return Err(self.error(
                 ErrorKind::InvalidSource,

@@ -13,15 +13,17 @@ use crate::{
 impl Parser<'_, '_> {
     pub(super) fn list<T>(
         &mut self,
+        start_kind: super::diagnostic_help::Start,
         item: fn(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<Vec<T>, Diagnostic> {
-        self.delimited_list("(", ")", item)
+        self.delimited_list("(", ")", start_kind, item)
     }
 
     pub(super) fn delimited_list<T>(
         &mut self,
         opening: &'static str,
         closing: &'static str,
+        start_kind: super::diagnostic_help::Start,
         item: fn(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<Vec<T>, Diagnostic> {
         let open = self.location();
@@ -98,10 +100,12 @@ impl Parser<'_, '_> {
                 return Ok(items);
             }
             if !comma {
-                self.failures.record_syntax(self.error(
+                let mut error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("src.list-comma", "list elements require commas"),
-                ));
+                );
+                self.missing_closer(&mut error, open, start_kind);
+                self.failures.record_syntax(error);
             }
         }
     }
@@ -381,7 +385,12 @@ impl Parser<'_, '_> {
                         ),
                     ));
                 }
-                self.delimited_list("[", "]", Self::type_argument)?
+                self.delimited_list(
+                    "[",
+                    "]",
+                    super::diagnostic_help::Start::Type,
+                    Self::type_argument,
+                )?
             } else {
                 Vec::new()
             };
@@ -416,7 +425,12 @@ impl Parser<'_, '_> {
                 self.failures.record(error);
                 self.cursor += 1;
                 if self.token().kind == Kind::Symbol("[") {
-                    self.delimited_list("[", "]", Self::type_argument)?;
+                    self.delimited_list(
+                        "[",
+                        "]",
+                        super::diagnostic_help::Start::Type,
+                        Self::type_argument,
+                    )?;
                 }
                 return Ok(Type::Unresolved);
             }
@@ -657,12 +671,41 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("generic.parameters", "main cannot have type parameters"),
             ));
         }
-        let mut parameters = self.list(Self::parameter)?;
+        let mut parameters = self.list(super::diagnostic_help::Start::Name, Self::parameter)?;
         if self.token().kind != Kind::Symbol("->") {
-            return Err(self.error(
+            let mut error = self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("fn.return-type", "function return type is required"),
-            ));
+            );
+            if name == "main"
+                && parameters.is_empty()
+                && self.type_parameters.is_empty()
+                && self.token().kind == Kind::Symbol("{")
+            {
+                use crate::diagnostics::{
+                    Applicability, Edit, Help, Presentation, SourceId, Span, TokenPresentation,
+                };
+                let at = self.token().span.start;
+                error.message.pending = Some(TokenPresentation {
+                    value: Presentation {
+                        file: Some(SourceId(0)),
+                        primary: None,
+                        helps: vec![Help {
+                            message: "add the required u8 return type to main".into(),
+                            applicability: Applicability::Certain,
+                            edits: vec![Edit {
+                                span: Span {
+                                    file: SourceId(0),
+                                    range: at..at,
+                                },
+                                replacement: "-> u8 ".into(),
+                            }],
+                        }],
+                    },
+                    positions: [(at, self.location())].into_iter().collect(),
+                });
+            }
+            return Err(error);
         }
         self.cursor += 1;
         let result = self.parse_type()?;

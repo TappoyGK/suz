@@ -9,6 +9,7 @@ mod constants;
 mod contracts;
 mod control;
 mod declarations;
+mod diagnostic_help;
 mod diagnostics;
 mod errors;
 pub(crate) mod exact;

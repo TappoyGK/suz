@@ -435,15 +435,18 @@ impl Parser<'_, '_> {
     }
 
     fn block_inner(&mut self) -> Result<(Vec<Statement>, Location), Diagnostic> {
+        let open = self.location();
         self.expect(FixedToken::Symbol("{"))?;
         self.newlines();
         let mut statements = Vec::new();
         while self.token().kind != Kind::Symbol("}") {
             if self.token().kind == Kind::End {
-                return Err(self.error(
+                let mut error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("syntax.grammar", "expected '}}' to close the block"),
-                ));
+                );
+                self.missing_closer(&mut error, open, super::diagnostic_help::Start::Name);
+                return Err(error);
             }
             statements.push(self.statement()?);
             match self.token().kind {
@@ -475,18 +478,22 @@ impl Parser<'_, '_> {
                     ));
                 }
                 _ => {
-                    return Err(self.error(
+                    let mut error = self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "src.statement-end",
                             "expected a newline or '}}' after the statement"
                         ),
-                    ));
+                    );
+                    if self.token().kind == Kind::End {
+                        self.missing_closer(&mut error, open, super::diagnostic_help::Start::Name);
+                    }
+                    return Err(error);
                 }
             }
         }
         let end = self.location();
-        self.expect(FixedToken::Symbol("}"))?;
+        self.expect_close("}", open, super::diagnostic_help::Start::Name)?;
         Ok((statements, end))
     }
 

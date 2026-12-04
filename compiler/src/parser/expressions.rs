@@ -3,7 +3,7 @@
 //! 利用元: [`crate::parser::statements`]、[`crate::parser::functions`]。
 //! 主な対象規則: `[assign.statement]`、`[const.expression]`、`[enum.access]`、`[expr.block]`、`[expr.comparison-chain]`、`[expr.if-value]`。
 
-use super::{FixedToken, Parser};
+use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
@@ -24,9 +24,10 @@ impl Parser<'_, '_> {
         let location = self.location();
         self.cursor += 1;
         let capacity = if self.token().kind == Kind::Symbol("[") {
+            let open = self.location();
             self.cursor += 1;
             let value = self.expression()?;
-            self.expect(FixedToken::Symbol("]"))?;
+            self.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
             Some(Box::new(value))
         } else {
             None
@@ -365,7 +366,12 @@ impl Parser<'_, '_> {
             ));
         }
         let type_arguments = if self.token().kind == Kind::Symbol("[") {
-            let arguments = self.delimited_list("[", "]", Self::type_argument)?;
+            let arguments = self.delimited_list(
+                "[",
+                "]",
+                super::diagnostic_help::Start::Type,
+                Self::type_argument,
+            )?;
             if arguments.is_empty() {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -555,7 +561,12 @@ impl Parser<'_, '_> {
                     let ty = self.struct_type(id)?;
                     ExpressionKind::Struct {
                         ty,
-                        fields: self.delimited_list("{", "}", Self::field_initializer)?,
+                        fields: self.delimited_list(
+                            "{",
+                            "}",
+                            super::diagnostic_help::Start::Name,
+                            Self::field_initializer,
+                        )?,
                     }
                 } else if self.token().kind == Kind::Symbol(".")
                     && (self.enum_names.contains_key(name)
@@ -580,7 +591,12 @@ impl Parser<'_, '_> {
                 } else if let Some(error) = self.missing_array_marker(Some(name), location) {
                     return Err(error);
                 } else if self.explicit_type_arguments(name) {
-                    let type_arguments = self.delimited_list("[", "]", Self::type_argument)?;
+                    let type_arguments = self.delimited_list(
+                        "[",
+                        "]",
+                        super::diagnostic_help::Start::Type,
+                        Self::type_argument,
+                    )?;
                     if type_arguments.is_empty() && self.failures.syntax.borrow().is_none() {
                         return Err(location.error(
                             ErrorKind::InvalidSource,
@@ -593,13 +609,19 @@ impl Parser<'_, '_> {
                     ExpressionKind::Call {
                         type_arguments,
                         name: name.into(),
-                        arguments: self.list(Self::parenthesized_expression)?,
+                        arguments: self.list(
+                            super::diagnostic_help::Start::Expression,
+                            Self::parenthesized_expression,
+                        )?,
                     }
                 } else if self.token().kind == Kind::Symbol("(") {
                     ExpressionKind::Call {
                         type_arguments: Vec::new(),
                         name: name.into(),
-                        arguments: self.list(Self::parenthesized_expression)?,
+                        arguments: self.list(
+                            super::diagnostic_help::Start::Expression,
+                            Self::parenthesized_expression,
+                        )?,
                     }
                 } else {
                     ExpressionKind::Name(name.into())
@@ -629,7 +651,7 @@ impl Parser<'_, '_> {
             Kind::Symbol("(") => {
                 self.cursor += 1;
                 let inner = self.parenthesized_expression()?;
-                self.expect(FixedToken::Symbol(")"))?;
+                self.expect_close(")", location, super::diagnostic_help::Start::Expression)?;
                 ExpressionKind::Group(Box::new(inner))
             }
             _ => {
@@ -662,7 +684,10 @@ impl Parser<'_, '_> {
             if self.token().kind == Kind::Symbol("(") {
                 let location = self.location();
                 self.check_height(result.height, location)?;
-                let arguments = self.list(Self::parenthesized_expression)?;
+                let arguments = self.list(
+                    super::diagnostic_help::Start::Expression,
+                    Self::parenthesized_expression,
+                )?;
                 result = self.primary_node(
                     ExpressionKind::Invoke {
                         target: Box::new(result),
@@ -685,7 +710,9 @@ impl Parser<'_, '_> {
                 let location = self.location();
                 self.check_height(result.height, location)?;
                 let previous_limit = self.limit_location.replace(location);
-                self.cursor += 2;
+                self.cursor += 1;
+                let open = self.location();
+                self.cursor += 1;
                 let start = if self.token().kind == Kind::Symbol(":") {
                     None
                 } else {
@@ -699,7 +726,7 @@ impl Parser<'_, '_> {
                         self.cursor += 1;
                         indices.push(self.slice_bound()?);
                     }
-                    self.expect(FixedToken::Symbol("]"))?;
+                    self.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
                     let (fallback, fallback_location) = if self.token().kind == Kind::Keyword("or")
                     {
                         let or_location = self.location();
@@ -735,7 +762,7 @@ impl Parser<'_, '_> {
                 } else {
                     None
                 };
-                self.expect(FixedToken::Symbol("]"))?;
+                self.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
                 let (fallback, fallback_location) = if self.token().kind == Kind::Keyword("or") {
                     let or_location = self.location();
                     let height = result
@@ -775,7 +802,10 @@ impl Parser<'_, '_> {
             };
             self.cursor += 1;
             if self.token().kind == Kind::Symbol("(") {
-                let arguments = self.list(Self::parenthesized_expression)?;
+                let arguments = self.list(
+                    super::diagnostic_help::Start::Expression,
+                    Self::parenthesized_expression,
+                )?;
                 result = self.primary_node(
                     ExpressionKind::MethodCall {
                         target: Box::new(result),

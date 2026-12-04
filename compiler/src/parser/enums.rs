@@ -79,7 +79,8 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("error.decl", "error types have no integer base"),
             ));
         }
-        let variants = self.delimited_list("{", "}", Self::variant)?;
+        let variants =
+            self.delimited_list("{", "}", super::diagnostic_help::Start::Name, Self::variant)?;
         if variants.is_empty() {
             self.failures.record(location.error(
                 ErrorKind::InvalidSource,

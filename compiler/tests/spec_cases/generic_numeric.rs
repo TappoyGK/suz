@@ -308,7 +308,22 @@ fn generic_unused_bodies_share_ordinary_diagnostics_and_report_independent_error
             "fn f(x: int, y: float, t: text) -> int {{\n    fix value = {expression}\n    return x\n}}\nfn main() -> u8 {{ return 0 }}"
         );
         let error = marked_error(&source, rule);
-        assert!(error.related.is_empty());
+        if rule == "num.fn-cast" {
+            assert_eq!(error.related.len(), 1);
+            assert_eq!(error.related[0].rule(), rule);
+            assert!(error.related[0].message().contains("conversion from"));
+            assert!(
+                error
+                    .presentation
+                    .as_ref()
+                    .unwrap()
+                    .helps
+                    .iter()
+                    .all(|help| help.edits.is_empty())
+            );
+        } else {
+            assert!(error.related.is_empty());
+        }
     }
     let source = b"fn f(x: int) -> bool {\nfix y: u8 = 5\nreturn y >= 0\n}\nfn divide(x: int) -> f64 {\nreturn (x / 2) * 1.0\n}\nfn main() -> u8 { return 0 }";
     let warnings = suz::check_source(source, ArithmeticMode::Default).unwrap();
