@@ -766,9 +766,13 @@ impl Analysis {
         let original_constraints = self.constraints.len();
         let mut destinations = None;
         let calls = std::mem::take(&mut self.direct_calls);
+        // 同じ呼び出し先は全呼び出しで確保候補の区分が一致する。呼び出しごとの
+        // セルと診断経路を分ければ、候補を展開せずに元の実体同一性を保持できる。
+        // 異なる呼び出し先では区分が部分的に重なり得るので、元の候補へ戻す。
+        let different_callees = calls.iter().any(|call| call.id != calls[0].id);
         let mut expanded_summaries = BTreeMap::new();
         for call in &calls {
-            if (!grouped || calls.len() > 1 || call.indirect)
+            if (!grouped || different_callees || call.indirect)
                 && let Some(summary) = summaries.get(&call.id)
                 && !summary.groups.is_empty()
             {

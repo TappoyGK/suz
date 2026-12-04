@@ -201,6 +201,10 @@ fn grouped_history_preserves_equal_origins_and_different_call_notes() {
 }
 
 fn chain(count: usize) -> BTreeMap<usize, Rc<Analysis>> {
+    chain_calls(count, false)
+}
+
+fn chain_calls(count: usize, twice: bool) -> BTreeMap<usize, Rc<Analysis>> {
     let mut bodies = BTreeMap::new();
     for id in 0..count {
         let mut body = Analysis::new(&Scope::default());
@@ -212,8 +216,15 @@ fn chain(count: usize) -> BTreeMap<usize, Rc<Analysis>> {
         let result = if id == 0 {
             input
         } else {
-            let prior = body.node();
+            let mut prior = body.node();
             body.direct_calls.push(invocation(id - 1, input, prior));
+            if twice {
+                let next = body.node();
+                let mut call = invocation(id - 1, prior, next);
+                call.location = loc(id + 3);
+                body.direct_calls.push(call);
+                prior = next;
+            }
             let allocated = body.allocation(Some(0), loc(id + 10), Type::Bool);
             let fresh = body.node();
             body.targets[fresh].insert(Reference::object(allocated));
@@ -232,51 +243,56 @@ fn chain(count: usize) -> BTreeMap<usize, Rc<Analysis>> {
 
 #[test]
 fn fixed_effect_chains_keep_bounded_candidates_and_linear_construction_work() {
-    for n in [32, 64, 128] {
-        TRACE_STEPS.set(0);
-        SIGNATURE_VISITS.set(0);
-        EXPANSIONS.set(0);
-        GROUP_COMPARES.set(0);
-        let inferred = super::super::infer_checked(chain(n), true, BTreeMap::new()).unwrap();
-        assert_eq!(inferred.evaluations, n);
-        for summary in inferred.summaries.values() {
-            assert!(summary.objects.len() <= 3);
-            assert!(summary.returned.values().map(BTreeSet::len).sum::<usize>() <= 3);
+    for twice in [false, true] {
+        let calls_per_function = if twice { 2 } else { 1 };
+        for n in [32, 64, 128] {
+            TRACE_STEPS.set(0);
+            SIGNATURE_VISITS.set(0);
+            EXPANSIONS.set(0);
+            GROUP_COMPARES.set(0);
+            let inferred =
+                super::super::infer_checked(chain_calls(n, twice), true, BTreeMap::new()).unwrap();
+            assert_eq!(inferred.evaluations, n);
+            for summary in inferred.summaries.values() {
+                assert!(summary.objects.len() <= 3);
+                assert!(summary.returned.values().map(BTreeSet::len).sum::<usize>() <= 3);
+            }
+            assert!(
+                inferred
+                    .checked
+                    .values()
+                    .map(|a| a.targets.len())
+                    .sum::<usize>()
+                    <= 30 * calls_per_function * n
+            );
+            assert!(
+                inferred
+                    .checked
+                    .values()
+                    .map(|a| a.constraints.len())
+                    .sum::<usize>()
+                    <= 20 * calls_per_function * n
+            );
+            assert!(
+                TRACE_STEPS.get() <= 10 * calls_per_function * n,
+                "trace steps {}",
+                TRACE_STEPS.get()
+            );
+            assert!(
+                SIGNATURE_VISITS.get() <= 12 * n,
+                "signature visits {}",
+                SIGNATURE_VISITS.get()
+            );
+            assert_eq!(EXPANSIONS.get(), 0);
+            assert_eq!(GROUP_COMPARES.get(), 0);
         }
-        assert!(
-            inferred
-                .checked
-                .values()
-                .map(|a| a.targets.len())
-                .sum::<usize>()
-                <= 30 * n
-        );
-        assert!(
-            inferred
-                .checked
-                .values()
-                .map(|a| a.constraints.len())
-                .sum::<usize>()
-                <= 20 * n
-        );
-        assert!(
-            TRACE_STEPS.get() <= 10 * n,
-            "trace steps {}",
-            TRACE_STEPS.get()
-        );
-        assert!(
-            SIGNATURE_VISITS.get() <= 12 * n,
-            "signature visits {}",
-            SIGNATURE_VISITS.get()
-        );
-        assert_eq!(EXPANSIONS.get(), 0);
-        assert_eq!(GROUP_COMPARES.get(), 0);
     }
 }
 
 #[test]
 fn source_chains_bound_signature_application_and_trace_work_for_node_text_and_append() {
-    for kind in ["node", "text", "append"] {
+    for kind in ["node", "text", "append", "twice"] {
+        let calls_per_function = if kind == "twice" { 2 } else { 1 };
         for n in [16, 32, 64] {
             TRACE_STEPS.set(0);
             SIGNATURE_VISITS.set(0);
@@ -291,7 +307,7 @@ fn source_chains_bound_signature_application_and_trace_work_for_node_text_and_ap
             for i in 1..n {
                 let result = match kind {
                     "node" => "return ifexpr r.value > 0 { r } else { new Item { value: 1 } }",
-                    "text" => "return ifexpr len r > 0 { r } else { textbuf \"x\" }",
+                    "text" | "twice" => "return ifexpr len r > 0 { r } else { textbuf \"x\" }",
                     "append" => "var result = r\nresult <- \"x\"\nreturn result",
                     _ => unreachable!(),
                 };
@@ -299,6 +315,14 @@ fn source_chains_bound_signature_application_and_trace_work_for_node_text_and_ap
                     "fn a{i}(p: {ty}) -> {ty} {{\nfix r = a{}(p)\n{result}\n}}\n",
                     i - 1
                 ));
+            }
+            if kind == "twice" {
+                for i in 1..n {
+                    source = source.replace(
+                        &format!("fix r = a{}(p)", i - 1),
+                        &format!("fix first = a{}(p)\nfix r = a{}(first)", i - 1, i - 1),
+                    );
+                }
             }
             let input = if node {
                 "new Item { value: 0 }"
@@ -313,12 +337,12 @@ fn source_chains_bound_signature_application_and_trace_work_for_node_text_and_ap
             assert_eq!(EXPANSIONS.get(), 0, "{kind} {n}");
             assert_eq!(GROUP_COMPARES.get(), 0, "{kind} {n}");
             assert!(
-                APPLY_OBJECTS.get() <= 4 * n,
+                APPLY_OBJECTS.get() <= 4 * calls_per_function * n,
                 "{kind} {n}: {} objects",
                 APPLY_OBJECTS.get()
             );
             assert!(
-                APPLY_ENDPOINTS.get() <= 6 * n,
+                APPLY_ENDPOINTS.get() <= 6 * calls_per_function * n,
                 "{kind} {n}: {} endpoints",
                 APPLY_ENDPOINTS.get()
             );
@@ -328,7 +352,7 @@ fn source_chains_bound_signature_application_and_trace_work_for_node_text_and_ap
                 SIGNATURE_VISITS.get()
             );
             assert!(
-                TRACE_STEPS.get() <= 12 * n,
+                TRACE_STEPS.get() <= 12 * calls_per_function * n,
                 "{kind} {n}: {} trace steps",
                 TRACE_STEPS.get()
             );
