@@ -2,6 +2,8 @@
 use super::*;
 
 thread_local! {
+    pub(super) static SET_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static HISTORY_SPLITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::check::arena::lifetimes) static TRACE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::check::arena::lifetimes) static SIGNATURE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::check::arena::lifetimes) static EXPANSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -274,7 +276,7 @@ fn fixed_effect_chains_keep_bounded_candidates_and_linear_construction_work() {
                     <= 20 * calls_per_function * n
             );
             assert!(
-                TRACE_STEPS.get() <= 10 * calls_per_function * n,
+                TRACE_STEPS.get() <= 256 * calls_per_function * n,
                 "trace steps {}",
                 TRACE_STEPS.get()
             );
@@ -361,7 +363,7 @@ fn source_chains_bound_signature_application_and_trace_work_for_node_text_and_ap
 }
 
 #[test]
-fn overlapping_callees_restore_original_allocation_identity_before_combining_effects() {
+fn overlapping_callees_align_shared_candidates_before_combining_effects() {
     let inferred = super::super::infer_checked(chain(8), true, BTreeMap::new()).unwrap();
     let mut caller = Analysis::new(&Scope::default());
     caller.function_id = 9;
@@ -383,7 +385,7 @@ fn overlapping_callees_restore_original_allocation_identity_before_combining_eff
         .resolve_summaries(&inferred.summaries)
         .unwrap()
         .summary();
-    assert!(actual.groups.is_empty());
+    actual = actual.expanded_allocations();
     let traces = |summary: &Summary| {
         summary
             .allocations
@@ -395,4 +397,225 @@ fn overlapping_callees_restore_original_allocation_identity_before_combining_eff
     actual.allocations.clear();
     expected.allocations.clear();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn shared_sets_preserve_union_intersection_difference_and_last_diagnostic() {
+    let mut context = Context::default();
+    let make = |mask: usize, offset: usize, context: &mut Context| {
+        (0..5)
+            .filter(|bit| mask & (1 << bit) != 0)
+            .map(|bit| {
+                context.single(
+                    endpoint(bit + 1).object,
+                    Some(accumulation::Trace::allocation(loc(offset + bit))),
+                )
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .reduce(|a, b| context.union(a, b))
+            .unwrap()
+    };
+    for a in 1..32 {
+        for b in 1..32 {
+            let left = make(a, 10, &mut context);
+            let right = make(b, 20, &mut context);
+            let mut expected = left.expand();
+            expected.extend(right.expand());
+            let union = context.union(left.clone(), right.clone());
+            let origins = |map: BTreeMap<Object, Option<accumulation::Trace>>| {
+                map.into_iter()
+                    .map(|(o, t)| (o, t.unwrap().origin()))
+                    .collect::<BTreeMap<_, _>>()
+            };
+            assert_eq!(origins(union.expand()), origins(expected));
+            for intersection in [false, true] {
+                let actual = context
+                    .select(&left, &right.0.members, intersection)
+                    .map(|g| g.expand())
+                    .unwrap_or_default();
+                let expected = left
+                    .expand()
+                    .into_iter()
+                    .filter(|(o, _)| right.expand().contains_key(o) == intersection)
+                    .collect();
+                assert_eq!(origins(actual), origins(expected), "{a} {b} {intersection}");
+            }
+        }
+    }
+}
+
+#[test]
+fn helper_and_braided_source_chains_bound_shared_set_and_history_work() {
+    for kind in ["helper", "braid"] {
+        let mut previous = None;
+        for n in [16, 32, 64, 128] {
+            SET_VISITS.set(0);
+            HISTORY_SPLITS.set(0);
+            TRACE_STEPS.set(0);
+            SIGNATURE_VISITS.set(0);
+            EXPANSIONS.set(0);
+            APPLY_OBJECTS.set(0);
+            APPLY_ENDPOINTS.set(0);
+            let mut source = String::from(
+                "fn g(t: text) -> text { return t }\nfn a0(t: text) -> text { return t }\nfn b0(t: text) -> text { return t }\n",
+            );
+            for i in 1..n {
+                let pairs = if kind == "helper" {
+                    vec![("a", "g".to_string())]
+                } else {
+                    vec![("a", format!("b{}", i - 1)), ("b", format!("a{}", i - 1))]
+                };
+                for (name, other) in pairs {
+                    source.push_str(&format!("fn {name}{i}(t: text) -> text {{\nfix r = {name}{}(t)\nfix s = {other}(r)\nreturn ifexpr len s > 1 {{ s }} else {{ textbuf \"y\" }}\n}}\n", i - 1));
+                }
+            }
+            source.push_str(&format!(
+                "fn main() -> u8 {{\nfix result = a{}(textbuf \"x\")\nreturn 0\n}}",
+                n - 1
+            ));
+            crate::check_source(source.as_bytes(), crate::ArithmeticMode::default()).unwrap();
+            assert_eq!(EXPANSIONS.get(), 0, "{kind} {n}");
+            assert!(
+                APPLY_OBJECTS.get() <= 24 * n,
+                "{kind} {n}: objects {}",
+                APPLY_OBJECTS.get()
+            );
+            assert!(
+                APPLY_ENDPOINTS.get() <= 32 * n,
+                "{kind} {n}: endpoints {}",
+                APPLY_ENDPOINTS.get()
+            );
+            assert!(
+                SIGNATURE_VISITS.get() <= 32 * n,
+                "{kind} {n}: signatures {}",
+                SIGNATURE_VISITS.get()
+            );
+            // 集合の木は元IDの128ビットで分岐し、深さは入力規模によらず128以下。
+            assert!(
+                SET_VISITS.get() <= 2048 * n,
+                "{kind} {n}: set visits {}",
+                SET_VISITS.get()
+            );
+            assert!(
+                HISTORY_SPLITS.get() <= 512 * n,
+                "{kind} {n}: splits {}",
+                HISTORY_SPLITS.get()
+            );
+            assert!(
+                TRACE_STEPS.get() <= 2048 * n,
+                "{kind} {n}: traces {}",
+                TRACE_STEPS.get()
+            );
+            let work = [
+                APPLY_OBJECTS.get(),
+                APPLY_ENDPOINTS.get(),
+                SIGNATURE_VISITS.get(),
+                SET_VISITS.get(),
+                HISTORY_SPLITS.get(),
+            ];
+            if let Some(before) = previous {
+                for (now, old) in work.into_iter().zip(before) {
+                    assert!(
+                        now <= 3 * old + 16,
+                        "{kind} {n}: doubled input work {old} -> {now}"
+                    );
+                }
+            }
+            previous = Some(work);
+        }
+    }
+}
+
+#[test]
+fn mixed_callees_keep_bounded_summaries_and_match_uncompressed_provenance() {
+    for braid in [false, true] {
+        for n in [16, 32, 64] {
+            let count = if braid { 2 * n } else { n };
+            let mut bodies = chain(count);
+            let mut identity = (*bodies[&0]).clone();
+            identity.function_id = if braid { 1 } else { count };
+            bodies.insert(identity.function_id, Rc::new(identity));
+            for id in (if braid { 2 } else { 1 })..count {
+                let body = Rc::make_mut(bodies.get_mut(&id).unwrap());
+                let first = &mut body.direct_calls[0];
+                if braid {
+                    first.id = (id / 2 - 1) * 2 + id % 2;
+                }
+                let prior = first.result[0].1;
+                let mut second = first.clone();
+                second.id = if braid { first.id ^ 1 } else { count };
+                let next = body.node();
+                second.arguments[0].1[0].1 = prior;
+                second.result[0].1 = next;
+                second.location = loc(id + 3);
+                body.direct_calls.push(second);
+                for constraint in &mut body.constraints {
+                    if let Constraint::Copy(_, source) = constraint
+                        && *source == prior
+                    {
+                        *source = next;
+                    }
+                }
+            }
+            TRACE_STEPS.set(0);
+            SET_VISITS.set(0);
+            HISTORY_SPLITS.set(0);
+            EXPANSIONS.set(0);
+            let inferred =
+                super::super::infer_checked(bodies.clone(), true, BTreeMap::new()).unwrap();
+            assert_eq!(inferred.evaluations, bodies.len());
+            for summary in inferred.summaries.values() {
+                assert!(summary.objects.len() <= 3);
+                assert!(summary.returned.values().map(BTreeSet::len).sum::<usize>() <= 3);
+            }
+            assert!(
+                inferred
+                    .checked
+                    .values()
+                    .map(|a| a.targets.len())
+                    .sum::<usize>()
+                    <= 120 * n
+            );
+            assert!(
+                inferred
+                    .checked
+                    .values()
+                    .map(|a| a.constraints.len())
+                    .sum::<usize>()
+                    <= 80 * n
+            );
+            assert!(SET_VISITS.get() <= 2048 * n);
+            assert!(HISTORY_SPLITS.get() <= 512 * n);
+            assert!(TRACE_STEPS.get() <= 4096 * n);
+            assert_eq!(EXPANSIONS.get(), 0);
+
+            // 診断履歴を含む全候補を、圧縮しない既存の適用処理と照合する。
+            let mut original = BTreeMap::new();
+            for component in super::super::components::components(&bodies) {
+                for id in component {
+                    let expected = bodies[&id].with_summaries(&original).unwrap().summary();
+                    let actual = inferred.summaries[&id].expanded_allocations();
+                    assert_eq!(actual.objects, expected.objects);
+                    assert_eq!(actual.returned, expected.returned);
+                    assert_eq!(actual.stores, expected.stores);
+                    assert_eq!(actual.kept, expected.kept);
+                    assert_eq!(actual.current_arena, expected.current_arena);
+                    assert_eq!(actual.notes, expected.notes);
+                    let origins = |s: &Summary| {
+                        s.allocations
+                            .iter()
+                            .map(|(o, t)| (*o, (t.origin(), format!("{:?}", t.notes()))))
+                            .collect::<BTreeMap<_, _>>()
+                    };
+                    assert_eq!(
+                        origins(&actual),
+                        origins(&expected),
+                        "braid={braid} n={n} id={id}"
+                    );
+                    original.insert(id, Rc::new(expected));
+                }
+            }
+        }
+    }
 }

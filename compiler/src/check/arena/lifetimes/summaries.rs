@@ -742,20 +742,26 @@ impl Analysis {
     }
 
     fn with_summaries(&self, summaries: &BTreeMap<usize, Rc<Summary>>) -> Result<Self, Diagnostic> {
-        self.clone().resolve_summaries_grouped(summaries, false)
+        self.clone().resolve_summaries_grouped(
+            summaries,
+            false,
+            &mut allocations::Context::default(),
+        )
     }
 
+    #[cfg(test)]
     fn resolve_summaries(
         self,
         summaries: &BTreeMap<usize, Rc<Summary>>,
     ) -> Result<Self, Diagnostic> {
-        self.resolve_summaries_grouped(summaries, true)
+        self.resolve_summaries_grouped(summaries, true, &mut allocations::Context::default())
     }
 
     fn resolve_summaries_grouped(
         mut self,
         summaries: &BTreeMap<usize, Rc<Summary>>,
         grouped: bool,
+        context: &mut allocations::Context,
     ) -> Result<Self, Diagnostic> {
         if self.resolved {
             return Ok(self);
@@ -766,19 +772,23 @@ impl Analysis {
         let original_constraints = self.constraints.len();
         let mut destinations = None;
         let calls = std::mem::take(&mut self.direct_calls);
-        // 同じ呼び出し先は全呼び出しで確保候補の区分が一致する。呼び出しごとの
-        // セルと診断経路を分ければ、候補を展開せずに元の実体同一性を保持できる。
-        // 異なる呼び出し先では区分が部分的に重なり得るので、元の候補へ戻す。
-        let different_callees = calls.iter().any(|call| call.id != calls[0].id);
-        let mut expanded_summaries = BTreeMap::new();
-        for call in &calls {
-            if (!grouped || different_callees || call.indirect)
-                && let Some(summary) = summaries.get(&call.id)
-                && !summary.groups.is_empty()
-            {
-                expanded_summaries
-                    .entry(call.id)
-                    .or_insert_with(|| Rc::new(summary.expanded_allocations()));
+        // 直接呼び出しは集合の共有部分だけを分割する。再帰・間接呼び出しは
+        // 従来の近似規則へ渡すため元のIDへ展開する。
+        let expand = !grouped || calls.iter().any(|call| call.indirect);
+        let mut expanded_summaries = if expand {
+            BTreeMap::new()
+        } else {
+            allocations::align(summaries, &calls, context)
+        };
+        if expand {
+            for call in &calls {
+                if let Some(summary) = summaries.get(&call.id)
+                    && !summary.groups.is_empty()
+                {
+                    expanded_summaries
+                        .entry(call.id)
+                        .or_insert_with(|| Rc::new(summary.expanded_allocations()));
+                }
             }
         }
         let mut analysis = self;
@@ -880,7 +890,10 @@ fn infer_checked(
     export_unused: bool,
     mut summaries: BTreeMap<usize, Rc<Summary>>,
 ) -> Result<Inferred, Diagnostic> {
+    let mut allocation_context = allocations::Context::default();
     let empty = Rc::new(Summary::default());
+    // Groupの順序はRcの同一性だけで決まり、遅延分割キャッシュの更新では変わらない。
+    #[allow(clippy::mutable_key_type)]
     let mut shared: BTreeMap<Summary, Rc<Summary>> = BTreeMap::new();
     for summary in summaries.values_mut() {
         *summary = shared
@@ -927,7 +940,10 @@ fn infer_checked(
                     body.resolved = true;
                     (body, Some(summary))
                 } else {
-                    (body.resolve_summaries(&summaries)?, None)
+                    (
+                        body.resolve_summaries_grouped(&summaries, true, &mut allocation_context)?,
+                        None,
+                    )
                 }
             };
             let mut summary = if export_unused || exported.contains(&id) {
@@ -938,7 +954,7 @@ fn infer_checked(
             if recursive {
                 summary.compact_recursive(component[0]);
             } else {
-                summary.compact_allocations();
+                summary.compact_with(&mut allocation_context);
             }
             checked.insert(id, analysis);
             let changed = if recursive {
