@@ -119,18 +119,18 @@ pub(crate) fn syntax(error: &mut Diagnostic, tokens: &Lexed<'_>) {
         .rev()
         .find(|&&i| tokens[i].kind == Kind::Symbol(expected_open))
     {
-        // エラー位置より後で閉じるリスト・式は、コンマや演算子の欠落かもしれない。
-        // 同種の区切りの入れ子を数え、文字列・コメント内の記号は字句として扱わない。
-        let mut depth = 0;
-        for token in &tokens[index..] {
-            if token.kind == Kind::Symbol(expected_open) {
-                depth += 1;
-            } else if token.kind == Kind::Symbol(close) {
-                depth -= 1;
-                if depth == 0 {
-                    return;
-                }
-            }
+        // 内側からだけ数えると、外側のブロック用の閉じ記号を借りて不足を隠してしまう。
+        // 字句列全体の同種の区切りを数え、補足先は報告位置で未閉鎖の最内側に限定する。
+        let (opens, closes) = tokens
+            .iter()
+            .fold((0usize, 0usize), |(opens, closes), token| {
+                (
+                    opens + usize::from(token.kind == Kind::Symbol(expected_open)),
+                    closes + usize::from(token.kind == Kind::Symbol(close)),
+                )
+            });
+        if opens <= closes {
+            return;
         }
         let open = &tokens[index];
         let Kind::Symbol(symbol) = open.kind else {

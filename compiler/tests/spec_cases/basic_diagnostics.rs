@@ -175,7 +175,7 @@ fn missing_list_closers_are_distinguished_from_missing_commas_and_operators() {
 }
 
 #[test]
-fn later_closing_delimiters_suppress_missing_closer_notes() {
+fn balanced_delimiter_counts_suppress_missing_closer_notes() {
     for (body, rule) in [
         (
             "fn main() -> u8 { fix v = g(\n1\n2\n)\nreturn 0 }",
@@ -199,17 +199,16 @@ fn later_closing_delimiters_suppress_missing_closer_notes() {
         ),
         ("fn pick(a: .[i32; _\n_]) -> void {}", "src.list-comma"),
         (
+            "fn main() -> u8 { fix s = \"${(1 2)}\"\nreturn 0 }",
+            "syntax.grammar",
+        ),
+        (
             "fn main() -> u8 { fix v = g(\n(1 + 2)\ng(3, 4)\n)\nreturn 0 }",
             "src.list-comma",
         ),
         (
             "fn main() -> u8 { fix v = .[\n.[1, 2]\n.[3, 4]\n]\nreturn 0 }",
             "src.trailing-comma",
-        ),
-        // 後ろの}を本体用と推測し、構造体の閉じ忘れと断定しない。
-        (
-            "fn main() -> u8 { fix p = Point { x: 1\nreturn 0\n}",
-            "src.list-comma",
         ),
     ] {
         for newline in ["\n", "\r\n"] {
@@ -233,6 +232,66 @@ fn later_closing_delimiters_suppress_missing_closer_notes() {
         let diagnostic = error(&source, "src.list-comma");
         assert_eq!(diagnostic.related.len(), 1, "{source}\n{diagnostic:?}");
         assert_eq!(diagnostic.related[0].column, 28);
+    }
+}
+
+#[test]
+fn delimiter_deficits_report_the_innermost_expected_opener() {
+    for (marked, rule) in [
+        (
+            "fn main() -> u8 { fix s = \"${g(@(1}\"\nreturn 0 }",
+            "syntax.grammar",
+        ),
+        (
+            "fn main() -> u8 {\nfix p = Point @{ x: 1\nreturn 0\n}",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 {\nfix s = \"}\" // }\nfix p = Point @{ x: 1\nreturn 0\n}",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 {\nfix v = g(1, @(2 + 3\nreturn 0\n}",
+            "syntax.grammar",
+        ),
+        (
+            "fn main() -> u8 {\nfix v = .[.@[1, 2\nreturn 0\n}",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 {\nfix p = Point { x: Point @{ x: 1\nreturn 0\n}",
+            "src.list-comma",
+        ),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let marked = format!("struct Point {{ x: i32 }}\n{marked}").replace('\n', newline);
+            let offset = marked.find('@').unwrap();
+            let source = marked.replace('@', "");
+            let diagnostic = error(&source, rule);
+            assert_eq!(diagnostic.related.len(), 1, "{source}\n{diagnostic:?}");
+            let note = &diagnostic.related[0];
+            assert_eq!(
+                note.presentation
+                    .as_ref()
+                    .unwrap()
+                    .primary
+                    .as_ref()
+                    .unwrap()
+                    .span
+                    .range,
+                offset..offset + 1,
+                "{source}\n{diagnostic:?}"
+            );
+            assert!(
+                diagnostic
+                    .presentation
+                    .as_ref()
+                    .unwrap()
+                    .helps
+                    .iter()
+                    .all(|h| h.applicability == Applicability::Maybe && h.edits.is_empty())
+            );
+        }
     }
 }
 
