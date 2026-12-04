@@ -218,8 +218,11 @@ def main():
         if platform.system() == 'Darwin':
             report['environment']['sdk_path'] = checked(['xcrun', '--sdk', 'macosx', '--show-sdk-path'])
             report['environment']['sdk_version'] = checked(['xcrun', '--sdk', 'macosx', '--show-sdk-version'])
-            report['environment']['cpu_model'] = checked(['sysctl', '-n', 'machdep.cpu.brand_string'])
-            report['environment']['memory_bytes'] = int(checked(['sysctl', '-n', 'hw.memsize']))
+            # 制限環境で任意の機種情報を読めなくても計測は可能。取得状態も残す。
+            report['environment']['hardware'] = {
+                'cpu_model': run(['sysctl', '-n', 'machdep.cpu.brand_string']),
+                'memory_bytes': run(['sysctl', '-n', 'hw.memsize']),
+            }
         enabled = ['check', 'emit-c', 'build-O0']
         if args.o2:
             enabled.append('build-O2')
