@@ -65,14 +65,14 @@ impl Trace {
                 notes.push(step.site.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
-                        "arena.call-diagnostic",
+                        "arena.loop-allocation",
                         "{} intermediate allocation calls omitted",
                         step.depth.saturating_sub(1)
                     ),
                 ));
                 notes.push(step.origin.error(
                     ErrorKind::InvalidSource,
-                    crate::diagnostic!("arena.call-diagnostic", "the object is allocated here"),
+                    crate::diagnostic!("arena.loop-allocation", "the object is allocated here"),
                 ));
                 break;
             }
@@ -83,7 +83,7 @@ impl Trace {
                     step.site.error(
                         ErrorKind::InvalidSource,
                         crate::DiagnosticMessage {
-                            rule: "arena.call-diagnostic",
+                            rule: "arena.loop-allocation",
                             text: if step.next.is_some() {
                                 "this call leads to the allocation"
                             } else {
@@ -98,7 +98,7 @@ impl Trace {
                 notes.push(note.location.error(
                     ErrorKind::InvalidSource,
                     crate::DiagnosticMessage {
-                        rule: "arena.call-diagnostic",
+                        rule: "arena.loop-allocation",
                         text: note.message.clone(),
                     },
                 ));

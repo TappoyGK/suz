@@ -92,7 +92,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 2 | 構文 | 必要なトークンや構文要素の欠落、余分なトークン、リストと文の区切り、構文上の配置の違反。`syntax.grammar`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`等、および各宣言・式・文の規則のうち文法の成立条件。 |
 | 3 | 宣言 | 宣言名の綴り・重複・隠蔽、型名の解決、型注釈と宣言の形の制約。`name.*`・`decl.duplicate`・`decl.shadowing`・`type.name`、型注釈の`type.void`、仮引数名の`fn.parameter-scope`、`prog.main`、列挙・構造体・関数型・汎用宣言の名前・型・構成の制約を含む。局所型注釈もこの段階とする。 |
 | 4 | 本体 | 上記の字句・構文・宣言の成立を前提とする値の名前解決、型一致判定、定数評価、演算、範囲証明、契約、制御フローの違反。`decl.local-scope`・`type.expected`・`lit.range`・`const.*`・`contract.*`等の値に関する判定と、下記の寿命以外の式・文の意味の制約を含む。 |
-| 5 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime`・`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
+| 5 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
 
 同じ規則IDが文法と意味の複数の条件を定める場合は、違反した条件で区別する。たとえば`var.initializer`で等号が欠ける場合は構文、`type.void`で型注釈にvoidを書いた場合は宣言、初期値の型がvoidと判明した場合は本体である。`src.nesting-limit`等の安全上限で解析自体を中断する場合は、その上限の診断を許し、解析不能領域の違反収集を要求しない。
 
@@ -118,7 +118,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `generic.type-arguments` | 型を構成する注釈・型名の型引数の制約は宣言。関数呼び出し・関数値の取得に必要な型引数の個数や推論は本体。 |
 | `ffi.decl`・`ffi.duplicate`・`ffi.name`・`ffi.type`・`ffi.keep`・`ffi.pointer-type`・`ffi.struct`・`error.decl`・`err.fn-return` | 宣言する名前・型・署名・エラー指定の制約は宣言。 |
 | `operator.overload`・`operator.unary` | 定義の重複と署名の制約は宣言。式に適用する定義がない、または適用できない場合は本体。 |
-| `arena.store`・`arena.return-lifetime`・`text.append-arena`・`arena.lifetime`・`arena.lifetime-diagnostic`・`arena.call-diagnostic` | 寿命。型や値を決定する前提が成立した参照についてだけ判定する。 |
+| `arena.store`・`arena.return-lifetime`・`text.append-arena`・`arena.lifetime-diagnostic`・`arena.call-diagnostic` | 寿命。型や値を決定する前提が成立した参照についてだけ判定する。 |
 | 上記で宣言・寿命に分類しない、式・文・契約・値の意味の条件 | 本体。`type.expected`、値の名前解決、定数式の成立・評価、範囲・再代入・制御フロー・契約の証明、具体化した関数や型の使用条件を含む。 |
 
 **[diagnostic.selection]** 同じ段階では主位置の行・列が先の違反を選ぶ。別の関数や宣言にあっても同じ規則を使う。最適化設定は、主位置・規則ID・選択順を変えない。
@@ -2443,13 +2443,13 @@ fn main() -> u8 {
 }
 ```
 
-**[arena.loop-allocation]** ループの反復内で確保した実体について、参照がその反復の外へ残らず、かつ確保先の作業領域が反復ごとに回収されない場合に警告する。直接のnew、textbuf、追記、textフィールドを生成する構造体変換、および要約から確保しうると分かる呼び出しを対象にする。文字列の確保も、保存した内容の実体ごとに判定する。呼び出し先内部で確保と回収が完結する場合は対象にしない。`arena { loop { ... } }`では反復ごとの回収にならず、`loop { arena { ... } }`では内側への確保を各反復で回収する。
+**[arena.loop-allocation]** ループの反復、および一括書き込み（[array.bulk]）・一括配列生成（[array.bulk-new]）・リダクション（[array.reduction]）の要素式の反復内で確保した実体について、参照がその反復の外へ残らず、かつ確保先の作業領域が反復ごとに回収されない場合に警告する。直接のnew、textbuf、追記、textフィールドを生成する構造体変換、および要約から確保しうると分かる呼び出しを対象にする。文字列の確保も、保存した内容の実体ごとに判定する。呼び出し先内部で確保と回収が完結する場合は対象にしない。`arena { loop { ... } }`では反復ごとの回収にならず、`loop { arena { ... } }`では内側への確保を各反復で回収する。
 
 反復の外で存続する変数・実体への保存、ループの外への返却、または [ffi.keep] によるCへの保持の受け渡しで参照が残りうる実体は対象にしない。構造体・配列要素・別名・参照の連鎖を通した到達も含める。呼び出しの戻り値を受け取ったことだけでは除外せず、呼び出し側でその参照を反復の外へ残すかまで調べる。保存先が反復内だけで存続する局所変数や実体なら、外へ残す保存とは扱わない。
 
 判定は確保した実体の候補ごとに行い、同じ呼び出しが結果として残す実体と、内部で使い終わる一時的な実体を区別する。関数値・クロージャは [arena.function-value]・[arena.static-candidates] の候補と [arena.summary] の保存・返却・キャプチャーの由来を使う。すべての候補が確保しない場合は警告しない。分岐の相関や上書きによって候補を除かず、外へ残りうる候補は警告対象から除く。実行経路の完全な判定や、全蓄積の検出は要求しない。この警告によって回収や寿命検査の規則は変わらない。
 
-警告は確保操作または呼び出しを指し、確保につながる経路、対象ループの先頭、現在の確保先領域を関連位置として示す。明示した作業領域では開始位置を示し、関数の本体で開いていない現在の領域では [arena.lifetime-diagnostic] に従う。一括書き込み・一括配列生成の要素式による反復では、対象の配列操作を指し、要素式の中へarena文を置く案内はしない。ループの内側をarenaで囲む案内は [tool.diagnostic-help](tool.md) の意図次第の推測とし、ループ全体を囲んでも反復ごとの回収にはならないことを示す。必要な場合は [allow.clause]・[allow.block] のallowで`arena.loop-allocation`と理由を指定できる。
+警告は確保操作または呼び出しを指し、確保につながる経路、対象ループの先頭、現在の確保先領域を関連位置として示す。明示した作業領域では開始位置を示し、関数の本体で開いていない現在の領域では [arena.lifetime-diagnostic] に従う。要素式による反復では、対象ループの先頭の代わりに配列操作の位置を関連位置として示し、要素式の中へarena文を置く案内はしない。ループの内側をarenaで囲む案内は [tool.diagnostic-help](tool.md) の意図次第の推測とし、ループ全体を囲んでも反復ごとの回収にはならないことを示す。必要な場合は [allow.clause]・[allow.block] のallowで`arena.loop-allocation`と理由を指定できる。
 
 経路が長い場合は先頭16段の呼び出しと確保箇所を示し、中間の呼び出しは省略した件数を示す。
 

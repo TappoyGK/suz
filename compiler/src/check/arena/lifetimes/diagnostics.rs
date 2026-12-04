@@ -154,7 +154,11 @@ impl Analysis {
             }
             if let Some(calls) = calls.get(&node) {
                 for call in calls {
-                    if shown.insert(call.location) {
+                    let origin = &self.cells[&target];
+                    // 確保元の呼び出しは由来の注記で表示済み。候補の注記は残す。
+                    let is_origin =
+                        matches!(origin.origin, Origin::Call) && origin.location == call.location;
+                    if shown.insert(call.location) && !is_origin {
                         error.related.push(call.location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(

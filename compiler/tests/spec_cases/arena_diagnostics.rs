@@ -52,7 +52,11 @@ fn borrowed_current_arena_does_not_end_at_the_function_return() {
 
 #[test]
 fn element_expression_warnings_use_array_operations_without_statement_help() {
-    for operation in ["out#[y, x] = f(x)", "fix generated = new #[x: 2 => f(x)]"] {
+    for operation in [
+        "out#[y, x] = f(x)",
+        "fix generated = new #[x: 2 => f(x)]",
+        "fix reduced = sum[x: 2 => f(x)]",
+    ] {
         let source = format!(
             "fn f(x: len_t) -> f32 {{\nfix p = new (1 as i32)\nreturn 0.0\n}}\nfn main() -> u8 {{\nfix out = new #[0.0 as f32; 2, 3]\n{operation}\nreturn 0 }}"
         );
@@ -62,11 +66,26 @@ fn element_expression_warnings_use_array_operations_without_statement_help() {
             .find(|w| w.rule() == "arena.loop-allocation")
             .unwrap();
         assert!(w.presentation.as_ref().unwrap().helps.is_empty(), "{w:?}");
+        assert_eq!(w.line, 7);
+        assert_eq!(w.rule(), "arena.loop-allocation");
+        let primary = &w
+            .presentation
+            .as_ref()
+            .unwrap()
+            .primary
+            .as_ref()
+            .unwrap()
+            .span
+            .range;
+        assert_eq!(&source[primary.clone()], "f");
+        let allocation = w.related.iter().find(|n| n.line == 2).unwrap();
+        assert_eq!(allocation.rule(), "arena.loop-allocation");
         let note = w
             .related
             .iter()
             .find(|n| n.message().contains("array operation repeats"))
             .unwrap();
+        assert_eq!(note.rule(), "arena.loop-allocation");
         let span = &note
             .presentation
             .as_ref()
@@ -80,11 +99,29 @@ fn element_expression_warnings_use_array_operations_without_statement_help() {
             &source[span.clone()],
             if operation.starts_with("out") {
                 "out"
+            } else if operation.contains("sum[") {
+                "sum"
             } else {
                 "["
             }
         );
         assert_eq!(note.line, 7);
+    }
+}
+
+#[test]
+fn allocating_call_is_shown_once_without_hiding_forwarding_calls() {
+    for value in ["q", "identity(q)"] {
+        let source = format!(
+            "struct Box {{ p: mut? i32 }}\nfn mk() -> mut i32 {{ return new (1 as i32) }}\nfn go() -> void {{\nfix outer = new Box {{ p: nil }}\nfor i in 0..<2 {{\narena {{\nfix q = mk()\nouter#p = {value}\n}}\n}}\n}}\nfn identity(p: mut i32) -> mut i32 {{ return p }}\nfn main() -> u8 {{ go()\nreturn 0 }}"
+        );
+        let d = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!((d.rule(), d.line), ("arena.store", 8));
+        note_at(&d, 7, "this call may allocate");
+        assert_eq!(d.related.iter().filter(|n| n.line == 7).count(), 1, "{d}");
+        if value != "q" {
+            note_at(&d, 8, "this call may return");
+        }
     }
 }
 
