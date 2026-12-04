@@ -250,7 +250,11 @@ fn check_statement(
             check_for(statement, context)?;
         }
 
-        Statement::Loop { condition, body } => {
+        Statement::Loop {
+            location,
+            condition,
+            body,
+        } => {
             context.bindings.program_loops_used.set(true);
             super::arrays::bounds::forget_loop_writes(body, condition.as_ref(), context.bindings);
             context
@@ -294,9 +298,11 @@ fn check_statement(
             }
             *context.bindings.array_bounds.facts.borrow_mut() =
                 super::arrays::facts::Facts::join_all(&breaks);
-            context
-                .output
-                .push(CheckedStatement::Loop { condition, body });
+            context.output.push(CheckedStatement::Loop {
+                location: *location,
+                condition,
+                body,
+            });
         }
         Statement::Break(location) | Statement::Continue(location) => {
             if context.loop_depth == 0 {
@@ -419,6 +425,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         target,
         reverse,
         body,
+        ..
     } = for_stmt.as_ref();
 
     let (checked_target, index_type, variable_type) = match target {
@@ -692,6 +699,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
     context
         .output
         .push(CheckedStatement::For(Box::new(super::ir::CheckedFor {
+            location: for_stmt.loop_location,
             index: checked_index,
             id,
             variable_type,

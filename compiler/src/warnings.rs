@@ -143,7 +143,14 @@ pub(crate) fn collect(
                 return None;
             }
             Some(Warning {
-                presentation: None,
+                presentation: (rule == "arena.loop-allocation").then(|| Box::new(crate::diagnostics::Presentation {
+                    helps: vec![crate::diagnostics::Help {
+                        message: "placing arena { ... } inside the loop to reclaim allocations on each iteration; wrapping the whole loop does not reclaim them per iteration".into(),
+                        applicability: crate::diagnostics::Applicability::Maybe,
+                        edits: Vec::new(),
+                    }],
+                    ..Default::default()
+                })),
                 related: if rule == "arena.loop-allocation" {
                     checked
                         .arena_warnings

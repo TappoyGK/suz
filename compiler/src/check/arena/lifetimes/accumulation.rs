@@ -234,9 +234,11 @@ impl Analysis {
         condition: Option<&CheckedExpression>,
         region: usize,
         arena: Option<usize>,
+        location: Location,
     ) {
         let locals = self.locals.enter();
         let iteration = self.region(region, self.regions[region].end);
+        self.regions[iteration].start = Some(location);
         let previous = self.active_loop;
         self.active_loop = previous.or(Some(iteration));
         if let Some(condition) = condition {
@@ -279,22 +281,32 @@ impl Analysis {
                     if let Some(region) = allocation.loop_region
                         && escapes.stays_in(node, region)
                     {
-                        sites
-                            .entry(allocation.site)
-                            .or_insert((&allocation.trace, self.cells[&node].region));
+                        sites.entry(allocation.site).or_insert((
+                            &allocation.trace,
+                            self.cells[&node].region,
+                            region,
+                        ));
                     }
                 }
             }
         }
         for call in &self.discarded_calls {
-            if call.loop_region.is_some() {
-                sites.entry(call.site).or_insert((&call.trace, call.region));
+            if let Some(iteration) = call.loop_region {
+                sites
+                    .entry(call.site)
+                    .or_insert((&call.trace, call.region, iteration));
             }
         }
-        sites.into_iter().map(|(site, (trace, region))| {
+        sites.into_iter().map(|(site, (trace, region, iteration))| {
             let end = self.regions[region].end;
             let origin = trace.origin();
-            (site, format!("allocation does not escape this iteration and accumulates in the current arena (allocation at {}:{}, arena ends at {}:{})", origin.line, origin.column, end.line, end.column), trace.notes())
+            let mut notes = Vec::new();
+            self.describe_region(&mut notes, region);
+            if let Some(start) = self.regions[iteration].start {
+                notes.push(start.error(ErrorKind::InvalidSource, crate::diagnostic!("arena.loop-allocation", "this loop repeats without reclaiming the allocation arena")));
+            }
+            notes.extend(trace.notes());
+            (site, format!("allocation does not escape this iteration and accumulates in the current arena (allocation at {}:{}, arena ends at {}:{})", origin.line, origin.column, end.line, end.column), notes)
         }).collect()
     }
 }

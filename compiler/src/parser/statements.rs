@@ -188,6 +188,7 @@ impl Parser<'_, '_> {
                 ))
             }
             Kind::Keyword("while" | "loop") => {
+                let location = self.location();
                 let conditional = self.token().kind == Kind::Keyword("while");
                 self.cursor += 1;
                 let condition = if conditional {
@@ -196,7 +197,11 @@ impl Parser<'_, '_> {
                     None
                 };
                 let (body, _) = self.block()?;
-                Ok(Statement::Loop { condition, body })
+                Ok(Statement::Loop {
+                    location,
+                    condition,
+                    body,
+                })
             }
             Kind::Keyword("break" | "continue") => {
                 let is_break = self.token().kind == Kind::Keyword("break");
@@ -499,6 +504,7 @@ impl Parser<'_, '_> {
 
     #[inline(never)]
     fn for_statement(&mut self) -> Result<Statement, Diagnostic> {
+        let loop_location = self.location();
         let reverse = self.token().kind == Kind::Keyword("rev");
         self.cursor += 1;
         let first_location = self.location();
@@ -578,6 +584,7 @@ impl Parser<'_, '_> {
         };
         let (body, _) = self.block()?;
         Ok(Statement::For(Box::new(crate::ast::ForStatement {
+            loop_location,
             index,
             name,
             location,

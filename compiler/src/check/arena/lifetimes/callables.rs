@@ -32,6 +32,7 @@ impl Input {
         analysis.function_id = input.function_id;
         analysis.warn_allocations = warn_allocations;
         (input.region, input.arena) = analysis.parameters(&input.parameter_metadata, input.end);
+        analysis.regions[0].start = Some(input.location);
         input.base = Some(Rc::new(analysis));
         input.statements = statements.to_vec();
         Rc::new(input)

@@ -750,13 +750,21 @@ impl Analysis {
         for (index, call) in calls.iter().enumerate() {
             let Some(summary) = summaries.get(&call.id) else {
                 // 未知の呼び出し先を「効果なし」と扱うと検査が欠落する。
-                return Err(call.location.error(
+                let mut error = call.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "arena.summary",
                         "missing lifetime summary for called function"
                     ),
-                ));
+                );
+                analysis.describe_region(&mut error.related, call.region);
+                for note in &call.notes {
+                    error.related.push(note.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("arena.call-diagnostic", "{}", note.message),
+                    ));
+                }
+                return Err(error);
             };
             // 同じ参照入力・同じ領域の呼び出しは、候補の包含解析では同じ効果になる。
             // 読み出し用の一時ノード番号ではなく、無条件コピーの代表で入力を比べる。

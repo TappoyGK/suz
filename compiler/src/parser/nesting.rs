@@ -157,7 +157,9 @@ fn statement_height(statement: &Statement) -> usize {
         | Statement::Block(body)
         | Statement::Trusted(body)
         | Statement::Objection(body) => block_height(body),
-        Statement::Loop { condition, body } => condition
+        Statement::Loop {
+            condition, body, ..
+        } => condition
             .as_ref()
             .map_or(0, |v| v.height)
             .max(block_height(body)),

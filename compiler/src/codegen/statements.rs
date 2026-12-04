@@ -182,6 +182,7 @@ pub(super) fn emit_block(
                     target,
                     reverse,
                     body,
+                    ..
                 } = for_stmt.as_ref();
                 match target {
                     crate::check::ir::CheckedForTarget::Array(start) => {

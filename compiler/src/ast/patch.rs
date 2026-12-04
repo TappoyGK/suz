@@ -116,7 +116,9 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
                 }
                 patch_statements(&mut for_stmt.body, ranges);
             }
-            Statement::Loop { condition, body } => {
+            Statement::Loop {
+                condition, body, ..
+            } => {
                 if let Some(c) = condition {
                     patch_expr(c, ranges);
                 }

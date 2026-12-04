@@ -8,6 +8,7 @@ mod accumulation;
 mod boundaries;
 mod bulk;
 mod callables;
+mod diagnostics;
 mod locals;
 mod solver;
 mod summaries;
@@ -69,6 +70,8 @@ enum Origin {
 #[derive(Clone)]
 struct Region {
     parent: Option<usize>,
+    start: Option<Location>,
+    arena: bool,
     end: Location,
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -163,6 +166,8 @@ impl Analysis {
             projections: BTreeMap::new(),
             regions: vec![Region {
                 parent: None,
+                start: None,
+                arena: true,
                 end: Location { line: 1, column: 1 },
             }],
             constraints: vec![],
@@ -195,6 +200,8 @@ impl Analysis {
         let id = self.regions.len();
         self.regions.push(Region {
             parent: Some(parent),
+            start: None,
+            arena: false,
             end,
         });
         id
@@ -536,6 +543,7 @@ impl Analysis {
                                 "its permitted lifetime ends here"
                             ),
                         ));
+                        self.describe_storage(&mut error, source.target, destination);
                         failures.record(self.call_diagnostic(index, error));
                     }
                 }
@@ -591,6 +599,7 @@ impl Analysis {
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("arena.lifetime", "its arena ends here"),
                         ));
+                        self.describe_storage(&mut error, source.root, destination);
                         failures.record(self.call_diagnostic(index, error));
                     }
                 }

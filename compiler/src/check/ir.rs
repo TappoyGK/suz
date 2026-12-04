@@ -84,6 +84,7 @@ pub(crate) enum CheckedForTarget {
 /// 型検査済みの `for`・`rev` 文。`CheckedStatement` 全体のサイズを抑えるため `Box` で保持する。
 #[derive(Clone)]
 pub(crate) struct CheckedFor {
+    pub location: Location,
     pub index: Option<(usize, Type)>,
     pub id: usize,
     pub variable_type: Type,
@@ -168,6 +169,7 @@ pub(crate) enum CheckedStatement {
         return_value: Box<CheckedExpression>,
     },
     Loop {
+        location: Location,
         condition: Option<CheckedExpression>,
         body: Vec<CheckedStatement>,
     },

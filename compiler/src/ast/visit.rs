@@ -240,7 +240,9 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         | Statement::Block(body)
         | Statement::Trusted(body)
         | Statement::Objection(body) => visitor.scope(body, None)?,
-        Statement::Loop { condition, body } => {
+        Statement::Loop {
+            condition, body, ..
+        } => {
             if let Some(condition) = condition {
                 visitor.expression(condition)?;
             }

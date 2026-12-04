@@ -127,6 +127,7 @@ impl Analysis {
                         .push((input.elem_id, self.locals.insert(input.elem_id, elem_cell)));
                 }
                 let iteration = self.region(region, self.regions[region].end);
+                self.regions[iteration].start = Some(location);
                 previous_loop = Some(self.active_loop);
                 self.active_loop = self.active_loop.or(Some(iteration));
                 eval_region = iteration;

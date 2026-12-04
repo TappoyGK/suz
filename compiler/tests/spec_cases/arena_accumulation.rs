@@ -295,7 +295,7 @@ fn long_allocation_routes_bound_each_warning_and_keep_the_allocation_site() {
         assert_eq!(found.len(), 32);
         for warning in found {
             assert!(
-                warning.related.len() <= 18,
+                warning.related.len() <= 20,
                 "depth={depth}: {:?}",
                 warning.related
             );
