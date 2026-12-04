@@ -185,6 +185,7 @@ impl Facts {
                 nonneg_locals,
                 range_locals,
                 extra,
+                lost: Self::joined_losses(paths),
                 pending_join: None,
                 bindings,
             };
@@ -196,6 +197,7 @@ impl Facts {
                 nonneg_locals,
                 range_locals,
                 extra,
+                lost: Self::joined_losses(paths),
                 pending_join: None,
                 bindings,
             };
@@ -206,6 +208,7 @@ impl Facts {
             nonneg_locals,
             range_locals,
             extra,
+            lost: Self::joined_losses(paths),
             pending_join: None,
             bindings,
         };

@@ -2,6 +2,7 @@
 //! 推移・定数加減算・合流・忘却と関連診断の由来位置を管理する。
 
 mod bindings;
+mod diagnostics;
 mod pmap;
 mod predicates;
 mod search;
@@ -105,6 +106,7 @@ impl PendingJoin {
 /// 判定済みの条件集合（疎グラフ表現）。
 #[derive(Clone, Default, Debug)]
 pub(in crate::check) struct Facts {
+    lost: PMap<(Location, PredExpr), Origins>,
     edges: PMap<(Term, Term), Edge>,
     reverse_edges: PMap<(Term, Term), Edge>,
     bindings: Rc<Bindings>,

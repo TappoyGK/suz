@@ -152,6 +152,8 @@ pub(in crate::check) fn build_exact(
             *fallback_location,
             all_axes_nonempty,
             &proof_origins,
+            &init_kind,
+            &dims,
             expr.location,
             None,
             scope,
@@ -348,6 +350,8 @@ fn check_float_or_reject(
             *fallback_location,
             all_axes_nonempty,
             &proof_origins,
+            &init_kind,
+            &dims,
             expr.location,
             Some(float_ty),
             scope,
@@ -606,6 +610,64 @@ fn restore_facts(pre_facts: Option<Option<super::facts::Facts>>, scope: &Scope) 
 
 type ExtremumHandlerResult = (Option<CheckedHandler>, Option<Range>, Option<Type>);
 
+/// 既に判定した非空条件のうち、最初の未証明の軸を診断のためだけに選ぶ。
+fn unproven_length(
+    init: &CheckedBulkInitKind,
+    dims: &[Option<ArrayIndexType>],
+    scope: &Scope,
+) -> Result<(String, Option<super::facts::PredExpr>), Diagnostic> {
+    use super::super::proof_diagnostics;
+    use super::facts::PredExpr;
+    let facts = scope.array_bounds.facts.borrow();
+    for (axis, dim) in dims.iter().enumerate() {
+        let (nonempty, value, length_axis) = match init {
+            CheckedBulkInitKind::Unindexed { inputs } => {
+                let array = inputs.iter().find_map(|input| match input {
+                    BulkInput::Array { expr, .. } => Some(expr),
+                    _ => None,
+                });
+                (
+                    unindexed_dim_range(*dim, array, axis, &facts, scope).1,
+                    array,
+                    Some(axis),
+                )
+            }
+            CheckedBulkInitKind::Axes { axes, inputs } => {
+                let info = &axes[axis];
+                let affine = info
+                    .explicit_length
+                    .as_ref()
+                    .and_then(|(_, e, _)| bounds::affine(e, scope));
+                let nonempty =
+                    axis_dim_range(*dim, info, affine.as_ref(), inputs, &facts, scope)?.1;
+                if let Some((_, value, _)) = &info.explicit_length {
+                    (nonempty, Some(value), None)
+                } else if let Some((input, dimension)) = info.inferred_from {
+                    (nonempty, Some(&inputs[input].expr), Some(dimension))
+                } else {
+                    (nonempty, None, None)
+                }
+            }
+        };
+        if nonempty {
+            continue;
+        }
+        let pred = value.and_then(bounds::pred_expr_from_checked).map(|p| {
+            if let Some(axis) = length_axis {
+                PredExpr::Len(Box::new(p), axis)
+            } else {
+                p
+            }
+        });
+        let text = pred
+            .as_ref()
+            .and_then(|p| proof_diagnostics::predicate(p, scope))
+            .unwrap_or_else(|| format!("length of reduction axis {}", axis + 1));
+        return Ok((format!("0 < {text}"), pred));
+    }
+    Ok(("0 < length of every reduction axis".into(), None))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_extremum_handler(
     kind: ArrayReductionKind,
@@ -613,20 +675,31 @@ fn check_extremum_handler(
     fallback_location: Option<Location>,
     all_axes_nonempty: bool,
     proof_origins: &[Location],
+    init_kind: &CheckedBulkInitKind,
+    dims: &[Option<ArrayIndexType>],
     location: Location,
     float_ty: Option<Type>,
     scope: &Scope,
 ) -> Result<ExtremumHandlerResult, Diagnostic> {
     let Some(handler) = fallback else {
         if !all_axes_nonempty {
-            return Err(location.error(
+            let (condition, predicate) = unproven_length(init_kind, dims, scope)?;
+            let mut error = location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "array.access-handler",
-                    "{} on a possibly empty array requires an or handler",
+                    "{} requires an or handler; cannot prove {condition}",
                     kind.name()
                 ),
-            ));
+            );
+            if let Some(predicate) = predicate {
+                super::super::proof_diagnostics::facts(&mut error, &predicate, scope);
+            }
+            crate::diagnostics::advise(
+                &mut error,
+                "an or fallback for empty input, or an if guard only if the intended behavior permits it",
+            );
+            return Err(error);
         }
         return Ok((None, None, None));
     };

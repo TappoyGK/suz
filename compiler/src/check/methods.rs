@@ -103,9 +103,9 @@ pub(super) fn call(
             ..
         } = &expr.kind
         {
-            super::arrays::bounds::forget_mutable_receiver(target, scope);
+            super::arrays::bounds::forget_mutable_receiver(target, scope, expr.location);
         }
-        super::arrays::bounds::forget_call(scope);
+        super::arrays::bounds::forget_call(scope, expr.location);
     }
     scope.type_hints.borrow_mut().clear();
     scope.float_hints.borrow_mut().clear();

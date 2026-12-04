@@ -2,6 +2,55 @@
 
 [目次と書式](../spec-cases.md)
 
+### flow-183 保持した条件を代入で失った呼び出しを説明する
+- 主根拠：`[contract.proof]`
+- 補助根拠：`[contract.expects]`
+- 結果：コンパイルエラー `[contract.expects]` 8:16
+
+`k != 0` を保持した後に `k = 0` で失効する。主診断は未証明の `n != 0`、関連診断は契約宣言、実引数 `k` との対応、保持していた条件の根拠と代入位置を示す。失敗動作を変更するガードは推測の案内とする。
+
+```suz
+@expects(n != 0)
+fn nonzero(n: i32) -> i32 { return n }
+
+fn caller(x: i32) -> i32 {
+    var k = x
+    if k != 0 {
+        k = 0
+        return nonzero(k)
+    }
+    return 0
+}
+
+fn main() -> u8 { return 0 }
+```
+
+### flow-184 代入後に条件を確認し直すと契約を満たす
+- 主根拠：`[contract.proof]`
+- 補助根拠：`[contract.expects]`
+- 結果：正常終了
+
+代入後のガードで条件を確認し直せば呼び出せる。失効履歴を診断に保持しても、現在の証明結果は変わらない。
+
+```suz
+@expects(n != 0)
+fn nonzero(n: i32) -> i32 { return n }
+
+fn caller(x: i32) -> i32 {
+    var k = x
+    if k != 0 {
+        k = 1
+        if k != 0 { return nonzero(k) }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    if caller(2) == 1 { return 0 }
+    return 1
+}
+```
+
 ### flow-123 関数の事前条件・事後条件と範囲推定の連携
 - 主根拠：`[contract.decl]`
 - 補助根拠：`[contract.expects]`、`[contract.ensures]`、`[arith.width]`、`[expr.cast-risk]`

@@ -912,7 +912,7 @@ pub(super) fn call(
         expr,
         scope,
     )?;
-    super::arrays::bounds::forget_call(scope);
+    super::arrays::bounds::forget_call(scope, expr.location);
     Ok(result)
 }
 
