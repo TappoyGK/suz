@@ -76,9 +76,15 @@ pub(super) fn finish(
         return Ok(call);
     }
     let Some(handler) = handler else {
-        return Err(location.error(
-            ErrorKind::InvalidSource,
-            crate::diagnostic!("err.must-handle", "fallible calls require an or handler"),
+        return Err(super::diagnostic_help::call(
+            location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("err.must-handle", "fallible calls require an or handler"),
+            ),
+            errors,
+            &call,
+            expr,
+            scope,
         ));
     };
     if let FailureHandler::Errors(handler) = handler {

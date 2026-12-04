@@ -2,6 +2,7 @@
 //!
 //! 利用元: 公開コンパイラAPIとCLI。表示は診断の選択・順序を変更しない。
 
+pub(crate) mod basic;
 pub(crate) mod readonly;
 mod render;
 mod source;
@@ -54,11 +55,25 @@ pub struct Presentation {
     pub helps: Vec<Help>,
 }
 
+/// 意図の選択を必要とする助言。型検査の結果や主診断位置は変えない。
+pub(crate) fn advise(error: &mut crate::Diagnostic, message: impl Into<String>) {
+    error
+        .presentation
+        .get_or_insert_with(Default::default)
+        .helps
+        .push(Help {
+            message: message.into(),
+            applicability: Applicability::Maybe,
+            edits: Vec::new(),
+        });
+}
+
 /// 診断の文面と、原文座標への変換前の表示情報。診断本体の格納サイズを増やさない。
 #[derive(Clone, Debug)]
 pub(crate) struct Message {
     text: String,
     pub pending: Option<TokenPresentation>,
+    pub expected_closer: Option<&'static str>,
 }
 
 /// スパンは同じトークン断片内の座標。各端点の行・列を使って原文へ対応付ける。
@@ -98,6 +113,7 @@ impl Message {
         Self {
             text,
             pending: None,
+            expected_closer: None,
         }
     }
 }
@@ -174,7 +190,10 @@ pub(crate) fn attach(
         }
     };
     match tokens {
-        TokenSource::Known(tokens) => lengths(tokens),
+        TokenSource::Known(tokens) => {
+            lengths(tokens);
+            basic::redundant_handlers(bytes, warnings, tokens);
+        }
         TokenSource::Rescan if last_line > 0 => {
             // 字句は行をまたがない。改行を含めて切り、最後のトークンと補間を完成させる。
             let mut line = 0;
@@ -189,6 +208,7 @@ pub(crate) fn attach(
                 && let Ok(tokens) = crate::lexer::lex(&normalized)
             {
                 lengths(&tokens);
+                basic::redundant_handlers(bytes, warnings, &tokens);
             }
         }
         TokenSource::Unavailable | TokenSource::Rescan => {}
@@ -246,6 +266,7 @@ pub(crate) fn attach(
             && presentation.primary.is_none()
             && let Some(default) = make(error.line, error.column)
         {
+            presentation.file = presentation.file.or(default.file);
             presentation.primary = default.primary;
         }
         for note in &mut error.related {
@@ -256,7 +277,15 @@ pub(crate) fn attach(
         fill(error, &presentation, &ranges);
     }
     for warning in warnings {
+        let helps = warning
+            .presentation
+            .take()
+            .map(|p| p.helps)
+            .unwrap_or_default();
         warning.presentation = presentation(warning.line, warning.column);
+        if let Some(presentation) = &mut warning.presentation {
+            presentation.helps = helps;
+        }
         for note in &mut warning.related {
             fill(note, &presentation, &ranges);
         }

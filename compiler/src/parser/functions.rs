@@ -659,10 +659,39 @@ impl Parser<'_, '_> {
         }
         let mut parameters = self.list(Self::parameter)?;
         if self.token().kind != Kind::Symbol("->") {
-            return Err(self.error(
+            let mut error = self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("fn.return-type", "function return type is required"),
-            ));
+            );
+            if name == "main"
+                && parameters.is_empty()
+                && self.type_parameters.is_empty()
+                && self.token().kind == Kind::Symbol("{")
+            {
+                use crate::diagnostics::{
+                    Applicability, Edit, Help, Presentation, SourceId, Span, TokenPresentation,
+                };
+                let at = self.token().span.start;
+                error.message.pending = Some(TokenPresentation {
+                    value: Presentation {
+                        file: Some(SourceId(0)),
+                        primary: None,
+                        helps: vec![Help {
+                            message: "add the required u8 return type to main".into(),
+                            applicability: Applicability::Certain,
+                            edits: vec![Edit {
+                                span: Span {
+                                    file: SourceId(0),
+                                    range: at..at,
+                                },
+                                replacement: "-> u8 ".into(),
+                            }],
+                        }],
+                    },
+                    positions: [(at, self.location())].into_iter().collect(),
+                });
+            }
+            return Err(error);
         }
         self.cursor += 1;
         let result = self.parse_type()?;

@@ -778,9 +778,13 @@ pub(super) fn read_or_text(
                 value: Box::new(super::functions::return_value(value, scope)?),
                 location: *location,
             }),
-            None => Err(expr.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("array.access-handler", "array access requires or"),
+            None => Err(super::diagnostic_help::array(
+                expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.access-handler", "array access requires or"),
+                ),
+                &result,
+                scope,
             )),
             _ => Err(expr.location.error(
                 ErrorKind::InvalidSource,

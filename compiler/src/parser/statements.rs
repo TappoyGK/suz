@@ -440,10 +440,12 @@ impl Parser<'_, '_> {
         let mut statements = Vec::new();
         while self.token().kind != Kind::Symbol("}") {
             if self.token().kind == Kind::End {
-                return Err(self.error(
+                let mut error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("syntax.grammar", "expected '}}' to close the block"),
-                ));
+                );
+                error.message.expected_closer = Some("}");
+                return Err(error);
             }
             statements.push(self.statement()?);
             match self.token().kind {
@@ -475,13 +477,17 @@ impl Parser<'_, '_> {
                     ));
                 }
                 _ => {
-                    return Err(self.error(
+                    let mut error = self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "src.statement-end",
                             "expected a newline or '}}' after the statement"
                         ),
-                    ));
+                    );
+                    if self.token().kind == Kind::End {
+                        error.message.expected_closer = Some("}");
+                    }
+                    return Err(error);
                 }
             }
         }

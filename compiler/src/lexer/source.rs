@@ -24,6 +24,18 @@ pub(crate) type Fragments<'s> = Table<Vec<super::Token<'s>>>;
 pub(crate) type Templates<'s> = Table<Vec<super::templates::Segment<'s>>>;
 
 impl Lexed<'_> {
+    /// 構文エラーの位置を含む最も内側の補間断片。通常の解析経路では呼ばない。
+    pub(crate) fn diagnostic_tokens(&self, at: (usize, usize)) -> &[super::Token<'_>] {
+        self.fragments
+            .entries
+            .iter()
+            .filter(|(_, tokens)| {
+                tokens.first().is_some_and(|t| (t.line, t.column) <= at)
+                    && tokens.last().is_some_and(|t| at <= (t.line, t.column))
+            })
+            .max_by_key(|(start, _)| start)
+            .map_or(&self.tokens, |(_, tokens)| tokens)
+    }
     pub(crate) fn visit_tokens(&self, visitor: &mut impl FnMut(&super::Token<'_>)) {
         for token in &self.tokens {
             visitor(token);

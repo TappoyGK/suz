@@ -241,12 +241,17 @@ pub(super) fn cast(
             Value::Cast(Box::new(operand))
         }
         None => {
-            return Err(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "expr.cast-handler",
-                    "conversion involving a C integer type requires or"
+            return Err(super::diagnostic_help::cast(
+                location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "expr.cast-handler",
+                        "conversion involving a C integer type requires or"
+                    ),
                 ),
+                operand.ty,
+                target,
+                scope,
             ));
         }
     };

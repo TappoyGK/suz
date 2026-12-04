@@ -235,7 +235,7 @@ impl Parser<'_, '_> {
                 message: if certain {
                     if assignment { "use . for intermediate accesses and # for the final write target" }
                     else { "insert . before each array index or slice" }
-                } else { "using .[...] to read or #[...] to write if this is array access, or fn name[Type] for a function value with type arguments" }.into(),
+                } else { "using .[...] to read or #[...] to write if this is array access; for a generic function, use fn name[Type] for a function value, or add (...) to call it" }.into(),
                 applicability: if certain { Applicability::Certain } else { Applicability::Maybe },
                 edits,
             }],

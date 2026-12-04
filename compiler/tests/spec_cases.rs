@@ -36,6 +36,8 @@ mod array_reduction;
 mod array_soa;
 #[path = "spec_cases/arrays.rs"]
 mod arrays;
+#[path = "spec_cases/basic_diagnostics.rs"]
+mod basic_diagnostics;
 #[path = "spec_cases/batch.rs"]
 mod batch;
 #[path = "spec_cases/c_build.rs"]

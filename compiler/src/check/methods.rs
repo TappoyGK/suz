@@ -202,6 +202,7 @@ pub(super) fn receiver(
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     let mut value = expression::expression(target, None, scope)?;
+    let receiver_type = value.ty;
     if value.ty.pointee().is_some() {
         value = super::arena::deref(value, target.location)?;
     }
@@ -215,24 +216,34 @@ pub(super) fn receiver(
         }
         match indirect_pointer(&value.value) {
             Some(ty) if ty.is_readonly_pointer() => {
-                return Err(target.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "method.write-target",
-                        "cannot call a # method through a readonly pointer"
+                return Err(super::diagnostic_help::receiver(
+                    target.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "method.write-target",
+                            "cannot call a # method through a readonly pointer"
+                        ),
                     ),
+                    target,
+                    receiver_type,
+                    scope,
                 ));
             }
             Some(_) => {}
             None => {
                 let binding = path(target).and_then(|(name, _)| scope.locals.get(name));
                 if !binding.is_some_and(|binding| binding.mutable) {
-                    return Err(target.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "method.write-target",
-                            "a # method requires a writable variable, field or pointee"
+                    return Err(super::diagnostic_help::receiver(
+                        target.location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "method.write-target",
+                                "a # method requires a writable variable, field or pointee"
+                            ),
                         ),
+                        target,
+                        receiver_type,
+                        scope,
                     ));
                 }
                 binding.unwrap().assigned.set(true);
