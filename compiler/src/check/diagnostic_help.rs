@@ -12,20 +12,35 @@ pub(super) fn array(
     scope: &Scope,
 ) -> Diagnostic {
     use super::ir::Value;
-    fn walk(value: &super::ir::CheckedExpression, error: &mut Diagnostic) {
+    fn walk(
+        value: &super::ir::CheckedExpression,
+        error: &mut Diagnostic,
+        scope: &Scope,
+        conditions: &mut Vec<String>,
+    ) {
         match &value.value {
-            Value::ArrayRead { address, .. } => walk(address, error),
+            Value::ArrayRead { address, .. } => walk(address, error, scope, conditions),
             Value::ArrayElement { target, indices } => {
-                walk(target, error);
-                for (axis, (_, location, proven)) in indices.iter().enumerate() {
+                walk(target, error, scope, conditions);
+                for (axis, (index, location, proven)) in indices.iter().enumerate() {
                     if !proven {
+                        let condition = super::proof_diagnostics::array_condition(
+                            target,
+                            Some(index),
+                            None,
+                            true,
+                            axis,
+                            scope,
+                            if conditions.is_empty() {
+                                Some(&mut *error)
+                            } else {
+                                None
+                            },
+                        );
+                        conditions.push(condition.clone());
                         error.related.push(location.error(
                             ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "array.access-handler",
-                                "cannot prove 0 <= index < length of axis {}",
-                                axis + 1
-                            ),
+                            crate::diagnostic!("array.access-handler", "cannot prove {condition}"),
                         ));
                     }
                 }
@@ -35,28 +50,48 @@ pub(super) fn array(
                 proven,
                 index,
                 location,
+                start,
+                end,
                 ..
             } => {
-                walk(target, error);
+                walk(target, error, scope, conditions);
                 if !proven {
+                    let condition = super::proof_diagnostics::array_condition(
+                        target,
+                        start.as_deref(),
+                        end.as_deref(),
+                        *index,
+                        0,
+                        scope,
+                        if conditions.is_empty() {
+                            Some(&mut *error)
+                        } else {
+                            None
+                        },
+                    );
+                    conditions.push(condition.clone());
                     error.related.push(location.error(
                         ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "array.access-handler",
-                            "cannot prove {}",
-                            if *index {
-                                "0 <= index < length of the first axis"
-                            } else {
-                                "0 <= start <= end <= length of the first axis"
-                            }
-                        ),
+                        crate::diagnostic!("array.access-handler", "cannot prove {condition}"),
                     ));
                 }
             }
             _ => {}
         }
     }
-    walk(value, &mut error);
+    let mut conditions = Vec::new();
+    walk(value, &mut error, scope, &mut conditions);
+    if let Some(condition) = conditions.first() {
+        let mut primary = Diagnostic::new(
+            error.kind,
+            error.line,
+            error.column,
+            "array.access-handler",
+            format!("array access requires or; cannot prove {condition}"),
+        );
+        primary.related = error.related;
+        error = primary;
+    }
     crate::diagnostics::advise(
         &mut error,
         format!(

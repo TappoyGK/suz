@@ -191,7 +191,7 @@ pub(super) fn check(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_shared();
+        .change_at(bulk.location, |facts| facts.forget_shared());
     context
         .output
         .push(CheckedStatement::ArrayAxisBulkWrite(Box::new(

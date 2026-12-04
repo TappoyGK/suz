@@ -226,7 +226,7 @@ pub(in crate::check) fn check(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_shared();
+        .change_at(bulk.location, |facts| facts.forget_shared());
     context
         .output
         .push(CheckedStatement::ArrayBulkWrite(Box::new(
@@ -443,7 +443,7 @@ pub(in crate::check) fn check_mask(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_shared();
+        .change_at(location, |facts| facts.forget_shared());
     context
         .output
         .push(CheckedStatement::ArrayBulkWrite(Box::new(

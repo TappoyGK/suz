@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Binding {
-    value: Affine,
-    origins: Origins,
+    pub(super) value: Affine,
+    pub(super) origins: Origins,
 }
 
 #[derive(Clone, Default, Debug)]

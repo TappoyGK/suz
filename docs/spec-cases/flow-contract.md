@@ -853,6 +853,55 @@ fn main() -> u8 {
 }
 ```
 
+### flow-183 覚えていた条件を代入で忘れた呼び出しを説明する
+- 主根拠：`[contract.proof-diagnostic]`
+- 補助根拠：`[contract.expects]`
+- 結果：コンパイルエラー `[contract.expects]` 8:16
+
+`k != 0` を覚えた後に `k = 0` でその条件を忘れる。主診断は未証明の `n != 0`、関連診断は契約宣言、実引数 `k` との対応、覚えていた条件の根拠と代入位置を示す。失敗動作を変更するガードは推測の案内とする。
+
+```suz
+@expects(n != 0)
+fn nonzero(n: i32) -> i32 { return n }
+
+fn caller(x: i32) -> i32 {
+    var k = x
+    if k != 0 {
+        k = 0
+        return nonzero(k)
+    }
+    return 0
+}
+
+fn main() -> u8 { return 0 }
+```
+
+### flow-184 代入後に条件を確認し直すと契約を満たす
+- 主根拠：`[contract.proof-diagnostic]`
+- 補助根拠：`[contract.expects]`
+- 結果：正常終了
+
+代入後のガードで条件を確認し直せば呼び出せる。忘れた条件の記録を診断に使っても、現在の証明結果は変わらない。
+
+```suz
+@expects(n != 0)
+fn nonzero(n: i32) -> i32 { return n }
+
+fn caller(x: i32) -> i32 {
+    var k = x
+    if k != 0 {
+        k = 1
+        if k != 0 { return nonzero(k) }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    if caller(2) == 1 { return 0 }
+    return 1
+}
+```
+
 ### flow-146 契約を持つ関数を関数値にすると拒否する
 - 主根拠：`[contract.fn-value]`
 - 結果：コンパイルエラー `[contract.fn-value]` 7:13

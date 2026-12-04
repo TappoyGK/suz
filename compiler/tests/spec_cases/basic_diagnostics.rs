@@ -437,7 +437,7 @@ fn missing_handlers_report_error_types_cast_ranges_and_unproven_bounds() {
         diagnostic
             .related
             .iter()
-            .any(|n| n.message().contains("0 <= index < length")),
+            .any(|n| n.message().contains("0 <= i < len a")),
         "{diagnostic:?}"
     );
     let source = "fn main() -> u8 { var n: u8 = 1\nn += 1\nreturn n }";
