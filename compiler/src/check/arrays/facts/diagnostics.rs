@@ -206,11 +206,26 @@ impl Facts {
     }
 
     pub(super) fn joined_losses(paths: &[Facts]) -> PMap<(Location, PredExpr), Origins> {
-        let mut out = PMap::default();
-        for path in paths {
-            path.resolved().lost.for_each(&mut |key, origins| {
-                out = out.insert(key.clone(), origins.clone());
-            });
+        if !crate::check::proof_diagnostics::tracing() {
+            return PMap::default();
+        }
+        let Some((first, rest)) = paths.split_first() else {
+            return PMap::default();
+        };
+        let mut out = first.resolved().lost.clone();
+        for path in rest {
+            let lost = &path.resolved().lost;
+            if out.ptr_eq(lost) {
+                continue;
+            }
+            let mut changed = std::collections::BTreeSet::new();
+            out.diff_keys(lost, &mut changed);
+            for key in changed {
+                // 片方だけの記録は残し、同じキーの根拠は従来どおり後の経路を使う。
+                if let Some(origins) = lost.get(&key) {
+                    out = out.insert(key, origins.clone());
+                }
+            }
         }
         out
     }
@@ -219,6 +234,48 @@ impl Facts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joined_losses_preserve_full_union_and_shared_history() {
+        let paths = crate::check::proof_diagnostics::with_trace(|| {
+            let at = Location { line: 1, column: 1 };
+            let mut common = Facts::default();
+            for id in 0..1000 {
+                common.lost = common
+                    .lost
+                    .insert((at, PredExpr::Local(id)), Origins::One(at));
+            }
+            let shared = Facts::joined_losses(&[common.clone(), common.clone()]);
+            assert!(shared.ptr_eq(&common.lost));
+            let mut left = common.clone();
+            let mut right = common.clone();
+            left.lost = left
+                .lost
+                .insert((at, PredExpr::Local(1000)), Origins::One(at));
+            let later = Location { line: 2, column: 1 };
+            right.lost = right
+                .lost
+                .insert((at, PredExpr::Local(1001)), Origins::One(later));
+            right.lost = right
+                .lost
+                .insert((at, PredExpr::Local(0)), Origins::One(later));
+            let paths = vec![left, common, right];
+            let mut expected = std::collections::BTreeMap::new();
+            for path in &paths {
+                path.lost.for_each(&mut |key, origins| {
+                    expected.insert(key.clone(), origins.to_vec());
+                });
+            }
+            let mut actual = std::collections::BTreeMap::new();
+            Facts::joined_losses(&paths).for_each(&mut |key, origins| {
+                actual.insert(key.clone(), origins.to_vec());
+            });
+            assert_eq!(actual, expected);
+            assert!(Facts::joined_losses(&[]).is_empty());
+            paths
+        });
+        assert!(Facts::joined_losses(&paths).is_empty());
+    }
 
     #[test]
     fn differential_losses_match_full_comparison_and_skip_shared_roots() {

@@ -160,6 +160,43 @@ fn joined_loss_is_path_qualified_and_reestablished_guard_succeeds() {
 }
 
 #[test]
+fn successive_branch_losses_keep_each_condition_and_location_once() {
+    for count in [1, 8, 32] {
+        let mut source = String::from(
+            "fn g() -> i32 { return 0 }\n@expects(n > 0)\nfn h(n: i32) -> i32 { return n }\nfn caller(n: i32) -> i32 {\n",
+        );
+        for k in 0..count {
+            source.push_str(&format!("var x{k}: i32 = n + {k}\n"));
+        }
+        for k in 0..count {
+            source.push_str(&format!("if n > {k} {{ x{k} = g() }}\n"));
+        }
+        source.push_str("return h(n)\n}\nfn main() -> u8 { return 0 }");
+        let d = error(&source, "contract.expects");
+        let losses: Vec<_> = d
+            .related
+            .iter()
+            .filter(|n| n.message().contains("invalidated"))
+            .collect();
+        assert_eq!(losses.len(), count, "{d}");
+        for k in 0..count {
+            let expected = if k == 0 {
+                "n == x0".to_string()
+            } else {
+                format!("x{k} == (n + {k})")
+            };
+            assert!(
+                losses.iter().any(|note| note.line == 5 + count + k
+                    && note
+                        .message()
+                        .contains(&format!(": {expected} [contract.proof-diagnostic]"))),
+                "missing {expected}: {d}"
+            );
+        }
+    }
+}
+
+#[test]
 fn reestablished_assignment_equalities_are_not_reported_as_lost() {
     for guard in ["x != 0", "k != 0"] {
         let source = format!(
