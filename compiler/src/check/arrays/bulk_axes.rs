@@ -196,6 +196,7 @@ pub(super) fn check(
         .output
         .push(CheckedStatement::ArrayAxisBulkWrite(Box::new(
             CheckedAxisBulkWrite {
+                iteration_location: bulk.target.location,
                 target,
                 axes: checked_axes,
                 inputs: lowered_inputs,

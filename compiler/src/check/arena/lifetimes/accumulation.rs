@@ -267,7 +267,7 @@ impl Analysis {
             .min_by_key(Trace::origin)
     }
 
-    pub(super) fn loop_warnings(&self) -> Vec<(Location, String, Vec<Diagnostic>)> {
+    pub(super) fn loop_warnings(&self) -> Vec<crate::check::ir::ArenaWarning> {
         let has_allocations = self
             .allocations
             .values()
@@ -302,11 +302,19 @@ impl Analysis {
             let origin = trace.origin();
             let mut notes = Vec::new();
             self.describe_region(&mut notes, region);
+            let expression = self.regions[iteration].expression_iteration;
             if let Some(start) = self.regions[iteration].start {
-                notes.push(start.error(ErrorKind::InvalidSource, crate::diagnostic!("arena.loop-allocation", "this loop repeats without reclaiming the allocation arena")));
+                notes.push(start.error(ErrorKind::InvalidSource, crate::diagnostic!("arena.loop-allocation", "{}", if expression {
+                    "this array operation repeats its element expression without reclaiming the allocation arena"
+                } else { "this loop repeats without reclaiming the allocation arena" })));
             }
             notes.extend(trace.notes());
-            (site, format!("allocation does not escape this iteration and accumulates in the current arena (allocation at {}:{}, arena ends at {}:{})", origin.line, origin.column, end.line, end.column), notes)
+            let lifetime = if region == 0 {
+                "current arena shown at the function declaration".to_string()
+            } else {
+                format!("arena ends at {}:{}", end.line, end.column)
+            };
+            crate::check::ir::ArenaWarning { location: site, message: format!("allocation does not escape this iteration and accumulates in the current arena (allocation at {}:{}, {lifetime})", origin.line, origin.column), related: notes, suggest_inner_arena: !expression }
         }).collect()
     }
 }

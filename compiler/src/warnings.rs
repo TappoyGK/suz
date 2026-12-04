@@ -76,11 +76,14 @@ pub(crate) fn collect(
             true,
         )
     }));
-    candidates.extend(
-        checked.arena_warnings.iter().map(|(location, message, _)| {
-            (*location, "arena.loop-allocation", message.clone(), true)
-        }),
-    );
+    candidates.extend(checked.arena_warnings.iter().map(|warning| {
+        (
+            warning.location,
+            "arena.loop-allocation",
+            warning.message.clone(),
+            true,
+        )
+    }));
     candidates.extend(checked.array_handler_warnings.iter().map(|(location, _)| {
         (
             *location,
@@ -143,7 +146,7 @@ pub(crate) fn collect(
                 return None;
             }
             Some(Warning {
-                presentation: (rule == "arena.loop-allocation").then(|| Box::new(crate::diagnostics::Presentation {
+                presentation: (rule == "arena.loop-allocation" && checked.arena_warnings.binary_search_by_key(&location, |warning| warning.location).is_ok_and(|index| checked.arena_warnings[index].suggest_inner_arena)).then(|| Box::new(crate::diagnostics::Presentation {
                     helps: vec![crate::diagnostics::Help {
                         message: "placing arena { ... } inside the loop to reclaim allocations on each iteration; wrapping the whole loop does not reclaim them per iteration".into(),
                         applicability: crate::diagnostics::Applicability::Maybe,
@@ -154,8 +157,8 @@ pub(crate) fn collect(
                 related: if rule == "arena.loop-allocation" {
                     checked
                         .arena_warnings
-                        .binary_search_by_key(&location, |warning| warning.0)
-                        .map(|index| checked.arena_warnings[index].2.clone())
+                        .binary_search_by_key(&location, |warning| warning.location)
+                        .map(|index| checked.arena_warnings[index].related.clone())
                         .unwrap_or_default()
                 } else if rule == "array.redundant-handler" {
                     checked

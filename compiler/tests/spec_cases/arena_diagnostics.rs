@@ -11,6 +11,84 @@ fn note_at(d: &suz::Diagnostic, line: usize, text: &str) {
 }
 
 #[test]
+fn multiple_reference_origins_are_qualified_and_returning_calls_are_shown() {
+    let source = "fn choose(flag: bool) -> u8 {\nvar saved: mut? i32 = nil\narena {\nvar p = new (1 as i32)\nif flag {\np = new (2 as i32)\n}\nsaved = p\n}\nreturn 0\n}\nfn main() -> u8 { return choose(true) }";
+    let d = suz::compile(source.as_bytes()).unwrap_err();
+    assert_eq!((d.rule(), d.line), ("arena.store", 8), "{d}");
+    note_at(&d, 4, "one possible referenced object");
+    let source = "struct Box { p: mut? i32 }\nfn choose(flag: bool, x: mut i32, y: mut i32) -> mut i32 {\nif flag { return x }\nreturn y\n}\nfn go(flag: bool) -> void {\nfix outer = new Box { p: nil }\narena {\nfix q = new (1 as i32)\nfix r = new (2 as i32)\nouter#p = choose(flag, q, r)\n}\n}\nfn main() -> u8 { return 0 }";
+    for source in [
+        source.to_string(),
+        source.replace(
+            "outer#p = choose(flag, q, r)",
+            "fix picked = choose(flag, q, r)\nouter#p = picked",
+        ),
+    ] {
+        let d = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(d.rule(), "arena.store", "{d}");
+        note_at(&d, 9, "one possible referenced object");
+        note_at(&d, 11, "this call may return");
+        assert!(
+            d.related.iter().all(|n| n.rule() != "arena.lifetime"),
+            "{d}"
+        );
+    }
+}
+
+#[test]
+fn borrowed_current_arena_does_not_end_at_the_function_return() {
+    let source = "fn work() -> void {\nfor i in 0..<2 {\nfix p = new (1 as i32)\n}\n}\nfn main() -> u8 {\narena { work() }\nreturn 0 }";
+    let warnings = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+    let w = warnings.iter().find(|w| w.line == 3).unwrap();
+    assert!(!w.message().contains("arena ends"), "{w:?}");
+    assert!(
+        w.related
+            .iter()
+            .any(|n| n.line == 1 && n.message().contains("current allocation arena")),
+        "{w:?}"
+    );
+    assert!(!w.related.iter().any(|n| n.line == 5), "{w:?}");
+}
+
+#[test]
+fn element_expression_warnings_use_array_operations_without_statement_help() {
+    for operation in ["out#[y, x] = f(x)", "fix generated = new #[x: 2 => f(x)]"] {
+        let source = format!(
+            "fn f(x: len_t) -> f32 {{\nfix p = new (1 as i32)\nreturn 0.0\n}}\nfn main() -> u8 {{\nfix out = new #[0.0 as f32; 2, 3]\n{operation}\nreturn 0 }}"
+        );
+        let warnings = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+        let w = warnings
+            .iter()
+            .find(|w| w.rule() == "arena.loop-allocation")
+            .unwrap();
+        assert!(w.presentation.as_ref().unwrap().helps.is_empty(), "{w:?}");
+        let note = w
+            .related
+            .iter()
+            .find(|n| n.message().contains("array operation repeats"))
+            .unwrap();
+        let span = &note
+            .presentation
+            .as_ref()
+            .unwrap()
+            .primary
+            .as_ref()
+            .unwrap()
+            .span
+            .range;
+        assert_eq!(
+            &source[span.clone()],
+            if operation.starts_with("out") {
+                "out"
+            } else {
+                "["
+            }
+        );
+        assert_eq!(note.line, 7);
+    }
+}
+
+#[test]
 fn storage_notes_use_the_object_instead_of_its_inner_alias() {
     for rhs in ["new (1 as i32)", "make()"] {
         let source = format!(
@@ -68,6 +146,16 @@ fn return_notes_compare_inner_allocation_with_the_callers_lifetime() {
     note_at(&d, 3, "object is allocated");
     note_at(&d, 2, "allocation arena starts");
     note_at(&d, 1, "returned reference must remain valid in the caller");
+    assert_eq!(
+        d.related
+            .iter()
+            .filter(|n| n.line == 1
+                && (n.message().contains("must remain valid")
+                    || n.message().contains("destination requires")))
+            .count(),
+        1,
+        "{d}"
+    );
     let source = "fn bad(flag: bool) -> mut? i32 {\nif flag { return nil }\narena { return new (1 as i32) }\n}\nfn main() -> u8 { return 0 }";
     let d = suz::compile(source.as_bytes()).unwrap_err();
     assert_eq!(d.rule(), "arena.store", "{d}");

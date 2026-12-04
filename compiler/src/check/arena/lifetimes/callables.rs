@@ -242,7 +242,7 @@ pub(in crate::check) fn check_program(
     external: std::ops::Range<usize>,
     externs: &[crate::ast::ExternFunction],
     warn_allocations: bool,
-) -> Result<Vec<(Location, String, Vec<Diagnostic>)>, Diagnostic> {
+) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
     if functions.iter().all(|function| function.lifetime.is_none()) {
         return Ok(Vec::new());
     }
@@ -389,7 +389,7 @@ pub(in crate::check) fn check_program(
         });
     }
     warnings.extend(summaries::check_program(&mut checked)?);
-    warnings.sort_by_key(|warning| warning.0);
-    warnings.dedup_by_key(|warning| warning.0);
+    warnings.sort_by_key(|warning| warning.location);
+    warnings.dedup_by_key(|warning| warning.location);
     Ok(warnings)
 }

@@ -17,6 +17,14 @@ pub(crate) struct ArrayMetadata {
     pub dim_offsets: Vec<i128>,
 }
 
+/// 反復中の確保位置と、文のarenaを置ける反復かどうかを保持する。
+pub(crate) struct ArenaWarning {
+    pub location: Location,
+    pub message: String,
+    pub related: Vec<crate::Diagnostic>,
+    pub suggest_inner_arena: bool,
+}
+
 /// [`crate::ast::Program`] の意味検査結果。
 /// 型・名前を解決した関数、入口の関数番号、文字列定数と診断候補を保持する。
 /// 型宣言はASTの表現を共有し、関数は必要な汎用型の具体化も含めてC生成へ渡す。
@@ -29,7 +37,7 @@ pub(crate) struct CheckedProgram {
     pub division_warnings: Vec<Location>,
     pub float_sat_nan_warnings: Vec<Location>,
     /// 反復の外へ残らず、外側のArenaへ蓄積する確保。
-    pub arena_warnings: Vec<(Location, String, Vec<crate::Diagnostic>)>,
+    pub arena_warnings: Vec<ArenaWarning>,
     /// 保証済みの配列アクセスに付いた不要なorハンドラの警告候補。
     pub array_handler_warnings: Vec<(Location, Vec<crate::Diagnostic>)>,
     /// 定数として決まる比較の位置と結果。
@@ -252,6 +260,7 @@ pub(crate) enum BulkInput {
 /// 軸束縛による多次元配列の一括書き込みの検査済みIR。
 #[derive(Clone)]
 pub(crate) struct CheckedAxisBulkWrite {
+    pub iteration_location: Location,
     pub target: CheckedExpression,
     /// 左辺の軸変数（外側から内側）。
     pub axes: Vec<CheckedBulkAxis>,

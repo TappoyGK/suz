@@ -692,7 +692,8 @@ impl Analysis {
                             .push((input.elem_id, self.locals.insert(input.elem_id, elem_cell)));
                     }
                     let iteration = self.region(region, self.regions[region].end);
-                    self.regions[iteration].start = Some(bulk.location);
+                    self.regions[iteration].start = Some(bulk.iteration_location);
+                    self.regions[iteration].expression_iteration = true;
                     let previous_loop = self.active_loop;
                     self.active_loop = previous_loop.or(Some(iteration));
                     for axis in &bulk.axes {

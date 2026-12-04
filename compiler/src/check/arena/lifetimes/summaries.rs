@@ -933,7 +933,7 @@ fn infer_checked(
 /// 全具体化の要約を収束させて呼び出しを検査し、C生成には不要な解析本体を取り除く。
 pub(in crate::check) fn check_program(
     functions: &mut [CheckedFunction],
-) -> Result<Vec<(Location, String, Vec<Diagnostic>)>, Diagnostic> {
+) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
     let mut bodies = BTreeMap::new();
     let mut ready = BTreeMap::new();
     for function in functions {
@@ -963,8 +963,8 @@ pub(in crate::check) fn check_program(
         failures.accept(analysis.validate(&constraints));
     }
     failures.finish()?;
-    warnings.sort_by_key(|warning| warning.0);
-    warnings.dedup_by_key(|warning| warning.0);
+    warnings.sort_by_key(|warning| warning.location);
+    warnings.dedup_by_key(|warning| warning.location);
     Ok(warnings)
 }
 

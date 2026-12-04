@@ -72,6 +72,7 @@ struct Region {
     parent: Option<usize>,
     start: Option<Location>,
     arena: bool,
+    expression_iteration: bool,
     end: Location,
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -168,6 +169,7 @@ impl Analysis {
                 parent: None,
                 start: None,
                 arena: true,
+                expression_iteration: false,
                 end: Location { line: 1, column: 1 },
             }],
             constraints: vec![],
@@ -202,6 +204,7 @@ impl Analysis {
             parent: Some(parent),
             start: None,
             arena: false,
+            expression_iteration: false,
             end,
         });
         id
@@ -497,6 +500,7 @@ impl Analysis {
         if self.root_references_only() {
             return failures.finish();
         }
+        let mut selected = None;
         for (index, constraint) in constraints.iter().enumerate() {
             let Constraint::Store(place, src, location) = constraint else {
                 continue;
@@ -531,20 +535,16 @@ impl Analysis {
                         ) {
                             continue;
                         }
-                        let message = crate::diagnostic!(
-                            "arena.return-lifetime",
-                            "returned reference cannot be stored beyond its permitted lifetime"
-                        );
-                        let mut error = location.error(ErrorKind::InvalidSource, message);
-                        error.related.push(self.regions[limit].end.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "arena.lifetime",
-                                "its permitted lifetime ends here"
-                            ),
-                        ));
-                        self.describe_storage(&mut error, source.target, destination);
-                        failures.record(self.call_diagnostic(index, error));
+                        diagnostics::Violation {
+                            index,
+                            source: *source,
+                            destination,
+                            location: *location,
+                            value: *src,
+                            limit: Some(limit),
+                            proven,
+                        }
+                        .select(&mut selected);
                     }
                 }
             }
@@ -565,45 +565,24 @@ impl Analysis {
                         self.cells[&destination].region,
                     ) && !matches!(self.cells[&source.target].origin, Origin::Permanent)
                     {
-                        let lifetime = self.cells[&source.target].region;
-                        let source = &self.cells[&source.target];
-                        let mut error = location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "arena.store",
-                                "{}{}",
-                                if proven {
-                                    "proven lifetime violation: reference outlives its arena"
-                                } else {
-                                    "reference may outlive its arena"
-                                },
-                                self.member_path(destination)
-                            ),
-                        );
-                        error.related.push(source.location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "arena.lifetime",
-                                "{}",
-                                match source.origin {
-                                    Origin::Permanent =>
-                                        unreachable!("permanent text always outlives storage"),
-                                    Origin::Allocation => "referenced object is allocated here",
-                                    Origin::Call => "this call may allocate the referenced object",
-                                    Origin::Parameter =>
-                                        "referenced object comes from this parameter",
-                                }
-                            ),
-                        ));
-                        error.related.push(self.regions[lifetime].end.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("arena.lifetime", "its arena ends here"),
-                        ));
-                        self.describe_storage(&mut error, source.root, destination);
-                        failures.record(self.call_diagnostic(index, error));
+                        diagnostics::Violation {
+                            index,
+                            source,
+                            destination,
+                            location: *location,
+                            value: *src,
+                            limit: None,
+                            proven,
+                        }
+                        .select(&mut selected);
                     }
                 }
             }
+        }
+        if let Some(selected) = selected
+            && !failures.precedes(selected.location)
+        {
+            failures.record(self.storage_diagnostic(&selected, constraints));
         }
         failures.finish()
     }
