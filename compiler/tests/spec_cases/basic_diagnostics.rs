@@ -105,7 +105,7 @@ fn missing_list_closers_are_distinguished_from_missing_commas_and_operators() {
         "fn main() -> u8 {\nfix s = \"((\"\nfix v = g@(1, (2 + 3)\nreturn 0\n}",
         "fn main() -> u8 {\nfix a = .@[1, 2\nreturn 0\n}",
         "fn main() -> u8 {\nfix a = .@[.[1, 2], .[3, 4]\nreturn 0\n}",
-        "fn main() -> u8 {\nfix p = Point @{ x: 1\nreturn 0\n}",
+        "fn main() -> u8 {\nfix p = Point @{ x: 1\nreturn 0",
         "fn main() -> u8 { fix v = g@(1, (2 + 3)",
         "fn main() -> u8 { fix a = .@[1, 2",
         "fn main() -> u8 { fix p = Point @{ x: 1",
@@ -172,6 +172,68 @@ fn missing_list_closers_are_distinguished_from_missing_commas_and_operators() {
     let diagnostic = error(source, "syntax.grammar");
     assert_eq!(diagnostic.related.len(), 1);
     assert_eq!(diagnostic.related[0].column, 30);
+}
+
+#[test]
+fn later_closing_delimiters_suppress_missing_closer_notes() {
+    for (body, rule) in [
+        (
+            "fn main() -> u8 { fix v = g(\n1\n2\n)\nreturn 0 }",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 { fix v = .[\n1\n2\n]\nreturn 0 }",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 { fix v = Point {\nx: 1\ny: 2\n}\nreturn 0 }",
+            "src.list-comma",
+        ),
+        (
+            "fn g(\nx: i32\ny: i32\n) -> i32 { return x }",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 { fix v = (1\n2)\nreturn 0 }",
+            "syntax.grammar",
+        ),
+        ("fn pick(a: .[i32; _\n_]) -> void {}", "src.list-comma"),
+        (
+            "fn main() -> u8 { fix v = g(\n(1 + 2)\ng(3, 4)\n)\nreturn 0 }",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 { fix v = .[\n.[1, 2]\n.[3, 4]\n]\nreturn 0 }",
+            "src.trailing-comma",
+        ),
+        // 後ろの}を本体用と推測し、構造体の閉じ忘れと断定しない。
+        (
+            "fn main() -> u8 { fix p = Point { x: 1\nreturn 0\n}",
+            "src.list-comma",
+        ),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let source =
+                format!("struct Point {{ x: i32, y: i32 }}\n{body}").replace('\n', newline);
+            let diagnostic = error(&source, rule);
+            assert!(diagnostic.related.is_empty(), "{source}\n{diagnostic:?}");
+            assert!(
+                diagnostic.presentation.as_ref().unwrap().helps.is_empty(),
+                "{source}\n{diagnostic:?}"
+            );
+        }
+    }
+    // 後続の文字列・コメントにある閉じ記号や、内側の呼び出しの閉じ記号は対応相手ではない。
+    for tail in [
+        "return \" ) \"\n}",
+        "// )\nreturn 0\n}",
+        "fix x = h(2)\nreturn 0\n}",
+    ] {
+        let source = format!("fn main() -> u8 {{ fix v = g(1\n{tail}");
+        let diagnostic = error(&source, "src.list-comma");
+        assert_eq!(diagnostic.related.len(), 1, "{source}\n{diagnostic:?}");
+        assert_eq!(diagnostic.related[0].column, 28);
+    }
 }
 
 #[test]

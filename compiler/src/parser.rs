@@ -164,13 +164,7 @@ impl<'a, 's> Parser<'a, 's> {
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("syntax.grammar", "expected '{text}'"),
             );
-            // 括弧内で改行トークンが省略されても、物理行の変化は閉じ忘れの手掛かりになる。
-            // 同じ行の通常トークンは演算子などの欠落かもしれないため、開き位置を補足しない。
-            if matches!(kind, Kind::Symbol(")" | "]" | "}"))
-                && (self.token().kind.is_newline()
-                    || self.cursor > 0 && self.token().line != self.tokens[self.cursor - 1].line
-                    || matches!(self.token().kind, Kind::End | Kind::Symbol(")" | "]" | "}")))
-            {
+            if matches!(kind, Kind::Symbol(")" | "]" | "}")) {
                 error.message.expected_closer = Some(text);
             }
             return Err(error);

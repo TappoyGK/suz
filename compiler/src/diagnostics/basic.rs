@@ -89,32 +89,50 @@ pub(crate) fn syntax(error: &mut Diagnostic, tokens: &Lexed<'_>) {
         _ => "{",
     };
     let at = (error.line, error.column);
+    let tokens = tokens.diagnostic_tokens(at);
     let mut stack = Vec::new();
-    for token in tokens
-        .diagnostic_tokens(at)
+    for (index, token) in tokens
         .iter()
-        .take_while(|t| (t.line, t.column) < at)
+        .enumerate()
+        .take_while(|(_, t)| (t.line, t.column) < at)
     {
         match token.kind {
-            Kind::Symbol("(" | "[" | "{") => stack.push(token),
+            Kind::Symbol("(" | "[" | "{") => stack.push(index),
             Kind::Symbol(close @ (")" | "]" | "}")) => {
                 let open = match close {
                     ")" => "(",
                     "]" => "[",
                     _ => "{",
                 };
-                if stack.last().is_some_and(|t| t.kind == Kind::Symbol(open)) {
+                if stack
+                    .last()
+                    .is_some_and(|&i| tokens[i].kind == Kind::Symbol(open))
+                {
                     stack.pop();
                 }
             }
             _ => {}
         }
     }
-    if let Some(open) = stack
+    if let Some(&index) = stack
         .iter()
         .rev()
-        .find(|t| t.kind == Kind::Symbol(expected_open))
+        .find(|&&i| tokens[i].kind == Kind::Symbol(expected_open))
     {
+        // エラー位置より後で閉じるリスト・式は、コンマや演算子の欠落かもしれない。
+        // 同種の区切りの入れ子を数え、文字列・コメント内の記号は字句として扱わない。
+        let mut depth = 0;
+        for token in &tokens[index..] {
+            if token.kind == Kind::Symbol(expected_open) {
+                depth += 1;
+            } else if token.kind == Kind::Symbol(close) {
+                depth -= 1;
+                if depth == 0 {
+                    return;
+                }
+            }
+        }
+        let open = &tokens[index];
         let Kind::Symbol(symbol) = open.kind else {
             unreachable!()
         };
