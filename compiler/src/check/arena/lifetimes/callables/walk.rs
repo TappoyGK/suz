@@ -705,7 +705,9 @@ impl Walk<'_> {
                         self.statements(body);
                     }
                 }
-                CheckedStatement::Loop { condition, body } => {
+                CheckedStatement::Loop {
+                    condition, body, ..
+                } => {
                     if let Some(c) = condition {
                         self.expr(c);
                     }

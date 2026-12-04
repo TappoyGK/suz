@@ -750,13 +750,21 @@ impl Analysis {
         for (index, call) in calls.iter().enumerate() {
             let Some(summary) = summaries.get(&call.id) else {
                 // 未知の呼び出し先を「効果なし」と扱うと検査が欠落する。
-                return Err(call.location.error(
+                let mut error = call.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "arena.summary",
                         "missing lifetime summary for called function"
                     ),
-                ));
+                );
+                analysis.describe_region(&mut error.related, call.region);
+                for note in &call.notes {
+                    error.related.push(note.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("arena.call-diagnostic", "{}", note.message),
+                    ));
+                }
+                return Err(error);
             };
             // 同じ参照入力・同じ領域の呼び出しは、候補の包含解析では同じ効果になる。
             // 読み出し用の一時ノード番号ではなく、無条件コピーの代表で入力を比べる。
@@ -925,7 +933,7 @@ fn infer_checked(
 /// 全具体化の要約を収束させて呼び出しを検査し、C生成には不要な解析本体を取り除く。
 pub(in crate::check) fn check_program(
     functions: &mut [CheckedFunction],
-) -> Result<Vec<(Location, String, Vec<Diagnostic>)>, Diagnostic> {
+) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
     let mut bodies = BTreeMap::new();
     let mut ready = BTreeMap::new();
     for function in functions {
@@ -955,8 +963,8 @@ pub(in crate::check) fn check_program(
         failures.accept(analysis.validate(&constraints));
     }
     failures.finish()?;
-    warnings.sort_by_key(|warning| warning.0);
-    warnings.dedup_by_key(|warning| warning.0);
+    warnings.sort_by_key(|warning| warning.location);
+    warnings.dedup_by_key(|warning| warning.location);
     Ok(warnings)
 }
 

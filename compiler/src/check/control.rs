@@ -291,7 +291,9 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
             Statement::Return(value) | Statement::Fail(value) | Statement::Recover(value) => {
                 visit(value, false, in_value)?
             }
-            Statement::Loop { condition, body } => {
+            Statement::Loop {
+                condition, body, ..
+            } => {
                 if let Some(condition) = condition {
                     visit(condition, false, in_value)?;
                 }
@@ -621,7 +623,9 @@ pub(super) fn stops(statements: &[Statement]) -> bool {
             level: crate::ast::LogLevel::Panic,
             ..
         } => true,
-        Statement::Loop { condition, body } => {
+        Statement::Loop {
+            condition, body, ..
+        } => {
             condition
                 .as_ref()
                 .is_none_or(|e| matches!(e.kind, ExpressionKind::Bool(true)))

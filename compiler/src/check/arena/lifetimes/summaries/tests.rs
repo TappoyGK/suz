@@ -260,12 +260,31 @@ fn two_calls_do_not_exchange_their_actual_arguments() {
 fn missing_callee_is_an_error_not_an_empty_effect() {
     let mut caller = body(0);
     let result = caller.node();
-    caller.direct_calls.push(call(99, vec![], result, 0));
+    let mut missing = call(99, vec![], result, 0);
+    let candidate = Location { line: 2, column: 1 };
+    missing.notes.insert(CallNote {
+        location: candidate,
+        message: "possible call target: missing".into(),
+    });
+    caller.direct_calls.push(missing);
     let error = match infer(&BTreeMap::from([(0, Rc::new(caller))])) {
         Ok(_) => panic!("unknown callee was accepted"),
         Err(error) => error,
     };
     assert_eq!(error.rule_id, "arena.summary");
+    assert!(
+        error
+            .related
+            .iter()
+            .any(|n| n.line == candidate.line
+                && n.message().contains("possible call target: missing"))
+    );
+    assert!(
+        !error
+            .related
+            .iter()
+            .any(|n| n.message().contains("object is allocated"))
+    );
 }
 
 #[test]

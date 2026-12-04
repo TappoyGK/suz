@@ -4,6 +4,8 @@ mod allows;
 mod arena;
 #[path = "spec_cases/arena_accumulation.rs"]
 mod arena_accumulation;
+#[path = "spec_cases/arena_diagnostics.rs"]
+mod arena_diagnostics;
 #[path = "spec_cases/arena_functions.rs"]
 mod arena_functions;
 #[path = "spec_cases/arena_fuzz.rs"]

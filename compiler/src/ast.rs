@@ -238,6 +238,7 @@ pub(crate) enum ForTarget {
 /// `for`・`rev` 文。`Statement` 全体のサイズを抑えるため `Box` で保持する。
 #[derive(Clone)]
 pub(crate) struct ForStatement {
+    pub loop_location: Location,
     pub index: Option<(String, Location)>,
     pub name: String,
     pub location: Location,
@@ -284,6 +285,7 @@ pub(crate) enum Statement {
     },
     For(Box<ForStatement>),
     Loop {
+        location: Location,
         condition: Option<Expression>,
         body: Vec<Statement>,
     },

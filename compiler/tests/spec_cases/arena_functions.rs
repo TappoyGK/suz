@@ -259,7 +259,21 @@ fn arena_function_cannot_return_or_store_inner_references() {
             error.to_string().contains("[arena.store]"),
             "{body}: {error}"
         );
-        assert_eq!(error.related.len(), 2, "{error}");
+        assert!(
+            error
+                .related
+                .iter()
+                .any(|n| n.message().contains("allocation arena starts")),
+            "{error}"
+        );
+        assert!(
+            error
+                .related
+                .iter()
+                .any(|n| n.message().contains("destination")
+                    || n.message().contains("returned reference")),
+            "{error}"
+        );
     }
 }
 

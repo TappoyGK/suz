@@ -92,7 +92,27 @@ fn objection_never_removes_proven_lifetime_violations() {
             error.message().contains("proven lifetime violation"),
             "{operation}: {error}"
         );
-        assert_eq!(error.related.len(), 2);
+        assert!(
+            error
+                .related
+                .iter()
+                .any(|n| n.message().contains("object is allocated")),
+            "{error}"
+        );
+        assert!(
+            error
+                .related
+                .iter()
+                .any(|n| n.message().contains("its arena ends")),
+            "{error}"
+        );
+        assert!(
+            error
+                .related
+                .iter()
+                .any(|n| n.message().contains("destination storage")),
+            "{error}"
+        );
     }
     let source = b"fn bad() -> mut? i32 { arena { objection [claim] { return new (1 as i32) } } }\nfn main() -> u8 { return 0 }";
     assert!(

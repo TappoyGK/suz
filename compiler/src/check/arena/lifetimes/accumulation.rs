@@ -65,14 +65,14 @@ impl Trace {
                 notes.push(step.site.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
-                        "arena.call-diagnostic",
+                        "arena.loop-allocation",
                         "{} intermediate allocation calls omitted",
                         step.depth.saturating_sub(1)
                     ),
                 ));
                 notes.push(step.origin.error(
                     ErrorKind::InvalidSource,
-                    crate::diagnostic!("arena.call-diagnostic", "the object is allocated here"),
+                    crate::diagnostic!("arena.loop-allocation", "the object is allocated here"),
                 ));
                 break;
             }
@@ -83,7 +83,7 @@ impl Trace {
                     step.site.error(
                         ErrorKind::InvalidSource,
                         crate::DiagnosticMessage {
-                            rule: "arena.call-diagnostic",
+                            rule: "arena.loop-allocation",
                             text: if step.next.is_some() {
                                 "this call leads to the allocation"
                             } else {
@@ -98,7 +98,7 @@ impl Trace {
                 notes.push(note.location.error(
                     ErrorKind::InvalidSource,
                     crate::DiagnosticMessage {
-                        rule: "arena.call-diagnostic",
+                        rule: "arena.loop-allocation",
                         text: note.message.clone(),
                     },
                 ));
@@ -234,9 +234,11 @@ impl Analysis {
         condition: Option<&CheckedExpression>,
         region: usize,
         arena: Option<usize>,
+        location: Location,
     ) {
         let locals = self.locals.enter();
         let iteration = self.region(region, self.regions[region].end);
+        self.regions[iteration].start = Some(location);
         let previous = self.active_loop;
         self.active_loop = previous.or(Some(iteration));
         if let Some(condition) = condition {
@@ -265,7 +267,7 @@ impl Analysis {
             .min_by_key(Trace::origin)
     }
 
-    pub(super) fn loop_warnings(&self) -> Vec<(Location, String, Vec<Diagnostic>)> {
+    pub(super) fn loop_warnings(&self) -> Vec<crate::check::ir::ArenaWarning> {
         let has_allocations = self
             .allocations
             .values()
@@ -279,22 +281,40 @@ impl Analysis {
                     if let Some(region) = allocation.loop_region
                         && escapes.stays_in(node, region)
                     {
-                        sites
-                            .entry(allocation.site)
-                            .or_insert((&allocation.trace, self.cells[&node].region));
+                        sites.entry(allocation.site).or_insert((
+                            &allocation.trace,
+                            self.cells[&node].region,
+                            region,
+                        ));
                     }
                 }
             }
         }
         for call in &self.discarded_calls {
-            if call.loop_region.is_some() {
-                sites.entry(call.site).or_insert((&call.trace, call.region));
+            if let Some(iteration) = call.loop_region {
+                sites
+                    .entry(call.site)
+                    .or_insert((&call.trace, call.region, iteration));
             }
         }
-        sites.into_iter().map(|(site, (trace, region))| {
+        sites.into_iter().map(|(site, (trace, region, iteration))| {
             let end = self.regions[region].end;
             let origin = trace.origin();
-            (site, format!("allocation does not escape this iteration and accumulates in the current arena (allocation at {}:{}, arena ends at {}:{})", origin.line, origin.column, end.line, end.column), trace.notes())
+            let mut notes = Vec::new();
+            self.describe_region(&mut notes, region);
+            let expression = self.regions[iteration].expression_iteration;
+            if let Some(start) = self.regions[iteration].start {
+                notes.push(start.error(ErrorKind::InvalidSource, crate::diagnostic!("arena.loop-allocation", "{}", if expression {
+                    "this array operation repeats its element expression without reclaiming the allocation arena"
+                } else { "this loop repeats without reclaiming the allocation arena" })));
+            }
+            notes.extend(trace.notes());
+            let lifetime = if region == 0 {
+                "current arena shown at the function declaration".to_string()
+            } else {
+                format!("arena ends at {}:{}", end.line, end.column)
+            };
+            crate::check::ir::ArenaWarning { location: site, message: format!("allocation does not escape this iteration and accumulates in the current arena (allocation at {}:{}, {lifetime})", origin.line, origin.column), related: notes, suggest_inner_arena: !expression }
         }).collect()
     }
 }

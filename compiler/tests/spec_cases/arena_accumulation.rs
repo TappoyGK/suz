@@ -218,6 +218,13 @@ fn allocation_routes_preserve_forwarding_and_callable_candidates() {
         let found = warnings(extra, body);
         assert_eq!(found.len(), 1);
         let notes = &found[0].related;
+        assert!(
+            notes.iter().all(|note| matches!(
+                note.rule(),
+                "arena.loop-allocation" | "arena.lifetime-diagnostic"
+            )),
+            "{notes:?}"
+        );
         for line in [2, 3, 4] {
             assert!(
                 notes.iter().any(|note| note.line == line),
@@ -295,7 +302,15 @@ fn long_allocation_routes_bound_each_warning_and_keep_the_allocation_site() {
         assert_eq!(found.len(), 32);
         for warning in found {
             assert!(
-                warning.related.len() <= 18,
+                warning.related.iter().all(|note| matches!(
+                    note.rule(),
+                    "arena.loop-allocation" | "arena.lifetime-diagnostic"
+                )),
+                "{:?}",
+                warning.related
+            );
+            assert!(
+                warning.related.len() <= 20,
                 "depth={depth}: {:?}",
                 warning.related
             );
