@@ -40,7 +40,7 @@ pub struct Diagnostic {
     pub line: usize,
     pub column: usize,
     // 表示情報を追加しても再帰検査のResultを大きくしない。文面は生成後に変更しない。
-    message: Box<str>,
+    message: Box<diagnostics::Message>,
     rule_id: String,
     // 不正な入力の手前まで字句を読む際、切断点を本物のEOFとして診断しない。
     incomplete_input: bool,
@@ -71,7 +71,11 @@ impl Diagnostic {
             kind,
             line,
             column,
-            message: format!("{} [{}]", message.into(), rule_id).into_boxed_str(),
+            message: Box::new(diagnostics::Message::new(format!(
+                "{} [{}]",
+                message.into(),
+                rule_id
+            ))),
             rule_id,
             incomplete_input: false,
         }
@@ -333,6 +337,9 @@ fn analyze(
         let warnings = warnings::collect(&checked, &program.allows, options)?;
         Ok((checked, warnings))
     })();
+    if let Err(error) = &mut result {
+        diagnostics::readonly::enrich(&program, error, bytes);
+    }
     // 診断用の再走査と、検査が終わったASTの保持期間を重ねない。
     drop(program);
     match &mut result {

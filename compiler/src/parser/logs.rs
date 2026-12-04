@@ -145,6 +145,7 @@ impl Parser<'_, '_> {
                         restricted_condition: self.restricted_condition,
                         cursor: 0,
                         in_value: self.in_value,
+                        statement_start: None,
                         depth: self.depth,
                         limit_location: self.limit_location,
                     };

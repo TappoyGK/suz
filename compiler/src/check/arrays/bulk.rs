@@ -47,10 +47,10 @@ pub(in crate::check) fn check(
         ));
     }
     if target.ty.is_readonly_array() {
-        return Err(bulk.location.error(
+        return Err(bulk.access_location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
-                "array.write",
+                "array.readonly",
                 "cannot write through a readonly array reference"
             ),
         ));
@@ -265,13 +265,16 @@ pub(in crate::check) fn is_mask_expr(expr: &Expression, scope: &Scope) -> bool {
 
 /// マスク付き一括書き込み（`out#[条件] = 式`、`out#[条件] += 式`）を検査する。
 pub(in crate::check) fn check_mask(
-    base: &Expression,
+    access: &Expression,
     mask_expr: &Expression,
     value: &Expression,
     operator: Option<AssignmentOperator>,
     location: Location,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
+    let ExpressionKind::Slice { target: base, .. } = &access.kind else {
+        unreachable!()
+    };
     if matches!(operator, Some(AssignmentOperator::Append)) {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -314,10 +317,10 @@ pub(in crate::check) fn check_mask(
         ));
     }
     if target.ty.is_readonly_array() {
-        return Err(location.error(
+        return Err(access.location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
-                "array.write",
+                "array.readonly",
                 "cannot write through a readonly array reference"
             ),
         ));

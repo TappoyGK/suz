@@ -56,6 +56,7 @@ fn parser<'a, 's>(
         restricted_condition: false,
         cursor: 0,
         in_value: false,
+        statement_start: None,
         depth: 0,
         limit_location: None,
     }

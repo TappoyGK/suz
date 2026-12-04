@@ -827,3 +827,64 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### array-153 配列への書き込みには開き角括弧の前に#を書く
+- 主根拠：`[array.access-marker]`
+- 補助根拠：`[array.write]`
+- 結果：コンパイルエラー `[array.write]` 3:9
+
+文末の問題ではなく、`nums#[0] = 9` への記号挿入を案内する。配列自体は書き込み可能なので、記号を補えば受理される（array-003）。
+
+```suz
+fn main() -> u8 {
+    fix nums = new #[1, 2, 3]
+    nums[0] = 9
+    return 0
+}
+```
+
+### array-154 配列からの読み取りには開き角括弧の前に.を書く
+- 主根拠：`[array.access-marker]`
+- 補助根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:21
+
+`nums.[0]` への記号挿入を案内する。読み取り専用の配列でも、読み取りは認められる。
+
+```suz
+fn main() -> u8 {
+    fix nums = new .[1, 2, 3]
+    fix value = nums[0]
+    return 0
+}
+```
+
+### array-155 入れ子の途中は読み取りで最後の添字だけが書き込み
+- 主根拠：`[array.access-marker]`
+- 補助根拠：`[array.write]`
+- 結果：コンパイルエラー `[array.write]` 3:9
+
+`grid.[0]#[1] = 9` を1つの修正案として示す。途中の添字にも `#` を付ける案にはしない。
+
+```suz
+fn main() -> u8 {
+    fix grid = new #[[1, 2], [3, 4]]
+    grid[0][1] = 9
+    return 0
+}
+```
+
+### array-156 型注釈で読み取り専用にした参照からは書き込めない
+- 主根拠：`[array.readonly]`
+- 補助根拠：`[array.readonly-conversion]`
+- 結果：コンパイルエラー `[array.readonly]` 4:10
+
+原因の関連位置は `nums` の型注釈である。元の生成式はすでに書き込み可能なので、`new #[...]` への変更は案内しない。生成式を直接読み取り専用にする例はarray-013。
+
+```suz
+fn main() -> u8 {
+    fix writable = new #[1, 2, 3]
+    fix nums: .[i64] = writable
+    nums#[0] = 9
+    return 0
+}
+```

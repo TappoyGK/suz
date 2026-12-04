@@ -319,6 +319,7 @@ pub(crate) enum Statement {
 /// 1次元配列への一括書き込み文（`out#[] = 式`、`out#[s:e] = 式`、複合代入）。
 #[derive(Clone)]
 pub(crate) struct ArrayBulkWrite {
+    pub access_location: Location,
     pub target: Expression,
     pub selector: BulkSelector,
     pub value: Expression,

@@ -80,6 +80,13 @@ impl Parser<'_, '_> {
 
     pub(super) fn statement(&mut self) -> Result<Statement, Diagnostic> {
         let start = self.location();
+        let previous = self.statement_start.replace(start);
+        let result = self.statement_at_start(start);
+        self.statement_start = previous;
+        result
+    }
+
+    fn statement_at_start(&mut self, start: Location) -> Result<Statement, Diagnostic> {
         let statement = if matches!(self.token().kind, Kind::Keyword("fail" | "recover")) {
             self.error_value_statement()?
         } else if self.token().kind == Kind::Keyword("ignore") {
