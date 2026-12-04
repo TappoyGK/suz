@@ -64,6 +64,8 @@ impl Facts {
         n: usize,
         adj: &[Vec<(usize, Edge)>],
     ) -> Vec<Option<Edge>> {
+        #[cfg(test)]
+        tests::SEARCH_RUNS.set(tests::SEARCH_RUNS.get() + 1);
         let mut dist: Vec<Option<Edge>> = vec![None; n];
         let mut in_queue = vec![false; n];
         let mut relax_count = vec![0usize; n];
@@ -234,26 +236,15 @@ impl Facts {
             return joined;
         }
         // 差分のある辺の端点について、全経路の最短距離の上限を取る。
-        let mut sources: BTreeSet<Term> = BTreeSet::new();
-        for (u, _) in &changed_pairs {
-            sources.insert(u.clone());
-        }
         let graphs: Vec<_> = resolved.iter().map(|f| f.adjacency()).collect();
         let mut dist_cache: Vec<BTreeMap<Term, Vec<Option<Edge>>>> =
             vec![BTreeMap::new(); resolved.len()];
-        for src in &sources {
-            for (idx, (terms, adj)) in graphs.iter().enumerate() {
-                if let Ok(si) = terms.binary_search(src) {
-                    dist_cache[idx].insert(src.clone(), Self::shortest_from(si, terms.len(), adj));
-                }
-            }
-        }
         for (u, v) in &changed_pairs {
             let mut max_bound: Option<i128> = None;
             let mut origins = Origins::Empty;
             let mut all_have = true;
-            for (idx, (terms, _)) in graphs.iter().enumerate() {
-                let Some(dist) = dist_cache[idx].get(u) else {
+            for (idx, (terms, adj)) in graphs.iter().enumerate() {
+                let Ok(ui) = terms.binary_search(u) else {
                     all_have = false;
                     break;
                 };
@@ -261,6 +252,11 @@ impl Facts {
                     all_have = false;
                     break;
                 };
+                // 先行経路で導けない辺のために、後続経路の探索まで先に実行しない。
+                // 同じ始点の探索結果は、この合流内でのみ再利用する。
+                let dist = dist_cache[idx]
+                    .entry(u.clone())
+                    .or_insert_with(|| Self::shortest_from(ui, terms.len(), adj));
                 let Some(edge) = &dist[vi] else {
                     all_have = false;
                     break;

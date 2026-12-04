@@ -106,6 +106,10 @@ impl Facts {
             || (self.is_implicit_nonneg(&term).then_some(0), None),
             |(lo, hi)| (Some(lo), Some(hi)),
         );
+        // 型から移す制約がなければ、代表の上下限を調べても追加する辺はない。
+        if lo.is_none() && hi.is_none() {
+            return;
+        }
         let (known_lo, known_hi) = self.proven_bounds(&term);
         if let Some(lo) = lo
             && known_lo.is_none_or(|known| known < lo)
