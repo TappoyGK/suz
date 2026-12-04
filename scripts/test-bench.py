@@ -146,7 +146,7 @@ class CorpusTests(unittest.TestCase):
         for key in ['CFLAGS', 'CPPFLAGS', 'LDFLAGS', 'SUZ_CFLAGS']:
             env.pop(key, None)
         with tempfile.TemporaryDirectory() as temporary:
-            cases = bench.inputs([1, 8], Path(temporary) / 'inputs', None)
+            cases = bench.inputs([1, 32, 128], Path(temporary) / 'inputs', None)
             for case in cases:
                 with self.subTest(case=case['id']):
                     for metric in ('check', 'emit-c', 'build-O0'):
