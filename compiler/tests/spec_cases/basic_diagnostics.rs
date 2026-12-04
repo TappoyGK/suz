@@ -100,6 +100,81 @@ fn unmatched_delimiters_point_to_the_opening_token() {
 }
 
 #[test]
+fn missing_list_closers_are_distinguished_from_missing_commas_and_operators() {
+    for marked in [
+        "fn main() -> u8 {\nfix s = \"((\"\nfix v = g@(1, (2 + 3)\nreturn 0\n}",
+        "fn main() -> u8 {\nfix a = .@[1, 2\nreturn 0\n}",
+        "fn main() -> u8 {\nfix a = .@[.[1, 2], .[3, 4]\nreturn 0\n}",
+        "fn main() -> u8 {\nfix p = Point @{ x: 1\nreturn 0\n}",
+        "fn main() -> u8 { fix v = g@(1, (2 + 3)",
+        "fn main() -> u8 { fix a = .@[1, 2",
+        "fn main() -> u8 { fix p = Point @{ x: 1",
+        "fn pick(a: .@[i32; _\n) -> void {}",
+        "fn pick(a: .@[i32; _",
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let marked =
+                format!("struct Point {{ x: i32, y: i32 }}\n{marked}").replace('\n', newline);
+            let offset = marked.find('@').unwrap();
+            let source = marked.replace('@', "");
+            let diagnostic = error(&source, "src.list-comma");
+            let note = diagnostic.related.first().expect("opening delimiter note");
+            assert_eq!(
+                note.presentation
+                    .as_ref()
+                    .unwrap()
+                    .primary
+                    .as_ref()
+                    .unwrap()
+                    .span
+                    .range,
+                offset..offset + 1,
+                "{source}\n{diagnostic:?}"
+            );
+            assert!(
+                diagnostic
+                    .presentation
+                    .unwrap()
+                    .helps
+                    .iter()
+                    .all(|h| h.edits.is_empty())
+            );
+        }
+    }
+    for (source, rule) in [
+        (
+            "fn main() -> u8 { fix v = g(1 2)\nreturn 0 }",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 { fix a = .[1 2]\nreturn 0 }",
+            "src.list-comma",
+        ),
+        (
+            "fn main() -> u8 { fix p = Point { x: 1 y: 2 }\nreturn 0 }",
+            "src.list-comma",
+        ),
+        ("fn pick(a: .[i32; _ _]) -> void {}", "src.list-comma"),
+        (
+            "fn main() -> u8 { fix x = ((1 + 2) 3)\nreturn 0 }",
+            "syntax.grammar",
+        ),
+        (
+            "fn main() -> u8 { fix x = a.[1 2]\nreturn 0 }",
+            "syntax.grammar",
+        ),
+    ] {
+        let source = format!("struct Point {{ x: i32, y: i32 }}\n{source}");
+        let diagnostic = error(&source, rule);
+        assert!(diagnostic.related.is_empty(), "{source}\n{diagnostic:?}");
+    }
+    let source = "fn main() -> u8 { fix a = a.[(1]\nreturn 0 }";
+    let diagnostic = error(source, "syntax.grammar");
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(diagnostic.related[0].column, 30);
+}
+
+#[test]
 fn receiver_diagnostics_distinguish_bindings_and_accept_mut_temporary_pointers() {
     let prefix = "struct Counter { value: i32 }\nfn Counter#add(n: i32) -> void { self#value += n }\nfn make() -> mut Counter { return new Counter { value: 0 } }\n";
     for (body, word) in [

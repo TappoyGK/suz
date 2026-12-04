@@ -125,10 +125,16 @@ impl Parser<'_, '_> {
                         break;
                     }
                     if !comma {
-                        return Err(parser.error(
+                        let mut error = parser.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("src.list-comma", "array dimensions require commas"),
-                        ));
+                        );
+                        if parser.token().line != parser.tokens[parser.cursor - 1].line
+                            || parser.token().kind == Kind::End
+                        {
+                            error.message.expected_closer = Some("]");
+                        }
+                        return Err(error);
                     }
                 }
             }
@@ -424,10 +430,16 @@ impl Parser<'_, '_> {
                         break;
                     }
                     if !comma {
-                        return Err(parser.error(
+                        let mut error = parser.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("src.list-comma", "array items require commas"),
-                        ));
+                        );
+                        if parser.token().line != parser.tokens[parser.cursor - 1].line
+                            || parser.token().kind == Kind::End
+                        {
+                            error.message.expected_closer = Some("]");
+                        }
+                        return Err(error);
                     }
                     if repeated {
                         lengths.push(parser.expression()?);

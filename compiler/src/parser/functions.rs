@@ -98,10 +98,14 @@ impl Parser<'_, '_> {
                 return Ok(items);
             }
             if !comma {
-                self.failures.record_syntax(self.error(
+                let mut error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("src.list-comma", "list elements require commas"),
-                ));
+                );
+                if self.token().line != end_line || self.token().kind == Kind::End {
+                    error.message.expected_closer = Some(closing);
+                }
+                self.failures.record_syntax(error);
             }
         }
     }

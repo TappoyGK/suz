@@ -117,13 +117,13 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | 分野 | ID接頭辞 | 対応する仕様 | 件数 |
 |---|---|---|---:|
 | [字句](spec-cases/lex.md) | `lex` | 第3章・付録A | 44 |
-| [プログラムの構造](spec-cases/prog.md) | `prog` | 第4章 | 20 |
+| [プログラムの構造](spec-cases/prog.md) | `prog` | 第4章 | 19 |
 | [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 69 |
 | [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 59 |
 | [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[添字の型（列挙型・値域制限型）の配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 147 |
 | [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 29 |
 | [式（算術・変換・キャスト）](spec-cases/expr-arith.md)・[演算子・比較連鎖・値ブロック・制御](spec-cases/expr-ops.md) | `expr` | 第7・9章 | 84 |
-| [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第8・11・12章 | 173 |
+| [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第8・11・12章 | 174 |
 | [エラー型と失敗する関数](spec-cases/errors.md) | `err` | 第8章 | 10 |
 | [作業領域とポインタ](spec-cases/arena.md) | `arena` | 第5・9・11章 | 26 |
 | [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 22 |
