@@ -27,6 +27,8 @@ impl Bindings {
     }
 
     fn remove(&mut self, id: usize) -> Option<Binding> {
+        #[cfg(test)]
+        tests::REMOVALS.set(tests::REMOVALS.get() + 1);
         let binding = self.names.get(&id)?.clone();
         self.names = self.names.remove(&id);
         self.representatives = self
@@ -106,6 +108,10 @@ impl Facts {
             || (self.is_implicit_nonneg(&term).then_some(0), None),
             |(lo, hi)| (Some(lo), Some(hi)),
         );
+        // 型から移す制約がなければ、代表の上下限を調べても追加する辺はない。
+        if lo.is_none() && hi.is_none() {
+            return;
+        }
         let (known_lo, known_hi) = self.proven_bounds(&term);
         if let Some(lo) = lo
             && known_lo.is_none_or(|known| known < lo)
@@ -125,6 +131,11 @@ impl Facts {
         let Some(binding) = Rc::make_mut(&mut self.bindings).remove(id) else {
             return;
         };
+        self.add_binding_edges(id, binding);
+    }
+
+    /// 束縛表を変更せず、等式の両方向の辺を元の根拠とともに追加する。
+    fn add_binding_edges(&mut self, id: usize, binding: Binding) {
         self.add_raw_diff(
             Term::Local(id),
             binding.value.term.clone(),
@@ -289,10 +300,18 @@ impl Facts {
                 );
             } else {
                 Rc::make_mut(&mut common).remove(id);
-                for path in &mut paths {
-                    path.materialize_binding(id);
+                for (path, record) in paths.iter_mut().zip(records) {
+                    if let Some(binding) = record {
+                        path.add_binding_edges(id, binding);
+                    }
                 }
             }
+        }
+        // 各経路の束縛は、この後は隣接表で値域付きの名前を除外するためだけに使う。
+        // 非共通の等式は既に辺へ戻したので、名前の集合が同じ共通表を共有できる。
+        // 捨てる経路ごとに永続木の削除・複製を行わない。
+        for path in &mut paths {
+            path.bindings = common.clone();
         }
         (paths, common)
     }
@@ -330,3 +349,7 @@ impl Facts {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "bindings_tests.rs"]
+mod tests;

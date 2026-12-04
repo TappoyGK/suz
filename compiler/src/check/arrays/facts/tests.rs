@@ -1,5 +1,162 @@
 use super::*;
 
+thread_local! {
+    pub(super) static BOUNDS_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static SEARCH_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn unrestricted_binding_skips_bounds_queries_but_retains_offset_and_origins() {
+    let mut facts = Facts::default();
+    facts.add_diff(Term::Local(0), Term::Zero, 20, Origins::One(loc(10)));
+    let before = BOUNDS_QUERIES.get();
+    for id in 1..=32 {
+        facts.record_binding(
+            id,
+            Affine::term(Term::Local(id - 1)).shifted(1).unwrap(),
+            loc(id + 20),
+        );
+    }
+    assert_eq!(BOUNDS_QUERIES.get(), before);
+    assert_eq!(facts.proven_bounds(&Term::Local(32)).1, Some(52));
+    let proof = facts
+        .proves_le(&Affine::term(Term::Local(32)), &Affine::constant(52))
+        .unwrap();
+    assert_eq!(
+        proof,
+        std::iter::once(loc(10))
+            .chain((21..=52).map(loc))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn restricted_bindings_still_transfer_bounds_to_representatives() {
+    let mut facts = Facts::default();
+    facts.mark_range(1, -4, 9);
+    let before = BOUNDS_QUERIES.get();
+    facts.record_binding(1, Affine::term(Term::Local(0)).shifted(2).unwrap(), loc(1));
+    assert!(BOUNDS_QUERIES.get() > before);
+    assert_eq!(facts.proven_bounds(&Term::Local(0)), (Some(-6), Some(7)));
+    facts.mark_nonneg(3);
+    facts.record_binding(3, Affine::term(Term::Local(2)).shifted(-1).unwrap(), loc(2));
+    assert_eq!(facts.proven_bounds(&Term::Local(2)).0, Some(1));
+}
+
+#[test]
+fn join_skips_unreachable_later_paths_and_reuses_each_source() {
+    let mut first = Facts::default();
+    first.add_diff(Term::Local(1), Term::Local(2), 1, Origins::One(loc(1)));
+    first.add_diff(Term::Local(1), Term::Local(3), 2, Origins::One(loc(2)));
+    let mut second = Facts::default();
+    second.add_diff(Term::Local(1), Term::Local(2), 3, Origins::One(loc(3)));
+    second.add_diff(Term::Local(1), Term::Local(3), 4, Origins::One(loc(4)));
+    // この逆方向の辺は最初の経路では導けず、2経路目の始点2は探索不要。
+    second.add_diff(Term::Local(2), Term::Local(1), 5, Origins::One(loc(5)));
+    let before = SEARCH_RUNS.get();
+    let joined = Facts::join_all_eager(&[first, second]);
+    assert_eq!(SEARCH_RUNS.get() - before, 3);
+    assert_eq!(
+        joined
+            .get_edge(&Term::Local(1), &Term::Local(2))
+            .unwrap()
+            .bound,
+        3
+    );
+    assert_eq!(
+        joined
+            .get_edge(&Term::Local(1), &Term::Local(3))
+            .unwrap()
+            .origins
+            .to_vec(),
+        vec![loc(2), loc(4)]
+    );
+    assert!(joined.get_edge(&Term::Local(2), &Term::Local(1)).is_none());
+}
+
+/// 変更前と同じく全始点を先に探索する。テスト入力は束縛表を持たないグラフに限定する。
+fn eager_join_edges(paths: &[Facts]) -> BTreeMap<(Term, Term), (i128, Vec<Location>)> {
+    let mut pairs = std::collections::BTreeSet::new();
+    for path in paths {
+        assert!(path.bindings.names.is_empty());
+        path.edges.for_each(&mut |pair, _| {
+            pairs.insert(pair.clone());
+        });
+    }
+    let graphs: Vec<_> = paths.iter().map(Facts::adjacency).collect();
+    let distances: Vec<Vec<_>> = graphs
+        .iter()
+        .map(|(terms, adj)| {
+            (0..terms.len())
+                .map(|i| Facts::shortest_from(i, terms.len(), adj))
+                .collect()
+        })
+        .collect();
+    let mut out = BTreeMap::new();
+    for (u, v) in pairs {
+        if let Some(edge) = paths[0].get_edge(&u, &v)
+            && paths[1..].iter().all(|p| p.get_edge(&u, &v) == Some(edge))
+        {
+            out.insert((u, v), (edge.bound, edge.origins.to_vec()));
+            continue;
+        }
+        let mut bound = i128::MIN;
+        let mut origins = Origins::Empty;
+        let mut complete = true;
+        for (idx, (terms, _)) in graphs.iter().enumerate() {
+            let edge = terms.binary_search(&u).ok().and_then(|ui| {
+                terms
+                    .binary_search(&v)
+                    .ok()
+                    .and_then(|vi| distances[idx][ui][vi].as_ref())
+            });
+            let Some(edge) = edge else {
+                complete = false;
+                break;
+            };
+            bound = bound.max(edge.bound);
+            origins = origins.merge(&edge.origins);
+        }
+        if complete {
+            out.insert((u, v), (bound, origins.to_vec()));
+        }
+    }
+    out
+}
+
+#[test]
+fn demand_driven_join_matches_eager_search_with_cycles_ties_and_overflow() {
+    let weights = [0, 1, -1, i128::MIN, i128::MAX];
+    for seed in 0..100usize {
+        let paths: Vec<_> = (0..3)
+            .map(|arm| {
+                let mut facts = Facts::default();
+                for u in 1..=4 {
+                    for v in 1..=4 {
+                        let selector = seed.wrapping_mul(31) + arm * 17 + u * 11 + v * 7;
+                        if u != v && selector % 3 != 0 {
+                            facts.add_diff(
+                                Term::Local(u),
+                                Term::Local(v),
+                                weights[selector % weights.len()],
+                                Origins::One(loc(arm * 20 + u * 4 + v)),
+                            );
+                        }
+                    }
+                }
+                facts
+            })
+            .collect();
+        let expected = eager_join_edges(&paths);
+        let joined = Facts::join_all_eager(&paths);
+        let mut actual = BTreeMap::new();
+        joined.edges.for_each(&mut |pair, edge| {
+            actual.insert(pair.clone(), (edge.bound, edge.origins.to_vec()));
+        });
+        assert_eq!(actual, expected, "seed {seed}");
+    }
+}
+
 #[test]
 fn shared_pending_join_isolates_added_predicates_and_shares_base() {
     let loc1 = Location { line: 1, column: 1 };

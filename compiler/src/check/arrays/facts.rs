@@ -456,6 +456,8 @@ impl Facts {
 
     /// `term` の証明済み定数上下限 `(min, max)` を返す（キャッシュを使って O(log V) で応答する）。
     pub fn proven_bounds(&self, term: &Term) -> (Option<i128>, Option<i128>) {
+        #[cfg(test)]
+        tests::BOUNDS_QUERIES.set(tests::BOUNDS_QUERIES.get() + 1);
         let this = self.resolved();
         let Some((affine, _)) = this.normalize(&Affine::term(term.clone())) else {
             return (None, None);
