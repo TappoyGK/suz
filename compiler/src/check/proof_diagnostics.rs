@@ -32,19 +32,24 @@ pub(super) fn needs_trace(error: &Diagnostic) -> bool {
     ) || error.related.iter().any(needs_trace)
 }
 
-fn local(id: usize, scope: &Scope) -> Option<(&str, Type)> {
+type Names<'a> = std::collections::BTreeMap<usize, (&'a str, Type)>;
+
+fn local<'a>(id: usize, scope: &'a Scope, names: Option<&Names<'a>>) -> Option<(&'a str, Type)> {
+    if let Some(names) = names {
+        return names.get(&id).copied();
+    }
     scope
         .locals
         .iter()
         .find(|(_, b)| b.id == id)
         .map(|(name, b)| (name.as_str(), b.ty))
 }
-fn pred_type(p: &PredExpr, scope: &Scope) -> Option<Type> {
+fn pred_type(p: &PredExpr, scope: &Scope, names: Option<&Names<'_>>) -> Option<Type> {
     match p {
-        PredExpr::Local(id) => Some(local(*id, scope)?.1),
-        PredExpr::Deref(p) => pred_type(p, scope)?.pointee(),
+        PredExpr::Local(id) => Some(local(*id, scope, names)?.1),
+        PredExpr::Deref(p) => pred_type(p, scope, names)?.pointee(),
         PredExpr::Field(p, i) => {
-            let Type::Struct(id) = pred_type(p, scope)? else {
+            let Type::Struct(id) = pred_type(p, scope, names)? else {
                 return None;
             };
             Some(scope.structs.get(id).fields.get(*i)?.ty)
@@ -55,8 +60,12 @@ fn pred_type(p: &PredExpr, scope: &Scope) -> Option<Type> {
 }
 /// 名前が現在のスコープで解決できない事実は、内部IDを利用者に見せず省く。
 pub(super) fn predicate(p: &PredExpr, scope: &Scope) -> Option<String> {
+    predicate_using(p, scope, None)
+}
+
+fn predicate_using(p: &PredExpr, scope: &Scope, names: Option<&Names<'_>>) -> Option<String> {
     use PredExpr as P;
-    let show = |p: &P| predicate(p, scope);
+    let show = |p: &P| predicate_using(p, scope, names);
     Some(match p {
         P::Bool(b) => b.to_string(),
         P::Int(n) => n.to_string(),
@@ -64,9 +73,9 @@ pub(super) fn predicate(p: &PredExpr, scope: &Scope) -> Option<String> {
         P::Char(c) => format!("{:?}", char::from_u32(*c)?),
         P::Symbol(s) => s.clone(),
         P::Nil => "nil".into(),
-        P::Local(id) => local(*id, scope)?.0.into(),
+        P::Local(id) => local(*id, scope, names)?.0.into(),
         P::Field(p, i) => {
-            let Type::Struct(id) = pred_type(p, scope)? else {
+            let Type::Struct(id) = pred_type(p, scope, names)? else {
                 return None;
             };
             format!(
@@ -285,7 +294,7 @@ pub(super) fn expression(e: &Expression, scope: &Scope) -> String {
 pub(super) fn note(error: &mut Diagnostic, at: Location, text: String) {
     error.related.push(at.error(
         ErrorKind::InvalidSource,
-        crate::diagnostic!("contract.proof", "{text}"),
+        crate::diagnostic!("contract.proof-diagnostic", "{text}"),
     ));
 }
 pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
@@ -298,6 +307,11 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
     if deps.is_empty() {
         return;
     }
+    let names: Names<'_> = scope
+        .locals
+        .iter()
+        .map(|(name, b)| (b.id, (name.as_str(), b.ty)))
+        .collect();
     let mut seen = std::collections::BTreeSet::new();
     for (p, origins, lost) in scope.array_bounds.facts.borrow().diagnostic_facts() {
         let mut locals = Vec::new();
@@ -306,7 +320,7 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
         if !locals.iter().any(|id| deps.contains(id)) {
             continue;
         }
-        let Some(text) = predicate(&p, scope) else {
+        let Some(text) = predicate_using(&p, scope, Some(&names)) else {
             continue;
         };
         for at in origins {

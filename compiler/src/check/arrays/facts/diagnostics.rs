@@ -1,6 +1,58 @@
 //! 診断用再検査でだけ、実際の忘却前後を比較して失われた条件を記録する。
 use super::*;
 
+/// 永続木の根だけを保存する。条件の複製・合流の実体化は行わない。
+struct Snapshot {
+    edges: PMap<(Term, Term), Edge>,
+    bindings: PMap<usize, bindings::Binding>,
+    predicates: PMap<PredExpr, predicates::Predicate>,
+}
+
+impl Snapshot {
+    fn new(facts: &Facts) -> Self {
+        Self {
+            edges: facts.edges.clone(),
+            bindings: facts.bindings.names.clone(),
+            predicates: facts
+                .extra
+                .as_ref()
+                .map(|e| e.predicates.clone())
+                .unwrap_or_default(),
+        }
+    }
+    fn same(&self, other: &Self) -> bool {
+        self.edges.ptr_eq(&other.edges)
+            && self.bindings.ptr_eq(&other.bindings)
+            && self.predicates.ptr_eq(&other.predicates)
+    }
+    fn changed_records(&self, after: &Self) -> Vec<Record> {
+        let mut out = Vec::new();
+        let mut edges = std::collections::BTreeSet::new();
+        self.edges.diff_keys(&after.edges, &mut edges);
+        for (u, v) in edges {
+            if let Some(e) = self.edges.get(&(u.clone(), v.clone())) {
+                out.push(Record::Bound(u, v, e.bound, e.origins.clone()));
+            }
+        }
+        let mut bindings = std::collections::BTreeSet::new();
+        self.bindings.diff_keys(&after.bindings, &mut bindings);
+        for id in bindings {
+            if let Some(b) = self.bindings.get(&id) {
+                out.push(Record::Binding(id, b.value.clone(), b.origins.clone()));
+            }
+        }
+        let mut predicates = std::collections::BTreeSet::new();
+        self.predicates
+            .diff_keys(&after.predicates, &mut predicates);
+        for p in predicates {
+            if let Some(meta) = self.predicates.get(&p) {
+                out.push(Record::Predicate(p, meta.location));
+            }
+        }
+        out
+    }
+}
+
 enum Record {
     Bound(Term, Term, i128, Origins),
     Binding(usize, Affine, Origins),
@@ -112,10 +164,23 @@ impl Facts {
             change(self);
             return;
         }
-        self.materialize_mut();
-        let before = self.records();
+        let pending = self.pending_join.clone();
+        let before = Snapshot::new(self);
         change(self);
-        for record in before {
+        let same_join = match (&pending, &self.pending_join) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        };
+        if same_join && before.same(&Snapshot::new(self)) {
+            return;
+        }
+        let before = pending
+            .as_ref()
+            .map(|p| Snapshot::new(p.resolve()))
+            .unwrap_or(before);
+        let after = Snapshot::new(self.resolved());
+        for record in before.changed_records(&after) {
             if !record.present(self) {
                 let (pred, origins) = record.describe();
                 if !origins.is_empty() {
@@ -148,5 +213,47 @@ impl Facts {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn differential_losses_match_full_comparison_and_skip_shared_roots() {
+        crate::check::proof_diagnostics::with_trace(|| {
+            let at = Location { line: 1, column: 1 };
+            let mut source = Facts::default();
+            for id in 1..1001 {
+                source.record_binding(id, Affine::term(Term::Local(0)), at);
+            }
+            source.add_predicate(PredExpr::Local(1), at);
+            source.add_diff(Term::Local(1), Term::Zero, 10, Origins::One(at));
+            let before = Snapshot::new(&source);
+            source.change_at(at, |_| {});
+            assert!(before.same(&Snapshot::new(&source)));
+            assert!(source.lost.is_empty());
+            let mut expected = source.clone();
+            expected.forget_local(1);
+            let all = source.records();
+            let wanted: std::collections::BTreeSet<_> = all
+                .into_iter()
+                .filter(|r| !r.present(&expected))
+                .map(|r| r.describe().0)
+                .collect();
+            source.change_at(at, |f| f.forget_local(1));
+            let mut actual = std::collections::BTreeSet::new();
+            source.lost.for_each(&mut |(_, p), _| {
+                actual.insert(p.clone());
+            });
+            assert_eq!(actual, wanted);
+
+            let mut joined = Facts::join_all(&[source.clone(), source]);
+            let pending = joined.pending_join.as_ref().unwrap().clone();
+            joined.change_at(at, |_| {});
+            assert!(Rc::ptr_eq(&pending, joined.pending_join.as_ref().unwrap()));
+            assert!(pending.base.resolved.get().is_none());
+        });
     }
 }

@@ -160,6 +160,32 @@ fn joined_loss_is_path_qualified_and_reestablished_guard_succeeds() {
 }
 
 #[test]
+fn reestablished_assignment_equalities_are_not_reported_as_lost() {
+    for guard in ["x != 0", "k != 0"] {
+        let source = format!(
+            "@expects(n != 0)\nfn nonzero(n: i32) -> i32 {{ return n }}\nfn caller(x: i32, flag: bool) -> i32 {{\nvar k = x\nif {guard} {{\nif flag {{ k = 5 }} else {{ k = x }}\nreturn nonzero(k)\n}}\nreturn 0\n}}\nfn main() -> u8 {{ return 0 }}"
+        );
+        let d = error(&source, "contract.expects");
+        let losses: Vec<_> = d
+            .related
+            .iter()
+            .filter(|n| n.message().contains("invalidated") && n.message().contains("x == k"))
+            .collect();
+        assert_eq!(losses.len(), 1, "{d}");
+        assert_eq!((losses[0].line, losses[0].column), (6, 11), "{d}");
+    }
+    let source = "fn get(a: .[i32], i: i64, flag: bool) -> i32 {\nvar j = i\nif 0 <= i < len a {\nif flag { j = 99 } else { j = i }\nreturn a.[j]\n}\nreturn 0\n}\nfn main() -> u8 { return 0 }";
+    let d = error(source, "array.access-handler");
+    let losses: Vec<_> = d
+        .related
+        .iter()
+        .filter(|n| n.message().contains("invalidated") && n.message().contains("i == j"))
+        .collect();
+    assert_eq!(losses.len(), 1, "{d}");
+    assert_eq!((losses[0].line, losses[0].column), (4, 11), "{d}");
+}
+
+#[test]
 fn dimensions_and_mutable_method_losses_use_the_actual_receiver() {
     let source = "@expects(i < n)\nfn pick(a: .[i32; n], i: len_t) -> i32 { return a.[i] }\nfn caller(xs: .[i32], j: len_t) -> i32 { return pick(xs, j) }\nfn main() -> u8 { return 0 }";
     let d = error(source, "contract.expects");

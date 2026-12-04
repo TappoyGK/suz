@@ -888,8 +888,10 @@ fn check_assign(
         .array_bounds
         .facts
         .borrow_mut()
-        .change_at(*location, |facts| facts.forget_path(id, &indices));
-    super::arrays::bounds::record_binding_equality(id, assign_rhs, *location, context.bindings);
+        .change_at(*location, |facts| {
+            facts.forget_path(id, &indices);
+            super::arrays::bounds::record_binding_equality_into(id, assign_rhs, *location, facts);
+        });
     context.output.push(CheckedStatement::Assign {
         root_type: binding.ty,
         location: *location,

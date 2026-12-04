@@ -159,6 +159,20 @@ pub(in crate::check) fn record_binding_equality(
     location: Location,
     scope: &Scope,
 ) {
+    record_binding_equality_into(
+        id,
+        rhs,
+        location,
+        &mut scope.array_bounds.facts.borrow_mut(),
+    );
+}
+
+pub(in crate::check) fn record_binding_equality_into(
+    id: usize,
+    rhs: Option<Affine>,
+    location: Location,
+    facts: &mut Facts,
+) {
     let Some(rhs) = rhs else {
         return;
     };
@@ -168,11 +182,7 @@ pub(in crate::check) fn record_binding_equality(
     ) {
         return;
     }
-    scope
-        .array_bounds
-        .facts
-        .borrow_mut()
-        .record_binding(id, rhs, location);
+    facts.record_binding(id, rhs, location);
 }
 
 /// `fix idx = x % len a` のように剰余を束縛したとき、`0 <= idx < len a` を覚える。
