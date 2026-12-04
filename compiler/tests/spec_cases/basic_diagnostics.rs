@@ -175,7 +175,7 @@ fn missing_list_closers_are_distinguished_from_missing_commas_and_operators() {
 }
 
 #[test]
-fn balanced_delimiter_counts_suppress_missing_closer_notes() {
+fn element_starts_suppress_missing_closer_notes() {
     for (body, rule) in [
         (
             "fn main() -> u8 { fix v = g(\n1\n2\n)\nreturn 0 }",
@@ -236,7 +236,7 @@ fn balanced_delimiter_counts_suppress_missing_closer_notes() {
 }
 
 #[test]
-fn delimiter_deficits_report_the_innermost_expected_opener() {
+fn impossible_element_starts_report_the_current_opener() {
     for (marked, rule) in [
         (
             "fn main() -> u8 { fix s = \"${g(@(1}\"\nreturn 0 }",
@@ -292,6 +292,60 @@ fn delimiter_deficits_report_the_innermost_expected_opener() {
                     .all(|h| h.applicability == Applicability::Maybe && h.edits.is_empty())
             );
         }
+    }
+}
+
+#[test]
+fn unrelated_delimiters_do_not_change_closing_notes() {
+    for (body, rule) in [
+        ("fix v = (1 2)", "syntax.grammar"),
+        ("fix v = g(1 2)", "src.list-comma"),
+        ("fix v = a.[1 2]", "syntax.grammar"),
+        ("fix v = g(\n1\n2\n)", "src.list-comma"),
+        ("fix v = .[\n1\n2\n]", "src.list-comma"),
+        ("fix v = Point {\nx: 1\ny: 2\n}", "src.list-comma"),
+        ("fix v = (1\n2)", "syntax.grammar"),
+        // 名前で始まる式は閉じ括弧とコンマのどちらの欠落とも解釈できる。
+        ("fix v = g(1\nx + 2", "src.list-comma"),
+    ] {
+        for tail in ["", "fix w = g(1, 2", "fix w = .[1, 2", "if true {"] {
+            let source = format!(
+                "struct Point {{ x: i32, y: i32 }}\nfn main() -> u8 {{\n{body}\n{tail}\nreturn 0\n}}"
+            );
+            let diagnostic = error(&source, rule);
+            assert!(diagnostic.related.is_empty(), "{source}\n{diagnostic:?}");
+            assert!(diagnostic.presentation.as_ref().unwrap().helps.is_empty());
+        }
+    }
+    for (marked, rule) in [
+        (
+            "fn main() -> u8 { fix v = g@(1\nfix w = g(2))\nreturn 0 }",
+            "src.list-comma",
+        ),
+        ("fn g@(x: i32, y: i32 -> i32 { return x }", "src.list-comma"),
+        ("fn id@[T, U(x: T) -> T { return x }", "src.list-comma"),
+        (
+            "fn main() -> u8 { fix v = @(1 +\n2\nreturn 0 }",
+            "syntax.grammar",
+        ),
+        ("fn main() -> u8 { fix v = @(1 + 2\n}", "syntax.grammar"),
+    ] {
+        let offset = marked.find('@').unwrap();
+        let source = marked.replace('@', "");
+        let diagnostic = error(&source, rule);
+        assert_eq!(diagnostic.related.len(), 1, "{source}\n{diagnostic:?}");
+        assert_eq!(
+            diagnostic.related[0]
+                .presentation
+                .as_ref()
+                .unwrap()
+                .primary
+                .as_ref()
+                .unwrap()
+                .span
+                .range,
+            offset..offset + 1
+        );
     }
 }
 

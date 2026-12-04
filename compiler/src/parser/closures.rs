@@ -22,8 +22,13 @@ impl Parser<'_, '_> {
     }
 
     pub(super) fn closure(&mut self, location: Location) -> Result<Closure, Diagnostic> {
-        let captures = self.delimited_list("[", "]", Self::capture)?;
-        let parameters = self.list(Self::parameter)?;
+        let captures = self.delimited_list(
+            "[",
+            "]",
+            super::diagnostic_help::Start::Capture,
+            Self::capture,
+        )?;
+        let parameters = self.list(super::diagnostic_help::Start::Name, Self::parameter)?;
         self.expect(FixedToken::Symbol("->"))?;
         let result = self.parse_type()?;
         let errors = self.error_spec()?;

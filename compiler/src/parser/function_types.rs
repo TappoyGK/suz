@@ -199,7 +199,10 @@ pub(super) fn resolve(
             };
             p.pending_needs = ranges.remove(&d.start).unwrap_or_default();
             let needs = p.declaration_needs()?;
-            let parameters = p.list(Parser::function_parameter_type)?;
+            let parameters = p.list(
+                super::diagnostic_help::Start::Type,
+                Parser::function_parameter_type,
+            )?;
             p.expect(FixedToken::Symbol("->"))?;
             let result = p.parse_type()?;
             let errors = p.error_spec()?;

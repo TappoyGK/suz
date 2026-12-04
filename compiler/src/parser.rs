@@ -10,6 +10,7 @@ mod arrays;
 mod branches;
 mod closures;
 mod declarations;
+mod diagnostic_help;
 mod enums;
 mod errors;
 mod expressions;
@@ -160,14 +161,10 @@ impl<'a, 's> Parser<'a, 's> {
             FixedToken::Symbol(text) => (Kind::Symbol(text), text),
         };
         if self.token().kind != kind {
-            let mut error = self.error(
+            return Err(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("syntax.grammar", "expected '{text}'"),
-            );
-            if matches!(kind, Kind::Symbol(")" | "]" | "}")) {
-                error.message.expected_closer = Some(text);
-            }
-            return Err(error);
+            ));
         }
         self.cursor += 1;
         Ok(())

@@ -321,7 +321,7 @@ fn analyze(
     let source = lexer::source::normalize(bytes).map_err(lexical_error)?;
     let tokens = lexer::lex(&source).map_err(lexical_error)?;
     let program = parser::parse(&tokens).map_err(|mut error| {
-        diagnostics::basic::syntax(&mut error, &tokens);
+        diagnostics::basic::explain(&mut error);
         diagnostics::attach(
             bytes,
             Some(&mut error),

@@ -4,7 +4,12 @@ use crate::{Diagnostic, ErrorKind, ast::generics::TypeParameter, lexer::Kind};
 
 impl Parser<'_, '_> {
     pub(super) fn generic_parameters(&mut self) -> Result<Vec<TypeParameter>, Diagnostic> {
-        let parameters = self.delimited_list("[", "]", Self::generic_parameter)?;
+        let parameters = self.delimited_list(
+            "[",
+            "]",
+            super::diagnostic_help::Start::Name,
+            Self::generic_parameter,
+        )?;
         if parameters.is_empty() && self.failures.syntax.borrow().is_none() {
             self.failures.record(self.error(
                 ErrorKind::InvalidSource,
@@ -179,13 +184,16 @@ impl Parser<'_, '_> {
                 }
             };
             self.cursor += 1;
+            let open = self.location();
             self.expect(FixedToken::Symbol("("))?;
             let saved_ensures = self.in_ensures;
             self.in_ensures = true;
-            let condition = self.expression();
+            let condition = self.expression().and_then(|condition| {
+                self.expect_close(")", open, super::diagnostic_help::Start::Expression)?;
+                Ok(condition)
+            });
             self.in_ensures = saved_ensures;
             let condition = condition?;
-            self.expect(FixedToken::Symbol(")"))?;
             if self.cursor != end {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -331,7 +339,7 @@ impl Parser<'_, '_> {
                 ));
             }
         };
-        let parameters = self.list(Self::type_atom)?;
+        let parameters = self.list(super::diagnostic_help::Start::Type, Self::type_atom)?;
         if parameters.contains(&Type::Void) {
             self.failures.record(location.error(
                 ErrorKind::InvalidSource,
@@ -453,7 +461,12 @@ impl Parser<'_, '_> {
         }
         let location = self.location();
         let arguments = self.nested(location, |p| {
-            p.delimited_list("[", "]", Self::type_argument)
+            p.delimited_list(
+                "[",
+                "]",
+                super::diagnostic_help::Start::Type,
+                Self::type_argument,
+            )
         })?;
         if count == 0 || count != arguments.len() {
             self.failures.record(location.error(

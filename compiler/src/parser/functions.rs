@@ -13,15 +13,17 @@ use crate::{
 impl Parser<'_, '_> {
     pub(super) fn list<T>(
         &mut self,
+        start_kind: super::diagnostic_help::Start,
         item: fn(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<Vec<T>, Diagnostic> {
-        self.delimited_list("(", ")", item)
+        self.delimited_list("(", ")", start_kind, item)
     }
 
     pub(super) fn delimited_list<T>(
         &mut self,
         opening: &'static str,
         closing: &'static str,
+        start_kind: super::diagnostic_help::Start,
         item: fn(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<Vec<T>, Diagnostic> {
         let open = self.location();
@@ -102,7 +104,7 @@ impl Parser<'_, '_> {
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("src.list-comma", "list elements require commas"),
                 );
-                error.message.expected_closer = Some(closing);
+                self.missing_closer(&mut error, open, start_kind);
                 self.failures.record_syntax(error);
             }
         }
@@ -383,7 +385,12 @@ impl Parser<'_, '_> {
                         ),
                     ));
                 }
-                self.delimited_list("[", "]", Self::type_argument)?
+                self.delimited_list(
+                    "[",
+                    "]",
+                    super::diagnostic_help::Start::Type,
+                    Self::type_argument,
+                )?
             } else {
                 Vec::new()
             };
@@ -418,7 +425,12 @@ impl Parser<'_, '_> {
                 self.failures.record(error);
                 self.cursor += 1;
                 if self.token().kind == Kind::Symbol("[") {
-                    self.delimited_list("[", "]", Self::type_argument)?;
+                    self.delimited_list(
+                        "[",
+                        "]",
+                        super::diagnostic_help::Start::Type,
+                        Self::type_argument,
+                    )?;
                 }
                 return Ok(Type::Unresolved);
             }
@@ -659,7 +671,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("generic.parameters", "main cannot have type parameters"),
             ));
         }
-        let mut parameters = self.list(Self::parameter)?;
+        let mut parameters = self.list(super::diagnostic_help::Start::Name, Self::parameter)?;
         if self.token().kind != Kind::Symbol("->") {
             let mut error = self.error(
                 ErrorKind::InvalidSource,

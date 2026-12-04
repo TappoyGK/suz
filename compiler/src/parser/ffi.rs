@@ -157,7 +157,8 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("ffi.name", "C function requires a non-reserved Suz alias"),
                 ));
             }
-            let parameters = self.list(Self::extern_parameter)?;
+            let parameters =
+                self.list(super::diagnostic_help::Start::Name, Self::extern_parameter)?;
             self.expect(FixedToken::Symbol("->"))?;
             let result = self.parse_type()?;
             let supported = |ty| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);

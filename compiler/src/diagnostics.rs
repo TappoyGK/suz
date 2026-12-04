@@ -73,7 +73,6 @@ pub(crate) fn advise(error: &mut crate::Diagnostic, message: impl Into<String>) 
 pub(crate) struct Message {
     text: String,
     pub pending: Option<TokenPresentation>,
-    pub expected_closer: Option<&'static str>,
 }
 
 /// スパンは同じトークン断片内の座標。各端点の行・列を使って原文へ対応付ける。
@@ -113,7 +112,6 @@ impl Message {
         Self {
             text,
             pending: None,
-            expected_closer: None,
         }
     }
 }
