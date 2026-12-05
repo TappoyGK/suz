@@ -3,6 +3,7 @@
 use super::*;
 use crate::check::ir::CheckedFunction;
 use std::collections::VecDeque;
+pub(super) mod allocations;
 mod components;
 
 /// 仮引数から届く実体は仮引数と型の組、確保は具体化した関数と確保箇所で区別する。
@@ -111,6 +112,7 @@ pub(crate) struct Summary {
     stores: BTreeMap<StoreInfo, StoreEffect>,
     notes: BTreeMap<StoreInfo, BTreeSet<CallNote>>,
     allocations: BTreeMap<Object, accumulation::Trace>,
+    groups: BTreeMap<Object, allocations::Group>,
     // 呼び出し元へ参照を返さない一時確保。診断用の代表位置だけを伝播する。
     discarded: Option<accumulation::Trace>,
     kept: BTreeSet<Endpoint>,
@@ -172,6 +174,8 @@ impl Summary {
                 }
         });
         self.allocations
+            .retain(|object, _| self.objects.contains_key(object));
+        self.groups
             .retain(|object, _| self.objects.contains_key(object));
     }
     // 再帰を一周するたびに、同じArena・型の確保箇所を全呼び出し元へ展開しない。
@@ -443,6 +447,9 @@ impl Analysis {
                 continue;
             }
             result.objects.insert(object, ObjectInfo { ty: cell.ty });
+            if let Some(group) = self.allocation_groups.get(&node) {
+                result.groups.insert(object, group.clone());
+            }
             if let Some(allocations) = self.allocations.get(&node)
                 && let Some(allocation) = allocations.iter().min_by_key(|a| a.trace.origin())
             {
@@ -526,6 +533,8 @@ impl Analysis {
     fn call_objects(&mut self, call: &Call, summary: &Summary) -> BTreeMap<Object, Node> {
         let mut mapped = BTreeMap::new();
         for (&object, info) in &summary.objects {
+            #[cfg(test)]
+            allocations::tests::APPLY_OBJECTS.set(allocations::tests::APPLY_OBJECTS.get() + 1);
             let node = self.node();
             mapped.insert(object, node);
             match object {
@@ -566,6 +575,9 @@ impl Analysis {
                         self.objects.insert(cell, object);
                         cell
                     };
+                    if let Some(group) = summary.groups.get(&object) {
+                        self.allocation_groups.insert(cell, group.through(call));
+                    }
                     self.targets[node].insert(Reference::object(cell));
                 }
             }
@@ -602,6 +614,8 @@ impl Analysis {
         objects: &BTreeMap<Object, Node>,
         region: usize,
     ) -> Node {
+        #[cfg(test)]
+        allocations::tests::APPLY_ENDPOINTS.set(allocations::tests::APPLY_ENDPOINTS.get() + 1);
         let root = objects[&endpoint.object];
         let value = if endpoint.path.is_empty() {
             root
@@ -728,12 +742,26 @@ impl Analysis {
     }
 
     fn with_summaries(&self, summaries: &BTreeMap<usize, Rc<Summary>>) -> Result<Self, Diagnostic> {
-        self.clone().resolve_summaries(summaries)
+        self.clone().resolve_summaries_grouped(
+            summaries,
+            false,
+            &mut allocations::Context::default(),
+        )
     }
 
+    #[cfg(test)]
     fn resolve_summaries(
+        self,
+        summaries: &BTreeMap<usize, Rc<Summary>>,
+    ) -> Result<Self, Diagnostic> {
+        self.resolve_summaries_grouped(summaries, true, &mut allocations::Context::default())
+    }
+
+    fn resolve_summaries_grouped(
         mut self,
         summaries: &BTreeMap<usize, Rc<Summary>>,
+        grouped: bool,
+        context: &mut allocations::Context,
     ) -> Result<Self, Diagnostic> {
         if self.resolved {
             return Ok(self);
@@ -744,11 +772,33 @@ impl Analysis {
         let original_constraints = self.constraints.len();
         let mut destinations = None;
         let calls = std::mem::take(&mut self.direct_calls);
+        // 直接呼び出しは集合の共有部分だけを分割する。再帰・間接呼び出しは
+        // 従来の近似規則へ渡すため元のIDへ展開する。
+        let expand = !grouped || calls.iter().any(|call| call.indirect);
+        let mut expanded_summaries = if expand {
+            BTreeMap::new()
+        } else {
+            allocations::align(summaries, &calls, context)
+        };
+        if expand {
+            for call in &calls {
+                if let Some(summary) = summaries.get(&call.id)
+                    && !summary.groups.is_empty()
+                {
+                    expanded_summaries
+                        .entry(call.id)
+                        .or_insert_with(|| Rc::new(summary.expanded_allocations()));
+                }
+            }
+        }
         let mut analysis = self;
         let mut allocations_by_call: Vec<Vec<(Node, accumulation::Trace)>> = Vec::new();
         let mut applied: BTreeMap<CallKey<'_>, usize> = BTreeMap::new();
         for (index, call) in calls.iter().enumerate() {
-            let Some(summary) = summaries.get(&call.id) else {
+            let Some(summary) = expanded_summaries
+                .get(&call.id)
+                .or_else(|| summaries.get(&call.id))
+            else {
                 // 未知の呼び出し先を「効果なし」と扱うと検査が欠落する。
                 let mut error = call.location.error(
                     ErrorKind::InvalidSource,
@@ -840,7 +890,10 @@ fn infer_checked(
     export_unused: bool,
     mut summaries: BTreeMap<usize, Rc<Summary>>,
 ) -> Result<Inferred, Diagnostic> {
+    let mut allocation_context = allocations::Context::default();
     let empty = Rc::new(Summary::default());
+    // Groupの順序はRcの同一性だけで決まり、遅延分割キャッシュの更新では変わらない。
+    #[allow(clippy::mutable_key_type)]
     let mut shared: BTreeMap<Summary, Rc<Summary>> = BTreeMap::new();
     for summary in summaries.values_mut() {
         *summary = shared
@@ -887,7 +940,10 @@ fn infer_checked(
                     body.resolved = true;
                     (body, Some(summary))
                 } else {
-                    (body.resolve_summaries(&summaries)?, None)
+                    (
+                        body.resolve_summaries_grouped(&summaries, true, &mut allocation_context)?,
+                        None,
+                    )
                 }
             };
             let mut summary = if export_unused || exported.contains(&id) {
@@ -897,6 +953,8 @@ fn infer_checked(
             };
             if recursive {
                 summary.compact_recursive(component[0]);
+            } else {
+                summary.compact_with(&mut allocation_context);
             }
             checked.insert(id, analysis);
             let changed = if recursive {
@@ -907,10 +965,17 @@ fn infer_checked(
             if !changed {
                 continue;
             }
-            let summary = shared
-                .entry(summary.clone())
-                .or_insert_with(|| Rc::new(summary))
-                .clone();
+            // 非再帰の確保由来は各本体で新しく作られ、Traceの共有表比較では一致しない。
+            // 深さごとの異なる由来を全体の木へ登録する比較・複製を省く。
+            let summary =
+                if !recursive && (!summary.allocations.is_empty() || !summary.groups.is_empty()) {
+                    Rc::new(summary)
+                } else {
+                    shared
+                        .entry(summary.clone())
+                        .or_insert_with(|| Rc::new(summary))
+                        .clone()
+                };
             summaries.insert(id, summary);
             if recursive && let Some(dependents) = callers.get(&id) {
                 for &caller in dependents {

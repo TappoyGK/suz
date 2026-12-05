@@ -1,4 +1,77 @@
 //! 確保先だけでなく、反復外への到達と関数内部の一時確保を区別する。
+
+/// まとめた候補を再帰成分へ渡す境界も、単独確保と同じ公開APIで検証する。
+const GROUPED_RECURSIVE_SOURCE: &str = "struct Item { value: i32 }
+fn make() -> mut Item { return new Item { value: 1 } }
+fn choose(p: mut Item) -> mut Item {
+fix r = make()
+return ifexpr p.value > 0 { r } else { new Item { value: 2 } }
+}
+fn recur(p: mut Item, n: i32) -> mut Item {
+if n > 0 { return recur(p, n -% 1) }
+return choose(p)
+}
+";
+
+#[test]
+fn repeated_allocating_calls_preserve_only_the_discarded_call_warning() {
+    for call in ["make()", "choose(kept)", "recur(kept, 2)"] {
+        let source = format!(
+            "{GROUPED_RECURSIVE_SOURCE}fn main() -> u8 {{
+var kept = new Item {{ value: 0 }}
+for i in 0..<2 {{
+kept = {call}
+fix discarded = {call}
+}}
+return 0
+}}"
+        );
+        let found = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
+        assert_eq!(found.len(), 1, "{call}: {found:?}");
+        let warning = &found[0];
+        assert_eq!(warning.rule(), "arena.loop-allocation");
+        assert_eq!((warning.line, warning.column), (15, 17));
+        let positions: Vec<_> = warning.related.iter().map(|d| (d.line, d.column)).collect();
+        let mut expected = vec![(11, 4), (13, 1)];
+        if call.starts_with("recur") {
+            expected.push((9, 8));
+        }
+        if !call.starts_with("make") {
+            expected.push((4, 9));
+        }
+        expected.push((2, 32));
+        assert_eq!(positions, expected, "{call}");
+        // 両方を保持すると警告がなくなることも確認し、無条件の警告を排除する。
+        let retained = source.replace("fix discarded =", "kept =");
+        assert!(
+            suz::check_source(retained.as_bytes(), suz::ArithmeticMode::Default)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn recursive_boundary_of_grouped_candidates_rejects_inner_arena_return() {
+    let source = format!(
+        "{GROUPED_RECURSIVE_SOURCE}fn bad(p: mut Item) -> mut Item {{
+arena {{ return recur(p, 2) }}
+}}
+fn main() -> u8 {{ return 0 }}"
+    );
+    let error = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap_err();
+    assert_eq!(error.rule(), "arena.store");
+    assert_eq!((error.line, error.column), (12, 16));
+    assert_eq!(
+        error
+            .related
+            .iter()
+            .map(|d| (d.line, d.column))
+            .collect::<Vec<_>>(),
+        [(12, 16), (12, 28), (12, 1), (11, 4)]
+    );
+}
+
 fn warnings(extra: &str, body: &str) -> Vec<suz::Warning> {
     let source = format!(
         "struct Node {{ value: i32, next: mut? Node }}\nfn make() -> mut Node {{ return new Node {{ value: 1, next: nil }} }}\n{extra}\nfn main() -> u8 {{ {body}\nreturn 0 }}"

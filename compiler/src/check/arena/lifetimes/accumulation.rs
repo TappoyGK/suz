@@ -33,6 +33,9 @@ impl Ord for Trace {
 }
 impl Trace {
     pub fn allocation(site: Location) -> Self {
+        #[cfg(test)]
+        summaries::allocations::tests::TRACE_STEPS
+            .set(summaries::allocations::tests::TRACE_STEPS.get() + 1);
         Self(Rc::new(TraceStep {
             origin: site,
             depth: 1,
@@ -42,18 +45,24 @@ impl Trace {
         }))
     }
     pub fn through(&self, call: &summaries::Call) -> Self {
+        self.through_parts(call.location, call.notes.iter().cloned().collect())
+    }
+    pub(super) fn through_parts(&self, site: Location, notes: Vec<summaries::CallNote>) -> Self {
+        #[cfg(test)]
+        summaries::allocations::tests::TRACE_STEPS
+            .set(summaries::allocations::tests::TRACE_STEPS.get() + 1);
         Self(Rc::new(TraceStep {
             origin: self.0.origin,
             depth: self.0.depth + 1,
-            site: call.location,
-            notes: call.notes.iter().cloned().collect(),
+            site,
+            notes,
             next: Some(self.clone()),
         }))
     }
     pub fn origin(&self) -> Location {
         self.0.origin
     }
-    fn notes(&self) -> Vec<Diagnostic> {
+    pub(super) fn notes(&self) -> Vec<Diagnostic> {
         let mut notes = Vec::new();
         // 注記の組み立ても表示も、警告数×経路の全長には比例させない。
         const MAX_STEPS: usize = 16;
@@ -262,7 +271,16 @@ impl Analysis {
         self.allocations
             .iter()
             .filter(|(node, _)| self.cells[node].region == 0 && escapes.ranges[**node].0 != 0)
-            .flat_map(|(_, allocations)| allocations.iter().map(|a| a.trace.clone()))
+            .flat_map(|(node, allocations)| {
+                let grouped = self.allocation_groups.get(node).and_then(|g| g.minimum());
+                let has_grouped = grouped.is_some();
+                grouped.into_iter().chain(
+                    allocations
+                        .iter()
+                        .filter(move |_| !has_grouped)
+                        .map(|a| a.trace.clone()),
+                )
+            })
             .chain(inherited)
             .min_by_key(Trace::origin)
     }
