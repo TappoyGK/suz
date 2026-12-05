@@ -573,7 +573,7 @@ fn assignments_inside_expressions_and_conditional_fallbacks_do_not_forge_bounds_
         ),
         (
             "slice bound reassigned in expr block",
-            "fn f(a: .[i32]) -> i64 {\n    var s: i64 = 0\n    var e: i64 = 1\n    if 0 <= s <= e <= len a {\n        fix z: i32 = expr { e = 77\n1 }\n        fix sub = a.[s:e]\n        return len sub as i64 + z as i64\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }",
+            "fn f(a: .[i32]) -> i64 {\n    fix s: i64 = 0\n    var e: i64 = 1\n    if 0 <= s <= e <= len a {\n        fix z: i32 = expr { e = 77\n1 }\n        fix sub = a.[s:e]\n        return len sub as i64 + z as i64\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }",
         ),
         (
             "guard exit then expr block assignment",

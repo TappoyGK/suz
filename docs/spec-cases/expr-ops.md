@@ -492,9 +492,9 @@ fn main() -> u8 {
 ### expr-037 短絡で評価しない比較対象の型不一致
 - 主根拠：`[expr.comparison-chain]`
 - 補助根拠：`[expr.comparison-chain-evaluation]`
-- 結果：コンパイルエラー `[expr.operator-types]` 5:25
+- 結果：コンパイルエラー `[expr.operator-types]` 5:34
 
-最初の比較が不成立でも、連鎖全体を型検査する。整数とboolは比較できない。
+最初の比較が不成立でも、連鎖全体を型検査する。整数とboolは比較できないため、違反するsecondとthirdの間の演算子を指す。
 
 ```suz
 fn main() -> u8 {

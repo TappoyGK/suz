@@ -7,9 +7,8 @@ use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{EnumDeclaration, EnumType, IntegerType, Location},
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
-use std::collections::BTreeSet;
 
 impl Parser<'_, '_> {
     fn variant(&mut self) -> Result<(String, Location), Diagnostic> {
@@ -20,7 +19,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("enum.variant", "expected an enum variant name"),
             ));
         };
-        super::names::check(super::names::Shape::Variant, name, location)?;
+        self.check_name(super::names::Shape::Variant, name, location);
         self.cursor += 1;
         if self.token().kind == Kind::Symbol("=") {
             return Err(self.error(
@@ -41,7 +40,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("src.ident", "expected an enum name"),
             ));
         };
-        super::names::check(super::names::Shape::Type, name, location)?;
+        self.check_name(super::names::Shape::Type, name, location);
         let name = name.to_owned();
         self.cursor += 1;
         let base = if error {
@@ -61,10 +60,15 @@ impl Parser<'_, '_> {
                 _ => None,
             }
             .ok_or_else(|| {
-                self.error(
+                let error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("enum.base", "enum base must be an integer type"),
-                )
+                );
+                if matches!(self.token().kind, Kind::TypeName(_) | Kind::Ident(_)) {
+                    self.declaration_abort(error)
+                } else {
+                    error
+                }
             })?;
             self.cursor += 1;
             base
@@ -75,9 +79,10 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("error.decl", "error types have no integer base"),
             ));
         }
-        let variants = self.delimited_list("{", "}", Self::variant)?;
+        let variants =
+            self.delimited_list("{", "}", super::diagnostic_help::Start::Name, Self::variant)?;
         if variants.is_empty() {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     if error { "error.decl" } else { "enum.nonempty" },
@@ -85,19 +90,14 @@ impl Parser<'_, '_> {
                 ),
             ));
         }
-        let mut seen = BTreeSet::new();
-        for (index, (name, location)) in variants.iter().enumerate() {
-            if !seen.insert(name) {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        if error { "error.decl" } else { "enum.variant" },
-                        "duplicate variant"
-                    ),
-                ));
-            }
+        super::declarations::duplicates(
+            variants.iter().map(|(name, location)| (name, *location)),
+            if error { "error.decl" } else { "enum.variant" },
+            &self.failures,
+        );
+        for (index, (_, location)) in variants.iter().enumerate() {
             if index as i128 > base.bounds().1 {
-                return Err(location.error(
+                self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "enum.variant",
@@ -125,9 +125,11 @@ impl Parser<'_, '_> {
 // 後方の宣言も参照できるよう、型注釈を解析する前に列挙型を登録する。
 // 関数と式のブロックは区切りの深さを使って読み飛ばす。
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
+    failures: super::ParseFailures,
 ) -> Result<(Vec<EnumDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
+        failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
@@ -137,6 +139,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums: &[],
         enum_names: Default::default(),
         ranges: &[],
@@ -147,8 +151,8 @@ pub(super) fn collect(
         fnshape_names: Default::default(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
+        statement_start: None,
         depth: 0,
         limit_location: None,
     };
@@ -156,14 +160,18 @@ pub(super) fn collect(
     let mut enum_names = std::collections::BTreeMap::new();
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && matches!(p.token().kind, Kind::Keyword("enum" | "error")) {
-            let declaration = p.enum_declaration(enums.len())?;
-            if enum_names.contains_key(&declaration.name) {
-                return Err(declaration.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate enum name"),
-                ));
-            }
+            let start = p.cursor;
+            let declaration = match p.enum_declaration(enums.len()) {
+                Ok(declaration) => declaration,
+                Err(error) => {
+                    p.recover_type_declaration(start, error)?;
+                    continue;
+                }
+            };
             enum_names.insert(declaration.name.clone(), enums.len());
             enums.push(declaration);
             continue;

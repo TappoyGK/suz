@@ -87,8 +87,11 @@ pub(super) fn is_operator(expr: &Expression) -> bool {
     }
 }
 pub(super) fn integer(expr: &Expression, bindings: &Scope) -> bool {
+    // bool は整数として受理せず、この経路の葉で演算子型違反にする。
+    // 幅付き演算の経路へ落とすと、左右の並びで width.same-type に化ける。
     !super::expression::has_float_source(expr, bindings)
-        && super::expression::operand_type(expr, bindings).is_none_or(Type::is_integer)
+        && super::expression::operand_type(expr, bindings)
+            .is_none_or(|ty| ty.is_integer() || ty == Type::Bool)
 }
 fn error(location: Location) -> Diagnostic {
     location.error(
@@ -113,10 +116,13 @@ fn declared_operation(expr: &Expression, bindings: &Scope) -> bool {
 fn build<const DECLARED_OPERATIONS: bool>(
     expr: &Expression,
     bindings: &Scope,
+    operator_location: Option<Location>,
 ) -> Result<Exact, Diagnostic> {
     let location = expr.location;
     let (kind, range) = match &expr.kind {
-        ExpressionKind::Group(e) => return build::<DECLARED_OPERATIONS>(e, bindings),
+        ExpressionKind::Group(e) => {
+            return build::<DECLARED_OPERATIONS>(e, bindings, operator_location);
+        }
         ExpressionKind::ArrayReduction(_) => {
             return super::arrays::reduction::build_exact(expr, bindings);
         }
@@ -127,7 +133,7 @@ fn build<const DECLARED_OPERATIONS: bool>(
         ExpressionKind::Negate(e)
             if !DECLARED_OPERATIONS || !declared_operation(expr, bindings) =>
         {
-            let e = build::<DECLARED_OPERATIONS>(e, bindings)?;
+            let e = build::<DECLARED_OPERATIONS>(e, bindings, Some(location))?;
             let range = e.range.map(|r| Range {
                 min: r.max.neg(),
                 max: r.min.neg(),
@@ -139,8 +145,21 @@ fn build<const DECLARED_OPERATIONS: bool>(
             left,
             right,
         } if is_operator(expr) && (!DECLARED_OPERATIONS || !declared_operation(expr, bindings)) => {
-            let left = build::<DECLARED_OPERATIONS>(left, bindings)?;
-            let right = build::<DECLARED_OPERATIONS>(right, bindings)?;
+            let left = match build::<DECLARED_OPERATIONS>(left, bindings, Some(location)) {
+                Ok(left) => left,
+                Err(error) => {
+                    // 値が未確定でも、他方だけで成立する型違反は独立した候補になる。
+                    let mut failures = super::failures::Failures::default();
+                    failures.record(error);
+                    failures.accept(build::<DECLARED_OPERATIONS>(
+                        right,
+                        bindings,
+                        Some(location),
+                    ));
+                    return Err(failures.finish().unwrap_err());
+                }
+            };
+            let right = build::<DECLARED_OPERATIONS>(right, bindings, Some(location))?;
             let range = if left.domains.is_some() || right.domains.is_some() {
                 None
             } else {
@@ -155,11 +174,15 @@ fn build<const DECLARED_OPERATIONS: bool>(
             )
         }
         _ => {
-            let value = super::expression::expression(expr, None, bindings)?;
-            if !value.ty.is_integer() {
-                return Err(location.error(
+            let type_error = |ty: Type| {
+                let primary = if matches!(ty, Type::Float(_)) {
+                    expr.start_location()
+                } else {
+                    operator_location.unwrap_or_else(|| expr.start_location())
+                };
+                primary.error(
                     ErrorKind::InvalidSource,
-                    if matches!(value.ty, Type::Float(_)) {
+                    if matches!(ty, Type::Float(_)) {
                         crate::diagnostic!(
                             "arith.exact",
                             "integer arithmetic requires an integer operand"
@@ -170,7 +193,23 @@ fn build<const DECLARED_OPERATIONS: bool>(
                             "integer arithmetic requires integer operands"
                         )
                     },
-                ));
+                )
+            };
+            let value = match super::expression::expression(expr, None, bindings) {
+                Ok(value) => value,
+                Err(error) => {
+                    let mut failures = super::failures::Failures::default();
+                    failures.record(error);
+                    if let Some(ty) = super::expression::unavailable_type(expr, bindings)
+                        && !ty.is_integer()
+                    {
+                        failures.record(type_error(ty));
+                    }
+                    return Err(failures.finish().unwrap_err());
+                }
+            };
+            if !value.ty.is_integer() {
+                return Err(type_error(value.ty));
             }
             let (min, max) = domain::bounds(value.ty).unwrap();
             let range = if !value.ty.symbolic() {
@@ -278,9 +317,9 @@ pub(super) fn check(
     let exact = if bindings.has_operator_methods
         || (bindings.named.type_arguments.is_none() && !bindings.named.needs.is_empty())
     {
-        build::<true>(expr, bindings)?
+        build::<true>(expr, bindings, None)?
     } else {
-        build::<false>(expr, bindings)?
+        build::<false>(expr, bindings, None)?
     };
     if exact.range.is_none() && !handled {
         return Err(exact.location.error(

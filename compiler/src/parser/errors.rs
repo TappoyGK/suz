@@ -23,15 +23,6 @@ impl Parser<'_, '_> {
 
     pub(super) fn error_handler(&mut self) -> Result<FailureHandler, Diagnostic> {
         let location = self.location();
-        if self.constant_expression {
-            return Err(self.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "const.expression",
-                    "error handlers are not constant expressions"
-                ),
-            ));
-        }
         self.cursor += 1;
         let arms = self.match_arms(Self::error_arm)?;
         for arm in &arms {

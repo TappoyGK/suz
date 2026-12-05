@@ -240,7 +240,7 @@ pub(super) fn statement(
             *context.next_id += 1;
             let nonnil = value.ty.is_nonnil();
             let ty = value.ty.with_nilable(false);
-            context.bindings.locals.insert(
+            context.bindings.insert_local(
                 name.clone(),
                 Binding::local(id, ty, false, false, *location),
             );
@@ -384,7 +384,6 @@ fn store(
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
     if let ExpressionKind::Slice {
-        target: base,
         start: Some(selector),
         end: None,
         index: true,
@@ -392,7 +391,9 @@ fn store(
     } = &target.kind
         && super::arrays::bulk::is_mask_expr(selector, context.bindings)
     {
-        return super::arrays::bulk::check_mask(base, selector, value, operator, location, context);
+        return super::arrays::bulk::check_mask(
+            target, selector, value, operator, location, context,
+        );
     }
     super::writes::array(value, target)?;
     let target = super::arrays::write_target(target, context.bindings)?;
@@ -428,7 +429,7 @@ fn store(
     *context.next_id += 1;
     // 複合代入と追記は、保存済みの代入先から一度だけ読んで演算する。
     let name = format!("$arena{id}");
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, target.ty.pointer(), false, false, location),
     );
@@ -453,7 +454,7 @@ fn store(
     } else {
         expression::coerced(value, Some(target.ty), context.bindings)
     };
-    context.bindings.locals.remove(&name);
+    context.bindings.remove_local(&name);
     let mut value = result?;
     let mut body = Vec::new();
     super::control::lower_return_handler(&mut value, &mut body, context.next_id, location);
@@ -462,7 +463,7 @@ fn store(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_shared();
+        .change_at(location, |facts| facts.forget_shared());
     context.output.push(CheckedStatement::Store {
         target: Box::new(target),
         id,

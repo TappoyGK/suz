@@ -3,7 +3,7 @@
 //! 利用元: [`crate::parser::statements`]、[`crate::parser::functions`]。
 //! 主な対象規則: `[assign.statement]`、`[const.expression]`、`[enum.access]`、`[expr.block]`、`[expr.comparison-chain]`、`[expr.if-value]`。
 
-use super::{FixedToken, Parser};
+use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
@@ -24,9 +24,10 @@ impl Parser<'_, '_> {
         let location = self.location();
         self.cursor += 1;
         let capacity = if self.token().kind == Kind::Symbol("[") {
+            let open = self.location();
             self.cursor += 1;
             let value = self.expression()?;
-            self.expect(FixedToken::Symbol("]"))?;
+            self.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
             Some(Box::new(value))
         } else {
             None
@@ -154,15 +155,6 @@ impl Parser<'_, '_> {
             return Ok(FailureHandler::Fail { value, location });
         }
         if self.token().kind == Kind::Keyword("return") {
-            if self.constant_expression {
-                return Err(self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "const.expression",
-                        "control transfers are not constant expressions"
-                    ),
-                ));
-            }
             let location = self.location();
             self.cursor += 1;
             if matches!(
@@ -374,7 +366,12 @@ impl Parser<'_, '_> {
             ));
         }
         let type_arguments = if self.token().kind == Kind::Symbol("[") {
-            let arguments = self.delimited_list("[", "]", Self::type_argument)?;
+            let arguments = self.delimited_list(
+                "[",
+                "]",
+                super::diagnostic_help::Start::Type,
+                Self::type_argument,
+            )?;
             if arguments.is_empty() {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -401,20 +398,6 @@ impl Parser<'_, '_> {
     }
 
     fn unary_inner(&mut self) -> Result<Expression, Diagnostic> {
-        if self.constant_expression
-            && matches!(
-                self.token().kind,
-                Kind::Keyword("expr" | "ifexpr" | "matchexpr")
-            )
-        {
-            return Err(self.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "const.expression",
-                    "value blocks are not constant expressions"
-                ),
-            ));
-        }
         let location = self.location();
         let kind = match self.token().kind {
             Kind::Keyword("fn") => return self.function_value_node(location),
@@ -436,7 +419,7 @@ impl Parser<'_, '_> {
                     ),
                 ));
             }
-            Kind::Template(raw) => ExpressionKind::Template(self.template(raw)?),
+            Kind::Template(_) => ExpressionKind::Template(self.template()?),
             Kind::Keyword("ifexpr") => self.if_expression()?,
             Kind::Keyword("matchexpr") => {
                 self.cursor += 1;
@@ -563,15 +546,6 @@ impl Parser<'_, '_> {
             }
             Kind::Ident(name) | Kind::Keyword(name @ "self") => {
                 self.cursor += 1;
-                if self.constant_expression && self.token().kind == Kind::Symbol("(") {
-                    return Err(location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "const.expression",
-                            "function calls are not constant expressions"
-                        ),
-                    ));
-                }
                 if matches!(self.token().kind, Kind::Symbol("{" | "["))
                     && let Some(&id) = self.struct_names.get(name)
                 {
@@ -587,10 +561,16 @@ impl Parser<'_, '_> {
                     let ty = self.struct_type(id)?;
                     ExpressionKind::Struct {
                         ty,
-                        fields: self.delimited_list("{", "}", Self::field_initializer)?,
+                        fields: self.delimited_list(
+                            "{",
+                            "}",
+                            super::diagnostic_help::Start::Name,
+                            Self::field_initializer,
+                        )?,
                     }
                 } else if self.token().kind == Kind::Symbol(".")
-                    && self.enum_names.contains_key(name)
+                    && (self.enum_names.contains_key(name)
+                        || self.failures.invalid_types.borrow().get(name) == Some(&true))
                 {
                     self.cursor += 1;
                     let Kind::Ident(variant) = self.token().kind else {
@@ -608,9 +588,16 @@ impl Parser<'_, '_> {
                     && self.is_array_reduction()
                 {
                     return self.array_reduction(red_kind, location);
+                } else if let Some(error) = self.missing_array_marker(Some(name), location) {
+                    return Err(error);
                 } else if self.explicit_type_arguments(name) {
-                    let type_arguments = self.delimited_list("[", "]", Self::type_argument)?;
-                    if type_arguments.is_empty() {
+                    let type_arguments = self.delimited_list(
+                        "[",
+                        "]",
+                        super::diagnostic_help::Start::Type,
+                        Self::type_argument,
+                    )?;
+                    if type_arguments.is_empty() && self.failures.syntax.borrow().is_none() {
                         return Err(location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
@@ -619,25 +606,22 @@ impl Parser<'_, '_> {
                             ),
                         ));
                     }
-                    if self.constant_expression {
-                        return Err(location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "const.expression",
-                                "function calls are not constant expressions"
-                            ),
-                        ));
-                    }
                     ExpressionKind::Call {
                         type_arguments,
                         name: name.into(),
-                        arguments: self.list(Self::parenthesized_expression)?,
+                        arguments: self.list(
+                            super::diagnostic_help::Start::Expression,
+                            Self::parenthesized_expression,
+                        )?,
                     }
                 } else if self.token().kind == Kind::Symbol("(") {
                     ExpressionKind::Call {
                         type_arguments: Vec::new(),
                         name: name.into(),
-                        arguments: self.list(Self::parenthesized_expression)?,
+                        arguments: self.list(
+                            super::diagnostic_help::Start::Expression,
+                            Self::parenthesized_expression,
+                        )?,
                     }
                 } else {
                     ExpressionKind::Name(name.into())
@@ -667,7 +651,7 @@ impl Parser<'_, '_> {
             Kind::Symbol("(") => {
                 self.cursor += 1;
                 let inner = self.parenthesized_expression()?;
-                self.expect(FixedToken::Symbol(")"))?;
+                self.expect_close(")", location, super::diagnostic_help::Start::Expression)?;
                 ExpressionKind::Group(Box::new(inner))
             }
             _ => {
@@ -683,6 +667,7 @@ impl Parser<'_, '_> {
 
     // 後置式の一時値を、原子式の再帰解析中のスタックに積まない。
     pub(super) fn postfix(&mut self, mut result: Expression) -> Result<Expression, Diagnostic> {
+        let start = result.location;
         while matches!(
             self.token().kind,
             Kind::Symbol("." | "(") | Kind::Keyword("with")
@@ -698,17 +683,11 @@ impl Parser<'_, '_> {
         {
             if self.token().kind == Kind::Symbol("(") {
                 let location = self.location();
-                if self.constant_expression {
-                    return Err(location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "const.expression",
-                            "function calls are not constant expressions"
-                        ),
-                    ));
-                }
                 self.check_height(result.height, location)?;
-                let arguments = self.list(Self::parenthesized_expression)?;
+                let arguments = self.list(
+                    super::diagnostic_help::Start::Expression,
+                    Self::parenthesized_expression,
+                )?;
                 result = self.primary_node(
                     ExpressionKind::Invoke {
                         target: Box::new(result),
@@ -731,7 +710,9 @@ impl Parser<'_, '_> {
                 let location = self.location();
                 self.check_height(result.height, location)?;
                 let previous_limit = self.limit_location.replace(location);
-                self.cursor += 2;
+                self.cursor += 1;
+                let open = self.location();
+                self.cursor += 1;
                 let start = if self.token().kind == Kind::Symbol(":") {
                     None
                 } else {
@@ -745,7 +726,7 @@ impl Parser<'_, '_> {
                         self.cursor += 1;
                         indices.push(self.slice_bound()?);
                     }
-                    self.expect(FixedToken::Symbol("]"))?;
+                    self.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
                     let (fallback, fallback_location) = if self.token().kind == Kind::Keyword("or")
                     {
                         let or_location = self.location();
@@ -781,7 +762,7 @@ impl Parser<'_, '_> {
                 } else {
                     None
                 };
-                self.expect(FixedToken::Symbol("]"))?;
+                self.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
                 let (fallback, fallback_location) = if self.token().kind == Kind::Keyword("or") {
                     let or_location = self.location();
                     let height = result
@@ -821,16 +802,10 @@ impl Parser<'_, '_> {
             };
             self.cursor += 1;
             if self.token().kind == Kind::Symbol("(") {
-                if self.constant_expression {
-                    return Err(location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "const.expression",
-                            "method calls are not constant expressions"
-                        ),
-                    ));
-                }
-                let arguments = self.list(Self::parenthesized_expression)?;
+                let arguments = self.list(
+                    super::diagnostic_help::Start::Expression,
+                    Self::parenthesized_expression,
+                )?;
                 result = self.primary_node(
                     ExpressionKind::MethodCall {
                         target: Box::new(result),
@@ -849,6 +824,15 @@ impl Parser<'_, '_> {
                 },
                 location,
             )?;
+        }
+        if let Some(error) = self.missing_array_marker(
+            match &result.kind {
+                ExpressionKind::Name(name) => Some(name),
+                _ => None,
+            },
+            start,
+        ) {
+            return Err(error);
         }
         // #fieldは代入先として文の解析へ残す。ただし後ろにメソッド呼び出しが
         // 続く形は、ポインタ代入ではなく受け手のたどり方の誤りとして診断する。

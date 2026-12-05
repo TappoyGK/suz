@@ -580,7 +580,7 @@ fn array_views_reject_missing_or_redundant_handlers_and_whole_view_writes() {
         ("(a.[:]) = a", "array.write"),
         ("fix row = a.[true] or panic \"row\"", "array.index"),
         ("fix slice = a.[0:false] or panic \"slice\"", "array.index"),
-        ("var b = a\nfor row in b {}", "for.bound-reference"),
+        ("var b = a\nfor row in b {}\nb = a", "for.bound-reference"),
     ] {
         let source = format!("fn main() -> u8 {{ fix a = new #[0; 2, 3]\n{body}\nreturn 0 }}");
         let error = suz::compile(source.as_bytes()).unwrap_err();

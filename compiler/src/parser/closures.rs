@@ -22,13 +22,18 @@ impl Parser<'_, '_> {
     }
 
     pub(super) fn closure(&mut self, location: Location) -> Result<Closure, Diagnostic> {
-        let captures = self.delimited_list("[", "]", Self::capture)?;
-        let parameters = self.list(Self::parameter)?;
+        let captures = self.delimited_list(
+            "[",
+            "]",
+            super::diagnostic_help::Start::Capture,
+            Self::capture,
+        )?;
+        let parameters = self.list(super::diagnostic_help::Start::Name, Self::parameter)?;
         self.expect(FixedToken::Symbol("->"))?;
         let result = self.parse_type()?;
         let errors = self.error_spec()?;
         if result.leaf().generic() || parameters.iter().any(|p| p.ty.leaf().generic()) {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "closure.generic",
@@ -37,14 +42,11 @@ impl Parser<'_, '_> {
             ));
         }
         let saved_value = self.in_value;
-        let saved_constant = self.constant_expression;
         let saved_condition = self.restricted_condition;
         self.in_value = false;
-        self.constant_expression = false;
         self.restricted_condition = false;
         let body = self.block();
         self.in_value = saved_value;
-        self.constant_expression = saved_constant;
         self.restricted_condition = saved_condition;
         let (statements, end) = body?;
         Ok(Closure {

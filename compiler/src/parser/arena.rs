@@ -17,7 +17,7 @@ impl Parser<'_, '_> {
             ));
         };
         let name = name.to_owned();
-        super::names::check(super::names::Shape::Value, &name, location)?;
+        self.check_name(super::names::Shape::Value, &name, location);
         self.cursor += 1;
         self.expect(FixedToken::Symbol("="))?;
         let value = self.condition()?;
@@ -62,11 +62,13 @@ impl Parser<'_, '_> {
     ) -> Result<Statement, Diagnostic> {
         // 関数の返したポインタや括弧付きの対象にも、最後の#fieldだけを認める。
         let mut bulk_selector = None;
+        let mut access_location = target.location;
         if !write_target && self.token().kind == Kind::Symbol("#") {
             let location = self.location();
             self.cursor += 1;
             if self.token().kind == Kind::Symbol("[") {
                 let location = self.location();
+                access_location = location;
                 self.cursor += 1;
                 if self.token().kind == Kind::Symbol("]") {
                     self.cursor += 1;
@@ -79,7 +81,7 @@ impl Parser<'_, '_> {
                     } else {
                         Some(Box::new(self.expression()?))
                     };
-                    self.expect(FixedToken::Symbol("]"))?;
+                    self.expect_close("]", location, super::diagnostic_help::Start::Expression)?;
                     bulk_selector = Some(crate::ast::BulkSelector::Slice { start: None, end });
                     write_target = true;
                 } else {
@@ -91,7 +93,11 @@ impl Parser<'_, '_> {
                         } else {
                             Some(Box::new(self.expression()?))
                         };
-                        self.expect(FixedToken::Symbol("]"))?;
+                        self.expect_close(
+                            "]",
+                            location,
+                            super::diagnostic_help::Start::Expression,
+                        )?;
                         bulk_selector = Some(crate::ast::BulkSelector::Slice {
                             start: Some(Box::new(first)),
                             end,
@@ -107,11 +113,7 @@ impl Parser<'_, '_> {
                                 ),
                             ));
                         };
-                        super::names::check(
-                            super::names::Shape::Value,
-                            &first_name,
-                            first.location,
-                        )?;
+                        self.check_name(super::names::Shape::Value, &first_name, first.location);
                         let mut axes = vec![(first_name, first.location)];
                         while self.token().kind == Kind::Symbol(",") {
                             self.cursor += 1;
@@ -125,15 +127,19 @@ impl Parser<'_, '_> {
                                     ),
                                 ));
                             };
-                            super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                            self.check_name(super::names::Shape::Value, axis_name, axis_loc);
                             self.cursor += 1;
                             axes.push((axis_name.into(), axis_loc));
                         }
-                        self.expect(FixedToken::Symbol("]"))?;
+                        self.expect_close("]", location, super::diagnostic_help::Start::Name)?;
                         bulk_selector = Some(crate::ast::BulkSelector::Axes(axes));
                         write_target = true;
                     } else {
-                        self.expect(FixedToken::Symbol("]"))?;
+                        self.expect_close(
+                            "]",
+                            location,
+                            super::diagnostic_help::Start::Expression,
+                        )?;
                         target = self.node(
                             ExpressionKind::Slice {
                                 target: Box::new(target),
@@ -213,6 +219,7 @@ impl Parser<'_, '_> {
         if let Some(selector) = bulk_selector {
             return Ok(Statement::ArrayBulkWrite(Box::new(
                 crate::ast::ArrayBulkWrite {
+                    access_location,
                     target,
                     selector,
                     value,

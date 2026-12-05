@@ -488,6 +488,7 @@ pub(in crate::check) fn require_handler(
     let dependent = target.symbolic() || super::super::constants::depends_on_generic(operand);
     cast_risk(operand, target, scope, dependent)?
         .require_handler_for(location, scope.generic_check() && dependent)
+        .map_err(|error| super::super::diagnostic_help::cast(error, operand.ty, target, scope))
 }
 
 fn cast_risk(

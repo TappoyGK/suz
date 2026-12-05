@@ -14,9 +14,10 @@ use crate::{
 // ここでは汎用型名を記述できる場所だけを検査する。
 // 名前・スコープ・制御・変換の意味は通常の検査が担当する。
 pub(crate) fn validate(program: &Program) -> Result<(), Diagnostic> {
+    let mut failures = crate::check::failures::Failures::default();
     for declaration in &program.bindings {
         if declaration.annotation.is_some_and(Type::generic) {
-            return Err(place_error(
+            failures.record(place_error(
                 declaration.location,
                 "top-level annotations cannot use int or float; use a concrete type or omit the annotation",
             ));
@@ -25,13 +26,14 @@ pub(crate) fn validate(program: &Program) -> Result<(), Diagnostic> {
             int: false,
             float: false,
             constant: true,
+            failures: &mut failures,
         }
         .expression(&declaration.initializer)?;
     }
     for declaration in &program.structs {
         for field in &declaration.fields {
             if field.ty.leaf().generic() {
-                return Err(place_error(
+                failures.record(place_error(
                     field.location,
                     "struct fields cannot use int or float; use a concrete type",
                 ));
@@ -43,10 +45,11 @@ pub(crate) fn validate(program: &Program) -> Result<(), Diagnostic> {
             int: function.declares_numeric(Type::GenericInt),
             float: function.declares_numeric(Type::GenericFloat),
             constant: false,
+            failures: &mut failures,
         };
         places.scope(&function.statements, None)?;
     }
-    Ok(())
+    failures.finish()
 }
 fn place_error(location: Location, message: &str) -> Diagnostic {
     location.error(
@@ -54,12 +57,13 @@ fn place_error(location: Location, message: &str) -> Diagnostic {
         crate::diagnostic!("num.places", "{message}"),
     )
 }
-struct Places {
+struct Places<'a> {
     constant: bool,
     int: bool,
     float: bool,
+    failures: &'a mut crate::check::failures::Failures,
 }
-impl Places {
+impl Places<'_> {
     fn ty(&self, ty: Type, location: Location, annotation: bool) -> Result<(), Diagnostic> {
         let ty = ty.leaf();
         let declared = match ty {
@@ -93,21 +97,23 @@ impl Places {
         }
     }
 }
-impl Visitor for Places {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+impl<'ast> Visitor<'ast> for Places<'_> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         if let ExpressionKind::Cast { target, .. } = &expr.kind {
-            self.ty(*target, expr.location, false)?;
+            let result = self.ty(*target, expr.location, false);
+            self.failures.accept(result);
         }
         visit::walk_expression(self, expr)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         if let Statement::Binding {
             annotation: Some(ty),
             location,
             ..
         } = statement
         {
-            self.ty(*ty, *location, true)?;
+            let result = self.ty(*ty, *location, true);
+            self.failures.accept(result);
         }
         visit::walk_statement(self, statement)
     }

@@ -9,10 +9,12 @@ mod constants;
 mod contracts;
 mod control;
 mod declarations;
+mod diagnostic_help;
 mod diagnostics;
 mod errors;
 pub(crate) mod exact;
 mod expression;
+mod failures;
 mod ffi;
 mod function_values;
 mod functions;
@@ -21,6 +23,7 @@ pub(crate) mod ir;
 mod matches;
 mod methods;
 mod operator_methods;
+mod proof_diagnostics;
 mod ranges;
 mod scope;
 mod statements;
@@ -36,7 +39,20 @@ pub(crate) use ir::{
 };
 
 pub(crate) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
-    functions::check(program)
+    let result = functions::check(program);
+    if let Err(error) = &result
+        && proof_diagnostics::needs_trace(error)
+        && let Err(traced) = proof_diagnostics::with_trace(|| functions::check(program))
+        && (traced.rule(), traced.line, traced.column) == (error.rule(), error.line, error.column)
+    {
+        return Err(traced);
+    }
+    result
+}
+
+/// 数値型名を使える場所は、式の値に依存しない宣言の制約として収集する。
+pub(crate) fn validate_declarations(program: &Program) -> Result<(), Diagnostic> {
+    generic::validate(program)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Suzのソースを検査し、C23のソースへ変換するコンパイラ。
 //!
 //! [`compile_with_options`] と [`check_source_with_options`] が公開APIの入口となる。
-//! 入力のUTF-8・改行（src.encoding、src.newline）を検査した後、次の順に処理する。
+//! 入力のUTF-8・改行（src.encoding、src.newline）を含む字句違反は位置順に選び、次の順に処理する。
 //!
 //! 1. [`lexer`] がソースを位置付きの [`lexer::Token`] に分解する。
 //! 2. [`parser`] がトークンから [`ast::Program`] を構築する。
@@ -19,6 +19,7 @@ mod numeric;
 mod ast;
 mod check;
 mod codegen;
+pub mod diagnostics;
 mod lexer;
 mod parser;
 mod warnings;
@@ -33,12 +34,16 @@ pub enum ErrorKind {
 
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
+    pub presentation: Option<Box<diagnostics::Presentation>>,
     pub related: Vec<Diagnostic>,
     pub kind: ErrorKind,
     pub line: usize,
     pub column: usize,
-    message: String,
+    // 表示情報を追加しても再帰検査のResultを大きくしない。文面は生成後に変更しない。
+    message: Box<diagnostics::Message>,
     rule_id: String,
+    // 不正な入力の手前まで字句を読む際、切断点を本物のEOFとして診断しない。
+    incomplete_input: bool,
 }
 
 impl fmt::Display for Diagnostic {
@@ -61,12 +66,18 @@ impl Diagnostic {
     ) -> Self {
         let rule_id = rule.into();
         Self {
+            presentation: None,
             related: Vec::new(),
             kind,
             line,
             column,
-            message: format!("{} [{}]", message.into(), rule_id),
+            message: Box::new(diagnostics::Message::new(format!(
+                "{} [{}]",
+                message.into(),
+                rule_id
+            ))),
             rule_id,
+            incomplete_input: false,
         }
     }
     pub fn message(&self) -> &str {
@@ -75,6 +86,10 @@ impl Diagnostic {
     /// 表示用の文面から独立した規則識別子を返す。
     pub fn rule(&self) -> &str {
         &self.rule_id
+    }
+    pub(crate) fn incomplete(mut self, incomplete: bool) -> Self {
+        self.incomplete_input = incomplete;
+        self
     }
 }
 
@@ -215,6 +230,7 @@ pub struct CompilationOptions {
 
 #[derive(Debug)]
 pub struct Warning {
+    pub presentation: Option<Box<diagnostics::Presentation>>,
     /// 呼び出し経路などの注記。allowでは警告本体と一緒に抑制する。
     pub related: Vec<Diagnostic>,
     rule_id: String,
@@ -297,37 +313,46 @@ fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    let source = std::str::from_utf8(bytes).map_err(|error| {
-        let prefix = std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap();
-        let (line, column) = lexer::position(prefix);
-        Diagnostic::new(
-            ErrorKind::InvalidSource,
-            line,
-            column,
-            "src.encoding",
-            "source is not valid UTF-8",
-        )
+    use diagnostics::TokenSource;
+    let lexical_error = |mut error| {
+        diagnostics::attach(bytes, Some(&mut error), &mut [], TokenSource::Unavailable);
+        error
+    };
+    let source = lexer::source::normalize(bytes).map_err(lexical_error)?;
+    let tokens = lexer::lex(&source).map_err(lexical_error)?;
+    let program = parser::parse(&tokens).map_err(|mut error| {
+        diagnostics::basic::explain(&mut error);
+        diagnostics::attach(
+            bytes,
+            Some(&mut error),
+            &mut [],
+            TokenSource::Known(&tokens),
+        );
+        error
     })?;
-    for (offset, _) in source.match_indices('\r') {
-        if source.as_bytes().get(offset + 1) != Some(&b'\n') {
-            let (line, column) = lexer::position(&source[..offset]);
-            return Err(Diagnostic::new(
-                ErrorKind::InvalidSource,
-                line,
-                column,
-                "src.newline",
-                "CR must be followed by LF",
-            ));
-        }
-    }
-    let source = source.replace("\r\n", "\n");
-    let tokens = lexer::lex(&source)?;
-    let program = parser::parse(&tokens)?;
-    // ASTは必要な名前や値を所有している。検査中にトークン列を保持しない。
+    // ASTは必要な名前や値を所有する。正常入力に診断用の全トークン表を残さない。
     drop(tokens);
-    let checked = check::check(&program)?;
-    let warnings = warnings::collect(&checked, &program.allows, options)?;
-    Ok((checked, warnings))
+    drop(source);
+    let mut result = (|| {
+        let checked = check::check(&program)?;
+        let warnings = warnings::collect(&checked, &program.allows, options)?;
+        Ok((checked, warnings))
+    })();
+    if let Err(error) = &mut result {
+        diagnostics::basic::explain(error);
+        diagnostics::basic::call_declaration(&program, error);
+        diagnostics::readonly::enrich(&program, error, bytes);
+    }
+    // 診断用の再走査と、検査が終わったASTの保持期間を重ねない。
+    drop(program);
+    match &mut result {
+        Err(error) => diagnostics::attach(bytes, Some(error), &mut [], TokenSource::Rescan),
+        Ok((_, warnings)) if !warnings.is_empty() => {
+            diagnostics::attach(bytes, None, warnings, TokenSource::Rescan);
+        }
+        _ => {}
+    }
+    result
 }
 
 #[cfg(test)]
@@ -391,17 +416,17 @@ mod tests {
 
     #[test]
     fn validates_the_main_signature() {
-        for (source, column) in [
-            ("fn main() -> i32 { return 0 }", 14),
-            ("fn main() -> void {}", 14),
-            ("fn main(value: u8) -> u8 { return value }", 9),
-            ("fn main() { return 0 }", 11),
-            ("fn main -> u8 { return 0 }", 9),
+        for (source, column, rule) in [
+            ("fn main() -> i32 { return 0 }", 4, "prog.main"),
+            ("fn main() -> void {}", 4, "prog.main"),
+            ("fn main(value: u8) -> u8 { return value }", 4, "prog.main"),
+            ("fn main() { return 0 }", 11, "fn.return-type"),
+            ("fn main -> u8 { return 0 }", 9, "syntax.grammar"),
         ] {
             let error = compile(source.as_bytes()).unwrap_err();
             assert_eq!(error.kind, ErrorKind::InvalidSource, "{source}");
             assert_eq!((error.line, error.column), (1, column), "{source}");
-            assert!(error.message.contains("[prog.main]"), "{error}");
+            assert_eq!(error.rule(), rule, "{error}");
         }
         let error = compile(b"fn helper() -> u8 { return 0 }").unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidSource);

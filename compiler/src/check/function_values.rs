@@ -202,14 +202,14 @@ pub(super) fn invoke(
 ) -> Result<CheckedExpression, Diagnostic> {
     let target = call_target(target, scope)?;
     let (Type::StaticFunction(id) | Type::Function(id)) = target.ty else {
-        return Err(expr.location.error(
+        return Err(expr.start_location().error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("fn.value-call", "call target must be a function value"),
         ));
     };
     let signature = scope.function_types.borrow()[id].clone();
     if arguments.len() != signature.parameters.len() {
-        return Err(expr.location.error(
+        return Err(expr.start_location().error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "fn.call",
@@ -236,7 +236,7 @@ pub(super) fn invoke(
         expr,
         scope,
     )?;
-    super::arrays::bounds::forget_call(scope);
+    super::arrays::bounds::forget_call(scope, expr.location);
     Ok(result)
 }
 

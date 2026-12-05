@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Binding {
-    value: Affine,
-    origins: Origins,
+    pub(super) value: Affine,
+    pub(super) origins: Origins,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -27,6 +27,8 @@ impl Bindings {
     }
 
     fn remove(&mut self, id: usize) -> Option<Binding> {
+        #[cfg(test)]
+        tests::REMOVALS.set(tests::REMOVALS.get() + 1);
         let binding = self.names.get(&id)?.clone();
         self.names = self.names.remove(&id);
         self.representatives = self
@@ -37,6 +39,43 @@ impl Bindings {
 }
 
 impl Facts {
+    /// 捕捉済み変数のうち、現在の条件に現れるものだけを忘れる。
+    /// 呼び出しごとに捕捉の履歴全体を走査せず、忘却の順はID順のまま保つ。
+    pub fn forget_locals(&mut self, ids: &BTreeSet<usize>) {
+        // 少数の捕捉では既存の索引検索を使い、大きな条件表の列挙を避ける。
+        if ids.len() <= 4 {
+            for &id in ids {
+                self.forget_local(id);
+            }
+            return;
+        }
+        self.materialize_mut();
+        let mut affected = BTreeSet::new();
+        let mut record = |term: &Term| {
+            if let Term::Local(id) | Term::PathDim(id, ..) = term
+                && ids.contains(id)
+            {
+                affected.insert(*id);
+            }
+        };
+        self.bindings.names.for_each(&mut |id, binding| {
+            record(&Term::Local(*id));
+            record(&binding.value.term);
+        });
+        self.edges.for_each(&mut |(left, right), _| {
+            record(left);
+            record(right);
+        });
+        if let Some(extra) = &self.extra {
+            extra
+                .local_counts
+                .for_each(&mut |id, _| record(&Term::Local(*id)));
+        }
+        for id in affected {
+            self.forget_local(id);
+        }
+    }
+
     pub(super) fn normalize(&self, value: &Affine) -> Option<(Affine, Origins)> {
         if let Term::Local(id) = value.term
             && let Some(binding) = self.bindings.names.get(&id)
@@ -69,6 +108,10 @@ impl Facts {
             || (self.is_implicit_nonneg(&term).then_some(0), None),
             |(lo, hi)| (Some(lo), Some(hi)),
         );
+        // 型から移す制約がなければ、代表の上下限を調べても追加する辺はない。
+        if lo.is_none() && hi.is_none() {
+            return;
+        }
         let (known_lo, known_hi) = self.proven_bounds(&term);
         if let Some(lo) = lo
             && known_lo.is_none_or(|known| known < lo)
@@ -88,6 +131,11 @@ impl Facts {
         let Some(binding) = Rc::make_mut(&mut self.bindings).remove(id) else {
             return;
         };
+        self.add_binding_edges(id, binding);
+    }
+
+    /// 束縛表を変更せず、等式の両方向の辺を元の根拠とともに追加する。
+    fn add_binding_edges(&mut self, id: usize, binding: Binding) {
         self.add_raw_diff(
             Term::Local(id),
             binding.value.term.clone(),
@@ -252,10 +300,18 @@ impl Facts {
                 );
             } else {
                 Rc::make_mut(&mut common).remove(id);
-                for path in &mut paths {
-                    path.materialize_binding(id);
+                for (path, record) in paths.iter_mut().zip(records) {
+                    if let Some(binding) = record {
+                        path.add_binding_edges(id, binding);
+                    }
                 }
             }
+        }
+        // 各経路の束縛は、この後は隣接表で値域付きの名前を除外するためだけに使う。
+        // 非共通の等式は既に辺へ戻したので、名前の集合が同じ共通表を共有できる。
+        // 捨てる経路ごとに永続木の削除・複製を行わない。
+        for path in &mut paths {
+            path.bindings = common.clone();
         }
         (paths, common)
     }
@@ -293,3 +349,7 @@ impl Facts {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "bindings_tests.rs"]
+mod tests;

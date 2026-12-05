@@ -5,17 +5,18 @@
 use super::{Expression, ExpressionKind, FailureHandler, MatchPattern, Statement, TemplatePart};
 use crate::Diagnostic;
 
-pub(crate) trait Visitor {
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+/// 走査中に名前等を複製せず保持できるよう、参照をASTの寿命で受け取る。
+pub(crate) trait Visitor<'ast> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         walk_expression(self, expr)
     }
-    fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         walk_statement(self, statement)
     }
     fn scope(
         &mut self,
-        statements: &[Statement],
-        value: Option<&Expression>,
+        statements: &'ast [Statement],
+        value: Option<&'ast Expression>,
     ) -> Result<(), Diagnostic> {
         for statement in statements {
             self.statement(statement)?;
@@ -27,9 +28,9 @@ pub(crate) trait Visitor {
     }
 }
 
-pub(crate) fn walk_expression<V: Visitor + ?Sized>(
+pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
     visitor: &mut V,
-    expr: &Expression,
+    expr: &'ast Expression,
 ) -> Result<(), Diagnostic> {
     match &expr.kind {
         ExpressionKind::TextBuffer { capacity, value } => {
@@ -191,9 +192,9 @@ pub(crate) fn walk_expression<V: Visitor + ?Sized>(
     Ok(())
 }
 
-pub(crate) fn walk_statement<V: Visitor + ?Sized>(
+pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
     visitor: &mut V,
-    statement: &Statement,
+    statement: &'ast Statement,
 ) -> Result<(), Diagnostic> {
     match statement {
         Statement::Let {
@@ -239,7 +240,9 @@ pub(crate) fn walk_statement<V: Visitor + ?Sized>(
         | Statement::Block(body)
         | Statement::Trusted(body)
         | Statement::Objection(body) => visitor.scope(body, None)?,
-        Statement::Loop { condition, body } => {
+        Statement::Loop {
+            condition, body, ..
+        } => {
             if let Some(condition) = condition {
                 visitor.expression(condition)?;
             }
@@ -280,9 +283,9 @@ pub(crate) fn walk_statement<V: Visitor + ?Sized>(
     Ok(())
 }
 
-fn walk_pattern<V: Visitor + ?Sized>(
+fn walk_pattern<'ast, V: Visitor<'ast> + ?Sized>(
     visitor: &mut V,
-    pattern: &MatchPattern,
+    pattern: &'ast MatchPattern,
 ) -> Result<(), Diagnostic> {
     match pattern {
         MatchPattern::Wildcard => Ok(()),
@@ -294,9 +297,9 @@ fn walk_pattern<V: Visitor + ?Sized>(
     }
 }
 
-fn walk_handler<V: Visitor + ?Sized>(
+pub(crate) fn walk_handler<'ast, V: Visitor<'ast> + ?Sized>(
     visitor: &mut V,
-    handler: &Option<FailureHandler>,
+    handler: &'ast Option<FailureHandler>,
 ) -> Result<(), Diagnostic> {
     match handler {
         Some(FailureHandler::Errors(handler)) => {

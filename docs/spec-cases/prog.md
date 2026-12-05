@@ -15,7 +15,7 @@ fn main() -> u8 {
 
 ### prog-002 mainの戻り値型
 - 主根拠：`[prog.main]`
-- 結果：コンパイルエラー `[prog.main]` 1:14
+- 結果：コンパイルエラー `[prog.main]` 1:4
 
 mainの戻り値型はu8である。
 
@@ -38,7 +38,7 @@ fn helper() -> u8 {
 ### prog-004 mainを2つ宣言する
 - 主根拠：`[prog.main]`
 - 補助根拠：`[decl.duplicate]`
-- 結果：コンパイルエラー `[prog.main]` 2:8
+- 結果：コンパイルエラー `[prog.main]` 2:4
 
 ```suz
 fn main() -> u8 { return 0 }
@@ -241,4 +241,15 @@ fn main() -> u8 {
         _ => { return 1 }
     }
 }
+```
+
+### prog-020 型名に小文字を含めない
+- 主根拠：`[name.type]`
+- 結果：コンパイルエラー `[name.type]` 1:8
+
+1文字のPは型名として認めない。Pointなどの適合する名前を推測として案内するが、型の意味に合う名前を自動で決めない。
+
+```suz
+struct P { x: i32 }
+fn main() -> u8 { return 0 }
 ```

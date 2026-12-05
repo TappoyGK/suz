@@ -508,6 +508,7 @@ pub(super) fn constant_bool_raw(expr: &CheckedExpression) -> Option<bool> {
                     }
                 } else {
                     match left.ty {
+                        Type::Unresolved => unreachable!("unresolved type escaped parsing"),
                         Type::StaticFunction(_) | Type::Function(_) => return None,
                         Type::ArrayRef { .. }
                         | Type::Array(_)

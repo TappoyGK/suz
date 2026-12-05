@@ -429,7 +429,7 @@ pub(super) fn satisfy(
     };
     let mut argument = |index: usize, ty: Type| {
         let name = format!("$requirement{index}");
-        context.locals.insert(
+        context.insert_local(
             name.clone(),
             crate::check::statements::Binding::local(index, ty, true, false, location),
         );

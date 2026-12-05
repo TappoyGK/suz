@@ -80,6 +80,13 @@ impl Parser<'_, '_> {
 
     pub(super) fn statement(&mut self) -> Result<Statement, Diagnostic> {
         let start = self.location();
+        let previous = self.statement_start.replace(start);
+        let result = self.statement_at_start(start);
+        self.statement_start = previous;
+        result
+    }
+
+    fn statement_at_start(&mut self, start: Location) -> Result<Statement, Diagnostic> {
         let statement = if matches!(self.token().kind, Kind::Keyword("fail" | "recover")) {
             self.error_value_statement()?
         } else if self.token().kind == Kind::Keyword("ignore") {
@@ -181,6 +188,7 @@ impl Parser<'_, '_> {
                 ))
             }
             Kind::Keyword("while" | "loop") => {
+                let location = self.location();
                 let conditional = self.token().kind == Kind::Keyword("while");
                 self.cursor += 1;
                 let condition = if conditional {
@@ -189,7 +197,11 @@ impl Parser<'_, '_> {
                     None
                 };
                 let (body, _) = self.block()?;
-                Ok(Statement::Loop { condition, body })
+                Ok(Statement::Loop {
+                    location,
+                    condition,
+                    body,
+                })
             }
             Kind::Keyword("break" | "continue") => {
                 let is_break = self.token().kind == Kind::Keyword("break");
@@ -275,14 +287,14 @@ impl Parser<'_, '_> {
                     }
                 };
                 self.cursor += 1;
-                super::names::check(super::names::Shape::Value, &name, location)?;
+                self.check_name(super::names::Shape::Value, &name, location);
                 let mut dimensions = Vec::new();
                 let annotation = if self.token().kind == Kind::Symbol(":") {
                     self.cursor += 1;
                     let (ty, names) = self.annotated_array_type(!mutable, false)?;
                     dimensions = names;
                     if ty == Type::Void {
-                        return Err(self.error(
+                        self.failures.record(location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("type.void", "bindings cannot have type void"),
                         ));
@@ -428,15 +440,18 @@ impl Parser<'_, '_> {
     }
 
     fn block_inner(&mut self) -> Result<(Vec<Statement>, Location), Diagnostic> {
+        let open = self.location();
         self.expect(FixedToken::Symbol("{"))?;
         self.newlines();
         let mut statements = Vec::new();
         while self.token().kind != Kind::Symbol("}") {
             if self.token().kind == Kind::End {
-                return Err(self.error(
+                let mut error = self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("syntax.grammar", "expected '}}' to close the block"),
-                ));
+                );
+                self.missing_closer(&mut error, open, super::diagnostic_help::Start::Name);
+                return Err(error);
             }
             statements.push(self.statement()?);
             match self.token().kind {
@@ -468,23 +483,28 @@ impl Parser<'_, '_> {
                     ));
                 }
                 _ => {
-                    return Err(self.error(
+                    let mut error = self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "src.statement-end",
                             "expected a newline or '}}' after the statement"
                         ),
-                    ));
+                    );
+                    if self.token().kind == Kind::End {
+                        self.missing_closer(&mut error, open, super::diagnostic_help::Start::Name);
+                    }
+                    return Err(error);
                 }
             }
         }
         let end = self.location();
-        self.expect(FixedToken::Symbol("}"))?;
+        self.expect_close("}", open, super::diagnostic_help::Start::Name)?;
         Ok((statements, end))
     }
 
     #[inline(never)]
     fn for_statement(&mut self) -> Result<Statement, Diagnostic> {
+        let loop_location = self.location();
         let reverse = self.token().kind == Kind::Keyword("rev");
         self.cursor += 1;
         let first_location = self.location();
@@ -494,7 +514,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("src.ident", "expected a loop variable name"),
             ));
         };
-        super::names::check(super::names::Shape::Value, first_name, first_location)?;
+        self.check_name(super::names::Shape::Value, first_name, first_location);
         let first_name = first_name.to_owned();
         self.cursor += 1;
         let (index, name, location) = if self.token().kind == Kind::Symbol(",") {
@@ -506,7 +526,7 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("src.ident", "expected a loop variable name"),
                 ));
             };
-            super::names::check(super::names::Shape::Value, second_name, second_location)?;
+            self.check_name(super::names::Shape::Value, second_name, second_location);
             let second_name = second_name.to_owned();
             self.cursor += 1;
             (
@@ -564,6 +584,7 @@ impl Parser<'_, '_> {
         };
         let (body, _) = self.block()?;
         Ok(Statement::For(Box::new(crate::ast::ForStatement {
+            loop_location,
             index,
             name,
             location,

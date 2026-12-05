@@ -30,6 +30,7 @@ pub(super) fn resolve_index_type(
         return Ok(ArrayIndexType::Enum(scope.enums[id].ty));
     }
     if let Some(&id) = scope.range_names.get(name) {
+        scope.require_range(id)?;
         let dim = ArrayIndexType::Range(scope.ranges[id].ty);
         if dim.count_len().is_none() {
             return Err(location.error(
@@ -777,9 +778,13 @@ pub(super) fn read_or_text(
                 value: Box::new(super::functions::return_value(value, scope)?),
                 location: *location,
             }),
-            None => Err(expr.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("array.access-handler", "array access requires or"),
+            None => Err(super::diagnostic_help::array(
+                expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("array.access-handler", "array access requires or"),
+                ),
+                &result,
+                scope,
             )),
             _ => Err(expr.location.error(
                 ErrorKind::InvalidSource,

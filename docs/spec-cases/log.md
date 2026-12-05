@@ -304,7 +304,7 @@ error log-012.suz:8: failed
 
 ### log-013 panicの埋め込みでも計算を禁止する
 - 主根拠：`[output.embed-value]`
-- 結果：コンパイルエラー `[output.embed-value]` 3:27
+- 結果：コンパイルエラー `[output.embed-value]` 3:21
 
 ```suz
 fn main() -> u8 {

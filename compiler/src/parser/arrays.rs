@@ -29,32 +29,39 @@ impl Parser<'_, '_> {
         };
         self.cursor += 1;
         self.nested(location, |parser| {
+            let open = parser.location();
             parser.expect(FixedToken::Symbol("["))?;
             let element = parser.parse_type()?;
+            let mut invalid = element == Type::Unresolved;
             if element.leaf().generic() {
-                return Err(location.error(ErrorKind::InvalidSource, crate::diagnostic!("num.places", "array element types require concrete types or named type parameters; use T instead of int or float")));
+                parser.failures.record(location.error(ErrorKind::InvalidSource, crate::diagnostic!("num.places", "array element types require concrete types or named type parameters; use T instead of int or float")));
+                invalid = true;
             }
             if element == Type::Void {
-                return Err(location.error(
+                parser.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array elements require a stored value type"),
                 ));
+                invalid = true;
             }
             if soa
                 && !matches!(
                     element,
-                    Type::Struct(_) | Type::Application(_) | Type::Parameter(_)
+                    Type::Struct(_) | Type::Application(_) | Type::Parameter(_) | Type::Unresolved
                 )
             {
-                return Err(location.error(
+                parser.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.soa-type", "soa array elements must be structs"),
                 ));
+                invalid = true;
             }
             let mut dimensions = Vec::new();
             let mut dims = vec![None];
             let mut range_uses = Vec::new();
+            let mut next_element = super::diagnostic_help::Start::Type;
             if parser.token().kind == Kind::Symbol(";") {
+                next_element = super::diagnostic_help::Start::Dimension;
                 parser.cursor += 1;
                 dims.clear();
                 loop {
@@ -76,18 +83,22 @@ impl Parser<'_, '_> {
                                 range_uses.push((decl.ty.id, parser.location()));
                                 dims.push(Some(crate::ast::arrays::ArrayIndexType::Range(decl.ty)));
                             } else {
-                                return Err(parser.error(
+                                if !parser.failures.invalid_types.borrow().contains_key(name) {
+                                    parser.failures.record(parser.error(
                                     ErrorKind::InvalidSource,
                                     crate::diagnostic!(
                                         "array.enum-dimension",
                                         "unknown index type '{name}' in array dimension"
                                     ),
-                                ));
+                                    ));
+                                }
+                                invalid = true;
+                                dims.push(None);
                             }
                         }
                         Kind::Ident(name) if names => {
                             let location = parser.location();
-                            super::names::check(super::names::Shape::Value, name, location)?;
+                            parser.check_name(super::names::Shape::Value, name, location);
                             dimensions.push(crate::ast::arrays::Dimension {
                                 name: name.into(),
                                 index: dims.len(),
@@ -117,26 +128,32 @@ impl Parser<'_, '_> {
                         break;
                     }
                     if !comma {
-                        return Err(parser.error(
+                        let mut error = parser.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("src.list-comma", "array dimensions require commas"),
-                        ));
+                        );
+                        parser.missing_closer(&mut error, open, super::diagnostic_help::Start::Dimension);
+                        return Err(error);
                     }
                 }
             }
-            parser.expect(FixedToken::Symbol("]"))?;
+            parser.expect_close("]", open, next_element)?;
             let nilable = parser.token().kind == Kind::Symbol("?");
             if nilable {
                 if !dimensions.is_empty() {
-                    return Err(parser.error(
+                    parser.failures.record(parser.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "array.dimension-bind",
                             "dimension names require a non-nil array type; use _ here"
                         ),
                     ));
+                    invalid = true;
                 }
                 parser.cursor += 1;
+            }
+            if invalid {
+                return Ok((Type::Unresolved, dimensions));
             }
             let arr_ty = {
                 let mut apps = parser.applications.borrow_mut();
@@ -225,7 +242,7 @@ impl Parser<'_, '_> {
                         crate::diagnostic!("array.bulk", "bulk array axis must be an identifier"),
                     ));
                 };
-                super::names::check(super::names::Shape::Value, axis_name, axis_loc)?;
+                self.check_name(super::names::Shape::Value, axis_name, axis_loc);
                 self.cursor += 1;
                 let length = if self.token().kind == Kind::Symbol(":") {
                     self.cursor += 1;
@@ -269,7 +286,11 @@ impl Parser<'_, '_> {
             let axes = parser.parse_bulk_init_axes()?;
             parser.expect(FixedToken::Symbol("=>"))?;
             let value = parser.expression()?;
-            parser.expect(FixedToken::Symbol("]"))?;
+            parser.expect_close(
+                "]",
+                bracket_location,
+                super::diagnostic_help::Start::Expression,
+            )?;
             Ok((axes, value))
         })?;
         let base_height = 1 + value.height.max(
@@ -329,7 +350,7 @@ impl Parser<'_, '_> {
                 let axes = parser.parse_bulk_init_axes()?;
                 parser.expect(FixedToken::Symbol("=>"))?;
                 let value = parser.expression()?;
-                parser.expect(FixedToken::Symbol("]"))?;
+                parser.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
                 let height = 1 + value.height.max(
                     axes.iter()
                         .filter_map(|a| a.length.as_ref().map(|e| e.height))
@@ -412,10 +433,12 @@ impl Parser<'_, '_> {
                         break;
                     }
                     if !comma {
-                        return Err(parser.error(
+                        let mut error = parser.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("src.list-comma", "array items require commas"),
-                        ));
+                        );
+                        parser.missing_closer(&mut error, open, super::diagnostic_help::Start::Expression);
+                        return Err(error);
                     }
                     if repeated {
                         lengths.push(parser.expression()?);
@@ -448,7 +471,7 @@ impl Parser<'_, '_> {
                     }
                 }
             }
-            parser.expect(FixedToken::Symbol("]"))?;
+            parser.expect_close("]", open, super::diagnostic_help::Start::Expression)?;
             // 列挙を平坦化しても、元の角括弧の深さは後続の構文検査へ残す。
             let height = 1 + items
                 .iter()

@@ -137,8 +137,8 @@ fn referenced_outer_names(
         outer: &'a Scope,
         names: BTreeSet<String>,
     }
-    impl Visitor for Names<'_> {
-        fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+    impl<'ast> Visitor<'ast> for Names<'_> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
             if let ExpressionKind::Name(name) | ExpressionKind::Call { name, .. } = &expr.kind
                 && (self.outer.locals.contains_key(name)
                     || self.outer.bulk_scope.borrow().locals.contains_key(name)

@@ -786,13 +786,52 @@ pub(super) fn check_call(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "contract.expects",
-                    "cannot statically prove @expects precondition for this call"
+                    "cannot statically prove @expects condition: {}",
+                    super::proof_diagnostics::expression(
+                        unproven(&contract.condition, &env, scope),
+                        scope
+                    )
                 ),
             );
             diag.related.push(contract.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("contract.expects", "precondition declared here"),
             ));
+            if let Some(names) = &signature.parameter_names {
+                for (index, (name, arg)) in names.iter().zip(arguments).enumerate() {
+                    super::proof_diagnostics::note(
+                        &mut diag,
+                        call_location,
+                        format!(
+                            "parameter {name} maps to argument {}: {}",
+                            index + 1,
+                            super::proof_diagnostics::checked(unwrap_receiver(arg), scope)
+                                .unwrap_or_else(|| format!(
+                                    "expression of type {}",
+                                    scope.type_name(arg.ty)
+                                ))
+                        ),
+                    );
+                }
+            }
+            for (name, (arg, axis)) in &env.dimensions {
+                let value = super::proof_diagnostics::checked(arg, scope)
+                    .unwrap_or_else(|| format!("expression of type {}", scope.type_name(arg.ty)));
+                super::proof_diagnostics::note(
+                    &mut diag,
+                    call_location,
+                    format!(
+                        "dimension {name} maps to length of axis {} of argument {value}",
+                        axis + 1
+                    ),
+                );
+            }
+            explain_failure(
+                &mut diag,
+                unproven(&contract.condition, &env, scope),
+                &env,
+                scope,
+            );
             return Err(diag);
         }
     }
@@ -815,17 +854,70 @@ pub(super) fn check_return(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "contract.ensures",
-                    "cannot statically prove @ensures postcondition at return"
+                    "cannot statically prove @ensures condition: {}",
+                    super::proof_diagnostics::expression(
+                        unproven(&contract.condition, &env, scope),
+                        scope
+                    )
                 ),
             );
             diag.related.push(contract.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("contract.ensures", "postcondition declared here"),
             ));
+            explain_failure(
+                &mut diag,
+                unproven(&contract.condition, &env, scope),
+                &env,
+                scope,
+            );
             return Err(diag);
         }
     }
     Ok(())
+}
+
+/// 連言で最初の未証明条件を選ぶ。選択結果を受理判定には使わない。
+fn unproven<'a>(expr: &'a Expression, env: &SubstEnv<'_>, scope: &Scope) -> &'a Expression {
+    match &expr.kind {
+        ExpressionKind::Group(inner) => unproven(inner, env, scope),
+        ExpressionKind::Logical {
+            operator: LogicalOperator::And,
+            left,
+            right,
+        } => unproven(
+            if prove_condition(left, env, scope) {
+                right
+            } else {
+                left
+            },
+            env,
+            scope,
+        ),
+        _ => expr,
+    }
+}
+
+fn explain_failure(
+    diag: &mut Diagnostic,
+    condition: &Expression,
+    env: &SubstEnv<'_>,
+    scope: &Scope,
+) {
+    if let Some(pred) = subst_pred(condition, env, scope) {
+        if let Some(text) = super::proof_diagnostics::predicate(&pred, scope) {
+            super::proof_diagnostics::note(
+                diag,
+                condition.location,
+                format!("condition after substitution remains unproven: {text}"),
+            );
+        }
+        super::proof_diagnostics::facts(diag, &pred, scope);
+    }
+    crate::diagnostics::advise(
+        diag,
+        "an if guard or an @expects contract only if the intended behavior and caller obligations permit it; the reported condition is unproven, not necessarily false",
+    );
 }
 
 /// 初期化式が `@ensures` を持つ関数の直接呼び出し（または脱出ハンドラ付き呼び出し）なら `(signature, args)` を抽出する。

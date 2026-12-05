@@ -308,7 +308,7 @@ pub(in crate::check) fn validate_and_assume(
     let mut ensures_scope = scope.clone();
     if scope.result != Type::Void {
         let return_id = usize::MAX - 1;
-        ensures_scope.locals.insert(
+        ensures_scope.insert_local(
             "return".into(),
             Binding {
                 constant: None,

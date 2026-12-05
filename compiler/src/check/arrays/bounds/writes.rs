@@ -7,31 +7,33 @@ use super::super::{super::scope::Scope, facts::Facts};
 use crate::{
     Diagnostic,
     ast::{
-        Expression, ExpressionKind, Statement, Type,
+        Expression, ExpressionKind, Location, Statement, Type,
         visit::{self, Visitor},
     },
 };
 
 /// 関数呼び出しにより書き換わりうる、参照キャプチャー済みの var と共有参照先の条件を忘れる。
-pub(in crate::check) fn forget_call(scope: &Scope) {
+pub(in crate::check) fn forget_call(scope: &Scope, location: Location) {
     let mut facts = scope.array_bounds.facts.borrow_mut();
-    facts.forget_shared();
-    let captured = scope.ref_captured.borrow();
-    if captured.is_empty() {
-        return;
-    }
-    for &id in captured.iter() {
-        facts.forget_local(id);
-    }
+    facts.change_at(location, |facts| {
+        facts.forget_shared();
+        facts.forget_locals(&scope.ref_captured.borrow());
+    });
 }
 
 /// `#` メソッドの受け手が `var` 変数またはそのフィールド経路であれば、その条件と共有参照先の条件を忘れる。
-pub(in crate::check) fn forget_mutable_receiver(receiver: &Expression, scope: &Scope) {
+pub(in crate::check) fn forget_mutable_receiver(
+    receiver: &Expression,
+    scope: &Scope,
+    location: Location,
+) {
     let mut facts = scope.array_bounds.facts.borrow_mut();
-    facts.forget_shared();
-    if let Some((id, fields)) = mutable_ast_path(receiver, scope) {
-        facts.forget_path(id, &fields);
-    }
+    facts.change_at(location, |facts| {
+        facts.forget_shared();
+        if let Some((id, fields)) = mutable_ast_path(receiver, scope) {
+            facts.forget_path(id, &fields);
+        }
+    });
 }
 
 fn mutable_ast_path(expr: &Expression, scope: &Scope) -> Option<(usize, Vec<usize>)> {
@@ -99,19 +101,30 @@ struct WriteForgetter<'a> {
 }
 
 impl WriteForgetter<'_> {
-    fn forget_ref_captured(&mut self) {
-        for &id in self.scope.ref_captured.borrow().iter() {
-            self.facts.forget_local(id);
-        }
+    fn forget_ref_captured(&mut self, location: Location) {
+        self.facts.change_at(location, |facts| {
+            facts.forget_locals(&self.scope.ref_captured.borrow())
+        });
     }
 }
 
-impl Visitor for WriteForgetter<'_> {
-    fn statement(&mut self, stmt: &Statement) -> Result<(), Diagnostic> {
-        if matches!(stmt, Statement::Store { .. } | Statement::ArrayBulkWrite(_)) {
-            self.facts.forget_shared();
+impl<'ast> Visitor<'ast> for WriteForgetter<'_> {
+    fn statement(&mut self, stmt: &'ast Statement) -> Result<(), Diagnostic> {
+        let write_location = match stmt {
+            Statement::Store { location, .. } => Some(*location),
+            Statement::ArrayBulkWrite(bulk) => Some(bulk.location),
+            _ => None,
+        };
+        if let Some(location) = write_location {
+            self.facts
+                .change_at(location, |facts| facts.forget_shared());
         }
-        if let Statement::Assign { name, fields, .. } = stmt
+        if let Statement::Assign {
+            name,
+            fields,
+            location,
+            ..
+        } = stmt
             && let Some(binding) = self.scope.locals.get(name)
             && binding.mutable
         {
@@ -136,31 +149,36 @@ impl Visitor for WriteForgetter<'_> {
                 }
             }
             if ok {
-                self.facts.forget_path(binding.id, &indices);
+                self.facts
+                    .change_at(*location, |facts| facts.forget_path(binding.id, &indices));
             } else {
-                self.facts.forget_local(binding.id);
+                self.facts
+                    .change_at(*location, |facts| facts.forget_local(binding.id));
             }
         }
         visit::walk_statement(self, stmt)
     }
 
-    fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+    fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExpressionKind::Call { .. } | ExpressionKind::Invoke { .. } => {
                 visit::walk_expression(self, expr)?;
-                self.facts.forget_shared();
-                self.forget_ref_captured();
+                self.facts
+                    .change_at(expr.location, |facts| facts.forget_shared());
+                self.forget_ref_captured(expr.location);
                 Ok(())
             }
             ExpressionKind::MethodCall {
                 target, mutable, ..
             } => {
                 visit::walk_expression(self, expr)?;
-                self.facts.forget_shared();
+                self.facts
+                    .change_at(expr.location, |facts| facts.forget_shared());
                 if *mutable && let Some((id, fields)) = mutable_ast_path(target, self.scope) {
-                    self.facts.forget_path(id, &fields);
+                    self.facts
+                        .change_at(expr.location, |facts| facts.forget_path(id, &fields));
                 }
-                self.forget_ref_captured();
+                self.forget_ref_captured(expr.location);
                 Ok(())
             }
             ExpressionKind::Closure(closure) => {
