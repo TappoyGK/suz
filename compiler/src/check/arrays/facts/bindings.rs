@@ -56,23 +56,29 @@ impl Facts {
         }
         self.forget_local(id);
         let mut dimensions = BTreeSet::new();
-        self.edges.for_each(&mut |(a, b), _| {
-            for term in [a, b] {
-                if matches!(term, Term::Dim(root, _) if *root == id) {
+        let compare_dimension = |term: &Term| match term {
+            Term::Dim(root, _) => root.cmp(&id),
+            Term::Zero | Term::Local(_) => std::cmp::Ordering::Less,
+            Term::PathDim(..) => std::cmp::Ordering::Greater,
+        };
+        // 一時値の破棄は頻繁に行うため、対応する寸法の隣接辺だけを調べる。
+        for edges in [&self.edges, &self.reverse_edges] {
+            edges.for_each_matching(
+                &mut |(term, _)| compare_dimension(term),
+                &mut |(term, _), _| {
                     dimensions.insert(term.clone());
-                }
-            }
-        });
+                },
+            );
+        }
         self.bindings.representatives.for_each_matching(
-            &mut |(term, _)| match term {
-                Term::Dim(root, _) => root.cmp(&id),
-                Term::Zero | Term::Local(_) => std::cmp::Ordering::Less,
-                Term::PathDim(..) => std::cmp::Ordering::Greater,
-            },
+            &mut |(term, _)| compare_dimension(term),
             &mut |(term, _), _| {
                 dimensions.insert(term.clone());
             },
         );
+        if dimensions.is_empty() {
+            return;
+        }
         for term in dimensions {
             self.forget_representative(&term);
         }
@@ -152,7 +158,7 @@ impl Facts {
         // 代表への別名追加はグラフの区間を変えない。既存の除外がこの名前を
         // 参照するときだけ解釈し直し、無関係な一時別名では索引を保持する。
         if let Some(extra) = &mut self.extra
-            && extra.local_counts.get(&id).is_some()
+            && extra.exclusion_locals.get(&id).is_some()
         {
             let extra = Rc::make_mut(extra);
             extra.refined = OnceCell::new();
@@ -205,6 +211,11 @@ impl Facts {
         let Some(binding) = Rc::make_mut(&mut self.bindings).remove(id) else {
             return;
         };
+        if let Some(extra) = &mut self.extra
+            && extra.exclusion_locals.get(&id).is_some()
+        {
+            Rc::make_mut(extra).exclusion_index = OnceCell::new();
+        }
         self.add_binding_edges(id, binding);
     }
 
@@ -356,6 +367,16 @@ impl Facts {
             common.names.diff_keys(&path.bindings.names, &mut changed);
         }
         for id in changed {
+            // 共通値でも根拠が変わる。古い別名で正規化した除外索引は再利用しない。
+            for path in &mut paths {
+                if let Some(extra) = &mut path.extra
+                    && extra.exclusion_locals.get(&id).is_some()
+                {
+                    let extra = Rc::make_mut(extra);
+                    extra.exclusion_index = OnceCell::new();
+                    extra.clear_refinement();
+                }
+            }
             let records: Vec<_> = paths
                 .iter()
                 .map(|p| p.bindings.names.get(&id).cloned())

@@ -44,6 +44,10 @@ impl MutableNames {
 #[derive(Clone, Default, Debug)]
 struct ExtraFacts {
     predicates: PMap<PredExpr, Predicate>,
+    /// 索引の再構築を除外条件だけに限定する。通常の条件とは永続木を分ける。
+    exclusion_predicates: PMap<PredExpr, Predicate>,
+    /// 別名の変更が正規化済みの除外に影響するかを判定する。
+    exclusion_locals: PMap<usize, u32>,
     /// 各ローカル変数に依存する述語の個数（未依存の `forget_local` を O(log V) で打ち切る）。
     local_counts: PMap<usize, u32>,
     /// 共有参照先・配列要素に依存する述語の個数（0 なら `forget_shared` を O(1) で打ち切る）。
@@ -59,16 +63,54 @@ struct ExtraFacts {
 
 impl ExtraFacts {
     fn rebuild_from_kept(
-        predicates: &PMap<PredExpr, Predicate>,
+        previous: &Self,
         mut keep: impl FnMut(&PredExpr, &Predicate) -> bool,
     ) -> Self {
-        let mut out = Self::default();
-        predicates.for_each(&mut |expr, pred| {
-            if keep(expr, pred) {
-                out.insert_predicate(expr.clone(), pred.clone());
+        let mut out = previous.clone();
+        previous.predicates.for_each(&mut |expr, pred| {
+            if !keep(expr, pred) {
+                out.remove_predicate(expr);
             }
         });
+        out.clear_refinement();
         out
+    }
+
+    fn clear_refinement(&mut self) {
+        self.bounds_cache = RefCell::new(None);
+        self.refined = OnceCell::new();
+        self.refinement_seed = None;
+        self.refinement_dirty = PMap::default();
+    }
+
+    fn remove_predicate(&mut self, expr: &PredExpr) {
+        let Some(meta) = self.predicates.get(expr).cloned() else {
+            return;
+        };
+        fn decrement(counts: &mut PMap<usize, u32>, id: usize) {
+            let count = *counts.get(&id).unwrap();
+            if count == 1 {
+                counts.remove_mut(&id);
+            } else {
+                counts.insert_mut(id, count - 1);
+            }
+        }
+        self.predicates.remove_mut(expr);
+        if meta.depends_on_shared {
+            self.shared_count -= 1;
+        }
+        for &id in &meta.locals {
+            decrement(&mut self.local_counts, id);
+        }
+        if self.exclusion_predicates.get(expr).is_some() {
+            self.exclusion_predicates.remove_mut(expr);
+            self.exclusions -= 1;
+            for &id in &meta.locals {
+                decrement(&mut self.exclusion_locals, id);
+            }
+            self.exclusion_index = OnceCell::new();
+        }
+        self.clear_refinement();
     }
 
     fn insert_predicate(&mut self, expr: PredExpr, meta: Predicate) {
@@ -85,6 +127,12 @@ impl ExtraFacts {
             }
         ) {
             self.exclusions += 1;
+            self.exclusion_predicates
+                .insert_mut(expr.clone(), meta.clone());
+            for &id in &meta.locals {
+                let next = self.exclusion_locals.get(&id).copied().unwrap_or(0) + 1;
+                self.exclusion_locals.insert_mut(id, next);
+            }
         }
         if meta.depends_on_shared {
             self.shared_count += 1;
@@ -274,8 +322,7 @@ impl Facts {
         if let Some(extra) = &mut self.extra
             && extra.shared_count > 0
         {
-            let rebuilt =
-                ExtraFacts::rebuild_from_kept(&extra.predicates, |_, p| !p.depends_on_shared);
+            let rebuilt = ExtraFacts::rebuild_from_kept(extra, |_, p| !p.depends_on_shared);
             let cache = extra.bounds_cache.borrow().clone();
             if rebuilt.predicates.is_empty() && cache.is_none() {
                 self.extra = None;
@@ -470,9 +517,15 @@ impl Facts {
         let this = self.resolved();
         let (left, lo) = this.normalize(left)?;
         let (right, ro) = this.normalize(right)?;
-        let origins = this
-            .proves_normalized_le(&left, &right)
-            .or_else(|| this.refined().proves_normalized_le(&left, &right))?;
+        let origins = this.proves_normalized_le(&left, &right).or_else(|| {
+            let refined = this.refined();
+            // 除外が端点を縮めなければ、同じグラフで失敗した探索を繰り返さない。
+            if this.edges.ptr_eq(&refined.edges) {
+                None
+            } else {
+                refined.proves_normalized_le(&left, &right)
+            }
+        })?;
         Some(origins.merge(&lo).merge(&ro))
     }
 
@@ -506,6 +559,21 @@ impl Facts {
             && edge.bound <= needed
         {
             return Some(edge.origins.clone());
+        }
+        // 始点から出る辺、または終点へ入る辺がなければ推移では到達しない。
+        // Zero と型の暗黙の辺がある項は、隣接表で従来どおり調べる。
+        let incident = |edges: &PMap<(Term, Term), Edge>, term: &Term| {
+            edges.any_matching(&mut |(u, _)| u.cmp(term), &mut |_, _| true)
+        };
+        if (left.term != Term::Zero
+            && this.range_of(&left.term).is_none()
+            && !incident(&this.edges, &left.term))
+            || (right.term != Term::Zero
+                && this.range_of(&right.term).is_none()
+                && !this.is_implicit_nonneg(&right.term)
+                && !incident(&this.reverse_edges, &right.term))
+        {
+            return None;
         }
         let (terms, adj) = this.adjacency();
         let ui = terms.binary_search(&left.term).ok()?;
@@ -561,26 +629,29 @@ impl Facts {
         }
         // `term` が非 Zero 間の関係辺（u != Zero && v != Zero）に一度も現れなければ、
         // Zero との直接辺だけで厳密な上下限が決まるため SPFA を完全に省ける。
-        let mut term_in_relational = false;
-        let mut has_zero_anchor = !this.nonneg_locals.is_empty() || !this.range_locals.is_empty();
-        this.edges.for_each(&mut |(u, v), e| {
-            if *u == Term::Zero {
-                has_zero_anchor = true;
-                if v == term
-                    && let Some(lo) = e.bound.checked_neg()
-                {
-                    base_lo = Some(base_lo.map_or(lo, |cur| cur.max(lo)));
-                }
-            } else if *v == Term::Zero {
-                has_zero_anchor = true;
-                if u == term {
-                    base_hi = Some(base_hi.map_or(e.bound, |cur| cur.min(e.bound)));
-                }
-            } else if u == term || v == term {
-                term_in_relational = true;
-            }
-        });
-        if !term_in_relational || !has_zero_anchor {
+        if let Some(lo) = this
+            .get_edge(&Term::Zero, term)
+            .and_then(|e| e.bound.checked_neg())
+        {
+            base_lo = Some(base_lo.map_or(lo, |cur| cur.max(lo)));
+        }
+        if let Some(edge) = this.get_edge(term, &Term::Zero) {
+            base_hi = Some(base_hi.map_or(edge.bound, |cur| cur.min(edge.bound)));
+        }
+        let relational = |edges: &PMap<(Term, Term), Edge>| {
+            edges.any_matching(&mut |(u, _)| u.cmp(term), &mut |(_, v), _| *v != Term::Zero)
+        };
+        if !relational(&this.edges) && !relational(&this.reverse_edges) {
+            return (base_lo, base_hi);
+        }
+        let anchored = |edges: &PMap<(Term, Term), Edge>| {
+            edges.any_matching(&mut |(u, _)| u.cmp(&Term::Zero), &mut |_, _| true)
+        };
+        if this.nonneg_locals.is_empty()
+            && this.range_locals.is_empty()
+            && !anchored(&this.edges)
+            && !anchored(&this.reverse_edges)
+        {
             return (base_lo, base_hi);
         }
         let cache = if let Some(extra) = &this.extra {
@@ -609,6 +680,9 @@ impl Facts {
 
     /// `term + offset != 0` が導けるかを返す。
     pub fn proves_nonzero(&self, affine: &Affine) -> bool {
+        if self.excludes(affine, 0) {
+            return true;
+        }
         let (lo, hi) = self.proven_bounds(&affine.term);
         if let Some(l) = lo.and_then(|v| v.checked_add(affine.offset))
             && l > 0
@@ -654,16 +728,37 @@ impl Facts {
         if removed.is_empty() {
             return;
         }
-        for target in &removed {
+        self.forget_terms(&removed);
+    }
+
+    fn forget_terms(&mut self, removed: &[Term]) {
+        for target in removed {
             let mut incoming: Vec<(Term, Edge)> = Vec::new();
             let mut outgoing: Vec<(Term, Edge)> = Vec::new();
-            self.edges.for_each(&mut |(u, v), edge| {
-                if v == target && u != target {
-                    incoming.push((u.clone(), edge.clone()));
-                } else if u == target && v != target {
-                    outgoing.push((v.clone(), edge.clone()));
-                }
-            });
+            self.reverse_edges.for_each_matching(
+                &mut |(v, _)| v.cmp(target),
+                &mut |(_, u), edge| {
+                    if u != target {
+                        incoming.push((u.clone(), edge.clone()));
+                    }
+                },
+            );
+            self.edges
+                .for_each_matching(&mut |(u, _)| u.cmp(target), &mut |(_, v), edge| {
+                    if v != target {
+                        outgoing.push((v.clone(), edge.clone()));
+                    }
+                });
+            // 対象項の辺だけを削除し、無関係な永続部分木を共有したまま残す。
+            for (u, v) in incoming
+                .iter()
+                .map(|(u, _)| (u.clone(), target.clone()))
+                .chain(outgoing.iter().map(|(v, _)| (target.clone(), v.clone())))
+                .chain(std::iter::once((target.clone(), target.clone())))
+            {
+                self.edges.remove_mut(&(u.clone(), v.clone()));
+                self.reverse_edges.remove_mut(&(v, u));
+            }
             if let Some((lo, hi)) = self.range_of(target) {
                 if let Some(neg_lo) = lo.checked_neg() {
                     incoming.push((
@@ -690,13 +785,6 @@ impl Facts {
                     },
                 ));
             }
-            let mut kept = Vec::new();
-            self.edges.for_each(&mut |(u, v), edge| {
-                if u != target && v != target {
-                    kept.push(((u.clone(), v.clone()), edge.clone()));
-                }
-            });
-            self.replace_edges(kept);
             for (u, e1) in &incoming {
                 if removed.contains(u) {
                     continue;
@@ -721,8 +809,7 @@ impl Facts {
         if let Some(extra) = &mut self.extra
             && extra.local_counts.get(&id).is_some()
         {
-            let rebuilt =
-                ExtraFacts::rebuild_from_kept(&extra.predicates, |_, p| !p.locals.contains(&id));
+            let rebuilt = ExtraFacts::rebuild_from_kept(extra, |_, p| !p.locals.contains(&id));
             let cache = extra.bounds_cache.borrow().clone();
             if rebuilt.predicates.is_empty() && cache.is_none() {
                 self.extra = None;
@@ -732,9 +819,24 @@ impl Facts {
             }
         }
         self.forget_binding_path(id, &[]);
-        self.forget_where(|t| {
-            matches!(t, Term::Local(x) if *x == id) || matches!(t, Term::PathDim(x, ..) if *x == id)
-        });
+        let mut removed = std::collections::BTreeSet::new();
+        for edges in [&self.edges, &self.reverse_edges] {
+            edges.for_each_matching(&mut |(u, _)| u.cmp(&Term::Local(id)), &mut |(u, _), _| {
+                removed.insert(u.clone());
+            });
+            edges.for_each_matching(
+                &mut |(u, _)| match u {
+                    Term::PathDim(root, ..) => root.cmp(&id),
+                    _ => u.cmp(&Term::PathDim(id, Vec::new(), 0)),
+                },
+                &mut |(u, _), _| {
+                    removed.insert(u.clone());
+                },
+            );
+        }
+        if !removed.is_empty() {
+            self.forget_terms(&removed.into_iter().collect::<Vec<_>>());
+        }
     }
 
     /// `var` 構造体 `root_id` のフィールド経路 `fields` への代入・`#` メソッド呼び出しで影響する条件を忘れる。
@@ -747,9 +849,7 @@ impl Facts {
         if let Some(extra) = &mut self.extra
             && extra.local_counts.get(&root_id).is_some()
         {
-            let rebuilt = ExtraFacts::rebuild_from_kept(&extra.predicates, |_, p| {
-                !p.locals.contains(&root_id)
-            });
+            let rebuilt = ExtraFacts::rebuild_from_kept(extra, |_, p| !p.locals.contains(&root_id));
             let cache = extra.bounds_cache.borrow().clone();
             if rebuilt.predicates.is_empty() && cache.is_none() {
                 self.extra = None;

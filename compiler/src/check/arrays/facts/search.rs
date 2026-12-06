@@ -384,11 +384,26 @@ impl Facts {
                     .as_ref()
                     .is_some_and(|e| e.predicates.ptr_eq(&first_rc.predicates))
             }) {
-                return Some(first_rc.clone());
+                let mut shared = first_rc.as_ref().clone();
+                shared.clear_refinement();
+                return Some(Rc::new(shared));
             }
-            let rebuilt = ExtraFacts::rebuild_from_kept(&first_rc.predicates, |expr, _| {
-                rest.iter().all(|p| p.has_predicate(expr).is_some())
-            });
+            let mut changed = BTreeSet::new();
+            for path in rest {
+                let Some(extra) = &path.extra else {
+                    return None;
+                };
+                first_rc
+                    .predicates
+                    .diff_keys(&extra.predicates, &mut changed);
+            }
+            let mut rebuilt = first_rc.as_ref().clone();
+            for expr in changed {
+                if rest.iter().any(|p| p.has_predicate(&expr).is_none()) {
+                    rebuilt.remove_predicate(&expr);
+                }
+            }
+            rebuilt.clear_refinement();
             (!rebuilt.predicates.is_empty()).then(|| Rc::new(rebuilt))
         });
         if resolved.iter().any(|f| f.edges.is_empty()) {

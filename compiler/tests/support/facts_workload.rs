@@ -1,5 +1,28 @@
 //! 等式追跡・配列長・疎密の関係・入れ子合流を比較する共通の測定入力。
 pub fn source(kind: &str, count: usize) -> String {
+    if matches!(kind, "exclusions_branches" | "exclusions_joins") {
+        let mut source = String::from("fn f(a: i64, b: i64, c: bool) -> i64 {\nvar s: i64 = 0\n");
+        let guards = if kind == "exclusions_branches" {
+            1
+        } else {
+            count
+        };
+        for i in 0..guards {
+            source.push_str(&format!("if a == {i} {{ return 0 }}\n"));
+        }
+        for i in 0..count {
+            if kind == "exclusions_branches" {
+                source.push_str(&format!(
+                    "fix x{i} = a +% {i}\nif x{i} < b {{ return 0 }}\n"
+                ));
+            } else {
+                source.push_str(&format!("if c {{ s = {i} }} else {{ s = a }}\n"));
+            }
+            source.push_str("s +%= 100 / a\n");
+        }
+        source.push_str("return s\n}\nfn main() -> u8 { return 0 }\n");
+        return source;
+    }
     if matches!(kind, "exclusions" | "exclusions_required") {
         let mut source = String::from(
             "@expects(a >= 0 && a < 1000000)\nfn f(a: i64) -> i64 {\nfix t = new .[0 as i64; 1000000]\nvar s: i64 = 0\n",

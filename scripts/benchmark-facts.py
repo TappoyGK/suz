@@ -25,6 +25,8 @@ def main():
     parser.add_argument("--baseline", required=True, help="Git revision to compare")
     parser.add_argument("--output", type=Path, help="write the complete JSON measurement")
     parser.add_argument("--samples", type=int, default=7, help="timed checks per process (default: 7)")
+    parser.add_argument("--suite", choices=["standard", "branch-exclusions"], default="standard",
+                        help="workload family (default: standard)")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -54,11 +56,15 @@ def main():
         "platform": platform.platform(),
         "rustc": command(["rustc", "--version", "--verbose"], root),
         "method": f"release; check_source; warmup at least 3 checks and 100ms then median of {args.samples}; ABBA order; mean of two medians; source generation, startup and C compilation excluded",
+        "suite": args.suite,
         "results": [],
     }
     workloads = [(kind, size) for kind in ["same", "chain", "len", "len_if", "assign_if",
                   "store_if", "match", "match_different", "nested_if", "closure"] for size in [2000, 4000]]
     workloads += [("dense", n) for n in [30, 60]] + [("nested_join", n) for n in [16, 32]]
+    if args.suite == "branch-exclusions":
+        workloads = [(kind, n) for kind in ["exclusions_branches", "exclusions_joins"]
+                     for n in [500, 1000, 2000]]
     for kind, count in workloads:
         timings = {"before": [], "after": []}
         for label, directory in [("before", baseline), ("after", root), ("after", root), ("before", baseline)]:

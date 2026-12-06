@@ -90,6 +90,11 @@ pub(super) fn constant_pair(left: &Affine, right: &Affine) -> Option<(Term, i128
 }
 
 impl Index {
+    #[cfg(test)]
+    pub(super) fn shares_groups(&self, other: &Self) -> bool {
+        self.groups.ptr_eq(&other.groups)
+    }
+
     pub(super) fn insert(&mut self, left: Affine, right: Affine, origins: Origins, at: Location) {
         if let Some((term, constant)) = constant_pair(&left, &right) {
             if term == Term::Zero && constant != 0 {
@@ -117,7 +122,7 @@ impl Facts {
         let extra = this.extra.as_ref()?;
         Some(extra.exclusion_index.get_or_init(|| {
             let mut index = Index::default();
-            extra.predicates.for_each(&mut |expr, meta| {
+            extra.exclusion_predicates.for_each(&mut |expr, meta| {
                 if let Some((left, right, origins)) = normalized_pair(expr, this, meta.location) {
                     index.insert(left, right, origins, meta.location);
                 }
@@ -220,7 +225,7 @@ impl Facts {
             return;
         }
         let mut retained = Vec::new();
-        extra.predicates.for_each(&mut |expr, meta| {
+        extra.exclusion_predicates.for_each(&mut |expr, meta| {
             let PredExpr::Compare {
                 op: ComparisonOperator::NotEqual,
                 left,
@@ -371,6 +376,7 @@ impl Facts {
                         };
                         let Some(next) = next else {
                             out.add_raw_diff(term.clone(), term.clone(), -1, source.clone());
+                            changed = true;
                             break;
                         };
                         endpoint = next;
@@ -386,7 +392,7 @@ impl Facts {
                         changed = true;
                     }
                 }
-                if out.infeasible() {
+                if changed && out.infeasible() {
                     break;
                 }
                 if changed {

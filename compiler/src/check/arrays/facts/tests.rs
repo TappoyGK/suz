@@ -1,6 +1,194 @@
 use super::*;
 
 #[test]
+fn removing_intermediate_terms_projects_bounds_and_origins_without_dropping_unrelated_edges() {
+    for target in [Term::Local(7), Term::PathDim(7, vec![2], 0)] {
+        let mut facts = Facts::default();
+        facts.add_diff(Term::Local(1), target.clone(), 3, Origins::One(loc(1)));
+        facts.add_diff(target.clone(), Term::Local(9), 5, Origins::One(loc(2)));
+        facts.add_diff(Term::Local(10), Term::Local(11), 6, Origins::One(loc(3)));
+        facts.forget_local(7);
+        let edge = facts.get_edge(&Term::Local(1), &Term::Local(9)).unwrap();
+        assert_eq!(edge.bound, 8);
+        assert_eq!(edge.origins.to_vec(), vec![loc(1), loc(2)]);
+        assert_eq!(
+            facts
+                .get_edge(&Term::Local(10), &Term::Local(11))
+                .unwrap()
+                .bound,
+            6
+        );
+        facts.edges.for_each(&mut |(u, v), edge| {
+            assert_ne!(u, &target);
+            assert_ne!(v, &target);
+            assert_eq!(
+                facts
+                    .reverse_edges
+                    .get(&(v.clone(), u.clone()))
+                    .unwrap()
+                    .bound,
+                edge.bound
+            );
+        });
+    }
+}
+
+#[test]
+fn forgetting_temporary_dimensions_preserves_captured_values_and_other_roots() {
+    for axis in [0, 1, 3] {
+        for copied in [false, true] {
+            let mut facts = Facts::default();
+            let dim = Term::Dim(7, axis);
+            facts.add_diff(dim.clone(), Term::Zero, 9, Origins::Empty);
+            facts.add_diff(Term::Zero, dim.clone(), -2, Origins::Empty);
+            facts.add_diff(Term::Dim(8, axis), Term::Zero, 4, Origins::Empty);
+            if copied {
+                facts.record_value(10, Affine::term(dim.clone()), Origins::Empty);
+            }
+            facts.forget_value(7);
+            assert_eq!(facts.proven_bounds(&dim), (Some(0), None));
+            assert_eq!(facts.proven_bounds(&Term::Dim(8, axis)), (Some(0), Some(4)));
+            if copied {
+                assert_eq!(facts.proven_bounds(&Term::Local(10)), (Some(2), Some(9)));
+            }
+        }
+    }
+}
+
+#[test]
+fn unchanged_exclusion_bounds_do_not_repeat_failed_graph_search() {
+    let mut facts = Facts::default();
+    facts.add_diff(Term::Local(0), Term::Local(1), 0, Origins::Empty);
+    facts.add_diff(Term::Local(2), Term::Local(3), 0, Origins::Empty);
+    facts.add_comparison(
+        &Affine::term(Term::Local(1)),
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    let before = SEARCH_RUNS.get();
+    assert!(
+        facts
+            .proves_le(&Affine::term(Term::Local(0)), &Affine::term(Term::Local(3)))
+            .is_none()
+    );
+    assert_eq!(SEARCH_RUNS.get() - before, 1);
+    facts.mark_nonneg(1);
+    assert!(
+        facts
+            .proves_le(&Affine::constant(1), &Affine::term(Term::Local(1)))
+            .is_some()
+    );
+}
+
+#[test]
+fn common_exclusions_survive_join_without_leaking_branch_bounds_or_aliases() {
+    let a = Affine::term(Term::Local(0));
+    let b = Affine::term(Term::Local(1));
+    let c = Affine::term(Term::Local(2));
+    let mut base = Facts::default();
+    base.add_comparison(
+        &a,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    let mut left = base.clone();
+    let mut right = base.clone();
+    left.record_value(0, b.clone(), Origins::Empty);
+    right.record_value(0, c.clone(), Origins::Empty);
+    assert!(left.proves_nonzero(&b));
+    assert!(right.proves_nonzero(&c));
+    let joined = Facts::join_all_eager(&[left, right]);
+    assert!(joined.proves_nonzero(&a));
+    assert!(!joined.proves_nonzero(&b));
+    assert!(!joined.proves_nonzero(&c));
+
+    let mut left = base.clone();
+    let mut right = base.clone();
+    left.record_value(0, b.clone(), Origins::One(loc(2)));
+    right.record_value(0, b.clone(), Origins::One(loc(3)));
+    left.mark_nonneg(1);
+    right.mark_nonneg(1);
+    assert_eq!(left.proven_bounds(&b.term).0, Some(1));
+    assert_eq!(right.proven_bounds(&b.term).0, Some(1));
+    let joined = Facts::join_all_eager(&[left, right]);
+    let origins = joined.proves_le(&Affine::constant(1), &b).unwrap();
+    for expected in [loc(1), loc(2), loc(3)] {
+        assert!(origins.contains(&expected));
+    }
+
+    let mut left = base.clone();
+    left.mark_nonneg(0);
+    assert_eq!(left.proven_bounds(&a.term).0, Some(1));
+    let joined = Facts::join_all_eager(&[left, base]);
+    assert!(joined.proves_nonzero(&a));
+    assert_eq!(joined.proven_bounds(&a.term).0, None);
+}
+
+#[test]
+fn unrelated_branch_predicates_keep_exclusion_index_and_removal_drops_it() {
+    let x = Affine::term(Term::Local(0));
+    let mut base = Facts::default();
+    base.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    assert!(base.proves_nonzero(&x));
+    let groups = base
+        .extra
+        .as_ref()
+        .unwrap()
+        .exclusion_index
+        .get()
+        .unwrap()
+        .clone();
+    for id in 1..65 {
+        let mut left = base.clone();
+        let mut right = base.clone();
+        left.add_predicate(PredExpr::Local(id), loc(id));
+        right.add_predicate(PredExpr::Not(Box::new(PredExpr::Local(id))), loc(id));
+        base = Facts::join_all_eager(&[left, right]);
+        assert!(base.proves_nonzero(&x));
+        assert!(groups.shares_groups(base.extra.as_ref().unwrap().exclusion_index.get().unwrap()));
+    }
+    base.forget_local(0);
+    assert!(!base.proves_nonzero(&x));
+}
+
+#[test]
+fn forgetting_local_removes_incoming_outgoing_and_nested_path_edges_only() {
+    for reversed in [false, true] {
+        for target in [
+            Term::Local(7),
+            Term::PathDim(7, vec![], 1),
+            Term::PathDim(7, vec![3, 4], 2),
+        ] {
+            let mut facts = Facts::default();
+            let other = Term::Local(9);
+            let (u, v) = if reversed {
+                (other, target.clone())
+            } else {
+                (target.clone(), other)
+            };
+            facts.add_diff(u, v, 3, Origins::Empty);
+            facts.add_diff(Term::Local(8), Term::Zero, 4, Origins::Empty);
+            facts.forget_local(7);
+            facts.edges.for_each(&mut |(u, v), _| {
+                assert_ne!(u, &target);
+                assert_ne!(v, &target);
+            });
+            assert_eq!(facts.proven_bounds(&Term::Local(8)).1, Some(4));
+        }
+    }
+}
+
+#[test]
 fn unrelated_representative_replacement_preserves_refinement_and_detaches_the_old_value() {
     let mut facts = Facts::default();
     facts.mark_nonneg(0);

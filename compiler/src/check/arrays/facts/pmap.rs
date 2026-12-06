@@ -339,6 +339,31 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
         walk(self.root.as_ref(), f);
     }
 
+    /// 連続範囲に条件を満たす要素があれば、その場で探索を終える。
+    pub(super) fn any_matching(
+        &self,
+        cmp: &mut impl FnMut(&K) -> std::cmp::Ordering,
+        predicate: &mut impl FnMut(&K, &V) -> bool,
+    ) -> bool {
+        fn walk<K, V>(
+            node: Option<&Rc<PMapNode<K, V>>>,
+            cmp: &mut impl FnMut(&K) -> std::cmp::Ordering,
+            predicate: &mut impl FnMut(&K, &V) -> bool,
+        ) -> bool {
+            let Some(n) = node else { return false };
+            match cmp(&n.key) {
+                std::cmp::Ordering::Less => walk(n.right.as_ref(), cmp, predicate),
+                std::cmp::Ordering::Greater => walk(n.left.as_ref(), cmp, predicate),
+                std::cmp::Ordering::Equal => {
+                    predicate(&n.key, &n.val)
+                        || walk(n.left.as_ref(), cmp, predicate)
+                        || walk(n.right.as_ref(), cmp, predicate)
+                }
+            }
+        }
+        walk(self.root.as_ref(), cmp, predicate)
+    }
+
     /// `cmp(k) == Equal` となる連続範囲の要素だけを O(log n + k) で走査する。
     pub(super) fn for_each_matching(
         &self,
@@ -456,6 +481,31 @@ impl<K: Ord + Clone, V: Clone + PartialEq> PMap<K, V> {
 mod tests {
     use super::{PMap, PMapNode};
     use std::rc::Rc;
+
+    #[test]
+    fn range_existence_matches_enumeration_and_stops_at_first_match() {
+        let map = PMap::from_sorted((0..1024).map(|n| ((n / 16, n % 16), n)).collect());
+        for group in -1..=64 {
+            for wanted in [-1, 0, 7, 15, 16] {
+                let mut expected = false;
+                map.for_each_matching(&mut |(g, _)| g.cmp(&group), &mut |(_, n), _| {
+                    expected |= *n == wanted;
+                });
+                assert_eq!(
+                    map.any_matching(&mut |(g, _)| g.cmp(&group), &mut |(_, n), _| *n == wanted),
+                    expected
+                );
+            }
+        }
+        let mut visits = 0;
+        assert!(
+            map.any_matching(&mut |_| std::cmp::Ordering::Equal, &mut |_, _| {
+                visits += 1;
+                true
+            })
+        );
+        assert_eq!(visits, 1);
+    }
 
     #[test]
     fn in_place_updates_preserve_snapshots_and_avl_balance() {
