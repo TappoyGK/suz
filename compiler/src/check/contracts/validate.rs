@@ -276,6 +276,18 @@ fn validate_checked(
             }
             Ok(())
         }
+        Value::ArrayView {
+            target,
+            start: Some(index),
+            end: None,
+            index: true,
+            proven: true,
+            handler: None,
+            ..
+        } if matches!(index.ty, Type::Enum(_)) => {
+            validate_checked(target, location, scope)?;
+            validate_checked(index, location, scope)
+        }
         _ => Err(expr_error(
             location,
             "calls, operator methods, and fallible operations are not allowed in contract expressions",

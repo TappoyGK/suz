@@ -74,6 +74,8 @@ fn excluding_the_only_value_terminates_and_marks_the_arm_unreachable() {
         loc(1),
     );
     assert!(constant.infeasible());
+    // 入れ子の全腕が到達不能なら、外側の合流でも到達可能へ戻さない。
+    assert!(Facts::join_value(&[path, constant], 10).infeasible());
 }
 
 #[test]

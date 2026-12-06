@@ -250,6 +250,9 @@ impl Scope {
     }
 
     pub fn insert_local(&mut self, name: String, binding: Binding) -> Option<Binding> {
+        self.array_bounds
+            .mutable_names
+            .set(binding.id, binding.mutable);
         if !self.invalid_constants.is_empty() || !self.invalid_ranges.is_empty() {
             if let Some(previous) = self.locals.get(&name) {
                 self.recovery_locals.remove(&previous.id);

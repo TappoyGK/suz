@@ -4,7 +4,7 @@ use super::*;
 /// 永続木の根だけを保存する。条件の複製・合流の実体化は行わない。
 struct Snapshot {
     edges: PMap<(Term, Term), Edge>,
-    bindings: PMap<usize, bindings::Binding>,
+    bindings: aliases::AliasMap<usize, bindings::Binding>,
     predicates: PMap<PredExpr, predicates::Predicate>,
 }
 

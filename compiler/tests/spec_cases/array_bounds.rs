@@ -1,4 +1,7 @@
 //! 寸法名・範囲保証の適用範囲と、呼び出し形式によらない入口検査を確かめる。
+#[path = "../support/facts_workload.rs"]
+mod facts_workload;
+
 use crate::test_util::compile_and_run_c23;
 
 #[test]
@@ -849,7 +852,7 @@ fn many_integer_bindings_scale_linearly() {
     ] {
         let mut previous = None;
         for count in [2000, 4000] {
-            let source = integer_binding_scale_source(kind, count);
+            let source = facts_workload::source(kind, count);
             let start = std::time::Instant::now();
             suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap();
             let elapsed = start.elapsed().as_secs_f64();
@@ -862,54 +865,6 @@ fn many_integer_bindings_scale_linearly() {
             previous = Some(elapsed);
         }
     }
-}
-
-fn integer_binding_scale_source(kind: &str, count: usize) -> String {
-    let mut source = match kind {
-        "len" | "len_if" => String::from("fn f(t: .[i32]) -> i32 {\nvar s: i32 = 0\n"),
-        "closure" => String::from(
-            "fnshape Get() -> i64\nfn run(g: fn Get) -> i64 { return g() }\nfn f(a: i64) -> i64 {\nvar s: i64 = 0\n",
-        ),
-        "nested_if" | "match_different" | "store_if" => {
-            String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = 0\n")
-        }
-        "match" => String::from("fn f(a: i64, c: u8) -> i64 {\nvar s: i64 = 0\n"),
-        _ => String::from("fn f(a: i64, c: bool) -> i64 {\nvar s: i64 = a\n"),
-    };
-    if kind == "len" {
-        source.push_str("if len t > 0 {\n");
-    }
-    for i in 0..count {
-        let statement = match kind {
-            "same" => format!("fix x{i} = a\n"),
-            "chain" if i == 0 => String::from("fix x0 = a\n"),
-            "chain" => format!("fix x{i} = x{}\n", i - 1),
-            "len" => format!("fix n{i} = len t\ns +%= t.[n{i} - 1]\n"),
-            "len_if" => format!("fix n{i} = len t\nif n{i} > 0 {{ s +%= t.[n{i} - 1] }}\n"),
-            "assign_if" => format!("fix x{i} = s\nif c {{ s = x{i} }}\n"),
-            "store_if" => format!("fix x{i} = a\nif c {{ s = x{i} }}\n"),
-            "match" => format!(
-                "fix x{i} = a\nmatch c {{\n0 => {{ s = x{i} }}\n1 => {{ s = x{i} }}\n_ => {{ s = x{i} }}\n}}\n"
-            ),
-            "match_different" => format!(
-                "fix x{i} = a\nmatch a {{\n0 => {{ s = x{i} }}\n1 => {{ s = a }}\n_ => {{}}\n}}\n"
-            ),
-            "nested_if" => {
-                format!("fix x{i} = a\nif c {{ if a > {i} {{ s = x{i} }} else {{ s = a }} }}\n")
-            }
-            "closure" => format!("fix x{i} = a\ns +%= run(fn [x{i}]() -> i64 {{ return x{i} }})\n"),
-            _ => unreachable!(),
-        };
-        source.push_str(&statement);
-    }
-    if kind == "len" {
-        source.push_str("}\n");
-    }
-    if kind == "chain" || kind == "same" {
-        source.push_str(&format!("s = x{}\n", count - 1));
-    }
-    source.push_str("return s\n}\nfn main() -> u8 { return 0 }\n");
-    source
 }
 
 #[test]

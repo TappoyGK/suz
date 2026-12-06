@@ -1,6 +1,7 @@
 //! 束縛の等式を平坦な代表項の表で保持し、忘却・合流・捕捉で表とグラフを接続する。
 //! 利用元: [`super::Facts`]。主要規則: `[array.bounds-proof]`。
 
+use super::aliases::AliasMap;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -12,27 +13,25 @@ pub(super) struct Binding {
 
 #[derive(Clone, Default, Debug)]
 pub(super) struct Bindings {
-    pub(super) names: PMap<usize, Binding>,
+    pub(super) names: AliasMap<usize, Binding>,
     /// 代表の変更時は、その代表に属する名前だけを引く。
-    representatives: PMap<(Term, usize), ()>,
+    representatives: AliasMap<(Term, usize), ()>,
 }
 
 impl Bindings {
     fn insert(&mut self, id: usize, binding: Binding) {
         self.remove(id);
-        self.representatives = self
-            .representatives
+        self.representatives
             .insert((binding.value.term.clone(), id), ());
-        self.names = self.names.insert(id, binding);
+        self.names.insert(id, binding);
     }
 
     fn remove(&mut self, id: usize) -> Option<Binding> {
         #[cfg(test)]
         tests::REMOVALS.set(tests::REMOVALS.get() + 1);
         let binding = self.names.get(&id)?.clone();
-        self.names = self.names.remove(&id);
-        self.representatives = self
-            .representatives
+        self.names.remove(&id);
+        self.representatives
             .remove(&(binding.value.term.clone(), id));
         Some(binding)
     }

@@ -186,6 +186,77 @@ fn absolute(a: i64) -> i64 { return ifexpr a < 0 { -a or -1 } else { a } }
 fn main() -> u8 { return 0 }
 ```
 
+### flow-198 構造体配列フィールドの寸法をコピーとwithへ引き継ぐ
+- 主根拠：`[facts.model]`
+- 結果：正常終了
+
+```suz
+struct Grid { cells: .[i32], other: i32 }
+@expects(i < len self.cells)
+fn Grid.at(i: len_t) -> i32 { return self.cells.[i] }
+fn main() -> u8 {
+    fix g = Grid { cells: new .[7 as i32; 8], other: 0 }
+    fix copy = g with { other: 1 }
+    if copy.at(3) != 7 || copy.cells.[3] != 7 { return 1 }
+    return 0
+}
+```
+
+### flow-199 varの構造体初期値から寸法を自動では記憶しない
+- 主根拠：`[facts.model]`
+- 結果：コンパイルエラー `[array.access-handler]` 5:24
+
+```suz
+struct Grid { cells: .[i32] }
+fn main() -> u8 {
+    var g = Grid { cells: new .[7 as i32; 8] }
+    g = Grid { cells: new .[7 as i32; 8] }
+    fix value = g.cells.[3]
+    return 0
+}
+```
+
+### flow-200 列挙型部分配列の残る寸法を反復と契約で共用する
+- 主根拠：`[facts.model]`
+- 結果：正常終了
+
+```suz
+enum Half: u8 { Top, Bottom }
+@ensures(return == w)
+fn width(m: .[i32; Half, w], row: Half) -> len_t { return len m.[row] }
+@expects(i < len m.[row])
+fn at(m: .[i32; Half, w], row: Half, i: len_t) -> i32 { return m.[row].[i] }
+fn total(m: .[i32; Half, w]) -> i32 {
+    var row = Half.Top
+    row = Half.Bottom
+    fix bottom = m.[row]
+    var s: i32 = 0
+    for c, x in m.[Half.Top] { s += x + bottom.[c] }
+    return s
+}
+fn main() -> u8 {
+    fix m: .[i32; Half, w] = new .[1 as i32; Half, 3]
+    if width(m, Half.Bottom) != 3 || at(m, Half.Top, 2) != 1 || total(m) != 6 { return 1 }
+    return 0
+}
+```
+
+### flow-201 整数添字で選ぶ未知寸法の部分配列には追加の項規則を適用しない
+- 主根拠：`[facts.model]`
+- 結果：コンパイルエラー `[array.access-handler]` 4:43
+
+```suz
+fn read(m: .[i32; h, w], row: len_t) -> i32 {
+    if row < h {
+        var s: i32 = 0
+        for c, x in m.[row] { s += m.[row].[c] }
+        return s
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
 ### flow-202 事実上到達不能なifexprの腕は値の合流から除く
 - 主根拠：`[facts.model]`
 - 結果：正常終了
@@ -230,6 +301,28 @@ fn call(a: i32) -> i32 {
 }
 fn main() -> u8 { if call(7) != 7 { return 1 }
     return 0 }
+```
+
+### flow-205 後続フィールドの更新は取得済みの配列寸法を変えない
+- 主根拠：`[facts.dimensions]`
+- 結果：正常終了
+
+```suz
+struct Grid { cells: .[i32], other: i32 }
+fn main() -> u8 {
+    var original = Grid { cells: new .[7 as i32; 8], other: 0 }
+    if len original.cells == 8 {
+        fix copy = Grid {
+            cells: original.cells,
+            other: expr {
+            original#cells = .[]
+                1
+            },
+        }
+        if copy.cells.[7] != 7 || len original.cells != 0 { return 1 }
+    }
+    return 0
+}
 ```
 
 ### flow-206 宣言した事後条件とorの代替値の共通範囲だけを残す
@@ -300,7 +393,68 @@ fn invalid(a: i32) -> i32 { return ifexpr a < 0 { missing } else { a } }
 fn main() -> u8 { return 0 }
 ```
 
-### flow-214 別名を介した腕の区間を他の腕へキャッシュしない
+### flow-211 列挙型添字の副作用でも先に取得した矩形配列の寸法を保つ
+- 主根拠：`[facts.dimensions]`
+- 結果：正常終了
+
+```suz
+enum Half: u8 { Top, Bottom }
+fn main() -> u8 {
+    var matrix: .[i32; Half, _] = new .[7 as i32; Half, 3]
+    if len matrix.[Half.Top] == 3 {
+        fix selected = matrix.[expr {
+            matrix = new .[0 as i32; Half, 1]
+            Half.Bottom
+        }]
+        if selected.[2] != 7 { return 1 }
+        if len matrix.[Half.Top] != 1 { return 2 }
+    }
+    return 0
+}
+```
+
+### flow-212 withで差し替えたフィールドは新しい参照の寸法を使う
+- 主根拠：`[facts.dimensions]`
+- 結果：正常終了
+
+```suz
+struct Grid { cells: .[i32] }
+fn main() -> u8 {
+    fix first = Grid { cells: new .[1 as i32; 8] }
+    fix second = first with { cells: new .[2 as i32; 3] }
+    if len second.cells != 3 || second.cells.[2] != 2 { return 1 }
+    if first.cells.[7] != 1 { return 2 }
+    return 0
+}
+```
+
+
+
+### flow-213 列挙型の複数軸選択を構造体フィールドと契約でも対応づける
+- 主根拠：`[facts.dimensions]`
+- 結果：正常終了
+
+```suz
+enum Side: u8 { Left, Right }
+struct Cube { cells: .[i32; Side, Side, _] }
+@ensures(return == w)
+fn width(m: .[i32; Side, Side, w], a: Side, b: Side) -> len_t {
+    return len m.[a].[b]
+}
+@expects(i < len m.[a].[b])
+fn at(m: .[i32; Side, Side, w], a: Side, b: Side, i: len_t) -> i32 {
+    return m.[a].[b].[i]
+}
+fn main() -> u8 {
+    fix cube = Cube { cells: new .[9 as i32; Side, Side, 3] }
+    fix row = cube.cells.[Side.Right].[Side.Left]
+    if row.[2] != 9 || width(cube.cells, Side.Left, Side.Right) != 3 { return 1 }
+    if at(cube.cells, Side.Left, Side.Right, 2) != 9 { return 2 }
+    return 0
+}
+```
+
+### flow-214 別名を介した腕の区間を他の腕へ持ち越さない
 - 主根拠：`[facts.join]`
 - 結果：コンパイルエラー `[contract.ensures]` 5:12
 

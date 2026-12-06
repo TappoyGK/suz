@@ -38,10 +38,17 @@ pub(super) fn operand_type(
     value: &Expression,
     bindings: &Scope,
 ) -> Option<Type> {
+    // 宣言のない値ブロックでは、型ヒント用の環境を複製しても変わらない。
+    if input.is_empty() {
+        return super::operand_type(value, bindings);
+    }
     super::operand_type(value, &local_hints(input, bindings))
 }
 
 pub(super) fn has_float_source(input: &[Statement], value: &Expression, bindings: &Scope) -> bool {
+    if input.is_empty() {
+        return super::has_float_source(value, bindings);
+    }
     super::has_float_source(value, &local_hints(input, bindings))
 }
 
@@ -94,12 +101,39 @@ pub(super) fn check(
         .filter(|(name, _)| references.0.contains(name.as_str()))
         .map(|(_, b)| (b.id, b.ty, b.mutable))
         .collect();
+    // 文も型変換もなく外側の不変な整数を返す腕には、独立した字句環境が不要。
+    // 可変値・変換・宣言を含む腕は、取得時点とスコープ終了を下で処理する。
+    if input.is_empty()
+        && let ExpressionKind::Name(name) = &value.kind
+        && bindings.locals.get(name).is_some_and(|binding| {
+            !binding.mutable
+                && binding.ty.is_integer()
+                && expected.is_none_or(|ty| ty == binding.ty)
+        })
+    {
+        let value = super::coerced(value, expected, bindings)?;
+        return Ok(CheckedExpression {
+            proof: value.proof,
+            ty: value.ty,
+            value: Value::Block {
+                statements: Vec::new(),
+                value: Box::new(value),
+                captures,
+            },
+        });
+    }
     // 入れ子の値ブロックで環境全体を再帰スタックに積まない。
     let mut local = Box::new(bindings.clone());
     let (statements, declared) = prefix(input, &mut local)?;
     let mut checked_value = super::coerced(value, expected, &local)?;
-    // 腕内の不変束縛も、スコープを閉じる前に結果の取得値として保存する。
-    super::super::value_facts::capture(&mut checked_value, value.location, &local);
+    // 外側の不変束縛はスコープ終了後も同じ項を使える。腕内の束縛と可変値だけ
+    // 独立した取得値へ保存し、単に外側の値を返す腕で一時別名を増やさない。
+    let outer_immutable = matches!(checked_value.value, Value::Local(id)
+        if !local.array_bounds.mutable_names.contains(id)
+            && !declared.iter().any(|name| local.locals.get(name).is_some_and(|binding| binding.id == id)));
+    if !outer_immutable {
+        super::super::value_facts::capture(&mut checked_value, value.location, &local);
+    }
     if checked_value.proof != 0
         && declared.iter().any(|name| {
             local

@@ -7,6 +7,37 @@ impl Facts {
     /// 各腕の結果項と外側の項の関係を、途中の局所項を介した推移も含めて合流する。
     /// 全項対の閉包は作らず、結果からの順方向・逆方向の探索を各腕で一度ずつ行う。
     pub fn join_value(paths: &[Facts], result: usize) -> Facts {
+        let result_value = Affine::term(Term::Local(result));
+        // 同じ整数グラフから同じ代表値を返す腕では、整数の到達不能性も共通。
+        // 明示的なfalseの腕を除き、グラフ探索を繰り返さず同じ関係を残せる。
+        if let Some(first) = paths.first().map(Self::resolved)
+            && first
+                .extra
+                .as_ref()
+                .is_none_or(|extra| extra.exclusions == 0)
+            && paths.iter().skip(1).map(Self::resolved).all(|path| {
+                first.edges.ptr_eq(&path.edges)
+                    && first.nonneg_locals.ptr_eq(&path.nonneg_locals)
+                    && first.range_locals == path.range_locals
+                    && first.canonical(&result_value) == path.canonical(&result_value)
+                    && path
+                        .extra
+                        .as_ref()
+                        .is_none_or(|extra| extra.exclusions == 0)
+            })
+        {
+            let reachable: Vec<_> = paths
+                .iter()
+                .filter(|path| path.has_predicate(&PredExpr::Bool(false)).is_none())
+                .cloned()
+                .collect();
+            return if reachable.is_empty() {
+                first.clone()
+            } else {
+                Self::join_all_eager(&reachable)
+            };
+        }
+        let unreachable = paths.first();
         let paths: Vec<_> = paths
             .iter()
             .filter(|path| !path.infeasible())
@@ -16,8 +47,10 @@ impl Facts {
                 refined
             })
             .collect();
+        if paths.is_empty() {
+            return unreachable.cloned().unwrap_or_default();
+        }
         let mut joined = Self::join_all_eager(&paths);
-        let result_value = Affine::term(Term::Local(result));
         // 同じグラフで同じ代表値を返す腕は、関係の再探索なしで全推移を保つ。
         // 辺が異なる腕には適用せず、異なる中間項を経由する共通関係も下で求める。
         if let Some(first) = paths.first()

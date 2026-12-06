@@ -18,6 +18,10 @@ Cを繰り返しビルドする追加の型・演算・制御の組合せ検査�
 
 リリース検査は `--include-ignored` で普段のテストも含めて実行する。`SUZ_CASES` は解除し、例集の全例を検証する。`SUZ_JOBS`・`CC`・`SUZ_CC` は引き継ぐ。`./scripts/test-release.sh --offline` のようにCargoのオプションも渡せる。
 
+整数の事実追跡を変更前と同条件で比較するには、`python3 scripts/benchmark-facts.py --baseline 比較元コミット --output /tmp/facts-benchmark.json` を使う。比較元を一時ディレクトリへ展開し、両方で同じ測定用exampleをreleaseビルドする。既存の束縛数増加テストと同じ10種類の入力を2,000・4,000束縛で検査し、密な比較関係と入れ子の結果合流も別に測る。
+
+測定対象はCを生成しない `check_source` API。ソース生成・プロセス起動・Cコンパイルは含めない。各プロセスで3回以上かつ100ms以上の予備実行後に7回の中央値を求め、変更前・変更後・変更後・変更前の順に実行した2つの中央値の平均を比較する。測定回数は `--samples 31` などで変更できる。JSONには比較元、作業ツリーのコンパイラソースのハッシュ、Rustの版、各中央値を残す。ほかのビルド・検査と同時に測定せず、単発の時間しきい値でテストの合否を決めない。
+
 失敗箇所だけを調べる場合は、`cargo test --test spec_cases テスト名 -- --ignored --nocapture` でリリース検査用のテストを個別に実行できる。
 
 ```sh
@@ -91,6 +95,7 @@ SUZ_TIMINGS=1 ./scripts/test-spec-cases.sh
 | `runner.rs` | 並列数の設定、ジョブの実行、コンパイル・実行結果の照合。 |
 | `test_util.rs` | 一時ディレクトリと生成Cの実行に使う共通処理。 |
 | `integer_bounds.rs` | 型検査・演算テストで共有する整数型の境界値。 |
+| `facts_workload.rs` | 等式追跡・配列長・疎密の関係・入れ子合流の性能比較と束縛数増加テストで共有する入力。 |
 
 ### compiler/tests/spec_cases/
 

@@ -14,17 +14,30 @@ use crate::{
     ast::{BinaryOperator, Location, Type},
     numeric::{Int, Range},
 };
+pub(super) mod shapes;
+
+/// 分岐間で共有する取得値の番号・代替経路。関数ごとに一度だけ確保する。
+#[derive(Default)]
+pub(in crate::check) struct Values {
+    pub next_value: std::cell::Cell<usize>,
+    pub fallback_paths:
+        std::cell::RefCell<std::collections::BTreeMap<usize, [super::arrays::facts::Facts; 2]>>,
+}
 
 /// 実行時のローカル番号（0から昇順）とは逆方向に証明用の値番号を割り当てる。
 /// 分岐と値ブロックの環境はカウンターを共有し、別の評価を同じ値にしない。
 pub(super) fn fresh(scope: &Scope) -> usize {
-    let next = scope.array_bounds.next_value.get();
-    scope.array_bounds.next_value.set(next + 1);
+    let next = scope.array_bounds.values.next_value.get();
+    scope.array_bounds.values.next_value.set(next + 1);
     usize::MAX - 1 - next
 }
 
 /// 検査成功後の値を取得する。途中算術は型へ切り詰めず、格納済みの式だけ型境界と交差させる。
 pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: &Scope) {
+    if !scope.constant_initializer && !value.ty.is_integer() {
+        shapes::capture(value, location, scope);
+        return;
+    }
     if !value.ty.is_integer()
         || scope.constant_initializer
         || matches!(value.value, Value::Integer { .. })
@@ -32,24 +45,6 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
         return;
     }
     if value.proof != 0 {
-        // 不変な実束縛の区間は経路ごとのFactsから求める。ある腕の狭い区間を
-        // 共有キャッシュへ保存して別の腕へ流してはならない。
-        if value.proof < usize::MAX / 2 {
-            return;
-        }
-        if !scope
-            .array_bounds
-            .value_ranges
-            .borrow()
-            .contains_key(&(value.proof - 1))
-            && let Some(range) = checked_int_range(value, scope)
-        {
-            scope
-                .array_bounds
-                .value_ranges
-                .borrow_mut()
-                .insert(value.proof - 1, range);
-        }
         return;
     }
     // 取得済み参照の寸法は既に独立した値であり、整数の一時別名を重ねない。
@@ -67,6 +62,11 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     ) {
         return;
     }
+    if matches!(&value.value, Value::Binary { operator, .. }
+        if !matches!(operator, BinaryOperator::And | BinaryOperator::ShiftRight | BinaryOperator::LogicalShiftRight))
+    {
+        return;
+    }
     if let Value::Local(local) = value.value {
         let id = fresh(scope);
         scope.array_bounds.facts.borrow_mut().record_value(
@@ -80,8 +80,11 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     if capture_alternatives(value, location, scope) {
         return;
     }
-    let affine = bounds::affine(value, scope);
     let ensures = super::contracts::extract_ensures_call(value, scope);
+    if matches!(value.value, Value::Call { .. }) && ensures.is_none() {
+        return;
+    }
+    let affine = bounds::affine(value, scope);
     // 葉の取得値が確定した一項＋定数は、その項を直接参照できる。
     // 格納後の区間はchecked_int_rangeがIRの格納境界から導く。
     if affine.is_some() && ensures.is_none() {
@@ -102,13 +105,6 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     bind_facts(id, affine, range, value.ty, location, scope);
     super::contracts::record_ensures_for_call(id, value.ty, ensures, location, scope);
     value.proof = id + 1;
-    if let Some(range) = range {
-        scope
-            .array_bounds
-            .value_ranges
-            .borrow_mut()
-            .insert(id, range);
-    }
 }
 
 /// 代替値を評価した直後の環境を保存する。結果の合流前に環境だけを混ぜると、
@@ -134,6 +130,7 @@ pub(super) fn value_fallback(
     if let Some((id, after)) = saved {
         scope
             .array_bounds
+            .values
             .fallback_paths
             .borrow_mut()
             .insert(id, [before, after]);
@@ -181,10 +178,14 @@ fn capture_alternatives(value: &mut CheckedExpression, location: Location, scope
         }
         _ => return false,
     };
-    let paths = fallback
-        .proof
-        .checked_sub(1)
-        .and_then(|id| scope.array_bounds.fallback_paths.borrow_mut().remove(&id));
+    let paths = fallback.proof.checked_sub(1).and_then(|id| {
+        scope
+            .array_bounds
+            .values
+            .fallback_paths
+            .borrow_mut()
+            .remove(&id)
+    });
     let [success_path, fallback_path] = paths.unwrap_or_else(|| {
         let base = scope.array_bounds.facts.borrow().clone();
         [base.clone(), base]
@@ -202,20 +203,28 @@ fn capture_alternatives(value: &mut CheckedExpression, location: Location, scope
     *scope.array_bounds.facts.borrow_mut() =
         super::arrays::facts::Facts::join_value(&paths, result);
     value.proof = result + 1;
-    if let Some(range) = checked_int_range(value, scope) {
-        scope
-            .array_bounds
-            .value_ranges
-            .borrow_mut()
-            .insert(result, range);
-    }
     true
 }
 
 /// 既に評価した値を結果項に対応づける。分岐の各腕では同じ結果項を使用する。
 pub(super) fn bind(id: usize, value: &CheckedExpression, location: Location, scope: &Scope) {
     let affine = bounds::affine(value, scope);
-    let range = checked_int_range(value, scope);
+    let mut source = value;
+    while let Value::Block { value: tail, .. } = &source.value {
+        if tail.ty != source.ty {
+            break;
+        }
+        source = tail;
+    }
+    // 取得済みの項・ローカルそのものの範囲は、別名を結ぶだけで引き継がれる。
+    // 型より狭い上下限を再問い合わせして、同じ代表へ同じ辺を足す必要はない。
+    // 演算・変換の範囲転送は新しい情報を生むため、従来どおり計算する。
+    let range =
+        if affine.is_some() && (source.proof != 0 || matches!(source.value, Value::Local(_))) {
+            None
+        } else {
+            checked_int_range(value, scope)
+        };
     bind_facts(id, affine, range, value.ty, location, scope);
 }
 
@@ -295,13 +304,7 @@ pub(in crate::check) fn checked_int_range(
 ) -> Option<Range> {
     if expr.proof != 0 {
         let (lo, hi) = expr.ty.integer_bounds()?;
-        let mut range = scope
-            .array_bounds
-            .value_ranges
-            .borrow()
-            .get(&(expr.proof - 1))
-            .copied()
-            .unwrap_or_else(|| Range::bounds(lo, hi));
+        let mut range = Range::bounds(lo, hi);
         narrow_by_facts(
             &mut range,
             &Affine::term(Term::Local(expr.proof - 1)),
@@ -408,6 +411,13 @@ fn bit_range(
     right: &CheckedExpression,
     scope: &Scope,
 ) -> Option<Range> {
+    // 区間転送を行わない演算では、左右の値域問い合わせ自体を省く。
+    if !matches!(
+        op,
+        BinaryOperator::And | BinaryOperator::ShiftRight | BinaryOperator::LogicalShiftRight
+    ) {
+        return None;
+    }
     let a = checked_int_range(left, scope)?;
     let b = checked_int_range(right, scope)?;
     let (lo, hi) = (a.min.to_i128()?, a.max.to_i128()?);

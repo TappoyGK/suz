@@ -137,12 +137,7 @@ fn subst_affine(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<
             None
         }
         ExpressionKind::Len(inner) => {
-            let target = subst_checked_target(inner, env, scope)?;
-            let checked = CheckedExpression {
-                proof: 0,
-                ty: Type::Integer(crate::ast::IntegerType::Len),
-                value: Value::Len(Box::new(target)),
-            };
+            let checked = subst_length(inner, env, scope)?;
             affine(&checked, scope)
         }
         ExpressionKind::Negate(inner) => {
@@ -254,6 +249,52 @@ fn subst_checked_target(
     }
 }
 
+/// 矩形配列の列挙型選択は、選択値によらず残る軸の寸法を保つ。
+/// 契約の純粋性と添字型は宣言時に検査済みであり、ここでは添字を再評価しない。
+fn subst_length(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<CheckedExpression> {
+    fn target(
+        expr: &Expression,
+        env: &SubstEnv<'_>,
+        scope: &Scope,
+    ) -> Option<(CheckedExpression, usize)> {
+        match &expr.kind {
+            ExpressionKind::Group(inner) => target(inner, env, scope),
+            ExpressionKind::Slice {
+                target: base,
+                index: true,
+                start: Some(_),
+                end: None,
+                fallback: None,
+                ..
+            } => {
+                let (base, axis) = target(base, env, scope)?;
+                let arrays = scope.structs.arrays.borrow();
+                let array = arrays.get(base.ty.array_id()?);
+                if axis + 1 >= array.rank()
+                    || !matches!(
+                        array.dims[axis],
+                        Some(crate::ast::arrays::ArrayIndexType::Enum(_))
+                    )
+                {
+                    return None;
+                }
+                Some((base, axis + 1))
+            }
+            _ => Some((subst_checked_target(expr, env, scope)?, 0)),
+        }
+    }
+    let (target, axis) = target(expr, env, scope)?;
+    if axis == 0 {
+        Some(CheckedExpression {
+            proof: 0,
+            ty: Type::Integer(crate::ast::IntegerType::Len),
+            value: Value::Len(Box::new(target)),
+        })
+    } else {
+        Some(dim_checked_expr(&target, axis))
+    }
+}
+
 use super::value_facts::narrow_by_facts;
 pub(in crate::check) use super::value_facts::{checked_int_range, narrow_leaf_range};
 
@@ -309,12 +350,7 @@ fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<R
             l.binary(*operator, r).ok().flatten()
         }
         ExpressionKind::Len(inner) => {
-            let target = subst_checked_target(inner, env, scope)?;
-            let checked = CheckedExpression {
-                proof: 0,
-                ty: Type::Integer(crate::ast::IntegerType::Len),
-                value: Value::Len(Box::new(target)),
-            };
+            let checked = subst_length(inner, env, scope)?;
             checked_int_range(&checked, scope)
         }
         ExpressionKind::Field { .. } => {

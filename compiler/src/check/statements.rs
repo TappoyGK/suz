@@ -124,9 +124,9 @@ fn check_statement(
     statement: &Statement,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
-    let first = context.bindings.array_bounds.next_value.get();
+    let first = context.bindings.array_bounds.values.next_value.get();
     check_statement_inner(statement, context)?;
-    let last = context.bindings.array_bounds.next_value.get();
+    let last = context.bindings.array_bounds.values.next_value.get();
     let mut facts = context.bindings.array_bounds.facts.borrow_mut();
     // 文の結果を束縛へ移した後は評価用の仮名を消す。外側の式が取得済みの値は残す。
     for value in (first..last).rev() {
@@ -134,13 +134,8 @@ fn check_statement(
         context
             .bindings
             .array_bounds
+            .values
             .fallback_paths
-            .borrow_mut()
-            .remove(&(usize::MAX - 1 - value));
-        context
-            .bindings
-            .array_bounds
-            .value_ranges
             .borrow_mut()
             .remove(&(usize::MAX - 1 - value));
     }
@@ -823,6 +818,9 @@ fn check_binding(
         Binding::local(id, ty, *mutable, false, *location),
     );
     super::arrays::bounds::register(id, ty, *mutable, dimensions_known, context.bindings);
+    if !*mutable {
+        super::value_facts::shapes::bind(id, &[], &initializer, *location, context.bindings);
+    }
     super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);

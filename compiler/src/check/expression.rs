@@ -244,18 +244,9 @@ fn expression_inner(
 // 取得した値の事実登録は子の評価が終わってから行い、再帰中のスタックには載せない。
 #[inline(never)]
 fn finish_expression(checked: &mut CheckedExpression, expr: &Expression, bindings: &Scope) {
-    fn stable_name(expr: &Expression, bindings: &Scope) -> bool {
-        match &expr.kind {
-            ExpressionKind::Group(inner) => stable_name(inner, bindings),
-            ExpressionKind::Name(name) => bindings
-                .locals
-                .get(name)
-                .is_some_and(|binding| !binding.mutable),
-            _ => false,
-        }
-    }
-    // 不変の名前はその項自体が取得値を表す。可変の値だけ読み出しごとに別項を作る。
-    if !matches!(checked.value, Value::Local(_)) || !stable_name(expr, bindings) {
+    // 不変の実束縛はその項自体が取得値を表す。可変束縛の別名は省略しない。
+    if !matches!(checked.value, Value::Local(id) if !bindings.array_bounds.mutable_names.contains(id))
+    {
         super::value_facts::capture(checked, expr.location, bindings);
     }
     super::arena::observe_type(checked.ty, bindings);

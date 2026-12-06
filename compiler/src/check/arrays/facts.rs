@@ -1,6 +1,7 @@
 //! 制御の流れの中で判定済みの整数・配列寸法の条件を疎な差分制約グラフ（u - v <= c）として保持し、
 //! 推移・定数加減算・合流・忘却と関連診断の由来位置を管理する。
 
+mod aliases;
 mod bindings;
 mod diagnostics;
 mod exclusions;
@@ -23,6 +24,22 @@ use std::{
 };
 
 type BoundsCache = BTreeMap<Term, (Option<i128>, Option<i128>)>;
+
+/// 取得時に不変の名前を再検索せず利用するための、可変束縛IDの共有索引。
+#[derive(Clone, Default)]
+pub(in crate::check) struct MutableNames(PMap<usize, ()>);
+impl MutableNames {
+    pub fn set(&mut self, id: usize, mutable: bool) {
+        if mutable && !self.contains(id) {
+            self.0.insert_mut(id, ());
+        } else if !mutable && self.contains(id) {
+            self.0 = self.0.remove(&id);
+        }
+    }
+    pub fn contains(&self, id: usize) -> bool {
+        self.0.get(&id).is_some()
+    }
+}
 
 #[derive(Clone, Default, Debug)]
 struct ExtraFacts {
@@ -68,9 +85,9 @@ impl ExtraFacts {
         }
         for &id in &meta.locals {
             let next = self.local_counts.get(&id).copied().unwrap_or(0) + 1;
-            self.local_counts = self.local_counts.insert(id, next);
+            self.local_counts.insert_mut(id, next);
         }
-        self.predicates = self.predicates.insert(expr, meta);
+        self.predicates.insert_mut(expr, meta);
     }
 }
 
@@ -243,7 +260,7 @@ impl Facts {
     pub fn mark_nonneg(&mut self, id: usize) {
         self.materialize_mut();
         if self.nonneg_locals.get(&id).is_none() {
-            self.nonneg_locals = self.nonneg_locals.insert(id, ());
+            self.nonneg_locals.insert_mut(id, ());
             self.invalidate_bounds_cache();
         }
     }
@@ -328,10 +345,9 @@ impl Facts {
             return;
         }
         let edge = Edge { bound, origins };
-        self.reverse_edges = self
-            .reverse_edges
-            .insert((key.1.clone(), key.0.clone()), edge.clone());
-        self.edges = self.edges.insert(key, edge);
+        self.reverse_edges
+            .insert_mut((key.1.clone(), key.0.clone()), edge.clone());
+        self.edges.insert_mut(key, edge);
         self.invalidate_bounds_cache();
     }
 

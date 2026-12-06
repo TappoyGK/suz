@@ -43,9 +43,8 @@ impl Dimension {
 
 #[derive(Clone, Default)]
 pub(in crate::check) struct State {
-    pub next_value: std::rc::Rc<std::cell::Cell<usize>>,
-    pub fallback_paths: std::rc::Rc<RefCell<BTreeMap<usize, [Facts; 2]>>>,
-    pub value_ranges: std::rc::Rc<RefCell<BTreeMap<usize, crate::numeric::Range>>>,
+    pub mutable_names: super::facts::MutableNames,
+    pub values: std::rc::Rc<super::super::value_facts::Values>,
     /// クロージャ入口で確保した寸法項は、文の一時値とは異なり本体全体で生存する。
     pub reserved_values: usize,
     pub arrays: BTreeMap<usize, Vec<Option<Dimension>>>,
@@ -395,6 +394,17 @@ pub(in crate::check) fn target_dim_info(
     axis: usize,
     scope: &Scope,
 ) -> (Option<i128>, Option<Affine>) {
+    if let Value::ArrayView {
+        target: base,
+        start: Some(index),
+        index: true,
+        handler: None,
+        ..
+    } = &target.value
+        && matches!(index.ty, Type::Enum(_))
+    {
+        return target_dim_info(base, axis + 1, scope);
+    }
     if let Some(id) = target.ty.array_id()
         && let Some(dim_ty) = scope
             .structs
@@ -432,6 +442,17 @@ pub(in crate::check) fn target_dim_affine(
     axis: usize,
     scope: &Scope,
 ) -> Option<Affine> {
+    if let Value::ArrayView {
+        target: base,
+        start: Some(index),
+        index: true,
+        handler: None,
+        ..
+    } = &target.value
+        && matches!(index.ty, Type::Enum(_))
+    {
+        return target_dim_affine(base, axis + 1, scope);
+    }
     if let Some(dim) = target_dimension(target, axis, scope) {
         return Some(dim_to_affine(dim));
     }
@@ -545,6 +566,11 @@ fn is_bounds_proof_array_term(target: &CheckedExpression, scope: &Scope) -> bool
     let _ = scope;
     match &target.value {
         Value::Local(_) | Value::Array { .. } => true,
+        Value::ArrayView {
+            index: true,
+            start: Some(index),
+            ..
+        } => matches!(index.ty, Type::Enum(_)),
         Value::Cast(inner) | Value::SoaColumn { target: inner, .. } => {
             is_bounds_proof_array_term(inner, scope)
         }
@@ -846,7 +872,7 @@ pub(in crate::check) fn captures(
     outer: &Scope,
 ) -> State {
     let mut state = State::default();
-    let next_value = state.next_value.clone();
+    let acquired_values = state.values.clone();
     let mut origins = BTreeMap::new();
     let mut dim_map: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
     let mut local_map: BTreeMap<usize, usize> = BTreeMap::new();
@@ -855,8 +881,8 @@ pub(in crate::check) fn captures(
         Dimension::Static(..) => dimension,
         Dimension::Source(id, axis, known) => {
             let number = *origins.entry((id, axis)).or_insert_with(|| {
-                let number = next_value.get();
-                next_value.set(number + 1);
+                let number = acquired_values.next_value.get();
+                acquired_values.next_value.set(number + 1);
                 number
             });
             let mapped = (usize::MAX - 1 - number, 0);
@@ -912,7 +938,7 @@ pub(in crate::check) fn captures(
         },
     );
     state.facts = RefCell::new(projected);
-    state.reserved_values = next_value.get();
+    state.reserved_values = acquired_values.next_value.get();
     state
 }
 
