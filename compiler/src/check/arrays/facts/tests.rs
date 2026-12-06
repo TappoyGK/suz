@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn unrelated_representative_replacement_preserves_refinement_and_detaches_the_old_value() {
+    let mut facts = Facts::default();
+    facts.mark_nonneg(0);
+    facts.record_value(2, Affine::term(Term::Local(1)), Origins::Empty);
+    let x = Affine::term(Term::Local(0));
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(1));
+    let refined = facts.extra.as_ref().unwrap().refined.get().unwrap().clone();
+    let graph = refined.edges.clone();
+    facts.forget_local(1);
+    assert!(graph.ptr_eq(&facts.extra.as_ref().unwrap().refined.get().unwrap().edges));
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (None, None));
+    facts.mark_range(1, 5, 5);
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (None, None));
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(1));
+}
+
+#[test]
+fn removing_an_absent_type_fact_preserves_refinement_but_removing_a_bound_does_not() {
+    let mut facts = Facts::default();
+    facts.mark_nonneg(0);
+    let x = Affine::term(Term::Local(0));
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(1));
+    let refined = facts.extra.as_ref().unwrap().refined.get().unwrap().clone();
+    facts.unmark_nonneg(1);
+    assert!(Rc::ptr_eq(
+        &refined,
+        facts.extra.as_ref().unwrap().refined.get().unwrap()
+    ));
+    facts.unmark_nonneg(0);
+    assert_eq!(facts.proven_bounds(&x.term).0, None);
+}
+
+#[test]
 fn incremental_exclusions_keep_branch_isolation_and_activate_interior_holes() {
     let x = Affine::term(Term::Local(0));
     let mut facts = Facts::default();

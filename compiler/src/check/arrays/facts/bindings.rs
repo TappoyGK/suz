@@ -160,18 +160,7 @@ impl Facts {
             extra.refinement_dirty = PMap::default();
             extra.exclusion_index = OnceCell::new();
         }
-        if let Some(extra) = &mut self.extra
-            && (extra.refined.get().is_some() || extra.refinement_seed.is_some())
-        {
-            let extra = Rc::make_mut(extra);
-            if let Some(mut refined) = extra.refined.take() {
-                Rc::make_mut(&mut refined).bindings = self.bindings.clone();
-                let _ = extra.refined.set(refined);
-            }
-            if let Some(seed) = &mut extra.refinement_seed {
-                Rc::make_mut(seed).bindings = self.bindings.clone();
-            }
-        }
+        self.refresh_refined_bindings();
         // 格納先の型が保証する範囲も代表の範囲へ移す。既に導ける制約は追加しない。
         let term = Term::Local(id);
         let (lo, hi) = self.range_of(&term).map_or_else(
@@ -193,6 +182,21 @@ impl Facts {
             && known_hi.is_none_or(|known| known > hi)
         {
             self.add_diff(term, Term::Zero, hi, Origins::Empty);
+        }
+    }
+
+    fn refresh_refined_bindings(&mut self) {
+        if let Some(extra) = &mut self.extra
+            && (extra.refined.get().is_some() || extra.refinement_seed.is_some())
+        {
+            let extra = Rc::make_mut(extra);
+            if let Some(mut refined) = extra.refined.take() {
+                Rc::make_mut(&mut refined).bindings = self.bindings.clone();
+                let _ = extra.refined.set(refined);
+            }
+            if let Some(seed) = &mut extra.refinement_seed {
+                Rc::make_mut(seed).bindings = self.bindings.clone();
+            }
         }
     }
 
@@ -260,7 +264,6 @@ impl Facts {
             self.edges = self.edges.remove(&(u.clone(), v.clone()));
             self.reverse_edges = self.reverse_edges.remove(&(v.clone(), u.clone()));
         }
-        self.invalidate_bounds_cache();
         let (lo, hi) = self.range_of(term).map_or_else(
             || (self.is_implicit_nonneg(term).then_some(0), None),
             |(lo, hi)| (Some(lo), Some(hi)),
@@ -284,6 +287,10 @@ impl Facts {
                     origins: Origins::Empty,
                 },
             ));
+        }
+        // 辺も型の境界もない代表の付け替えは、無関係な除外の区間を変えない。
+        if !edges.is_empty() {
+            self.invalidate_bounds_cache();
         }
         let bindings = Rc::make_mut(&mut self.bindings);
         bindings.remove(chosen);
@@ -312,6 +319,7 @@ impl Facts {
                 self.add_raw_diff(u, v, bound, edge.origins.merge(&representative.origins));
             }
         }
+        self.refresh_refined_bindings();
     }
 
     pub(super) fn forget_binding_path(&mut self, root: usize, fields: &[usize]) {

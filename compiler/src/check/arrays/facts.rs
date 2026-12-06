@@ -320,8 +320,10 @@ impl Facts {
 
     pub fn unmark_nonneg(&mut self, id: usize) {
         self.materialize_mut();
-        self.nonneg_locals = self.nonneg_locals.remove(&id);
-        self.invalidate_bounds_cache();
+        if self.nonneg_locals.get(&id).is_some() {
+            self.nonneg_locals = self.nonneg_locals.remove(&id);
+            self.invalidate_bounds_cache();
+        }
     }
 
     fn is_implicit_nonneg(&self, term: &Term) -> bool {
