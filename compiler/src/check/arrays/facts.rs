@@ -3,6 +3,7 @@
 
 mod bindings;
 mod diagnostics;
+mod exclusions;
 mod pmap;
 mod predicates;
 mod search;
@@ -31,6 +32,9 @@ struct ExtraFacts {
     /// 共有参照先・配列要素に依存する述語の個数（0 なら `forget_shared` を O(1) で打ち切る）。
     shared_count: usize,
     bounds_cache: RefCell<Option<Rc<BoundsCache>>>,
+    /// 除外定数で端点を縮めたグラフ。問い合わせ間で共有し、条件更新時に破棄する。
+    refined: OnceCell<Box<Facts>>,
+    exclusions: usize,
 }
 
 impl ExtraFacts {
@@ -48,6 +52,17 @@ impl ExtraFacts {
     }
 
     fn insert_predicate(&mut self, expr: PredExpr, meta: Predicate) {
+        self.refined = OnceCell::new();
+        if matches!(
+            expr,
+            PredExpr::Compare {
+                op: ComparisonOperator::NotEqual,
+                invertible: true,
+                ..
+            }
+        ) {
+            self.exclusions += 1;
+        }
         if meta.depends_on_shared {
             self.shared_count += 1;
         }
@@ -136,6 +151,11 @@ impl Facts {
 
     fn invalidate_bounds_cache(&mut self) {
         if let Some(extra) = &mut self.extra
+            && extra.refined.get().is_some()
+        {
+            Rc::make_mut(extra).refined = OnceCell::new();
+        }
+        if let Some(extra) = &mut self.extra
             && extra.bounds_cache.borrow().is_some()
         {
             if extra.predicates.is_empty() {
@@ -178,6 +198,7 @@ impl Facts {
             }
             self.materialize_mut();
         }
+        let expr = self.canonical_predicate(&expr);
         if let Some(extra) = &self.extra
             && extra.predicates.get(&expr).is_some()
         {
@@ -193,10 +214,11 @@ impl Facts {
 
     pub fn has_predicate(&self, expr: &PredExpr) -> Option<Location> {
         let this = self.resolved();
+        let expr = this.canonical_predicate(expr);
         this.extra
             .as_deref()?
             .predicates
-            .get(expr)
+            .get(&expr)
             .map(|p| p.location)
     }
 
@@ -293,7 +315,7 @@ impl Facts {
     }
 
     fn add_raw_diff(&mut self, u: Term, v: Term, bound: i128, origins: Origins) {
-        if u == v {
+        if u == v && bound >= 0 {
             return;
         }
         if u == Term::Zero && self.is_implicit_nonneg(&v) && bound >= 0 && origins.is_empty() {
@@ -339,7 +361,7 @@ impl Facts {
                 ComparisonOperator::LessEqual => ComparisonOperator::Greater,
                 ComparisonOperator::Greater => ComparisonOperator::LessEqual,
                 ComparisonOperator::GreaterEqual => ComparisonOperator::Less,
-                ComparisonOperator::Equal => return,
+                ComparisonOperator::Equal => ComparisonOperator::NotEqual,
                 ComparisonOperator::NotEqual => ComparisonOperator::Equal,
             }
         } else {
@@ -383,13 +405,13 @@ impl Facts {
                     self.add_diff(right.term.clone(), left.term.clone(), b, origins);
                 }
             }
-            ComparisonOperator::NotEqual => {}
+            ComparisonOperator::NotEqual => self.add_exclusion(left, right, location),
         }
     }
 
     /// `left <= right` が導けるなら、その根拠となった条件のソース位置を返す。
     pub fn proves_le(&self, left: &Affine, right: &Affine) -> Option<Vec<Location>> {
-        let this = self.resolved();
+        let this = self.refined();
         let (left, lo) = this.normalize(left)?;
         let (right, ro) = this.normalize(right)?;
         let mut origins = this.proves_normalized_le(&left, &right)?;
@@ -458,7 +480,7 @@ impl Facts {
     pub fn proven_bounds(&self, term: &Term) -> (Option<i128>, Option<i128>) {
         #[cfg(test)]
         tests::BOUNDS_QUERIES.set(tests::BOUNDS_QUERIES.get() + 1);
-        let this = self.resolved();
+        let this = self.refined();
         let Some((affine, _)) = this.normalize(&Affine::term(term.clone())) else {
             return (None, None);
         };
@@ -556,7 +578,7 @@ impl Facts {
                 return true;
             }
         }
-        false
+        self.excludes(affine, 0)
     }
 
     /// 特定の条件を満たす項を削除する（削除対象ノードのみ局所的に Fourier-Motzkin 消去する）。
@@ -640,6 +662,7 @@ impl Facts {
     /// ローカル変数 `id`（およびそれを根とするフィールド経路）に関する条件を忘れる。
     pub fn forget_local(&mut self, id: usize) {
         self.materialize_mut();
+        self.preserve_exclusions(&Term::Local(id));
         if let Some(extra) = &mut self.extra
             && extra.local_counts.get(&id).is_some()
         {

@@ -1,5 +1,123 @@
 use super::*;
 
+#[test]
+fn excluding_the_only_value_terminates_and_marks_the_arm_unreachable() {
+    let mut path = Facts::default();
+    path.mark_range(0, 0, 0);
+    path.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    assert!(path.infeasible());
+    let mut constant = Facts::default();
+    constant.record_value(0, Affine::constant(3), Origins::Empty);
+    constant.add_comparison(
+        &Affine::term(Term::Local(0)),
+        ComparisonOperator::NotEqual,
+        &Affine::constant(3),
+        false,
+        loc(1),
+    );
+    assert!(constant.infeasible());
+}
+
+#[test]
+fn excluded_endpoints_propagate_in_any_insertion_order() {
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut facts = Facts::default();
+        let x = Affine::term(Term::Local(0));
+        for item in order {
+            let (op, constant) = match item {
+                0 => (ComparisonOperator::GreaterEqual, 0),
+                1 => (ComparisonOperator::NotEqual, 1),
+                _ => (ComparisonOperator::NotEqual, 0),
+            };
+            facts.add_comparison(&x, op, &Affine::constant(constant), false, loc(item));
+            let _ = facts.proven_bounds(&x.term);
+        }
+        assert_eq!(facts.proven_bounds(&x.term).0, Some(2));
+        assert!(facts.proves_le(&Affine::constant(2), &x).is_some());
+        facts.add_diff(Term::Local(0), Term::Local(1), 0, Origins::Empty);
+        assert_eq!(facts.proven_bounds(&Term::Local(1)).0, Some(2));
+    }
+}
+
+#[test]
+fn excluded_endpoints_do_not_escape_branch_or_reassignment() {
+    let x = Affine::term(Term::Local(0));
+    let mut base = Facts::default();
+    base.mark_nonneg(0);
+    let mut branch = base.clone();
+    branch.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    assert_eq!(branch.proven_bounds(&x.term).0, Some(1));
+    assert_eq!(
+        Facts::join_all(&[base, branch.clone()])
+            .proven_bounds(&x.term)
+            .0,
+        Some(0)
+    );
+    branch.forget_local(0);
+    assert_eq!(branch.proven_bounds(&x.term).0, Some(0));
+}
+
+#[test]
+fn interior_exclusions_follow_copied_values_after_source_assignment() {
+    let mut facts = Facts::default();
+    let x = Affine::term(Term::Local(0));
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(4),
+        false,
+        loc(1),
+    );
+    facts.record_binding(1, x.clone().shifted(2).unwrap(), loc(2));
+    facts.forget_local(0);
+    let y = Affine::term(Term::Local(1));
+    facts.add_comparison(
+        &y,
+        ComparisonOperator::GreaterEqual,
+        &Affine::constant(6),
+        false,
+        loc(3),
+    );
+    assert_eq!(facts.proven_bounds(&y.term).0, Some(7));
+    assert_eq!(facts.proven_bounds(&x.term), (None, None));
+}
+
+#[test]
+fn adding_value_alias_invalidates_refined_graph() {
+    let mut facts = Facts::default();
+    let x = Affine::term(Term::Local(0));
+    facts.mark_nonneg(0);
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(1),
+    );
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(1));
+    facts.record_value(1, x, Origins::Empty);
+    assert_eq!(facts.proven_bounds(&Term::Local(1)).0, Some(1));
+}
+
 thread_local! {
     pub(super) static BOUNDS_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static SEARCH_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

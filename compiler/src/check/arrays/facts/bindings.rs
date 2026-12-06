@@ -90,6 +90,11 @@ impl Facts {
 
     /// 束縛・単純代入の直後だけ呼び、代表まで正規化した等式を記録する。
     pub fn record_binding(&mut self, id: usize, value: Affine, location: Location) {
+        self.record_value(id, value, Origins::One(location));
+    }
+
+    /// 評価済みの値の別名を記録する。単なる読み出し位置は条件の根拠へ追加しない。
+    pub fn record_value(&mut self, id: usize, value: Affine, source: Origins) {
         self.materialize_mut();
         let Some((value, origins)) = self.normalize(&value) else {
             return;
@@ -99,9 +104,16 @@ impl Facts {
         }
         let binding = Binding {
             value,
-            origins: origins.merge(&Origins::One(location)),
+            origins: origins.merge(&source),
         };
         Rc::make_mut(&mut self.bindings).insert(id, binding);
+        // 代表への別名追加はグラフの区間を変えない。除外の解釈は別名に依存する
+        // ため再計算するが、既存の代表項の区間キャッシュは保持する。
+        if let Some(extra) = &mut self.extra
+            && extra.refined.get().is_some()
+        {
+            Rc::make_mut(extra).refined = OnceCell::new();
+        }
         // 格納先の型が保証する範囲も代表の範囲へ移す。既に導ける制約は追加しない。
         let term = Term::Local(id);
         let (lo, hi) = self.range_of(&term).map_or_else(
@@ -127,7 +139,7 @@ impl Facts {
     }
 
     /// 経路で異なる記録と、代表を捕捉できない名前だけをグラフに戻す。
-    fn materialize_binding(&mut self, id: usize) {
+    pub(super) fn materialize_binding(&mut self, id: usize) {
         let Some(binding) = Rc::make_mut(&mut self.bindings).remove(id) else {
             return;
         };

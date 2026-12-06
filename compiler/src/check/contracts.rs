@@ -607,6 +607,7 @@ fn prove_comparison_pair(
             ComparisonOperator::NotEqual => {
                 facts.proves_lt(&l, &r).is_some()
                     || facts.proves_lt(&r, &l).is_some()
+                    || facts.proves_ne(&l, &r)
                     || (r.term == Term::Zero && r.offset == 0 && facts.proves_nonzero(&l))
                     || (l.term == Term::Zero && l.offset == 0 && facts.proves_nonzero(&r))
             }
@@ -904,6 +905,57 @@ fn explain_failure(
     env: &SubstEnv<'_>,
     scope: &Scope,
 ) {
+    fn ranges(
+        diag: &mut Diagnostic,
+        expr: &Expression,
+        env: &SubstEnv<'_>,
+        scope: &Scope,
+        seen: &mut std::collections::BTreeSet<String>,
+    ) {
+        match &expr.kind {
+            ExpressionKind::Name(name) if seen.insert(name.clone()) => {
+                if let Some(range) = subst_range(expr, env, scope) {
+                    super::proof_diagnostics::note(
+                        diag,
+                        expr.location,
+                        format!(
+                            "known range of {name} at evaluation: {}..={}",
+                            range.min, range.max
+                        ),
+                    );
+                }
+            }
+            ExpressionKind::Comparison { operands, .. } => {
+                for operand in operands {
+                    ranges(diag, operand, env, scope, seen);
+                    if let Some(range) = subst_range(operand, env, scope) {
+                        let text = super::proof_diagnostics::expression(operand, scope);
+                        super::proof_diagnostics::note(
+                            diag,
+                            operand.location,
+                            format!("calculated range of {text}: {}..={}", range.min, range.max),
+                        );
+                    }
+                }
+            }
+            ExpressionKind::Binary { left, right, .. }
+            | ExpressionKind::Logical { left, right, .. } => {
+                ranges(diag, left, env, scope, seen);
+                ranges(diag, right, env, scope, seen);
+            }
+            ExpressionKind::Group(inner)
+            | ExpressionKind::Negate(inner)
+            | ExpressionKind::Not(inner) => ranges(diag, inner, env, scope, seen),
+            _ => {}
+        }
+    }
+    ranges(
+        diag,
+        condition,
+        env,
+        scope,
+        &mut std::collections::BTreeSet::new(),
+    );
     if let Some(pred) = subst_pred(condition, env, scope) {
         if let Some(text) = super::proof_diagnostics::predicate(&pred, scope) {
             super::proof_diagnostics::note(

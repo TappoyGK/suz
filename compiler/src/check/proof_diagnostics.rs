@@ -160,8 +160,11 @@ pub(super) fn array_condition(
     index: bool,
     axis: usize,
     scope: &Scope,
-    error: Option<&mut Diagnostic>,
+    mut error: Option<&mut Diagnostic>,
 ) -> String {
+    if let Some(error) = error.as_deref_mut() {
+        ranges::array(error, target, start, end, index, axis, scope);
+    }
     let target_pred = pred_expr_from_checked(target);
     let length = target_pred
         .as_ref()
@@ -297,6 +300,7 @@ pub(super) fn note(error: &mut Diagnostic, at: Location, text: String) {
         crate::diagnostic!("contract.proof-diagnostic", "{text}"),
     ));
 }
+mod ranges;
 pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
     if !tracing() {
         return;
@@ -323,7 +327,66 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
         let Some(text) = predicate_using(&p, scope, Some(&names)) else {
             continue;
         };
+        fn term_count(p: &PredExpr) -> usize {
+            match p {
+                PredExpr::Int(_) => 0,
+                PredExpr::Binary(_, left, right) => term_count(left) + term_count(right),
+                PredExpr::Neg(inner) | PredExpr::Cast(inner, _) => term_count(inner),
+                _ => 1,
+            }
+        }
+        fn unsupported(p: &PredExpr) -> bool {
+            fn linear(
+                p: &PredExpr,
+                sign: i128,
+                terms: &mut std::collections::BTreeMap<PredExpr, i128>,
+            ) -> bool {
+                use crate::ast::BinaryOperator::{Add, Subtract};
+                match p {
+                    PredExpr::Int(_) => true,
+                    PredExpr::Binary(op @ (Add | Subtract), left, right) => {
+                        linear(left, sign, terms)
+                            && linear(right, if *op == Add { sign } else { -sign }, terms)
+                    }
+                    PredExpr::Neg(inner) => linear(inner, -sign, terms),
+                    PredExpr::Binary(..) => false,
+                    _ => {
+                        *terms.entry(p.clone()).or_default() += sign;
+                        true
+                    }
+                }
+            }
+            match p {
+                PredExpr::Compare { left, right, .. } => {
+                    let mut terms = std::collections::BTreeMap::new();
+                    if linear(left, 1, &mut terms) && linear(right, -1, &mut terms) {
+                        terms.retain(|_, coefficient| *coefficient != 0);
+                        terms.len() > 2
+                            || terms.values().any(|n| n.abs() > 1)
+                            || (terms.len() == 2 && terms.values().sum::<i128>() != 0)
+                    } else {
+                        unsupported(left) || unsupported(right)
+                    }
+                }
+                PredExpr::Binary(crate::ast::BinaryOperator::Multiply, left, right) => {
+                    term_count(left) > 0 && term_count(right) > 0
+                }
+                PredExpr::Binary(_, left, right)
+                | PredExpr::And(left, right)
+                | PredExpr::Or(left, right) => unsupported(left) || unsupported(right),
+                PredExpr::Not(inner) | PredExpr::Neg(inner) => unsupported(inner),
+                _ => false,
+            }
+        }
         for at in origins {
+            if lost.is_none() && unsupported(&p) {
+                let msg = format!(
+                    "this relationship is not used to narrow ranges: {text}; use individual value bounds or an or fallback"
+                );
+                if seen.insert((at, msg.clone())) {
+                    note(error, at, msg);
+                }
+            }
             let msg = format!(
                 "{}: {text}",
                 if lost.is_some() {

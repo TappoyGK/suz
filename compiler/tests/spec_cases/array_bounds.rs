@@ -940,7 +940,9 @@ fn redundant_handler_keeps_every_condition_in_long_proof() {
 #[test]
 fn equal_assignment_forgets_predicates_and_records_new_proof_origins() {
     let source = b"@expects(k != 3)\nfn g(k: i64) -> i64 {\n    return k\n}\nfn f(a: i64) -> i64 {\n    var x: i64 = a\n    fix y = x\n    if x != 3 {\n        x = y\n        return g(x)\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n";
-    let error = suz::check_source(source, suz::ArithmeticMode::Default).unwrap_err();
+    suz::check_source(source, suz::ArithmeticMode::Default).unwrap();
+    let changed = String::from_utf8_lossy(source).replace("x = y", "x = 3");
+    let error = suz::check_source(changed.as_bytes(), suz::ArithmeticMode::Default).unwrap_err();
     assert_eq!(error.rule(), "contract.expects");
     assert_eq!((error.line, error.column), (10, 16));
     let source = "fn f(t: .[i32], a: i64) -> i32 {\n    var x: i64 = a\n    fix y = x\n    if 0 <= NAME && NAME < len t {\n        x = y\n        return t.[x] or 0\n    }\n    return 0\n}\nfn main() -> u8 { return 0 }\n";

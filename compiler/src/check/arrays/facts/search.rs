@@ -4,6 +4,38 @@ use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
 impl Facts {
+    /// 型の範囲・除外による端点縮小を含めた負閉路を検出する。
+    /// 合流時にだけ問い合わせ、到達不能な腕も通常の構文・型検査は行う。
+    pub(in crate::check) fn infeasible(&self) -> bool {
+        if self.has_predicate(&PredExpr::Bool(false)).is_some() {
+            return true;
+        }
+        let this = self.refined();
+        let (terms, adj) = this.adjacency();
+        let n = terms.len();
+        let mut distances = vec![0i128; n];
+        for round in 0..n {
+            let mut changed = false;
+            for (u, edges) in adj.iter().enumerate() {
+                for (v, edge) in edges {
+                    if let Some(bound) = distances[u].checked_add(edge.bound)
+                        && bound < distances[*v]
+                    {
+                        distances[*v] = bound;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return false;
+            }
+            if round + 1 == n {
+                return true;
+            }
+        }
+        false
+    }
+
     /// 疎グラフの隣接リスト（`u -> [(v, Edge)]`）を構築する。
     pub(super) fn adjacency(&self) -> (Vec<Term>, Vec<Vec<(usize, Edge)>>) {
         let mut terms_set = BTreeSet::new();
@@ -58,7 +90,8 @@ impl Facts {
         (terms, adj)
     }
 
-    /// 単一始点最短路（SPFA、緩和回数上限で負閉路でも必ず停止）。
+    /// 単一始点最短路。通常はキューで疎な辺だけを処理し、緩和が多い場合は
+    /// 全単純路を覆うBellman–Fordへ切り替える。緩和回数を証明の打ち切りには使わない。
     pub(super) fn shortest_from(
         start: usize,
         n: usize,
@@ -89,7 +122,10 @@ impl Facts {
                     None => true,
                     Some(cur) => cand < cur.bound,
                 };
-                if better && relax_count[*v] < n {
+                if better && relax_count[*v] >= n {
+                    return Self::shortest_bellman(start, n, adj);
+                }
+                if better {
                     dist[*v] = Some(Edge {
                         bound: cand,
                         origins: du.origins.merge(&edge.origins),
@@ -100,6 +136,40 @@ impl Facts {
                         in_queue[*v] = true;
                     }
                 }
+            }
+        }
+        dist
+    }
+
+    fn shortest_bellman(start: usize, n: usize, adj: &[Vec<(usize, Edge)>]) -> Vec<Option<Edge>> {
+        let mut dist: Vec<Option<Edge>> = vec![None; n];
+        dist[start] = Some(Edge {
+            bound: 0,
+            origins: Origins::Empty,
+        });
+        for _ in 1..n {
+            let previous = dist.clone();
+            let mut changed = false;
+            for (u, edges) in adj.iter().enumerate() {
+                let Some(source) = &previous[u] else { continue };
+                for (v, edge) in edges {
+                    let Some(bound) = source.bound.checked_add(edge.bound) else {
+                        continue;
+                    };
+                    if dist[*v]
+                        .as_ref()
+                        .is_none_or(|current| bound < current.bound)
+                    {
+                        dist[*v] = Some(Edge {
+                            bound,
+                            origins: source.origins.merge(&edge.origins),
+                        });
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
             }
         }
         dist
