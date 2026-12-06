@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn result_join_preserves_interior_exclusions_across_distinct_representatives() {
+    let mut left = Facts::default();
+    left.add_comparison(
+        &Affine::term(Term::Local(1)),
+        ComparisonOperator::NotEqual,
+        &Affine::constant(3),
+        false,
+        loc(1),
+    );
+    left.record_value(10, Affine::term(Term::Local(1)), Origins::Empty);
+    let mut right = Facts::default();
+    right.add_comparison(
+        &Affine::term(Term::Local(2)),
+        ComparisonOperator::NotEqual,
+        &Affine::constant(3),
+        false,
+        loc(2),
+    );
+    right.record_value(10, Affine::term(Term::Local(2)), Origins::Empty);
+    let joined = Facts::join_value(&[left.clone(), right], 10);
+    assert!(joined.proves_ne(&Affine::term(Term::Local(10)), &Affine::constant(3)));
+    let joined = Facts::join_value(&[left, Facts::default()], 10);
+    assert!(!joined.proves_ne(&Affine::term(Term::Local(10)), &Affine::constant(3)));
+}
+
+#[test]
+fn result_join_projects_indirect_bounds_even_for_a_common_result_alias() {
+    let mut paths = Vec::new();
+    for intermediate in [1, 2] {
+        let mut path = Facts::default();
+        path.add_diff(Term::Local(0), Term::Local(intermediate), 0, Origins::Empty);
+        path.add_diff(
+            Term::Local(intermediate),
+            Term::Local(3),
+            -1,
+            Origins::Empty,
+        );
+        path.record_value(10, Affine::term(Term::Local(0)), Origins::Empty);
+        paths.push(path);
+    }
+    let joined = Facts::join_value(&paths, 10);
+    assert!(
+        joined
+            .proves_lt(
+                &Affine::term(Term::Local(10)),
+                &Affine::term(Term::Local(3))
+            )
+            .is_some()
+    );
+}
+
+#[test]
 fn excluding_the_only_value_terminates_and_marks_the_arm_unreachable() {
     let mut path = Facts::default();
     path.mark_range(0, 0, 0);

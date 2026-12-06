@@ -134,6 +134,12 @@ fn check_statement(
         context
             .bindings
             .array_bounds
+            .fallback_paths
+            .borrow_mut()
+            .remove(&(usize::MAX - 1 - value));
+        context
+            .bindings
+            .array_bounds
             .value_ranges
             .borrow_mut()
             .remove(&(usize::MAX - 1 - value));

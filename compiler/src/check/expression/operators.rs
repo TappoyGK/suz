@@ -117,9 +117,10 @@ pub(super) fn check(
                 }
                 FailureHandler::Value(value) => {
                     let exits = matches!(value.kind, ExpressionKind::Panic(_));
-                    CheckedHandler::Value(Box::new(super::super::arrays::bounds::with_fallback(
+                    CheckedHandler::Value(Box::new(super::super::value_facts::value_fallback(
                         bindings,
                         exits,
+                        value.location,
                         || super::coerced(value, Some(checked.ty), bindings),
                     )?))
                 }

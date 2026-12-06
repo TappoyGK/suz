@@ -4,6 +4,114 @@ use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
 impl Facts {
+    /// 各腕の結果項と外側の項の関係を、途中の局所項を介した推移も含めて合流する。
+    /// 全項対の閉包は作らず、結果からの順方向・逆方向の探索を各腕で一度ずつ行う。
+    pub fn join_value(paths: &[Facts], result: usize) -> Facts {
+        let paths: Vec<_> = paths
+            .iter()
+            .filter(|path| !path.infeasible())
+            .map(|path| {
+                let mut refined = path.refined().clone();
+                refined.extra = path.resolved().extra.clone();
+                refined
+            })
+            .collect();
+        let mut joined = Self::join_all_eager(&paths);
+        let result_value = Affine::term(Term::Local(result));
+        // 同じグラフで同じ代表値を返す腕は、関係の再探索なしで全推移を保つ。
+        // 辺が異なる腕には適用せず、異なる中間項を経由する共通関係も下で求める。
+        if let Some(first) = paths.first()
+            && paths.iter().skip(1).all(|path| {
+                first.edges.ptr_eq(&path.edges)
+                    && first.nonneg_locals.ptr_eq(&path.nonneg_locals)
+                    && first.range_locals == path.range_locals
+                    && first.canonical(&result_value) == path.canonical(&result_value)
+                    && path
+                        .extra
+                        .as_ref()
+                        .is_none_or(|extra| extra.exclusions == 0)
+            })
+            && first
+                .extra
+                .as_ref()
+                .is_none_or(|extra| extra.exclusions == 0)
+        {
+            return joined;
+        }
+        let mut exclusions = BTreeMap::new();
+        for path in &paths {
+            exclusions.extend(path.exclusion_candidates(&result_value));
+        }
+        for (constant, location) in exclusions {
+            if paths
+                .iter()
+                .all(|path| path.proves_ne(&result_value, &Affine::constant(constant)))
+            {
+                joined.add_exclusion(&result_value, &Affine::constant(constant), location);
+            }
+        }
+        let (mut prepared, _) = Self::prepare_binding_join(&paths);
+        // 全腕で同じ別名であっても、結果を始点とする推移は必要。
+        for path in &mut prepared {
+            path.materialize_binding(result);
+        }
+        let value = Term::Local(result);
+        let graphs: Vec<_> = prepared.iter().map(Self::adjacency).collect();
+        let mut candidates = BTreeSet::new();
+        let distances: Vec<_> = graphs
+            .iter()
+            .map(|(terms, adj)| {
+                candidates.extend(terms.iter().cloned());
+                let index = terms.binary_search(&value).ok()?;
+                let mut reverse = vec![Vec::new(); terms.len()];
+                for (u, edges) in adj.iter().enumerate() {
+                    for (v, edge) in edges {
+                        reverse[*v].push((u, edge.clone()));
+                    }
+                }
+                Some((
+                    Self::shortest_from(index, terms.len(), adj),
+                    Self::shortest_from(index, terms.len(), &reverse),
+                ))
+            })
+            .collect();
+        for term in candidates {
+            if term == value {
+                continue;
+            }
+            for reversed in [false, true] {
+                let mut maximum = None;
+                let mut origins = Origins::Empty;
+                let mut complete = true;
+                for ((terms, _), distances) in graphs.iter().zip(&distances) {
+                    let edge = terms.binary_search(&term).ok().and_then(|i| {
+                        let (forward, backward) = distances.as_ref()?;
+                        if reversed {
+                            backward[i].as_ref()
+                        } else {
+                            forward[i].as_ref()
+                        }
+                    });
+                    let Some(edge) = edge else {
+                        complete = false;
+                        break;
+                    };
+                    maximum = Some(maximum.map_or(edge.bound, |m: i128| m.max(edge.bound)));
+                    origins = origins.merge(&edge.origins);
+                }
+                if complete && let Some(bound) = maximum {
+                    let (u, v) = if reversed {
+                        (term.clone(), value.clone())
+                    } else {
+                        (value.clone(), term.clone())
+                    };
+                    joined.add_diff(u, v, bound, origins);
+                }
+            }
+        }
+        joined
+    }
+
     /// 型の範囲・除外による端点縮小を含めた負閉路を検出する。
     /// 合流時にだけ問い合わせ、到達不能な腕も通常の構文・型検査は行う。
     pub(in crate::check) fn infeasible(&self) -> bool {

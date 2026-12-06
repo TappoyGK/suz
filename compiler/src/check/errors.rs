@@ -105,9 +105,12 @@ pub(super) fn finish(
                 ));
             }
             let exits = matches!(value.kind, crate::ast::ExpressionKind::Panic(_));
-            CallHandler::Value(super::arrays::bounds::with_fallback(scope, exits, || {
-                expression::coerced(value, Some(call.ty), scope)
-            })?)
+            CallHandler::Value(super::value_facts::value_fallback(
+                scope,
+                exits,
+                value.location,
+                || expression::coerced(value, Some(call.ty), scope),
+            )?)
         }
         FailureHandler::Return { value, .. } => CallHandler::Return {
             value: super::arrays::bounds::with_fallback(scope, true, || {

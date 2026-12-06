@@ -77,14 +77,19 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
         value.proof = id + 1;
         return;
     }
+    if capture_alternatives(value, location, scope) {
+        return;
+    }
     let affine = bounds::affine(value, scope);
+    let ensures = super::contracts::extract_ensures_call(value, scope);
     // 葉の取得値が確定した一項＋定数は、その項を直接参照できる。
     // 格納後の区間はchecked_int_rangeがIRの格納境界から導く。
-    if affine.is_some() {
+    if affine.is_some() && ensures.is_none() {
         return;
     }
     let range = checked_int_range(value, scope);
     if affine.is_none()
+        && ensures.is_none()
         && range.is_none_or(|range| {
             value.ty.integer_bounds().is_some_and(|(lo, hi)| {
                 range.min == Int::from_i128(lo) && range.max == Int::from_i128(hi)
@@ -95,6 +100,7 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     }
     let id = fresh(scope);
     bind_facts(id, affine, range, value.ty, location, scope);
+    super::contracts::record_ensures_for_call(id, value.ty, ensures, location, scope);
     value.proof = id + 1;
     if let Some(range) = range {
         scope
@@ -103,6 +109,107 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
             .borrow_mut()
             .insert(id, range);
     }
+}
+
+/// 代替値を評価した直後の環境を保存する。結果の合流前に環境だけを混ぜると、
+/// 各経路で結果と更新後の変数が等しい関係を失うため、親の式が両経路を受け取る。
+pub(super) fn value_fallback(
+    scope: &Scope,
+    exits: bool,
+    location: Location,
+    check: impl FnOnce() -> Result<CheckedExpression, crate::Diagnostic>,
+) -> Result<CheckedExpression, crate::Diagnostic> {
+    let before = scope.array_bounds.facts.borrow().clone();
+    let mut saved = None;
+    let result = bounds::with_fallback(scope, exits, || {
+        let mut value = check()?;
+        if !exits && !scope.constant_initializer && value.ty.is_integer() {
+            let id = fresh(scope);
+            bind(id, &value, location, scope);
+            value.proof = id + 1;
+            saved = Some((id, scope.array_bounds.facts.borrow().clone()));
+        }
+        Ok(value)
+    });
+    if let Some((id, after)) = saved {
+        scope
+            .array_bounds
+            .fallback_paths
+            .borrow_mut()
+            .insert(id, [before, after]);
+    }
+    result
+}
+
+/// 成功側の契約・格納後区間と代替値を別々の結果項へ対応づけてから合流する。
+/// ここで作る成功側のIRは事実の抽出専用であり、式の検査・実行は繰り返さない。
+fn capture_alternatives(value: &mut CheckedExpression, location: Location, scope: &Scope) -> bool {
+    let mut success;
+    let fallback = match &value.value {
+        Value::IntegerArithmetic {
+            operation,
+            location,
+            handler: Some(super::ir::CheckedHandler::Value(fallback)),
+        } => {
+            success = CheckedExpression {
+                proof: 0,
+                ty: value.ty,
+                value: Value::IntegerArithmetic {
+                    operation: operation.clone(),
+                    location: *location,
+                    handler: None,
+                },
+            };
+            fallback.as_ref()
+        }
+        Value::HandledCall { call, handler } => {
+            let super::ir::CallHandler::Value(fallback) = handler.as_ref() else {
+                return false;
+            };
+            success = call.as_ref().clone();
+            fallback
+        }
+        Value::CheckedCast {
+            operand, fallback, ..
+        } => {
+            success = CheckedExpression {
+                proof: 0,
+                ty: value.ty,
+                value: Value::Cast(operand.clone()),
+            };
+            fallback.as_ref()
+        }
+        _ => return false,
+    };
+    let paths = fallback
+        .proof
+        .checked_sub(1)
+        .and_then(|id| scope.array_bounds.fallback_paths.borrow_mut().remove(&id));
+    let [success_path, fallback_path] = paths.unwrap_or_else(|| {
+        let base = scope.array_bounds.facts.borrow().clone();
+        [base.clone(), base]
+    });
+    *scope.array_bounds.facts.borrow_mut() = success_path;
+    capture(&mut success, location, scope);
+    let result = fresh(scope);
+    bind(result, &success, location, scope);
+    let mut paths = vec![scope.array_bounds.facts.borrow().clone()];
+    if !matches!(fallback.value, Value::Panic { .. }) {
+        *scope.array_bounds.facts.borrow_mut() = fallback_path;
+        bind(result, fallback, location, scope);
+        paths.push(scope.array_bounds.facts.borrow().clone());
+    }
+    *scope.array_bounds.facts.borrow_mut() =
+        super::arrays::facts::Facts::join_value(&paths, result);
+    value.proof = result + 1;
+    if let Some(range) = checked_int_range(value, scope) {
+        scope
+            .array_bounds
+            .value_ranges
+            .borrow_mut()
+            .insert(result, range);
+    }
+    true
 }
 
 /// 既に評価した値を結果項に対応づける。分岐の各腕では同じ結果項を使用する。

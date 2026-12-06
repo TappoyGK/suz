@@ -44,6 +44,7 @@ impl Dimension {
 #[derive(Clone, Default)]
 pub(in crate::check) struct State {
     pub next_value: std::rc::Rc<std::cell::Cell<usize>>,
+    pub fallback_paths: std::rc::Rc<RefCell<BTreeMap<usize, [Facts; 2]>>>,
     pub value_ranges: std::rc::Rc<RefCell<BTreeMap<usize, crate::numeric::Range>>>,
     /// クロージャ入口で確保した寸法項は、文の一時値とは異なり本体全体で生存する。
     pub reserved_values: usize,

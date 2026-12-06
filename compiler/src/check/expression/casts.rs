@@ -346,9 +346,10 @@ pub(in crate::check) fn check(
                 }
                 Some(FailureHandler::Value(value)) => {
                     let exits = matches!(value.kind, crate::ast::ExpressionKind::Panic(_));
-                    Some(super::super::arrays::bounds::with_fallback(
+                    Some(super::super::value_facts::value_fallback(
                         bindings,
                         exits,
+                        value.location,
                         || super::coerced(value, Some(target), bindings),
                     )?)
                 }

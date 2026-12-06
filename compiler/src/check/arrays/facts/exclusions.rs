@@ -53,6 +53,49 @@ fn predicate_affine(expr: &PredExpr) -> Option<Affine> {
 }
 
 impl Facts {
+    pub(super) fn exclusion_candidates(&self, value: &Affine) -> Vec<(i128, Location)> {
+        let this = self.resolved();
+        let Some((value, _)) = this.normalize(value) else {
+            return Vec::new();
+        };
+        let mut candidates = Vec::new();
+        if let Some(extra) = &this.extra {
+            extra.predicates.for_each(&mut |expr, meta| {
+                let PredExpr::Compare {
+                    op: ComparisonOperator::NotEqual,
+                    left,
+                    right,
+                    invertible: true,
+                } = expr
+                else {
+                    return;
+                };
+                let Some((left, _)) = predicate_affine(left).and_then(|a| this.normalize(&a))
+                else {
+                    return;
+                };
+                let Some((right, _)) = predicate_affine(right).and_then(|a| this.normalize(&a))
+                else {
+                    return;
+                };
+                let (excluded, constant) = if right.term == Term::Zero {
+                    (left, right.offset)
+                } else if left.term == Term::Zero {
+                    (right, left.offset)
+                } else {
+                    return;
+                };
+                if excluded.term == value.term
+                    && let Some(constant) = constant
+                        .checked_sub(excluded.offset)
+                        .and_then(|c| c.checked_add(value.offset))
+                {
+                    candidates.push((constant, meta.location));
+                }
+            });
+        }
+        candidates
+    }
     pub(super) fn canonical_predicate(&self, expr: &PredExpr) -> PredExpr {
         if self.bindings.names.is_empty() {
             return expr.clone();

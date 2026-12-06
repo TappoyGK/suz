@@ -653,9 +653,10 @@ pub(super) fn cast(
                     constant_struct: None,
                     kind: CastKind::Checked,
                     operand: Box::new(operand),
-                    fallback: Box::new(super::arrays::bounds::with_fallback(
+                    fallback: Box::new(super::value_facts::value_fallback(
                         bindings,
                         exits,
+                        v.location,
                         || super::expression::coerced(v, Some(target), bindings),
                     )?),
                 }
