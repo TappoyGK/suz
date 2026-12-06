@@ -43,6 +43,10 @@ impl Dimension {
 
 #[derive(Clone, Default)]
 pub(in crate::check) struct State {
+    pub next_value: std::rc::Rc<std::cell::Cell<usize>>,
+    pub value_ranges: std::rc::Rc<RefCell<BTreeMap<usize, crate::numeric::Range>>>,
+    /// クロージャ入口で確保した寸法項は、文の一時値とは異なり本体全体で生存する。
+    pub reserved_values: usize,
     pub arrays: BTreeMap<usize, Vec<Option<Dimension>>>,
     pub names: BTreeMap<usize, Dimension>,
     pub loops: BTreeMap<usize, Loop>,
@@ -111,6 +115,22 @@ pub(in crate::check) fn shape(v: &CheckedExpression, scope: &Scope) -> Vec<Optio
         return Vec::new();
     };
     let unknown = || vec![None; scope.structs.arrays.borrow().get(id).rank()];
+    if v.proof != 0 {
+        return (0..scope.structs.arrays.borrow().get(id).rank())
+            .map(|axis| {
+                let (lo, hi) = scope
+                    .array_bounds
+                    .facts
+                    .borrow()
+                    .proven_bounds(&Term::Dim(v.proof - 1, axis));
+                Some(Dimension::Source(
+                    v.proof - 1,
+                    axis,
+                    lo.filter(|lo| Some(*lo) == hi),
+                ))
+            })
+            .collect();
+    }
     match &v.value {
         Value::Array {
             metadata, lengths, ..
@@ -236,9 +256,29 @@ pub(in crate::check) fn register(
     dimensions.resize(scope.structs.arrays.borrow().get(array).rank(), None);
     for (axis, dimension) in dimensions.iter_mut().enumerate() {
         *dimension = Some(match *dimension {
+            Some(Dimension::Source(origin, _, known))
+                if origin > usize::MAX / 2
+                    && usize::MAX - 1 - origin >= scope.array_bounds.reserved_values =>
+            {
+                Dimension::Source(id, axis, known)
+            }
             Some(Dimension::Source(..) | Dimension::Static(..)) => dimension.unwrap(),
-            value => Dimension::Source(id, axis, value.and_then(Dimension::known)),
+            other => Dimension::Source(id, axis, other.and_then(Dimension::known)),
         });
+    }
+    // 既知の寸法も区間・契約と共用する項へ結ぶ。動的な確保長の式は推測しない。
+    for dimension in &dimensions {
+        if let Some(Dimension::Source(origin, axis, Some(length))) = dimension {
+            let term = Term::Dim(*origin, *axis);
+            let mut facts = scope.array_bounds.facts.borrow_mut();
+            facts.add_diff(
+                term.clone(),
+                Term::Zero,
+                *length,
+                super::facts::Origins::Empty,
+            );
+            facts.add_diff(Term::Zero, term, -*length, super::facts::Origins::Empty);
+        }
     }
     scope.array_bounds.arrays.insert(id, dimensions);
 }
@@ -254,6 +294,7 @@ fn length(v: &CheckedExpression, scope: &Scope) -> Option<Dimension> {
 
 fn exact_constant(v: &Exact) -> Option<i128> {
     super::super::exact::constant(&CheckedExpression {
+        proof: 0,
         ty: Type::Integer(crate::ast::IntegerType::I64),
         value: Value::Exact(Box::new(v.clone())),
     })?
@@ -303,6 +344,10 @@ fn array_value_path(target: &CheckedExpression) -> Option<(usize, Vec<usize>)> {
     let mut fields = Vec::new();
     let mut cur = target;
     loop {
+        if cur.proof != 0 {
+            fields.reverse();
+            return Some((cur.proof - 1, fields));
+        }
         match &cur.value {
             Value::Cast(inner) | Value::SoaColumn { target: inner, .. } => cur = inner,
             Value::Local(id) => {
@@ -320,6 +365,18 @@ fn array_value_path(target: &CheckedExpression) -> Option<(usize, Vec<usize>)> {
 
 /// ローカル配列束縛の `axis` 番目の寸法を `Vec` を複製せずに引く。
 fn target_dimension(target: &CheckedExpression, axis: usize, scope: &Scope) -> Option<Dimension> {
+    if target.proof != 0 {
+        let (lo, hi) = scope
+            .array_bounds
+            .facts
+            .borrow()
+            .proven_bounds(&Term::Dim(target.proof - 1, axis));
+        return Some(Dimension::Source(
+            target.proof - 1,
+            axis,
+            lo.filter(|lo| Some(*lo) == hi),
+        ));
+    }
     match &target.value {
         Value::Local(id) => scope
             .array_bounds
@@ -424,13 +481,33 @@ pub(super) fn proves_same_dim_length(
         return true;
     }
     let facts = scope.array_bounds.facts.borrow();
+    // 空の軸の要素条件は矛盾していても、反復前の形状検査は実行される。
+    // 到達不能な要素環境から、準備評価の寸法一致を証明してはならない。
+    if facts.infeasible() {
+        return false;
+    }
     facts.proves_le(out_len, &input_len).is_some() && facts.proves_le(&input_len, out_len).is_some()
 }
 
 /// 仕様 1.1 の項（整数束縛・`len a`・寸法名・定数式、およびそれぞれへの定数加減算）を抽出する。
 pub(in crate::check) fn affine(expr: &CheckedExpression, scope: &Scope) -> Option<Affine> {
+    if expr.proof != 0 && expr.ty.is_integer() {
+        return Some(Affine::term(Term::Local(expr.proof - 1)));
+    }
+    if let Value::Block { value, .. } = &expr.value {
+        return affine(value, scope);
+    }
     if let Some(n) = constant(expr) {
         return Some(Affine::constant(n));
+    }
+    if let Value::Exact(exact)
+    | Value::IntegerArithmetic {
+        operation: IntegerOperation::Exact(exact),
+        handler: None,
+        ..
+    } = &expr.value
+    {
+        return super::super::exact::exact_affine(&exact.kind, scope);
     }
     let (base, delta) = offset(expr)?;
     let base_affine = base_affine(base, scope)?;
@@ -454,17 +531,8 @@ fn base_affine(expr: &CheckedExpression, scope: &Scope) -> Option<Affine> {
         Value::Len(target) => target_dim_affine(target, 0, scope),
         Value::ArrayLength { target, dimension } => target_dim_affine(target, *dimension, scope),
         Value::Cast(inner) if expr.ty.is_integer() && inner.ty.is_integer() => {
-            // 暗黙の拡大変換など、元の整数値を変えないキャストのみ透過する。
-            let (Some((f_min, f_max)), Some((t_min, t_max))) =
-                (inner.ty.integer_bounds(), expr.ty.integer_bounds())
-            else {
-                return None;
-            };
-            if f_min >= t_min && f_max <= t_max {
-                affine(inner, scope)
-            } else {
-                None
-            }
+            // 通常の整数変換の成功側は数値を保存する。ラップ・飽和変換は別のIRで扱う。
+            affine(inner, scope)
         }
         Value::Exact(_) => affine(expr, scope),
         _ => None,
@@ -777,6 +845,7 @@ pub(in crate::check) fn captures(
     outer: &Scope,
 ) -> State {
     let mut state = State::default();
+    let next_value = state.next_value.clone();
     let mut origins = BTreeMap::new();
     let mut dim_map: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
     let mut local_map: BTreeMap<usize, usize> = BTreeMap::new();
@@ -784,9 +853,12 @@ pub(in crate::check) fn captures(
         Dimension::Constant(n) => Dimension::Constant(n),
         Dimension::Static(..) => dimension,
         Dimension::Source(id, axis, known) => {
-            let next = origins.len();
-            let number = *origins.entry((id, axis)).or_insert(next);
-            let mapped = (usize::MAX - number, 0);
+            let number = *origins.entry((id, axis)).or_insert_with(|| {
+                let number = next_value.get();
+                next_value.set(number + 1);
+                number
+            });
+            let mapped = (usize::MAX - 1 - number, 0);
             dim_map.insert((id, axis), mapped);
             Dimension::Source(mapped.0, mapped.1, known)
         }
@@ -839,6 +911,7 @@ pub(in crate::check) fn captures(
         },
     );
     state.facts = RefCell::new(projected);
+    state.reserved_values = next_value.get();
     state
 }
 

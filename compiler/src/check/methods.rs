@@ -251,6 +251,7 @@ pub(super) fn receiver(
         }
     }
     Ok(CheckedExpression {
+        proof: 0,
         ty: value.ty,
         value: Value::Receiver {
             target: Box::new(value),

@@ -39,6 +39,49 @@ impl Bindings {
 }
 
 impl Facts {
+    /// 文を越えて参照されない評価用の項を除き、残る束縛への関係を投影する。
+    pub fn forget_value(&mut self, id: usize) {
+        self.materialize_mut();
+        // 取得用の整数別名は正規化済みで、辺もほかの別名もこの名前を経由しない。
+        // 独自の型・述語を持たない別名の削除に、寸法を含む全辺の走査は不要。
+        if self.bindings.names.get(&id).is_some()
+            && self
+                .extra
+                .as_ref()
+                .is_none_or(|extra| extra.local_counts.get(&id).is_none())
+            && self.nonneg_locals.get(&id).is_none()
+            && !self.range_locals.iter().any(|(local, _, _)| *local == id)
+        {
+            Rc::make_mut(&mut self.bindings).remove(id);
+            return;
+        }
+        self.forget_local(id);
+        let mut dimensions = BTreeSet::new();
+        self.edges.for_each(&mut |(a, b), _| {
+            for term in [a, b] {
+                if matches!(term, Term::Dim(root, _) if *root == id) {
+                    dimensions.insert(term.clone());
+                }
+            }
+        });
+        self.bindings.representatives.for_each_matching(
+            &mut |(term, _)| match term {
+                Term::Dim(root, _) => root.cmp(&id),
+                Term::Zero | Term::Local(_) => std::cmp::Ordering::Less,
+                Term::PathDim(..) => std::cmp::Ordering::Greater,
+            },
+            &mut |(term, _), _| {
+                dimensions.insert(term.clone());
+            },
+        );
+        for term in dimensions {
+            self.forget_representative(&term);
+        }
+        self.forget_where(|term| matches!(term, Term::Dim(root, _) if *root == id));
+    }
+    pub fn canonical(&self, value: &Affine) -> Option<Affine> {
+        self.resolved().normalize(value).map(|(value, _)| value)
+    }
     /// 捕捉済み変数のうち、現在の条件に現れるものだけを忘れる。
     /// 呼び出しごとに捕捉の履歴全体を走査せず、忘却の順はID順のまま保つ。
     pub fn forget_locals(&mut self, ids: &BTreeSet<usize>) {

@@ -73,6 +73,7 @@ fn check_array_reduction(
     {
         if widen.accepts(checked.ty, to) {
             return Ok(CheckedExpression {
+                proof: 0,
                 ty: to,
                 value: Value::Cast(Box::new(checked)),
             });
@@ -151,6 +152,7 @@ fn check_name(
         ));
     }
     Ok(binding.constant.unwrap_or(CheckedExpression {
+        proof: 0,
         ty: binding.ty,
         value: Value::Local(binding.id),
     }))
@@ -230,11 +232,32 @@ fn expression_inner(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let checked = if bindings.invalid_ranges.is_empty() {
+    let mut checked = if bindings.invalid_ranges.is_empty() {
         expression_checked(expr, required, bindings, widen, argument)
     } else {
         expression_with_invalid_ranges(expr, required, bindings, widen, argument)
     }?;
+    finish_expression(&mut checked, expr, bindings);
+    Ok(checked)
+}
+
+// 取得した値の事実登録は子の評価が終わってから行い、再帰中のスタックには載せない。
+#[inline(never)]
+fn finish_expression(checked: &mut CheckedExpression, expr: &Expression, bindings: &Scope) {
+    fn stable_name(expr: &Expression, bindings: &Scope) -> bool {
+        match &expr.kind {
+            ExpressionKind::Group(inner) => stable_name(inner, bindings),
+            ExpressionKind::Name(name) => bindings
+                .locals
+                .get(name)
+                .is_some_and(|binding| !binding.mutable),
+            _ => false,
+        }
+    }
+    // 不変の名前はその項自体が取得値を表す。可変の値だけ読み出しごとに別項を作る。
+    if !matches!(checked.value, Value::Local(_)) || !stable_name(expr, bindings) {
+        super::value_facts::capture(checked, expr.location, bindings);
+    }
     super::arena::observe_type(checked.ty, bindings);
     if matches!(
         &checked.value,
@@ -243,7 +266,6 @@ fn expression_inner(
     {
         bindings.calls_used.set(true);
     }
-    Ok(checked)
 }
 
 // 不正な値域がない通常入力では、再帰的な式検査のスタックに失敗伝播の一時値を載せない。
@@ -327,188 +349,10 @@ fn expression_checked(
         super::operator_methods::unary_call(expr, op, operand, inference_hint, bindings)?
     } else if super::exact::is_operator(expr) && super::exact::integer(expr, bindings) {
         super::exact::check(expr, inference_hint, bindings, false)?
+    } else if let ExpressionKind::Block { statements, value } = &expr.kind {
+        blocks::check(statements, value, inference_hint, bindings)?
     } else {
-        match &expr.kind {
-            ExpressionKind::ArrayInit { .. } => {
-                super::arrays::constant_initializer(expr, required, bindings)?
-            }
-            ExpressionKind::MethodCall { .. } => {
-                super::methods::call(expr, inference_hint, bindings, None)?
-            }
-            ExpressionKind::Receiver { target, mutable } => {
-                super::methods::receiver(target, *mutable, bindings)?
-            }
-            ExpressionKind::Panic(parts) => super::errors::panic(
-                parts,
-                expr.location,
-                required.unwrap_or(Type::Void),
-                bindings,
-            )?,
-            ExpressionKind::Closure(_) => {
-                return Err(expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "closure.place",
-                        "closures are only allowed as direct arguments to fn parameters"
-                    ),
-                ));
-            }
-            ExpressionKind::FunctionValue {
-                name,
-                type_arguments,
-            } => super::function_values::value(expr, name, type_arguments, required, bindings)?,
-            ExpressionKind::Invoke { target, arguments } => {
-                super::function_values::invoke(expr, target, arguments, bindings, None)?
-            }
-            ExpressionKind::ArrayBulkInit { .. } => {
-                return Err(expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("array.bulk", "bulk array initialization requires 'new'"),
-                ));
-            }
-            ExpressionKind::ArrayReduction(_) => {
-                return check_array_reduction(expr, required, bindings, widen, argument);
-            }
-            ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
-            ExpressionKind::MultiIndex { .. } => {
-                return Err(expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "array.index",
-                        "comma-separated array indexing is only allowed inside an axis-bound bulk write or bulk array initialization"
-                    ),
-                ));
-            }
-            ExpressionKind::TextAppend { .. }
-            | ExpressionKind::TextBuffer { .. }
-            | ExpressionKind::Template(_) => super::text::expression(expr, required, bindings)?,
-            ExpressionKind::Struct { .. }
-            | ExpressionKind::With { .. }
-            | ExpressionKind::Field { .. } => structs::check(expr, bindings)?,
-            ExpressionKind::Variant { enum_name, variant } => {
-                let decl = bindings
-                    .enums
-                    .iter()
-                    .find(|e| &e.name == enum_name)
-                    .ok_or_else(|| {
-                        expr.location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("enum.access", "unknown enum type"),
-                        )
-                    })?;
-                let value = decl
-                    .variants
-                    .iter()
-                    .position(|name| name == variant)
-                    .ok_or_else(|| {
-                        expr.location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("enum.access", "unknown enum variant"),
-                        )
-                    })?;
-                CheckedExpression {
-                    ty: Type::Enum(decl.ty),
-                    value: Value::Integer {
-                        value: value as i128,
-                        minus: None,
-                    },
-                }
-            }
-            ExpressionKind::Void => CheckedExpression {
-                ty: Type::Void,
-                value: Value::Void,
-            },
-            ExpressionKind::Call {
-                name, arguments, ..
-            } => super::functions::call(expr, name, arguments, inference_hint, bindings, None)?,
-            ExpressionKind::Block { statements, value } => {
-                blocks::check(statements, value, inference_hint, bindings)?
-            }
-            ExpressionKind::New(_) | ExpressionKind::Deref(_) | ExpressionKind::Nil => {
-                super::arena::expression(expr, required, bindings)?
-            }
-            ExpressionKind::CBytes(inner) | ExpressionKind::CByteLen(inner) => {
-                super::ffi::bytes(expr, inner, bindings)?
-            }
-            ExpressionKind::Len(inner) => {
-                let operand = expression(inner, None, bindings)?;
-                if !operand.ty.is_text()
-                    && !(!operand.ty.is_nilable() && operand.ty.array_id().is_some())
-                {
-                    return Err(expr.location.error(
-                        ErrorKind::InvalidSource,
-                        if matches!(operand.ty, Type::Struct(_) | Type::Enum(_)) {
-                            crate::diagnostic!(
-                                "operator.unary",
-                                "no unary operator len defined for this type"
-                            )
-                        } else {
-                            crate::diagnostic!("len.targets", "len requires symbol or text")
-                        },
-                    ));
-                }
-                CheckedExpression {
-                    ty: Type::Integer(IntegerType::Len),
-                    value: Value::Len(Box::new(operand)),
-                }
-            }
-            ExpressionKind::ArithmeticHandler { .. }
-            | ExpressionKind::BitNot(_)
-            | ExpressionKind::WrapNegate(_)
-            | ExpressionKind::SaturatingNegate(_)
-            | ExpressionKind::Negate(_)
-            | ExpressionKind::Binary { .. }
-            | ExpressionKind::Not(_)
-            | ExpressionKind::Logical { .. }
-            | ExpressionKind::Comparison { .. } => {
-                operators::check(expr, inference_hint, bindings)?
-            }
-            ExpressionKind::Cast { .. } => casts::check(expr, bindings)?,
-            ExpressionKind::Float(text) => literal(
-                text,
-                false,
-                true,
-                inference_hint.unwrap_or(Type::Float(FloatType::F64)),
-                expr.location,
-                bindings,
-            )?,
-            ExpressionKind::Match { .. } | ExpressionKind::If { .. } => {
-                branches::check(expr, inference_hint, bindings)?
-            }
-            ExpressionKind::Integer { digits, negative } => literal(
-                digits,
-                *negative,
-                false,
-                inference_hint.unwrap_or(Type::Integer(IntegerType::I64)),
-                expr.location,
-                bindings,
-            )?,
-
-            ExpressionKind::Char(value) => CheckedExpression {
-                ty: Type::Char,
-                value: Value::Integer {
-                    value: i128::from(*value),
-                    minus: None,
-                },
-            },
-            ExpressionKind::Bool(value) => CheckedExpression {
-                ty: Type::Bool,
-                value: Value::Bool(*value),
-            },
-            ExpressionKind::Name(name) => {
-                if bindings.functions.contains_key(name) {
-                    return Err(expr.location.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "fn.value-mark",
-                            "use fn {name} to create a function value"
-                        ),
-                    ));
-                }
-                check_name(name, expr.location, bindings, required, widen, argument)?
-            }
-            ExpressionKind::Group(_) => unreachable!("groups are unwrapped above"),
-        }
+        checked_form(expr, required, inference_hint, bindings, widen, argument)?
     };
 
     if matches!(checked.ty, Type::Pointer { shape, .. } if shape.depth() > 256) {
@@ -547,12 +391,14 @@ fn expression_checked(
         && conversion.is_some_and(|(judgment, _)| judgment.possible())
     {
         return Ok(CheckedExpression {
+            proof: 0,
             ty,
             value: Value::Cast(Box::new(checked)),
         });
     }
     if required == Some(Type::Text) && checked.ty == Type::Symbol {
         return Ok(CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::TextView(Box::new(checked)),
         });
@@ -615,3 +461,196 @@ fn conversion_error(
 
 // 他の分岐にも型の手がかりがなければ、newの初期値に通常の既定型を使う。
 // 既知の分岐がある場合は先にそちらを使い、数値リテラルの文脈依存を保つ。
+
+// 値ブロックの再帰中に他の構文の一時領域をスタックへ積まない。
+#[inline(never)]
+fn checked_form(
+    expr: &Expression,
+    required: Option<Type>,
+    inference_hint: Option<Type>,
+    bindings: &Scope,
+    widen: Widening,
+    argument: Option<super::generic::Family>,
+) -> Result<CheckedExpression, Diagnostic> {
+    Ok(match &expr.kind {
+        ExpressionKind::ArrayInit { .. } => {
+            super::arrays::constant_initializer(expr, required, bindings)?
+        }
+        ExpressionKind::MethodCall { .. } => {
+            super::methods::call(expr, inference_hint, bindings, None)?
+        }
+        ExpressionKind::Receiver { target, mutable } => {
+            super::methods::receiver(target, *mutable, bindings)?
+        }
+        ExpressionKind::Panic(parts) => super::errors::panic(
+            parts,
+            expr.location,
+            required.unwrap_or(Type::Void),
+            bindings,
+        )?,
+        ExpressionKind::Closure(_) => {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "closure.place",
+                    "closures are only allowed as direct arguments to fn parameters"
+                ),
+            ));
+        }
+        ExpressionKind::FunctionValue {
+            name,
+            type_arguments,
+        } => super::function_values::value(expr, name, type_arguments, required, bindings)?,
+        ExpressionKind::Invoke { target, arguments } => {
+            super::function_values::invoke(expr, target, arguments, bindings, None)?
+        }
+        ExpressionKind::ArrayBulkInit { .. } => {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("array.bulk", "bulk array initialization requires 'new'"),
+            ));
+        }
+        ExpressionKind::ArrayReduction(_) => {
+            return check_array_reduction(expr, required, bindings, widen, argument);
+        }
+        ExpressionKind::Slice { .. } => super::arrays::read_or_text(expr, bindings)?,
+        ExpressionKind::MultiIndex { .. } => {
+            return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "array.index",
+                        "comma-separated array indexing is only allowed inside an axis-bound bulk write or bulk array initialization"
+                    ),
+                ));
+        }
+        ExpressionKind::TextAppend { .. }
+        | ExpressionKind::TextBuffer { .. }
+        | ExpressionKind::Template(_) => super::text::expression(expr, required, bindings)?,
+        ExpressionKind::Struct { .. }
+        | ExpressionKind::With { .. }
+        | ExpressionKind::Field { .. } => structs::check(expr, bindings)?,
+        ExpressionKind::Variant { enum_name, variant } => {
+            let decl = bindings
+                .enums
+                .iter()
+                .find(|e| &e.name == enum_name)
+                .ok_or_else(|| {
+                    expr.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("enum.access", "unknown enum type"),
+                    )
+                })?;
+            let value = decl
+                .variants
+                .iter()
+                .position(|name| name == variant)
+                .ok_or_else(|| {
+                    expr.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("enum.access", "unknown enum variant"),
+                    )
+                })?;
+            CheckedExpression {
+                proof: 0,
+                ty: Type::Enum(decl.ty),
+                value: Value::Integer {
+                    value: value as i128,
+                    minus: None,
+                },
+            }
+        }
+        ExpressionKind::Void => CheckedExpression {
+            proof: 0,
+            ty: Type::Void,
+            value: Value::Void,
+        },
+        ExpressionKind::Call {
+            name, arguments, ..
+        } => super::functions::call(expr, name, arguments, inference_hint, bindings, None)?,
+        ExpressionKind::Block { statements, value } => {
+            blocks::check(statements, value, inference_hint, bindings)?
+        }
+        ExpressionKind::New(_) | ExpressionKind::Deref(_) | ExpressionKind::Nil => {
+            super::arena::expression(expr, required, bindings)?
+        }
+        ExpressionKind::CBytes(inner) | ExpressionKind::CByteLen(inner) => {
+            super::ffi::bytes(expr, inner, bindings)?
+        }
+        ExpressionKind::Len(inner) => {
+            let operand = expression(inner, None, bindings)?;
+            if !operand.ty.is_text()
+                && !(!operand.ty.is_nilable() && operand.ty.array_id().is_some())
+            {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    if matches!(operand.ty, Type::Struct(_) | Type::Enum(_)) {
+                        crate::diagnostic!(
+                            "operator.unary",
+                            "no unary operator len defined for this type"
+                        )
+                    } else {
+                        crate::diagnostic!("len.targets", "len requires symbol or text")
+                    },
+                ));
+            }
+            CheckedExpression {
+                proof: 0,
+                ty: Type::Integer(IntegerType::Len),
+                value: Value::Len(Box::new(operand)),
+            }
+        }
+        ExpressionKind::ArithmeticHandler { .. }
+        | ExpressionKind::BitNot(_)
+        | ExpressionKind::WrapNegate(_)
+        | ExpressionKind::SaturatingNegate(_)
+        | ExpressionKind::Negate(_)
+        | ExpressionKind::Binary { .. }
+        | ExpressionKind::Not(_)
+        | ExpressionKind::Logical { .. }
+        | ExpressionKind::Comparison { .. } => operators::check(expr, inference_hint, bindings)?,
+        ExpressionKind::Cast { .. } => casts::check(expr, bindings)?,
+        ExpressionKind::Float(text) => literal(
+            text,
+            false,
+            true,
+            inference_hint.unwrap_or(Type::Float(FloatType::F64)),
+            expr.location,
+            bindings,
+        )?,
+        ExpressionKind::Match { .. } | ExpressionKind::If { .. } => {
+            branches::check(expr, inference_hint, bindings)?
+        }
+        ExpressionKind::Integer { digits, negative } => literal(
+            digits,
+            *negative,
+            false,
+            inference_hint.unwrap_or(Type::Integer(IntegerType::I64)),
+            expr.location,
+            bindings,
+        )?,
+
+        ExpressionKind::Char(value) => CheckedExpression {
+            proof: 0,
+            ty: Type::Char,
+            value: Value::Integer {
+                value: i128::from(*value),
+                minus: None,
+            },
+        },
+        ExpressionKind::Bool(value) => CheckedExpression {
+            proof: 0,
+            ty: Type::Bool,
+            value: Value::Bool(*value),
+        },
+        ExpressionKind::Name(name) => {
+            if bindings.functions.contains_key(name) {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("fn.value-mark", "use fn {name} to create a function value"),
+                ));
+            }
+            check_name(name, expr.location, bindings, required, widen, argument)?
+        }
+        ExpressionKind::Group(_) => unreachable!("groups are unwrapped above"),
+    })
+}

@@ -1,6 +1,6 @@
 //! 証明に用いた取得値の区間と、配列アクセスに必要な区間を表示する。
 use super::*;
-use crate::check::{arrays::bounds, contracts::checked_int_range, ir::Value};
+use crate::check::{arrays::bounds, ir::Value, value_facts::checked_int_range};
 
 pub(super) fn array(
     error: &mut Diagnostic,
@@ -24,7 +24,7 @@ pub(super) fn array(
         at: Location,
     ) {
         if let Value::Local(id) = value.value
-            && seen.insert((id, 0))
+            && seen.insert((id, value.proof))
             && let Some((name, _)) = local(id, scope, None)
             && let Some(range) = checked_int_range(value, scope)
         {

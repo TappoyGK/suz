@@ -184,7 +184,9 @@ impl AxisInitLowerer<'_, '_> {
                 }
                 let step_proof =
                     bounds::index(&checked_target, &checked_idx, dim, false, self.scope);
-                let bounds_proven = step_proof.is_some();
+                // 空の要素環境は、反復前に実行する固定添字の検査を消す根拠にしない。
+                let bounds_proven =
+                    step_proof.is_some() && !self.scope.array_bounds.facts.borrow().infeasible();
                 if bounds_proven {
                     bounds::narrow(&mut checked_idx, self.scope);
                 }

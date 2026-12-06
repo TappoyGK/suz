@@ -31,6 +31,7 @@ mod text;
 mod text_parse;
 mod text_structure;
 mod type_parameters;
+mod value_facts;
 mod writes;
 
 use crate::{Diagnostic, ast::Program};

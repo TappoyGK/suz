@@ -457,6 +457,7 @@ pub(super) fn comparison(
         scope.float_hints.borrow_mut().clear();
     }
     Ok(Some(CheckedExpression {
+        proof: 0,
         ty: Type::Bool,
         value: Value::Comparison {
             locations: locations.clone(),

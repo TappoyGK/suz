@@ -494,6 +494,7 @@ pub(in crate::check) fn float_literal(
     };
     let bits = float_bits(text, ty).ok_or_else(invalid)?;
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Float(ty),
         value: Value::Float(bits),
     })
@@ -643,6 +644,7 @@ pub(in crate::check) fn integer_literal(
         .and_then(|n| if negative { n.checked_neg() } else { Some(n) });
     let value = integer_literal_value(value, negative, ty, location)?;
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Integer(ty),
         value: Value::Integer {
             value,
@@ -685,6 +687,7 @@ fn range_literal(
         ));
     }
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Range(ty),
         value: Value::Integer {
             value,
@@ -816,6 +819,7 @@ pub(super) fn literal(
     };
     bindings.defer_rule(|i| results[i].as_ref()?.as_ref().err().cloned());
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: if ty.is_integer() {
             representative.value.clone()

@@ -130,11 +130,10 @@ fn main() -> u8 {
 }
 
 #[test]
-fn bounds_proofs_do_not_use_equal_values_or_unlisted_algebra() {
+fn bounds_proofs_require_dimensions_or_supported_value_relations() {
     for body in [
         "for i in 0..<len a { fix v = b.[i] }",
         "for i in 0..<n { fix v = a.[i * 1] }",
-        "for i in 0..<n { fix v = a.[0 + i] }",
         "for i in 0..<n { fix v = a.[i + offset] }",
         "for i in 0..<n { fix v = a.[i + 1] }",
         "for i in 0..<n { fix v = a.[i - 1] }",
@@ -152,10 +151,9 @@ fn bounds_proofs_do_not_use_equal_values_or_unlisted_algebra() {
     assert_eq!(warnings[0].rule(), "array.redundant-handler");
     assert!(!warnings[0].related.is_empty(), "{warnings:?}");
     let source = "fn main() -> u8 { fix a = new #[0; 3]\nfix b = new #[0; 3]\nfor i in 0..<len a { fix v = b.[i] }\nreturn 0 }";
-    assert_eq!(
-        suz::compile(source.as_bytes()).unwrap_err().rule(),
-        "array.access-handler"
-    );
+    suz::compile(source.as_bytes()).unwrap();
+    let source = "fn f(a: #[i64; n]) -> void { for i in 0..<n { fix v = a.[0 + i] } }\nfn main() -> u8 { return 0 }";
+    suz::compile(source.as_bytes()).unwrap();
 }
 
 #[test]

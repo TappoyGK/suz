@@ -56,6 +56,7 @@ pub(super) fn check(
             *bindings.array_bounds.facts.borrow_mut() =
                 super::super::arrays::facts::Facts::join_all(&exits);
             CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Match {
                     target: Box::new(target),
@@ -107,6 +108,7 @@ pub(super) fn check(
             *bindings.array_bounds.facts.borrow_mut() =
                 super::super::arrays::facts::Facts::join_all(&exits);
             CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::If {
                     branches: checked,

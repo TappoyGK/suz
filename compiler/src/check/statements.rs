@@ -124,6 +124,27 @@ fn check_statement(
     statement: &Statement,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
+    let first = context.bindings.array_bounds.next_value.get();
+    check_statement_inner(statement, context)?;
+    let last = context.bindings.array_bounds.next_value.get();
+    let mut facts = context.bindings.array_bounds.facts.borrow_mut();
+    // 文の結果を束縛へ移した後は評価用の仮名を消す。外側の式が取得済みの値は残す。
+    for value in (first..last).rev() {
+        facts.forget_value(usize::MAX - 1 - value);
+        context
+            .bindings
+            .array_bounds
+            .value_ranges
+            .borrow_mut()
+            .remove(&(usize::MAX - 1 - value));
+    }
+    Ok(())
+}
+
+fn check_statement_inner(
+    statement: &Statement,
+    context: &mut StatementContext<'_>,
+) -> Result<(), Diagnostic> {
     #[cfg(test)]
     super::generic::work();
     match statement {
@@ -240,7 +261,7 @@ fn check_statement(
                 super::arrays::facts::Facts::join_all(&exits);
             context.output.push(CheckedStatement::Match {
                 id,
-                target,
+                target: Box::new(target),
                 arms: checked,
                 pattern_warnings: patterns.warnings,
             });
@@ -886,7 +907,7 @@ fn check_assign(
     } else {
         super::expression::coerced(value, Some(ty), context.bindings)?
     };
-    let assign_rhs = (!*compound && indices.is_empty() && ty.is_integer())
+    let assign_rhs = (indices.is_empty() && ty.is_integer())
         .then(|| super::arrays::bounds::affine(&value, context.bindings))
         .flatten();
     lower_return_handler(&mut value, &mut context.output, context.next_id, *location);

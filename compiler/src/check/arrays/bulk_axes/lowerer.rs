@@ -205,7 +205,15 @@ impl AxisLowerer<'_, '_> {
                     false,
                     self.context.bindings,
                 );
-                let bounds_proven = step_proof.is_some();
+                // 空の要素環境は、反復前に実行する固定添字の検査を消す根拠にしない。
+                let bounds_proven = step_proof.is_some()
+                    && !self
+                        .context
+                        .bindings
+                        .array_bounds
+                        .facts
+                        .borrow()
+                        .infeasible();
                 if bounds_proven {
                     bounds::narrow(&mut checked_idx, self.context.bindings);
                 }

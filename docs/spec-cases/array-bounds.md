@@ -50,9 +50,9 @@ fn main() -> u8 {
 }
 ```
 
-### array-009 別配列には長さの関係を移さない
+### array-009 別配列でも既知の寸法と整数区間から範囲を保証する
 - 主根拠：`[array.dimension-origin]`
-- 結果：コンパイルエラー `[array.access-handler]` 4:35
+- 結果：正常終了
 
 ```suz
 fn main() -> u8 {

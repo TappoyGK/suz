@@ -113,6 +113,7 @@ pub(super) fn initializer(
                 let dim = resolve_index_type(name, length.location, scope)?;
                 dim_types.push(Some(dim));
                 checked_lengths.push(CheckedExpression {
+                    proof: 0,
                     ty: Type::Integer(crate::ast::IntegerType::Len),
                     value: Value::Integer {
                         value: dim.count_i128(),
@@ -233,6 +234,7 @@ pub(super) fn initializer(
                 dim_types.push(Some(ArrayIndexType::Enum(enum_ty)));
                 depth_bracket_slots.push(Some(all_slots));
                 checked_lengths.push(CheckedExpression {
+                    proof: 0,
                     ty: Type::Integer(crate::ast::IntegerType::Len),
                     value: Value::Integer {
                         value: enum_ty.count as i128,
@@ -422,6 +424,7 @@ pub(super) fn initializer(
         .borrow_mut()
         .intern_dims(element, dim_types, *soa);
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Array {
             values: initial,
@@ -466,9 +469,17 @@ fn constant_path(expr: &Expression, scope: &Scope) -> bool {
 
 // 定数の構造体のフィールド参照から、フィールドの値を取り出す。構造体の全体は評価し直さない。
 fn constant_field(expr: CheckedExpression) -> CheckedExpression {
-    let CheckedExpression { ty, value } = expr;
+    let CheckedExpression {
+        proof: _,
+        ty,
+        value,
+    } = expr;
     let Value::Field { target, index } = value else {
-        return CheckedExpression { ty, value };
+        return CheckedExpression {
+            proof: 0,
+            ty,
+            value,
+        };
     };
     let inner = constant_field(*target);
     match inner.value {
@@ -477,9 +488,11 @@ fn constant_field(expr: CheckedExpression) -> CheckedExpression {
             fields.swap_remove(position).1
         }
         value => CheckedExpression {
+            proof: 0,
             ty,
             value: Value::Field {
                 target: Box::new(CheckedExpression {
+                    proof: 0,
                     ty: inner.ty,
                     value,
                 }),
@@ -577,6 +590,7 @@ fn access(
                 checked.push((value, step.location, proven));
             }
             let address = CheckedExpression {
+                proof: 0,
                 ty: array.element.pointer(),
                 value: Value::ArrayElement {
                     target: Box::new(target),
@@ -584,6 +598,7 @@ fn access(
                 },
             };
             target = CheckedExpression {
+                proof: 0,
                 ty: array.element,
                 value: Value::ArrayRead {
                     address: Box::new(address),
@@ -661,6 +676,7 @@ fn access(
                 (start, end, proven)
             };
             target = CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::ArrayView {
                     target: Box::new(target),
@@ -813,6 +829,7 @@ pub(super) fn write_target(
         ExpressionKind::Slice { .. } => {
             let address = address(expr, scope)?;
             Ok(CheckedExpression {
+                proof: 0,
                 ty: address.ty.pointee().unwrap(),
                 value: Value::Deref(Box::new(address)),
             })
@@ -843,6 +860,7 @@ pub(super) fn write_target(
                     )
                 })?;
             Ok(CheckedExpression {
+                proof: 0,
                 ty: field.ty,
                 value: Value::Field {
                     target: Box::new(value),

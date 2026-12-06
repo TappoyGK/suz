@@ -57,6 +57,7 @@ impl Walk<'_> {
                             .insert(object, summaries::Object::ReachableParameter(index, ty));
                     }
                     capture.value = CheckedExpression {
+                        proof: 0,
                         ty,
                         value: Value::Local(local),
                     };
@@ -77,6 +78,7 @@ impl Walk<'_> {
                 for capture in &bound.captures {
                     arguments.push(if capture.reference {
                         CheckedExpression {
+                            proof: 0,
                             ty: capture.value.ty,
                             value: Value::Receiver {
                                 target: Box::new(capture.value.clone()),
@@ -371,6 +373,7 @@ impl Walk<'_> {
                     for capture in &bound.captures {
                         args.push(if capture.reference {
                             CheckedExpression {
+                                proof: 0,
                                 ty: capture.value.ty,
                                 value: Value::Receiver {
                                     target: Box::new(capture.value.clone()),
@@ -400,6 +403,7 @@ impl Walk<'_> {
                             ]);
                     }
                     calls.push(CheckedExpression {
+                        proof: 0,
                         ty,
                         value: Value::Call {
                             id,
@@ -423,6 +427,7 @@ impl Walk<'_> {
                                 .map(|call| {
                                     (
                                         CheckedExpression {
+                                            proof: 0,
                                             ty: Type::Bool,
                                             value: Value::Bool(true),
                                         },

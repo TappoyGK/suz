@@ -108,7 +108,7 @@ fn predicate_using(p: &PredExpr, scope: &Scope, names: Option<&Names<'_>>) -> Op
     })
 }
 pub(super) fn checked(v: &CheckedExpression, scope: &Scope) -> Option<String> {
-    if let Some(text) = pred_expr_from_checked(v).and_then(|p| predicate(&p, scope)) {
+    if let Some(text) = display_predicate(v).and_then(|p| predicate(&p, scope)) {
         return Some(text);
     }
     use super::ir::Value;
@@ -153,6 +153,22 @@ pub(super) fn checked(v: &CheckedExpression, scope: &Scope) -> Option<String> {
     }
 }
 
+/// 診断表示だけ取得値の番号を元の式へ戻す。証明には取得時の番号を使い続ける。
+pub(super) fn display_value(value: &CheckedExpression) -> CheckedExpression {
+    fn clear(value: &mut CheckedExpression) {
+        value.proof = 0;
+        value
+            .value
+            .visit_constant_parts_mut(&mut clear, &mut |_| {});
+    }
+    let mut shown = value.clone();
+    clear(&mut shown);
+    shown
+}
+fn display_predicate(value: &CheckedExpression) -> Option<PredExpr> {
+    pred_expr_from_checked(&display_value(value))
+}
+
 pub(super) fn array_condition(
     target: &CheckedExpression,
     start: Option<&CheckedExpression>,
@@ -165,16 +181,14 @@ pub(super) fn array_condition(
     if let Some(error) = error.as_deref_mut() {
         ranges::array(error, target, start, end, index, axis, scope);
     }
-    let target_pred = pred_expr_from_checked(target);
+    let target_pred = display_predicate(target);
     let length = target_pred
         .as_ref()
         .map(|p| PredExpr::Len(Box::new(p.clone()), axis));
     let start_pred = start
-        .and_then(pred_expr_from_checked)
+        .and_then(display_predicate)
         .or_else(|| (!index).then_some(PredExpr::Int(0)));
-    let end_pred = end
-        .and_then(pred_expr_from_checked)
-        .or_else(|| length.clone());
+    let end_pred = end.and_then(display_predicate).or_else(|| length.clone());
     let len_text = length
         .as_ref()
         .and_then(|p| predicate(p, scope))

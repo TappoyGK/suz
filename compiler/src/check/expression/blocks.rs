@@ -94,9 +94,24 @@ pub(super) fn check(
         .filter(|(name, _)| references.0.contains(name.as_str()))
         .map(|(_, b)| (b.id, b.ty, b.mutable))
         .collect();
-    let mut local = bindings.clone();
+    // 入れ子の値ブロックで環境全体を再帰スタックに積まない。
+    let mut local = Box::new(bindings.clone());
     let (statements, declared) = prefix(input, &mut local)?;
-    let checked_value = super::coerced(value, expected, &local)?;
+    let mut checked_value = super::coerced(value, expected, &local)?;
+    // 腕内の不変束縛も、スコープを閉じる前に結果の取得値として保存する。
+    super::super::value_facts::capture(&mut checked_value, value.location, &local);
+    if checked_value.proof != 0
+        && declared.iter().any(|name| {
+            local
+                .locals
+                .get(name)
+                .is_some_and(|binding| binding.id + 1 == checked_value.proof)
+        })
+    {
+        let result = super::super::value_facts::fresh(&local);
+        super::super::value_facts::bind(result, &checked_value, value.location, &local);
+        checked_value.proof = result + 1;
+    }
     if checked_value.ty == Type::Void {
         return Err(value.location.error(
             crate::ErrorKind::InvalidSource,
@@ -115,6 +130,7 @@ pub(super) fn check(
     }
     *bindings.array_bounds.facts.borrow_mut() = local.array_bounds.facts.into_inner();
     Ok(CheckedExpression {
+        proof: value.proof,
         ty: value.ty,
         value: Value::Block {
             statements,

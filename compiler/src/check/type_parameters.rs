@@ -118,6 +118,7 @@ pub(super) fn call(
     };
     super::errors::finish(
         CheckedExpression {
+            proof: 0,
             ty: result,
             value: Value::Call {
                 id,
@@ -484,6 +485,7 @@ pub(super) fn function_value(
         request(signature.id, arguments, scope, expr.location)?
     };
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Function {
             id,

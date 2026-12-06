@@ -711,11 +711,14 @@ fn text_slice_and_c_bytes_keep_the_callers_origin_and_return_limit() {
     let mut callee = body(1);
     let (region, arena) = callee.parameters(&[(Type::Text, HERE, false)], HERE);
     let bytes = CheckedExpression {
+        proof: 0,
         ty: Type::CPointer,
         value: Value::CBytes(Box::new(CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Slice {
                 target: Box::new(CheckedExpression {
+                    proof: 0,
                     ty: Type::Text,
                     value: Value::Local(0),
                 }),
@@ -765,10 +768,12 @@ fn text_slice_fallback_cannot_hide_a_shorter_lived_source() {
         analysis.locals.insert(0, local);
         analysis.constraints.push(Constraint::Copy(local, source));
         let borrowed = CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Local(0),
         };
         let static_text = CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Text {
                 text: "static".into(),
@@ -780,6 +785,7 @@ fn text_slice_fallback_cannot_hide_a_shorter_lived_source() {
             (borrowed, static_text)
         };
         let sliced = CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Slice {
                 target: Box::new(target),
@@ -801,8 +807,10 @@ fn static_text_and_symbol_bytes_do_not_acquire_an_arena_lifetime() {
     for ty in [Type::Text, Type::Symbol] {
         let mut callee = body(1);
         let bytes = CheckedExpression {
+            proof: 0,
             ty: Type::CPointer,
             value: Value::CBytes(Box::new(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Text {
                     text: "static".into(),

@@ -119,6 +119,7 @@ pub(in crate::check) fn check(
                         }
                     });
                 return Ok(CheckedExpression {
+                    proof: 0,
                     ty: Type::Symbol,
                     value: Value::Intern {
                         constant,
@@ -209,6 +210,7 @@ pub(in crate::check) fn check(
                     ));
                 }
                 return Ok(CheckedExpression {
+                    proof: 0,
                     ty: target,
                     value: Value::Truncate(Box::new(operand)),
                 });
@@ -233,6 +235,7 @@ pub(in crate::check) fn check(
                         ));
                     }
                     return Ok(CheckedExpression {
+                        proof: 0,
                         ty: target,
                         value: Value::SaturatingCast(Box::new(operand)),
                     });
@@ -261,6 +264,7 @@ pub(in crate::check) fn check(
                             .insert((expr.location.line, expr.location.column));
                     }
                     return Ok(CheckedExpression {
+                        proof: 0,
                         ty: target,
                         value: Value::SaturatingCast(Box::new(operand)),
                     });
@@ -318,6 +322,7 @@ pub(in crate::check) fn check(
             {
                 let return_value = crate::check::functions::return_value(value, bindings)?;
                 let checked = CheckedExpression {
+                    proof: 0,
                     ty: target,
                     value: Value::CastReturn {
                         return_location: *return_location,
@@ -374,6 +379,7 @@ pub(in crate::check) fn check(
                     );
                 }
                 return Ok(CheckedExpression {
+                    proof: 0,
                     ty: target,
                     value: Value::CheckedCast {
                         location: expr.location,
@@ -395,7 +401,11 @@ pub(in crate::check) fn check(
             } else {
                 Value::Cast(Box::new(operand))
             };
-            CheckedExpression { ty: target, value }
+            CheckedExpression {
+                proof: 0,
+                ty: target,
+                value,
+            }
         }
 
         _ => unreachable!(),
@@ -504,6 +514,7 @@ fn cast_risk(
                 let mut scalar = match super::super::constants::generic::at(operand, i, bindings) {
                     Ok(Some(value)) => value,
                     Ok(None) => CheckedExpression {
+                        proof: 0,
                         ty: from,
                         value: operand.value.clone(),
                     },

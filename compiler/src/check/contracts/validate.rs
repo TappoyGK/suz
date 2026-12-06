@@ -161,9 +161,10 @@ fn validate_exact(exact: &Exact, location: Location, scope: &Scope) -> Result<()
                     | BinaryOperator::Remainder
                     | BinaryOperator::EuclideanRemainder
             ) {
-                let nonzero = right
-                    .range
-                    .is_some_and(|r| r.min > Int::from_i128(0) || r.max < Int::from_i128(0))
+                let nonzero = right.proven_nonzero
+                    || right
+                        .range
+                        .is_some_and(|r| r.min > Int::from_i128(0) || r.max < Int::from_i128(0))
                     || exact_leaf_nonzero(right, scope);
                 if !nonzero {
                     return Err(expr_error(
@@ -307,7 +308,7 @@ pub(in crate::check) fn validate_and_assume(
     // 2. @ensures を @expects 成立済みスコープ（+ return 束縛）で検証する。
     let mut ensures_scope = scope.clone();
     if scope.result != Type::Void {
-        let return_id = usize::MAX - 1;
+        let return_id = super::super::value_facts::fresh(&ensures_scope);
         ensures_scope.insert_local(
             "return".into(),
             Binding {

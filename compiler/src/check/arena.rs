@@ -108,6 +108,7 @@ pub(super) fn deref(
         ));
     }
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Deref(Box::new(value)),
     })
@@ -136,6 +137,7 @@ pub(super) fn expression(
                 ));
             }
             Ok(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Nil,
             })
@@ -154,6 +156,7 @@ pub(super) fn expression(
                 let array_type = expected.and_then(|ty| ty.array_id().map(Type::Array));
                 let value = super::arrays::initializer(inner, array_type, scope)?;
                 return Ok(CheckedExpression {
+                    proof: 0,
                     ty: value.ty.array_reference(*readonly),
                     value: Value::New {
                         value: Box::new(value),
@@ -164,6 +167,7 @@ pub(super) fn expression(
             if let ExpressionKind::ArrayBulkInit { readonly, .. } = &inner.kind {
                 let value = super::arrays::bulk_init::check(inner, expected, scope)?;
                 return Ok(CheckedExpression {
+                    proof: 0,
                     ty: value.ty.array_reference(*readonly),
                     value: Value::New {
                         value: Box::new(value),
@@ -179,6 +183,7 @@ pub(super) fn expression(
                 ));
             }
             Ok(CheckedExpression {
+                proof: 0,
                 ty: value.ty.pointer(),
                 value: Value::New {
                     value: Box::new(value),
@@ -284,8 +289,10 @@ pub(super) fn statement(
                     CheckedStatement::If {
                         branches: vec![(
                             CheckedExpression {
+                                proof: 0,
                                 ty: Type::Bool,
                                 value: Value::NonNil(Box::new(CheckedExpression {
+                                    proof: 0,
                                     ty,
                                     value: Value::Local(id),
                                 })),

@@ -145,6 +145,7 @@ pub(super) fn finish(
         }
     };
     Ok(CheckedExpression {
+        proof: 0,
         ty: call.ty,
         value: Value::HandledCall {
             call: Box::new(call),
@@ -170,6 +171,7 @@ pub(super) fn panic(
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Panic {
             parts: super::text::parts(parts, scope)?,
@@ -287,6 +289,7 @@ fn branches(
     let handler = Box::new(CallHandler::Branches(checked_arms));
     if super::control::error_arms_escape(arms) {
         return Ok(CheckedExpression {
+            proof: 0,
             ty,
             value: Value::HandledCall {
                 call: Box::new(call),
@@ -297,6 +300,7 @@ fn branches(
     // 脱出しない腕は補助関数内で完結する。引数・条件・代替値などの式内でも順序を維持できる。
     let captures = expression::blocks::handler_captures(source, arms, scope);
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Block {
             statements: vec![CheckedStatement::HandleCall {
@@ -305,6 +309,7 @@ fn branches(
                 handler,
             }],
             value: Box::new(CheckedExpression {
+                proof: 0,
                 ty,
                 value: if ty == Type::Void {
                     Value::Void
