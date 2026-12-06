@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn incremental_exclusions_keep_branch_isolation_and_activate_interior_holes() {
+    let x = Affine::term(Term::Local(0));
+    let mut facts = Facts::default();
+    facts.mark_range(0, 0, 1000);
+    for n in 0..64 {
+        let before = facts.clone();
+        facts.add_comparison(
+            &x,
+            ComparisonOperator::NotEqual,
+            &Affine::constant(n),
+            false,
+            loc(n as usize + 1),
+        );
+        assert_eq!(facts.proven_bounds(&x.term), (Some(n + 1), Some(1000)));
+        assert_eq!(before.proven_bounds(&x.term).0, Some(n));
+        assert!(!before.proves_ne(&x, &Affine::constant(n)));
+        assert!(facts.proves_ne(&x, &Affine::constant(n)));
+        facts.record_value(1, x.clone(), Origins::Empty);
+        assert_eq!(facts.proven_bounds(&Term::Local(1)).0, Some(n + 1));
+    }
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(99),
+        false,
+        loc(100),
+    );
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(64));
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::GreaterEqual,
+        &Affine::constant(99),
+        false,
+        loc(101),
+    );
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(100));
+    facts.forget_local(0);
+    assert_eq!(facts.proven_bounds(&Term::Local(1)).0, Some(100));
+    assert!(!facts.proves_ne(&x, &Affine::constant(99)));
+}
+
+#[test]
+fn excluded_endpoint_revisits_connected_terms_but_keeps_independent_bounds() {
+    let mut facts = Facts::default();
+    for id in 0..3 {
+        facts.mark_range(id, 0, 10);
+    }
+    let x = Affine::term(Term::Local(0));
+    let y = Affine::term(Term::Local(1));
+    facts.add_diff(x.term.clone(), y.term.clone(), 0, Origins::Empty);
+    facts.add_comparison(
+        &y,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(1),
+        false,
+        loc(1),
+    );
+    assert_eq!(facts.proven_bounds(&y.term).0, Some(0));
+    facts.add_comparison(
+        &x,
+        ComparisonOperator::NotEqual,
+        &Affine::constant(0),
+        false,
+        loc(2),
+    );
+    assert_eq!(facts.proven_bounds(&x.term).0, Some(1));
+    assert_eq!(facts.proven_bounds(&y.term).0, Some(2));
+    assert_eq!(facts.proven_bounds(&Term::Local(2)), (Some(0), Some(10)));
+}
+
+#[test]
 fn result_join_preserves_interior_exclusions_across_distinct_representatives() {
     let mut left = Facts::default();
     left.add_comparison(

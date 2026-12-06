@@ -17,6 +17,19 @@ fn interval_failure_reports_inputs_result_and_required_bounds_without_inventing_
     assert!(!text.contains("relationship is not used"), "{diagnostic}");
     let source = "fn read(i: i32, j: i32) -> i32 {\nfix a = new .[7 as i32; 10]\nif 0 <= i && 0 <= j && i * j < 10 { return a.[i * j] }\nreturn 0\n}\nfn main() -> u8 { return 0 }";
     let diagnostic = error(source, "array.access-handler");
+    let text = notes(&diagnostic);
+    assert!(!text.contains("len a + -10"), "{diagnostic}");
+    assert!(
+        !text.contains("retained fact: (i * j) < 10"),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        text.matches("axis 1 of a has length 10").count(),
+        1,
+        "{diagnostic}"
+    );
+    assert!(!text.contains("retained fact: len a"), "{diagnostic}");
+    assert!(!text.contains("retained fact: 10"), "{diagnostic}");
     assert!(
         diagnostic.related.iter().any(|note| note.line == 3
             && note

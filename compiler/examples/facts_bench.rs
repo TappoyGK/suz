@@ -21,6 +21,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "closure"
             | "dense"
             | "nested_join"
+            | "exclusions"
+            | "exclusions_required"
     ) {
         return Err("unknown workload".into());
     }

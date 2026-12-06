@@ -149,12 +149,28 @@ impl Facts {
             origins: origins.merge(&source),
         };
         Rc::make_mut(&mut self.bindings).insert(id, binding);
-        // 代表への別名追加はグラフの区間を変えない。除外の解釈は別名に依存する
-        // ため再計算するが、既存の代表項の区間キャッシュは保持する。
+        // 代表への別名追加はグラフの区間を変えない。既存の除外がこの名前を
+        // 参照するときだけ解釈し直し、無関係な一時別名では索引を保持する。
         if let Some(extra) = &mut self.extra
-            && extra.refined.get().is_some()
+            && extra.local_counts.get(&id).is_some()
         {
-            Rc::make_mut(extra).refined = OnceCell::new();
+            let extra = Rc::make_mut(extra);
+            extra.refined = OnceCell::new();
+            extra.refinement_seed = None;
+            extra.refinement_dirty = PMap::default();
+            extra.exclusion_index = OnceCell::new();
+        }
+        if let Some(extra) = &mut self.extra
+            && (extra.refined.get().is_some() || extra.refinement_seed.is_some())
+        {
+            let extra = Rc::make_mut(extra);
+            if let Some(mut refined) = extra.refined.take() {
+                Rc::make_mut(&mut refined).bindings = self.bindings.clone();
+                let _ = extra.refined.set(refined);
+            }
+            if let Some(seed) = &mut extra.refinement_seed {
+                Rc::make_mut(seed).bindings = self.bindings.clone();
+            }
         }
         // 格納先の型が保証する範囲も代表の範囲へ移す。既に導ける制約は追加しない。
         let term = Term::Local(id);

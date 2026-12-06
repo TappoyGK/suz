@@ -1,5 +1,21 @@
 //! 等式追跡・配列長・疎密の関係・入れ子合流を比較する共通の測定入力。
 pub fn source(kind: &str, count: usize) -> String {
+    if matches!(kind, "exclusions" | "exclusions_required") {
+        let mut source = String::from(
+            "@expects(a >= 0 && a < 1000000)\nfn f(a: i64) -> i64 {\nfix t = new .[0 as i64; 1000000]\nvar s: i64 = 0\n",
+        );
+        for i in 0..count {
+            source.push_str(&format!("if a == {i} {{ return 0 }}\n"));
+            let index = if kind == "exclusions_required" {
+                format!("a - {}", i + 1)
+            } else {
+                "a".into()
+            };
+            source.push_str(&format!("s +%= t.[{index}]\n"));
+        }
+        source.push_str("return s\n}\nfn main() -> u8 { return 0 }\n");
+        return source;
+    }
     if kind == "dense" {
         let parameters = (0..count)
             .map(|i| format!("x{i}: i32"))

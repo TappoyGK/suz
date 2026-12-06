@@ -10,7 +10,7 @@ pub(super) fn array(
     index: bool,
     axis: usize,
     scope: &Scope,
-) {
+) -> Option<PredExpr> {
     let at = Location {
         line: error.line,
         column: error.column,
@@ -81,5 +81,12 @@ pub(super) fn array(
                 axis + 1
             ),
         );
+        return Some(PredExpr::compare(
+            crate::ast::ComparisonOperator::Equal,
+            PredExpr::Len(Box::new(display_predicate(target)?), axis),
+            PredExpr::Int(length),
+            true,
+        ));
     }
+    None
 }

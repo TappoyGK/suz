@@ -212,8 +212,10 @@ fn build<const DECLARED_OPERATIONS: bool>(
                 return Err(type_error(value.ty));
             }
             let (min, max) = domain::bounds(value.ty).unwrap();
-            let range = if !value.ty.symbolic() {
-                super::contracts::narrow_leaf_range(&value, min, max, bindings)
+            // 定数初期化子の未評価の代替式は、定数評価が選ぶまで失敗と確定しない。
+            let range = if !value.ty.symbolic() && !bindings.constant_initializer {
+                super::contracts::checked_int_range(&value, bindings)
+                    .unwrap_or_else(|| Range::bounds(min, max))
             } else {
                 Range::bounds(min, max)
             };

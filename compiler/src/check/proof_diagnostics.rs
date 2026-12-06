@@ -178,9 +178,9 @@ pub(super) fn array_condition(
     scope: &Scope,
     mut error: Option<&mut Diagnostic>,
 ) -> String {
-    if let Some(error) = error.as_deref_mut() {
-        ranges::array(error, target, start, end, index, axis, scope);
-    }
+    let summarized = error
+        .as_deref_mut()
+        .and_then(|error| ranges::array(error, target, start, end, index, axis, scope));
     let target_pred = display_predicate(target);
     let length = target_pred
         .as_ref()
@@ -223,7 +223,7 @@ pub(super) fn array_condition(
         } else {
             needed
         };
-        facts(error, &needed, scope);
+        facts_except(error, &needed, scope, summarized.as_ref());
     }
     if index {
         format!("0 <= {start_text} < {len_text}")
@@ -316,6 +316,15 @@ pub(super) fn note(error: &mut Diagnostic, at: Location, text: String) {
 }
 mod ranges;
 pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
+    facts_except(error, needed, scope, None);
+}
+
+fn facts_except(
+    error: &mut Diagnostic,
+    needed: &PredExpr,
+    scope: &Scope,
+    summarized: Option<&PredExpr>,
+) {
     if !tracing() {
         return;
     }
@@ -332,6 +341,9 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     for (p, origins, lost) in scope.array_bounds.facts.borrow().diagnostic_facts() {
+        if lost.is_none() && summarized == Some(&p) {
+            continue;
+        }
         let mut locals = Vec::new();
         let mut shared = false;
         p.collect_deps(&mut locals, &mut shared);
@@ -400,6 +412,7 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
                 if seen.insert((at, msg.clone())) {
                     note(error, at, msg);
                 }
+                continue;
             }
             let msg = format!(
                 "{}: {text}",

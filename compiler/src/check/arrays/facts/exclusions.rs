@@ -52,45 +52,92 @@ fn predicate_affine(expr: &PredExpr) -> Option<Affine> {
     }
 }
 
+/// 代表項ごとの除外集合。条件の追加と一点の照合で全述語を走査しない。
+#[derive(Clone, Default, Debug)]
+pub(super) struct Index {
+    groups: PMap<Term, PMap<i128, (Origins, Location)>>,
+    pairs: PMap<(Affine, Affine), ()>,
+}
+
+pub(super) fn normalized_pair(
+    expr: &PredExpr,
+    facts: &Facts,
+    at: Location,
+) -> Option<(Affine, Affine, Origins)> {
+    let PredExpr::Compare {
+        op: ComparisonOperator::NotEqual,
+        left,
+        right,
+        invertible: true,
+    } = expr
+    else {
+        return None;
+    };
+    let (left, lo) = facts.normalize(&predicate_affine(left)?)?;
+    let (right, ro) = facts.normalize(&predicate_affine(right)?)?;
+    Some((left, right, lo.merge(&ro).merge(&Origins::One(at))))
+}
+
+pub(super) fn constant_pair(left: &Affine, right: &Affine) -> Option<(Term, i128)> {
+    let (value, constant) = if right.term == Term::Zero {
+        (left, right.offset)
+    } else if left.term == Term::Zero {
+        (right, left.offset)
+    } else {
+        return None;
+    };
+    Some((value.term.clone(), constant.checked_sub(value.offset)?))
+}
+
+impl Index {
+    pub(super) fn insert(&mut self, left: Affine, right: Affine, origins: Origins, at: Location) {
+        if let Some((term, constant)) = constant_pair(&left, &right) {
+            if term == Term::Zero && constant != 0 {
+                return;
+            }
+            let mut group = self.groups.get(&term).cloned().unwrap_or_default();
+            if group.get(&constant).is_none() {
+                group.insert_mut(constant, (origins, at));
+                self.groups.insert_mut(term, group);
+            }
+        } else {
+            let pair = if left <= right {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            self.pairs.insert_mut(pair, ());
+        }
+    }
+}
+
 impl Facts {
+    fn exclusion_index(&self) -> Option<&Index> {
+        let this = self.resolved();
+        let extra = this.extra.as_ref()?;
+        Some(extra.exclusion_index.get_or_init(|| {
+            let mut index = Index::default();
+            extra.predicates.for_each(&mut |expr, meta| {
+                if let Some((left, right, origins)) = normalized_pair(expr, this, meta.location) {
+                    index.insert(left, right, origins, meta.location);
+                }
+            });
+            index
+        }))
+    }
     pub(super) fn exclusion_candidates(&self, value: &Affine) -> Vec<(i128, Location)> {
         let this = self.resolved();
         let Some((value, _)) = this.normalize(value) else {
             return Vec::new();
         };
         let mut candidates = Vec::new();
-        if let Some(extra) = &this.extra {
-            extra.predicates.for_each(&mut |expr, meta| {
-                let PredExpr::Compare {
-                    op: ComparisonOperator::NotEqual,
-                    left,
-                    right,
-                    invertible: true,
-                } = expr
-                else {
-                    return;
-                };
-                let Some((left, _)) = predicate_affine(left).and_then(|a| this.normalize(&a))
-                else {
-                    return;
-                };
-                let Some((right, _)) = predicate_affine(right).and_then(|a| this.normalize(&a))
-                else {
-                    return;
-                };
-                let (excluded, constant) = if right.term == Term::Zero {
-                    (left, right.offset)
-                } else if left.term == Term::Zero {
-                    (right, left.offset)
-                } else {
-                    return;
-                };
-                if excluded.term == value.term
-                    && let Some(constant) = constant
-                        .checked_sub(excluded.offset)
-                        .and_then(|c| c.checked_add(value.offset))
-                {
-                    candidates.push((constant, meta.location));
+        if let Some(group) = this
+            .exclusion_index()
+            .and_then(|index| index.groups.get(&value.term))
+        {
+            group.for_each(&mut |constant, (_, location)| {
+                if let Some(constant) = constant.checked_add(value.offset) {
+                    candidates.push((constant, *location));
                 }
             });
         }
@@ -136,29 +183,13 @@ impl Facts {
         if left.term == Term::Zero && this.excludes(&right, left.offset) {
             return true;
         }
-        let Some(extra) = &this.extra else {
-            return false;
+        let pair = if left <= right {
+            (left, right)
+        } else {
+            (right, left)
         };
-        let mut found = false;
-        extra.predicates.for_each(&mut |expr, _| {
-            let PredExpr::Compare {
-                op: ComparisonOperator::NotEqual,
-                left: a,
-                right: b,
-                invertible: true,
-            } = expr
-            else {
-                return;
-            };
-            let Some((a, _)) = predicate_affine(a).and_then(|a| this.normalize(&a)) else {
-                return;
-            };
-            let Some((b, _)) = predicate_affine(b).and_then(|b| this.normalize(&b)) else {
-                return;
-            };
-            found |= (a == left && b == right) || (a == right && b == left);
-        });
-        found
+        this.exclusion_index()
+            .is_some_and(|index| index.pairs.get(&pair).is_some())
     }
 
     pub(super) fn excludes(&self, value: &Affine, constant: i128) -> bool {
@@ -172,48 +203,22 @@ impl Facts {
         if value.term == Term::Zero {
             return constant != 0;
         }
-        let Some(extra) = &this.extra else {
-            return false;
-        };
-        let mut found = false;
-        extra.predicates.for_each(&mut |expr, _| {
-            let PredExpr::Compare {
-                op: ComparisonOperator::NotEqual,
-                left,
-                right,
-                invertible: true,
-            } = expr
-            else {
-                return;
-            };
-            let Some(left) = predicate_affine(left)
-                .and_then(|a| this.normalize(&a))
-                .map(|p| p.0)
-            else {
-                return;
-            };
-            let Some(right) = predicate_affine(right)
-                .and_then(|a| this.normalize(&a))
-                .map(|p| p.0)
-            else {
-                return;
-            };
-            let (term, offset) = if right.term == Term::Zero {
-                (left.term, right.offset.checked_sub(left.offset))
-            } else if left.term == Term::Zero {
-                (right.term, left.offset.checked_sub(right.offset))
-            } else {
-                return;
-            };
-            found |= term == value.term && offset == Some(constant);
-        });
-        found
+        this.exclusion_index()
+            .and_then(|index| index.groups.get(&value.term))
+            .is_some_and(|group| group.get(&constant).is_some())
     }
 
     /// 値のコピーに属する除外を、書き換え対象以外の代表へ移す。
     /// 変数名に対する条件を消しても、既に取得した値の条件は失わない。
     pub(super) fn preserve_exclusions(&mut self, removed: &Term) {
         let Some(extra) = &self.extra else { return };
+        let root = match removed {
+            Term::Local(id) | Term::Dim(id, _) | Term::PathDim(id, ..) => *id,
+            Term::Zero => return,
+        };
+        if extra.local_counts.get(&root).is_none() {
+            return;
+        }
         let mut retained = Vec::new();
         extra.predicates.for_each(&mut |expr, meta| {
             let PredExpr::Compare {
@@ -313,84 +318,103 @@ impl Facts {
             return this;
         }
         extra.refined.get_or_init(|| {
-            let mut exclusions = Vec::new();
-            extra.predicates.for_each(&mut |expr, meta| {
-                let PredExpr::Compare {
-                    op: ComparisonOperator::NotEqual,
-                    left,
-                    right,
-                    invertible: true,
-                } = expr
-                else {
-                    return;
-                };
-                let Some(left) = predicate_affine(left) else {
-                    return;
-                };
-                let Some(right) = predicate_affine(right) else {
-                    return;
-                };
-                let Some((left, lo)) = this.normalize(&left) else {
-                    return;
-                };
-                let Some((right, ro)) = this.normalize(&right) else {
-                    return;
-                };
-                let (value, constant) = if right.term == Term::Zero {
-                    (left, right.offset)
-                } else if left.term == Term::Zero {
-                    (right, left.offset)
-                } else {
-                    return;
-                };
-                if let Some(constant) = constant.checked_sub(value.offset)
-                    && (value.term != Term::Zero || constant == 0)
-                {
-                    exclusions.push((
-                        value.term,
-                        constant,
-                        lo.merge(&ro).merge(&Origins::One(meta.location)),
-                    ));
-                }
-            });
-            let mut out = this.clone();
-            // キャッシュから元のキャッシュ自身へ参照を作らない。
+            let index = this.exclusion_index().unwrap();
+            let mut out = extra.refinement_seed.as_deref().unwrap_or(this).clone();
+            out.bindings = this.bindings.clone();
             out.extra = None;
-            loop {
-                let previous = out.edges.clone();
-                for (term, constant, origins) in &exclusions {
-                    let (lo, hi) = out.normalized_bounds(term);
-                    if lo == Some(*constant)
-                        && let Some(next) = constant.checked_add(1)
-                        && let Some(bound) = next.checked_neg()
-                    {
-                        let mut source = origins.clone();
-                        if let Some(proof) = out.proves_normalized_le(
-                            &Affine::constant(*constant),
-                            &Affine::term(term.clone()),
-                        ) {
-                            source = source.merge(&Origins::from_vec(proof));
+            let mut pending = std::collections::BTreeSet::new();
+            if extra.refinement_seed.is_some() {
+                extra.refinement_dirty.for_each(&mut |term, _| {
+                    pending.insert(term.clone());
+                });
+            } else {
+                index.groups.for_each(&mut |term, _| {
+                    pending.insert(term.clone());
+                });
+            }
+            while let Some(term) = pending.pop_first() {
+                let Some(group) = index.groups.get(&term) else {
+                    continue;
+                };
+                let (lo, hi) = out.normalized_bounds(&term);
+                let mut changed = false;
+                for (start, lower) in [(lo, true), (hi, false)] {
+                    let Some(start) = start else { continue };
+                    let mut endpoint = start;
+                    let mut source = Origins::Empty;
+                    while let Some((origins, _)) = group.get(&endpoint) {
+                        if source.is_empty() {
+                            let (u, v, bound) = if lower {
+                                (Term::Zero, term.clone(), endpoint.checked_neg())
+                            } else {
+                                (term.clone(), Term::Zero, Some(endpoint))
+                            };
+                            source = bound
+                                .and_then(|b| out.get_edge(&u, &v).filter(|e| e.bound == b))
+                                .map(|e| e.origins.clone())
+                                .unwrap_or_else(|| {
+                                    let a = Affine::constant(endpoint);
+                                    let b = Affine::term(term.clone());
+                                    if lower {
+                                        out.proves_normalized_le(&a, &b)
+                                    } else {
+                                        out.proves_normalized_le(&b, &a)
+                                    }
+                                    .unwrap_or_default()
+                                });
                         }
-                        out.add_raw_diff(Term::Zero, term.clone(), bound, source);
+                        source = source.merge(origins);
+                        let next = if lower {
+                            endpoint.checked_add(1)
+                        } else {
+                            endpoint.checked_sub(1)
+                        };
+                        let Some(next) = next else {
+                            out.add_raw_diff(term.clone(), term.clone(), -1, source.clone());
+                            break;
+                        };
+                        endpoint = next;
                     }
-                    if hi == Some(*constant)
-                        && let Some(bound) = constant.checked_sub(1)
-                    {
-                        let mut source = origins.clone();
-                        if let Some(proof) = out.proves_normalized_le(
-                            &Affine::term(term.clone()),
-                            &Affine::constant(*constant),
-                        ) {
-                            source = source.merge(&Origins::from_vec(proof));
+                    if endpoint != start {
+                        if lower {
+                            if let Some(bound) = endpoint.checked_neg() {
+                                out.add_raw_diff(Term::Zero, term.clone(), bound, source);
+                            }
+                        } else {
+                            out.add_raw_diff(term.clone(), Term::Zero, endpoint, source);
                         }
-                        out.add_raw_diff(term.clone(), Term::Zero, bound, source);
+                        changed = true;
                     }
                 }
-                if out.edges.ptr_eq(&previous) || out.infeasible() {
+                if out.infeasible() {
                     break;
                 }
+                if changed {
+                    // Zeroは全区間に共通する基準であり、他項への依存ではない。
+                    // 変化した項につながる成分だけ再検査し、独立した除外集合を走査しない。
+                    let mut visited = std::collections::BTreeSet::from([term.clone()]);
+                    let mut work = vec![term];
+                    while let Some(from) = work.pop() {
+                        let mut visit = |to: &Term| {
+                            if *to != Term::Zero && visited.insert(to.clone()) {
+                                if index.groups.get(to).is_some() {
+                                    pending.insert(to.clone());
+                                }
+                                work.push(to.clone());
+                            }
+                        };
+                        out.edges
+                            .for_each_matching(&mut |(u, _)| u.cmp(&from), &mut |(_, v), _| {
+                                visit(v)
+                            });
+                        out.reverse_edges
+                            .for_each_matching(&mut |(v, _)| v.cmp(&from), &mut |(_, u), _| {
+                                visit(u)
+                            });
+                    }
+                }
             }
-            Box::new(out)
+            Rc::new(out)
         })
     }
 }

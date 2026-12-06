@@ -49,8 +49,11 @@ struct ExtraFacts {
     /// 共有参照先・配列要素に依存する述語の個数（0 なら `forget_shared` を O(1) で打ち切る）。
     shared_count: usize,
     bounds_cache: RefCell<Option<Rc<BoundsCache>>>,
-    /// 除外定数で端点を縮めたグラフ。問い合わせ間で共有し、条件更新時に破棄する。
-    refined: OnceCell<Box<Facts>>,
+    /// 除外定数で端点を縮めたグラフ。条件の追加時は変更された項から更新する。
+    refined: OnceCell<Rc<Facts>>,
+    refinement_seed: Option<Rc<Facts>>,
+    refinement_dirty: PMap<Term, ()>,
+    exclusion_index: OnceCell<exclusions::Index>,
     exclusions: usize,
 }
 
@@ -70,6 +73,9 @@ impl ExtraFacts {
 
     fn insert_predicate(&mut self, expr: PredExpr, meta: Predicate) {
         self.refined = OnceCell::new();
+        self.refinement_seed = None;
+        self.refinement_dirty = PMap::default();
+        self.exclusion_index = OnceCell::new();
         if matches!(
             expr,
             PredExpr::Compare {
@@ -168,9 +174,12 @@ impl Facts {
 
     fn invalidate_bounds_cache(&mut self) {
         if let Some(extra) = &mut self.extra
-            && extra.refined.get().is_some()
+            && (extra.refined.get().is_some() || extra.refinement_seed.is_some())
         {
-            Rc::make_mut(extra).refined = OnceCell::new();
+            let extra = Rc::make_mut(extra);
+            extra.refined = OnceCell::new();
+            extra.refinement_seed = None;
+            extra.refinement_dirty = PMap::default();
         }
         if let Some(extra) = &mut self.extra
             && extra.bounds_cache.borrow().is_some()
@@ -222,11 +231,31 @@ impl Facts {
             return;
         }
         let meta = Predicate::new(&expr, location);
+        let exclusion = exclusions::normalized_pair(&expr, self, location);
         let extra = Rc::make_mut(
             self.extra
                 .get_or_insert_with(|| Rc::new(ExtraFacts::default())),
         );
+        let mut index = extra.exclusion_index.take();
+        let seed = extra
+            .refined
+            .take()
+            .or_else(|| extra.refinement_seed.take());
+        let mut dirty = std::mem::take(&mut extra.refinement_dirty);
         extra.insert_predicate(expr, meta);
+        if let Some((left, right, origins)) = exclusion {
+            if let Some((term, _)) = exclusions::constant_pair(&left, &right) {
+                dirty.insert_mut(term, ());
+            }
+            if let Some(index) = &mut index {
+                index.insert(left, right, origins, location);
+            }
+        }
+        if let Some(index) = index {
+            let _ = extra.exclusion_index.set(index);
+        }
+        extra.refinement_seed = seed;
+        extra.refinement_dirty = dirty;
     }
 
     pub fn has_predicate(&self, expr: &PredExpr) -> Option<Location> {
@@ -427,37 +456,45 @@ impl Facts {
 
     /// `left <= right` が導けるなら、その根拠となった条件のソース位置を返す。
     pub fn proves_le(&self, left: &Affine, right: &Affine) -> Option<Vec<Location>> {
-        let this = self.refined();
-        let (left, lo) = this.normalize(left)?;
-        let (right, ro) = this.normalize(right)?;
-        let mut origins = this.proves_normalized_le(&left, &right)?;
-        origins.extend(lo.merge(&ro).to_vec());
-        origins.sort();
-        origins.dedup();
-        Some(origins)
+        Some(self.proves_le_origins(left, right)?.to_vec())
     }
 
-    fn proves_normalized_le(&self, left: &Affine, right: &Affine) -> Option<Vec<Location>> {
+    pub fn proves_le_without_origins(&self, left: &Affine, right: &Affine) -> bool {
+        self.proves_le_origins(left, right).is_some()
+    }
+
+    fn proves_le_origins(&self, left: &Affine, right: &Affine) -> Option<Origins> {
+        // 既存の辺だけで足りる問い合わせには、除外からの強い境界も全根拠も不要。
+        let this = self.resolved();
+        let (left, lo) = this.normalize(left)?;
+        let (right, ro) = this.normalize(right)?;
+        let origins = this
+            .proves_normalized_le(&left, &right)
+            .or_else(|| this.refined().proves_normalized_le(&left, &right))?;
+        Some(origins.merge(&lo).merge(&ro))
+    }
+
+    fn proves_normalized_le(&self, left: &Affine, right: &Affine) -> Option<Origins> {
         let this = self;
         let needed = right.offset.checked_sub(left.offset)?;
         if left.term == right.term {
-            return (0 <= needed).then(Vec::new);
+            return (0 <= needed).then_some(Origins::Empty);
         }
         if left.term == Term::Zero && this.is_implicit_nonneg(&right.term) && 0 <= needed {
-            return Some(Vec::new());
+            return Some(Origins::Empty);
         }
         if left.term == Term::Zero
             && let Some((lo, _)) = this.range_of(&right.term)
             && let Some(neg_lo) = lo.checked_neg()
             && neg_lo <= needed
         {
-            return Some(Vec::new());
+            return Some(Origins::Empty);
         }
         if right.term == Term::Zero
             && let Some((_, hi)) = this.range_of(&left.term)
             && hi <= needed
         {
-            return Some(Vec::new());
+            return Some(Origins::Empty);
         }
         if this.edges.is_empty() && this.range_locals.is_empty() {
             return None;
@@ -466,14 +503,14 @@ impl Facts {
         if let Some(edge) = this.get_edge(&left.term, &right.term)
             && edge.bound <= needed
         {
-            return Some(edge.origins.to_vec());
+            return Some(edge.origins.clone());
         }
         let (terms, adj) = this.adjacency();
         let ui = terms.binary_search(&left.term).ok()?;
         let vi = terms.binary_search(&right.term).ok()?;
         let dist = Self::shortest_from(ui, terms.len(), &adj);
         let edge = dist[vi].as_ref()?;
-        (edge.bound <= needed).then(|| edge.origins.to_vec())
+        (edge.bound <= needed).then(|| edge.origins.clone())
     }
 
     /// `left < right` が導けるなら、その根拠となった条件のソース位置を返す。

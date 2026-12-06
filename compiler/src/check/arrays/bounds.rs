@@ -791,13 +791,36 @@ pub(super) fn index(
     {
         return Some(Proof { origins });
     }
-    let idx = affine(value, scope)?;
-    let facts = scope.array_bounds.facts.borrow();
-    let low = facts.proves_le(&Affine::constant(0), &idx)?;
-    let high = facts.proves_lt(&idx, &dim)?;
-    let mut proof = Proof { origins: low };
-    proof.merge(Proof { origins: high });
-    Some(proof)
+    let affine_proof = || {
+        let idx = affine(value, scope)?;
+        let facts = scope.array_bounds.facts.borrow();
+        if !need_origins {
+            let upper = dim.clone().shifted(-1)?;
+            return (facts.proves_le_without_origins(&Affine::constant(0), &idx)
+                && facts.proves_le_without_origins(&idx, &upper))
+            .then(Proof::default);
+        }
+        let low = facts.proves_le(&Affine::constant(0), &idx)?;
+        let high = facts.proves_lt(&idx, &dim)?;
+        let mut proof = Proof { origins: low };
+        proof.merge(Proof { origins: high });
+        Some(proof)
+    };
+    if let Some(proof) = affine_proof() {
+        return Some(proof);
+    }
+    // 取得値の項だけでは足りない場合も、格納境界を含む共通の区間転送を使う。
+    let range = super::super::value_facts::checked_int_range(value, scope)?;
+    let (lo, hi) = (range.min.to_i128()?, range.max.to_i128()?);
+    if lo < 0 {
+        return None;
+    }
+    let origins = scope
+        .array_bounds
+        .facts
+        .borrow()
+        .proves_lt(&Affine::constant(hi), &dim)?;
+    Some(Proof { origins })
 }
 
 pub(super) fn slice(
@@ -819,22 +842,35 @@ pub(super) fn slice(
         return Some(Proof::default());
     }
     let dim = target_dim_affine(target, 0, scope)?;
-    let s = match start {
-        None => Affine::constant(0),
-        Some(expr) => affine(expr, scope)?,
+    let prove = |use_ranges: bool| -> Option<Proof> {
+        let bounds = |expr: &CheckedExpression| -> Option<(Affine, Affine)> {
+            if !use_ranges && let Some(value) = affine(expr, scope) {
+                return Some((value.clone(), value));
+            }
+            let range = super::super::value_facts::checked_int_range(expr, scope)?;
+            Some((
+                Affine::constant(range.min.to_i128()?),
+                Affine::constant(range.max.to_i128()?),
+            ))
+        };
+        let (s_lo, s_hi) = match start {
+            None => (Affine::constant(0), Affine::constant(0)),
+            Some(expr) => bounds(expr)?,
+        };
+        let (e_lo, e_hi) = match end {
+            None => (dim.clone(), dim.clone()),
+            Some(expr) => bounds(expr)?,
+        };
+        let facts = scope.array_bounds.facts.borrow();
+        let o1 = facts.proves_le(&Affine::constant(0), &s_lo)?;
+        let o2 = facts.proves_le(&s_hi, &e_lo)?;
+        let o3 = facts.proves_le(&e_hi, &dim)?;
+        let mut proof = Proof { origins: o1 };
+        proof.merge(Proof { origins: o2 });
+        proof.merge(Proof { origins: o3 });
+        Some(proof)
     };
-    let e = match end {
-        None => dim.clone(),
-        Some(expr) => affine(expr, scope)?,
-    };
-    let facts = scope.array_bounds.facts.borrow();
-    let o1 = facts.proves_le(&Affine::constant(0), &s)?;
-    let o2 = facts.proves_le(&s, &e)?;
-    let o3 = facts.proves_le(&e, &dim)?;
-    let mut proof = Proof { origins: o1 };
-    proof.merge(Proof { origins: o2 });
-    proof.merge(Proof { origins: o3 });
-    Some(proof)
+    prove(false).or_else(|| prove(true))
 }
 
 /// 保証済みの添字に限り、C生成用の中間値域を反復区間まで狭める。

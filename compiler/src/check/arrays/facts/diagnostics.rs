@@ -55,6 +55,7 @@ impl Snapshot {
 
 enum Record {
     Bound(Term, Term, i128, Origins),
+    Equal(Term, Term, i128, Origins),
     Binding(usize, Affine, Origins),
     Predicate(PredExpr, Location),
 }
@@ -93,6 +94,15 @@ fn affine(value: &Affine) -> PredExpr {
 impl Record {
     fn present(&self, facts: &Facts) -> bool {
         match self {
+            Self::Equal(u, v, b, _) => facts
+                .proves_eq(
+                    &Affine::term(u.clone()),
+                    &Affine {
+                        term: v.clone(),
+                        offset: *b,
+                    },
+                )
+                .is_some(),
             Self::Bound(u, v, b, _) => facts
                 .proves_le(
                     &Affine::term(u.clone()),
@@ -109,19 +119,27 @@ impl Record {
         }
     }
     fn describe(&self) -> (PredExpr, Origins) {
+        fn relation(op: ComparisonOperator, u: &Term, v: &Term, b: i128) -> PredExpr {
+            if *u == Term::Zero
+                && let Some(n) = b.checked_neg()
+            {
+                return PredExpr::compare(op, PredExpr::Int(n), term(v), true);
+            }
+            PredExpr::compare(
+                op,
+                term(u),
+                affine(&Affine {
+                    term: v.clone(),
+                    offset: b,
+                }),
+                true,
+            )
+        }
         match self {
-            Self::Bound(u, v, b, o) => (
-                PredExpr::compare(
-                    ComparisonOperator::LessEqual,
-                    term(u),
-                    affine(&Affine {
-                        term: v.clone(),
-                        offset: *b,
-                    }),
-                    true,
-                ),
-                o.clone(),
-            ),
+            Self::Bound(u, v, b, o) => {
+                (relation(ComparisonOperator::LessEqual, u, v, *b), o.clone())
+            }
+            Self::Equal(u, v, b, o) => (relation(ComparisonOperator::Equal, u, v, *b), o.clone()),
             Self::Binding(id, v, o) => (
                 PredExpr::compare(
                     ComparisonOperator::Equal,
@@ -141,6 +159,19 @@ impl Facts {
         let this = self.resolved();
         let mut out = Vec::new();
         this.edges.for_each(&mut |(u, v), e| {
+            if let Some(reverse) = this.get_edge(v, u)
+                && e.bound.checked_neg() == Some(reverse.bound)
+            {
+                if u <= v {
+                    out.push(Record::Equal(
+                        u.clone(),
+                        v.clone(),
+                        e.bound,
+                        e.origins.merge(&reverse.origins),
+                    ));
+                }
+                return;
+            }
             out.push(Record::Bound(
                 u.clone(),
                 v.clone(),
