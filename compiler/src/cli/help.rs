@@ -27,7 +27,9 @@ pub fn text(command: Option<Command>) -> String {
             format!("Usage: suz {} INPUT{output} [OPTIONS]\n", command.name())
         }
     };
-    text.push_str("\nOptions:\n");
+    text.push_str(
+        "\nOptions:\n  --color WHEN                   auto/always/never (default: auto)\n",
+    );
     if command.is_none() || matches!(command, Some(Command::Build | Command::EmitC)) {
         text.push_str("  -o PATH                        Output path (required)\n");
     }

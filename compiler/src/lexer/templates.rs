@@ -5,16 +5,19 @@
 
 use super::{Diagnostic, ErrorKind, error};
 
+#[derive(Debug)]
 pub(crate) enum Segment<'a> {
     Text(&'a str),
-    Expression { source: &'a str, column: usize },
+    Expression { column: usize },
 }
 
-pub(crate) fn scan(
-    source: &str,
+/// 後方の文字列部分が不正でも、読み終えた補間式の字句違反を失わない。
+pub(super) fn scan_collect<'a>(
+    source: &'a str,
     line: usize,
     column: usize,
-) -> Result<(usize, Vec<Segment<'_>>), Diagnostic> {
+    mut expression: impl FnMut(&'a str, usize),
+) -> Result<(usize, Vec<Segment<'a>>), Diagnostic> {
     let fail = |offset, message| {
         error(
             line,
@@ -66,7 +69,8 @@ pub(crate) fn scan(
                                     "symbol.escape",
                                     "Unicode escape requires braces: \\u{{...}}"
                                 ),
-                            ));
+                            )
+                            .incomplete(bytes.get(cursor + 2).is_none()));
                         }
                         let mut i = cursor + 3;
                         let mut value: u32 = 0;
@@ -116,7 +120,8 @@ pub(crate) fn scan(
                                     "symbol.escape",
                                     "unclosed Unicode escape in template"
                                 ),
-                            ));
+                            )
+                            .incomplete(true));
                         }
                         if digits == 0 {
                             return Err(fail(
@@ -160,7 +165,8 @@ pub(crate) fn scan(
                         return Err(fail(
                             cursor,
                             crate::diagnostic!("symbol.escape", "unknown template escape"),
-                        ));
+                        )
+                        .incomplete(bytes.get(cursor + 1).is_none()));
                     }
                 },
                 b'$' if bytes.get(cursor + 1) == Some(&b'{') => {
@@ -227,8 +233,9 @@ pub(crate) fn scan(
                     }
                 }
                 b'\\' => {
-                    let (_, length) = super::char_literal(&source[cursor..])
-                        .map_err(|message| fail(cursor, message))?;
+                    let (_, length) = super::char_literal(&source[cursor..]).map_err(
+                        |(message, incomplete)| fail(cursor, message).incomplete(incomplete),
+                    )?;
                     cursor += length;
                 }
                 b'"' => {
@@ -251,7 +258,8 @@ pub(crate) fn scan(
                     return Err(fail(
                         start,
                         crate::diagnostic!("symbol.interpolation", "unclosed interpolation"),
-                    ));
+                    )
+                    .incomplete(true));
                 }
                 b'{' => {
                     *modes.last_mut().unwrap() = Mode::Expression {
@@ -264,8 +272,11 @@ pub(crate) fn scan(
                     if braces == 1 {
                         modes.pop();
                         if modes.len() == 1 {
+                            expression(
+                                &source[start..cursor],
+                                column + source[..start].chars().count(),
+                            );
                             parts.push(Segment::Expression {
-                                source: &source[start..cursor],
                                 column: column + source[..start].chars().count(),
                             });
                         }
@@ -288,11 +299,13 @@ pub(crate) fn scan(
         Mode::Text { opening, .. } => Err(fail(
             opening,
             crate::diagnostic!("symbol.template", "unclosed template"),
-        )),
+        )
+        .incomplete(true)),
         Mode::Expression { start, .. } => Err(fail(
             start,
             crate::diagnostic!("symbol.interpolation", "unclosed interpolation"),
-        )),
+        )
+        .incomplete(true)),
     }
 }
 

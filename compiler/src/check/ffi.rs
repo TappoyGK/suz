@@ -113,6 +113,7 @@ pub(super) fn literal(
         _ => return Ok(None),
     };
     Ok(Some(CheckedExpression {
+        proof: 0,
         ty: target,
         value: Value::CIntegerLiteral {
             value,
@@ -171,6 +172,7 @@ pub(super) fn cast(
             ));
         }
         return Ok(CheckedExpression {
+            proof: 0,
             ty: target,
             value: Value::Truncate(Box::new(operand)),
         });
@@ -187,6 +189,7 @@ pub(super) fn cast(
                 ));
             }
             return Ok(CheckedExpression {
+                proof: 0,
                 ty: target,
                 value: Value::SaturatingCast(Box::new(operand)),
             });
@@ -203,6 +206,7 @@ pub(super) fn cast(
                     .insert((location.line, location.column));
             }
             return Ok(CheckedExpression {
+                proof: 0,
                 ty: target,
                 value: Value::SaturatingCast(Box::new(operand)),
             });
@@ -215,6 +219,7 @@ pub(super) fn cast(
     {
         let return_value = super::functions::return_value(value, scope)?;
         return Ok(CheckedExpression {
+            proof: 0,
             ty: target,
             value: Value::CastReturn {
                 return_location: *return_location,
@@ -241,16 +246,25 @@ pub(super) fn cast(
             Value::Cast(Box::new(operand))
         }
         None => {
-            return Err(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "expr.cast-handler",
-                    "conversion involving a C integer type requires or"
+            return Err(super::diagnostic_help::cast(
+                location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "expr.cast-handler",
+                        "conversion involving a C integer type requires or"
+                    ),
                 ),
+                operand.ty,
+                target,
+                scope,
             ));
         }
     };
-    Ok(CheckedExpression { ty: target, value })
+    Ok(CheckedExpression {
+        proof: 0,
+        ty: target,
+        value,
+    })
 }
 
 /// ポインタを含む値にも比較を認めず、アドレス同一性を言語の値の等値性にしない。
@@ -280,11 +294,13 @@ pub(super) fn bytes(
     }
     Ok(if bytes {
         CheckedExpression {
+            proof: 0,
             ty: Type::CPointer,
             value: Value::CBytes(Box::new(operand)),
         }
     } else {
         CheckedExpression {
+            proof: 0,
             ty: Type::CInteger(crate::ast::CIntegerType::Size),
             value: Value::CByteLen {
                 operand: Box::new(operand),

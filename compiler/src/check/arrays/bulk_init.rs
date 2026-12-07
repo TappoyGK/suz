@@ -390,6 +390,7 @@ fn check_unindexed(
         .borrow_mut()
         .intern_dims(element_value.ty, dims, soa);
     Ok(CheckedExpression {
+        proof: 0,
         ty: array_ty,
         value: Value::ArrayBulkInit(Box::new(CheckedArrayBulkInit {
             kind: CheckedBulkInitKind::Unindexed { inputs },

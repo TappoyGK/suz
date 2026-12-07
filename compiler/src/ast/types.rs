@@ -140,6 +140,9 @@ pub(crate) struct RangeType {
 }
 
 impl RangeType {
+    pub fn is_resolved(self) -> bool {
+        self.resolved
+    }
     pub fn unresolved(id: usize, base: IntegerType) -> Self {
         Self {
             id,
@@ -200,6 +203,8 @@ pub(crate) const NUMERIC_COMBINATIONS: usize = 18;
 /// Structの番号は構造体宣言、Functionの番号は共通化した関数値の型を参照する。汎用の型はC生成までに具体化する。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Type {
+    /// 未定義の型名を読んだ後も構文を解析するための印。意味検査へは渡さない。
+    Unresolved,
     /// 配列への参照値。`mutable=true` は `#[T]`、`false` は `.[T]`。`nilable=true` は `?` 付き。
     ArrayRef {
         id: usize,
@@ -290,6 +295,7 @@ impl Type {
     }
     pub fn pointer(self) -> Self {
         let leaf = match self {
+            Self::Unresolved => return Self::Unresolved,
             Self::Pointer { leaf, shape } => {
                 return Self::Pointer {
                     leaf,
@@ -538,6 +544,7 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Unresolved => "unresolved type",
             Self::Pointer { .. } => match (self.is_readonly_pointer(), self.is_nilable()) {
                 (false, false) => "mut",
                 (false, true) => "mut?",
@@ -596,6 +603,7 @@ impl Type {
     }
     pub fn c_name(self) -> String {
         match self {
+            Self::Unresolved => unreachable!("unresolved type reached code generation"),
             Self::ArrayRef {
                 id, mutable: true, ..
             } => format!("suz_array_{id}"),

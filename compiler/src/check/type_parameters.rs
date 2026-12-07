@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     Diagnostic, ErrorKind,
-    ast::{Expression, FailureHandler, Location, Program, Type},
+    ast::{Expression, ExpressionKind, FailureHandler, Location, Program, Type},
 };
 pub(super) use requirements::{hint, operation, struct_equality};
 use std::rc::Rc;
@@ -104,7 +104,12 @@ pub(super) fn call(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    super::contracts::check_call(signature, &checked_arguments, expr.location, scope)?;
+    let call_location = if matches!(expr.kind, ExpressionKind::MethodCall { .. }) {
+        expr.start_location()
+    } else {
+        expr.location
+    };
+    super::contracts::check_call(signature, &checked_arguments, call_location, scope)?;
     let symbolic = types.iter().any(|t| scope.structs.unresolved(*t));
     let id = if symbolic {
         signature.id
@@ -113,6 +118,7 @@ pub(super) fn call(
     };
     super::errors::finish(
         CheckedExpression {
+            proof: 0,
             ty: result,
             value: Value::Call {
                 id,
@@ -479,6 +485,7 @@ pub(super) fn function_value(
         request(signature.id, arguments, scope, expr.location)?
     };
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Function {
             id,

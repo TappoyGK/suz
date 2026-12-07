@@ -4,6 +4,8 @@ mod allows;
 mod arena;
 #[path = "spec_cases/arena_accumulation.rs"]
 mod arena_accumulation;
+#[path = "spec_cases/arena_diagnostics.rs"]
+mod arena_diagnostics;
 #[path = "spec_cases/arena_functions.rs"]
 mod arena_functions;
 #[path = "spec_cases/arena_fuzz.rs"]
@@ -22,6 +24,8 @@ mod array_bounds;
 mod array_bulk;
 #[path = "spec_cases/array_bulk_init.rs"]
 mod array_bulk_init;
+#[path = "spec_cases/array_diagnostics.rs"]
+mod array_diagnostics;
 #[path = "spec_cases/array_fuzz.rs"]
 mod array_fuzz;
 #[path = "spec_cases/array_index_types.rs"]
@@ -34,6 +38,8 @@ mod array_reduction;
 mod array_soa;
 #[path = "spec_cases/arrays.rs"]
 mod arrays;
+#[path = "spec_cases/basic_diagnostics.rs"]
+mod basic_diagnostics;
 #[path = "spec_cases/batch.rs"]
 mod batch;
 #[path = "spec_cases/c_build.rs"]
@@ -50,6 +56,8 @@ mod cli;
 mod closures;
 #[path = "spec_cases/constants.rs"]
 mod constants;
+#[path = "spec_cases/diagnostic_rendering.rs"]
+mod diagnostic_rendering;
 #[path = "spec_cases/diagnostics.rs"]
 mod diagnostics;
 #[path = "spec_cases/emit.rs"]
@@ -116,6 +124,8 @@ mod numeric;
 mod panic;
 #[path = "spec_cases/panics.rs"]
 mod panics;
+#[path = "spec_cases/proof_diagnostics.rs"]
+mod proof_diagnostics;
 #[path = "spec_cases/ranges.rs"]
 mod ranges;
 #[path = "spec_cases/readme.rs"]

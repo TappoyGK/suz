@@ -2,6 +2,50 @@ use crate::test_util::TemporaryDirectory;
 use std::{fs, process::Command};
 
 #[test]
+fn invalid_source_bytes_do_not_finish_partial_lexemes() {
+    // 不正バイト直前の切断でのみ不成立になる字句と、既に不正と決まる字句を分ける。
+    for (prefix, rule, column) in [
+        ("1_", "src.encoding", 3),
+        ("1.", "src.encoding", 3),
+        ("1.0e+", "src.encoding", 6),
+        ("\\", "src.encoding", 2),
+        ("\\u{", "src.encoding", 4),
+        ("\\u{12", "src.encoding", 6),
+        ("\\new", "src.encoding", 5),
+        ("\"\\u", "src.encoding", 4),
+        ("\"\\u{12", "src.encoding", 7),
+        ("1__", "lit.integer", 1),
+        ("1e", "lit.float", 1),
+        ("\\ab", "char.literal", 1),
+        ("\\u{g", "char.literal", 1),
+        ("\"\\q", "symbol.escape", 2),
+        ("\"\\u{g", "symbol.escape", 2),
+        ("\"${$} abc", "syntax.grammar", 4),
+    ] {
+        for (suffix, expected_rule) in [
+            (0xff, rule),
+            (
+                b'\r',
+                if rule == "src.encoding" {
+                    "src.newline"
+                } else {
+                    rule
+                },
+            ),
+        ] {
+            let mut input = prefix.as_bytes().to_vec();
+            input.push(suffix);
+            let error = suz::compile(&input).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                (expected_rule, 1, column),
+                "{input:?}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn invalid_syntax_reports_source_errors_through_check() {
     let directory = TemporaryDirectory::new();
     for (index, (source, message)) in [

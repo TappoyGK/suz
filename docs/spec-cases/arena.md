@@ -27,17 +27,6 @@ fn main() -> u8 {
 }
 ```
 
-### arena-003 ptrは型名ではない
-- 主根拠：`[type.name]`
-- 結果：コンパイルエラー `[type.name]` 2:12
-
-```suz
-fn main() -> u8 {
-    fix p: ptr i32 = new (1 as i32)
-    return 0
-}
-```
-
 ### arena-004 型のあるnilableポインタをnilから更新する
 - 主根拠：`[arena.nil]`
 - 結果：正常終了
@@ -147,7 +136,7 @@ fn main() -> u8 {
 
 ### arena-012 必須の再帰ポインタは初期化できない
 - 主根拠：`[arena.recursive-struct]`
-- 結果：コンパイルエラー `[arena.recursive-struct]` 1:15
+- 結果：コンパイルエラー `[arena.recursive-struct]` 1:8
 
 ```suz
 struct Node { next: mut Node }
@@ -185,7 +174,10 @@ fn main() -> u8 {
 
 ### arena-015 内側の実体を外側の変数へ残さない
 - 主根拠：`[arena.lifetime]`
+- 補助根拠：`[arena.lifetime-diagnostic]`
 - 結果：コンパイルエラー `[arena.store]` 3:13
+
+[arena.lifetime-diagnostic] に従い、確保位置と内側の作業領域の開始位置、外側の保存先が要求する寿命を関連診断で示す。
 
 ```suz
 fn main() -> u8 {
@@ -280,6 +272,8 @@ fn main() -> u8 {
 ### arena-021 反復ごとに回収しない確保を警告する
 - 主根拠：`[arena.loop-allocation]`
 - 結果：正常終了 / 警告：`[arena.loop-allocation]` 3:17
+
+確保箇所に加えて、対象ループと現在の確保先領域を示す。ループの内側をarenaで囲む案は意図次第の推測として示し、ループ全体を囲んでも反復ごとの回収にはならないことを区別する。
 
 ```suz
 fn main() -> u8 {

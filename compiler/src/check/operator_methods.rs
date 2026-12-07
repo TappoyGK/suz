@@ -140,6 +140,7 @@ fn resolve<'a>(
     left: &Expression,
     right: &Expression,
     scope: &'a Scope,
+    location: crate::ast::Location,
 ) -> Result<&'a str, Diagnostic> {
     select(op, left, right, scope).ok_or_else(|| {
         let owner = owner(left, scope);
@@ -154,7 +155,7 @@ fn resolve<'a>(
             .map(|f| scope.type_name(f.parameters[1]))
             .collect::<Vec<_>>()
             .join(", ");
-        left.location.error(
+        location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "operator.overload",
@@ -296,7 +297,7 @@ pub(super) fn call(
     expected: Option<Type>,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let name = resolve(op, left, right, scope)?;
+    let name = resolve(op, left, right, scope, expr.location)?;
     invoke(expr, name, &[left.clone(), right.clone()], expected, scope)
 }
 
@@ -340,7 +341,7 @@ pub(super) fn compound(
         } = &expr.kind
         && supported(*operator)
     {
-        let name = resolve(operator.symbol(), left, right, scope)?;
+        let name = resolve(operator.symbol(), left, right, scope, expr.location)?;
         let signature = &scope.functions[name];
         let result = scope.substitute(
             signature.result,
@@ -387,8 +388,13 @@ pub(super) fn comparison(
         return Ok(None);
     }
     if operators.len() == 1 {
+        let site = Expression {
+            kind: ExpressionKind::Void,
+            location: locations[0],
+            height: 1,
+        };
         return call(
-            expr,
+            &site,
             operators[0].symbol(),
             &operands[0],
             &operands[1],
@@ -405,7 +411,12 @@ pub(super) fn comparison(
     let mut left = operands[0].clone();
     for (i, op) in operators.iter().enumerate() {
         let (method, mut pair) = if !op.is_equality() && owner(&left, &scope).is_some() {
-            let value = call(expr, op.symbol(), &left, &operands[i + 1], None, &scope)?;
+            let site = Expression {
+                kind: ExpressionKind::Void,
+                location: locations[i],
+                height: 1,
+            };
+            let value = call(&site, op.symbol(), &left, &operands[i + 1], None, &scope)?;
             let Value::Call { id, arguments, .. } = value.value else {
                 unreachable!()
             };
@@ -446,6 +457,7 @@ pub(super) fn comparison(
         scope.float_hints.borrow_mut().clear();
     }
     Ok(Some(CheckedExpression {
+        proof: 0,
         ty: Type::Bool,
         value: Value::Comparison {
             locations: locations.clone(),

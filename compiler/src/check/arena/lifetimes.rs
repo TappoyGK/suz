@@ -8,6 +8,7 @@ mod accumulation;
 mod boundaries;
 mod bulk;
 mod callables;
+mod diagnostics;
 mod locals;
 mod solver;
 mod summaries;
@@ -69,6 +70,9 @@ enum Origin {
 #[derive(Clone)]
 struct Region {
     parent: Option<usize>,
+    start: Option<Location>,
+    arena: bool,
+    expression_iteration: bool,
     end: Location,
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -95,11 +99,15 @@ pub(crate) struct Analysis {
     objects: BTreeMap<Node, summaries::Object>,
     candidate_allocations: BTreeMap<(Location, usize, Type), Node>,
     allocations: BTreeMap<Node, Vec<accumulation::Allocation>>,
+    allocation_groups: BTreeMap<Node, summaries::allocations::Group>,
     active_loop: Option<usize>,
     discarded_calls: Vec<accumulation::Discarded>,
     kept: Vec<Node>,
     // 追記先の実体が現在のArenaに属するという前提。呼び出し先の前提もここへ合流する。
     append_requirements: Vec<(Node, usize, Location)>,
+    /// 追記結果の保存は、追記先の所属が正しい場合に限って検査する。
+    append_store_requirements: BTreeMap<usize, Vec<(Node, usize)>>,
+    local_append_requirements: BTreeMap<Location, (Node, usize)>,
     permanent: BTreeMap<Type, Node>,
     returned: Shape,
     direct_calls: Vec<summaries::Call>,
@@ -137,10 +145,13 @@ impl Analysis {
             objects: BTreeMap::new(),
             candidate_allocations: BTreeMap::new(),
             allocations: BTreeMap::new(),
+            allocation_groups: BTreeMap::new(),
             active_loop: None,
             discarded_calls: Vec::new(),
             kept: Vec::new(),
             append_requirements: Vec::new(),
+            append_store_requirements: BTreeMap::new(),
+            local_append_requirements: BTreeMap::new(),
             permanent: BTreeMap::new(),
             returned: Shape::new(),
             direct_calls: Vec::new(),
@@ -158,6 +169,9 @@ impl Analysis {
             projections: BTreeMap::new(),
             regions: vec![Region {
                 parent: None,
+                start: None,
+                arena: true,
+                expression_iteration: false,
                 end: Location { line: 1, column: 1 },
             }],
             constraints: vec![],
@@ -190,6 +204,9 @@ impl Analysis {
         let id = self.regions.len();
         self.regions.push(Region {
             parent: Some(parent),
+            start: None,
+            arena: false,
+            expression_iteration: false,
             end,
         });
         id
@@ -340,19 +357,36 @@ impl Analysis {
         BTreeMap::from([(vec![], node)])
     }
     fn validate_appends(&self) -> Result<(), Diagnostic> {
+        let mut failures = crate::check::failures::Failures::default();
         for &(source, region, location) in &self.append_requirements {
-            if self.targets[source].is_empty()
-                || self.targets[source].iter().any(|r| {
-                    let cell = &self.cells[&r.target];
-                    matches!(cell.origin, Origin::Permanent) || cell.region != region
-                })
-            {
-                return Err(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
+            if !self.valid_append(source, region) {
+                failures.record(location.error(ErrorKind::InvalidSource, crate::diagnostic!(
                     "text.append-arena", "append destination must belong to the current arena; use textbuf to copy it"
                 )));
             }
         }
-        Ok(())
+        failures.finish()
+    }
+    fn valid_append(&self, source: Node, region: usize) -> bool {
+        !self.targets[source].is_empty()
+            && self.targets[source].iter().all(|r| {
+                let cell = &self.cells[&r.target];
+                !matches!(cell.origin, Origin::Permanent) && cell.region == region
+            })
+    }
+
+    fn store_append_requirements(
+        &self,
+        index: usize,
+        location: Location,
+    ) -> impl Iterator<Item = (Node, usize)> {
+        let inherited = self.append_store_requirements.get(&index);
+        inherited.into_iter().flatten().copied().chain(
+            self.local_append_requirements
+                .get(&location)
+                .filter(|_| inherited.is_none())
+                .copied(),
+        )
     }
     fn text_allocations(&mut self, ty: Type, arena: Option<usize>, location: Location) -> Shape {
         match ty {
@@ -463,14 +497,22 @@ impl Analysis {
     }
 
     fn validate(&mut self, constraints: &[Constraint]) -> Result<(), Diagnostic> {
-        self.validate_appends()?;
+        let mut failures = crate::check::failures::Failures::default();
+        failures.accept(self.validate_appends());
         if self.root_references_only() {
-            return Ok(());
+            return failures.finish();
         }
+        let mut selected = None;
         for (index, constraint) in constraints.iter().enumerate() {
             let Constraint::Store(place, src, location) = constraint else {
                 continue;
             };
+            if self
+                .store_append_requirements(index, *location)
+                .any(|(node, region)| !self.valid_append(node, region))
+            {
+                continue;
+            }
             let destinations = self.destinations(place);
             // 実行される保存について、非nilで全候補対が違反する場合だけを証明済みとする。
             // 候補の空集合は証明に使わない。集合が変わらない状態で全保存先をまとめて判定する。
@@ -495,19 +537,16 @@ impl Analysis {
                         ) {
                             continue;
                         }
-                        let message = crate::diagnostic!(
-                            "arena.return-lifetime",
-                            "returned reference cannot be stored beyond its permitted lifetime"
-                        );
-                        let mut error = location.error(ErrorKind::InvalidSource, message);
-                        error.related.push(self.regions[limit].end.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "arena.lifetime",
-                                "its permitted lifetime ends here"
-                            ),
-                        ));
-                        return Err(self.call_diagnostic(index, error));
+                        diagnostics::Violation {
+                            index,
+                            source: *source,
+                            destination,
+                            location: *location,
+                            value: *src,
+                            limit: Some(limit),
+                            proven,
+                        }
+                        .select(&mut selected);
                     }
                 }
             }
@@ -523,47 +562,31 @@ impl Analysis {
             }
             for destination in destinations {
                 for &source in &self.targets[*src] {
-                    if !self.reference_outlives(source, self.cells[&destination].region) {
-                        let lifetime = self.cells[&source.target].region;
-                        let source = &self.cells[&source.target];
-                        let mut error = location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "arena.store",
-                                "{}{}",
-                                if proven {
-                                    "proven lifetime violation: reference outlives its arena"
-                                } else {
-                                    "reference may outlive its arena"
-                                },
-                                self.member_path(destination)
-                            ),
-                        );
-                        error.related.push(source.location.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!(
-                                "arena.lifetime",
-                                "{}",
-                                match source.origin {
-                                    Origin::Permanent =>
-                                        unreachable!("permanent text always outlives storage"),
-                                    Origin::Allocation => "referenced object is allocated here",
-                                    Origin::Call => "this call may allocate the referenced object",
-                                    Origin::Parameter =>
-                                        "referenced object comes from this parameter",
-                                }
-                            ),
-                        ));
-                        error.related.push(self.regions[lifetime].end.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("arena.lifetime", "its arena ends here"),
-                        ));
-                        return Err(self.call_diagnostic(index, error));
+                    if !self.outlives(
+                        self.cells[&source.target].region,
+                        self.cells[&destination].region,
+                    ) && !matches!(self.cells[&source.target].origin, Origin::Permanent)
+                    {
+                        diagnostics::Violation {
+                            index,
+                            source,
+                            destination,
+                            location: *location,
+                            value: *src,
+                            limit: None,
+                            proven,
+                        }
+                        .select(&mut selected);
                     }
                 }
             }
         }
-        Ok(())
+        if let Some(selected) = selected
+            && !failures.precedes(selected.location)
+        {
+            failures.record(self.storage_diagnostic(&selected, constraints));
+        }
+        failures.finish()
     }
 }
 

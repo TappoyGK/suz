@@ -633,3 +633,308 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn arithmetic_operand_failures_keep_the_name_or_operator_position() {
+    for operator in ["+", "-", "*", "/", "%"] {
+        for ty in ["u8", "i32"] {
+            for (operand, rule, marker) in [
+                ("nope", "decl.local-scope", "nope"),
+                ("p.nope", "struct.access", "nope"),
+                ("true", "expr.operator-types", operator),
+            ] {
+                for (left, right) in [(operand, "a"), ("a", operand)] {
+                    let statement = format!("    fix q: {ty} = {left} {operator} {right}");
+                    let source = format!(
+                        "struct Pt {{ x: u8 }}\nfn main() -> u8 {{\n    fix p = Pt {{ x: 1 }}\n    fix a: {ty} = 1\n{statement}\n    return 0\n}}"
+                    );
+                    let error = suz::compile(source.as_bytes()).unwrap_err();
+                    assert_eq!(
+                        (error.rule(), error.line, error.column),
+                        (rule, 5, statement.find(marker).unwrap() + 1),
+                        "{source}: {error:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn width_operator_failures_preserve_independent_operand_diagnostics() {
+    for operator in ["&", "|", "^", "+%", "-%", "+|", "*|", "<<", ">>"] {
+        for (operand, rule, marker) in [
+            ("nope", "decl.local-scope", "nope"),
+            ("p.nope", "struct.access", "nope"),
+        ] {
+            for annotation in ["", ": i32"] {
+                let statement = format!("    fix q{annotation} = {operand} {operator} true");
+                let source = format!(
+                    "struct Pt {{ x: u8 }}\nfn main() -> u8 {{\n    fix p = Pt {{ x: 1 }}\n{statement}\n    return 0\n}}"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (rule, 4, statement.find(marker).unwrap() + 1),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unavailable_values_do_not_hide_independent_arithmetic_type_errors() {
+    for branch in [
+        "if BAD > 0 { x = 1 }",
+        "if BAD > 0 { x = 1 } else { x = 1 }",
+    ] {
+        for operator in ["+", "-", "*", "/", "%"] {
+            for (left, right) in [("x", "true"), ("true", "x")] {
+                let statement = format!("    fix q: u8 = {left} {operator} {right}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    var x: u8 = 0\n    {branch}\n{statement}\n    return x\n}}\nfix BAD: u8 = 300 + 1"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        4,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unavailable_bool_keeps_its_declared_type_for_operator_checks() {
+    for operator in [
+        "+", "-", "*", "/", "%", "&", "|", "^", "+%", "-%", "+|", "*|",
+    ] {
+        for (left, right) in [("x", "1"), ("1", "x")] {
+            let statement = format!("    fix q = {left} {operator} {right}");
+            let source = format!(
+                "fn main() -> u8 {{\n    var x: bool = false\n    if BAD > 0 {{ x = true }}\n{statement}\n    return 0\n}}\nfix BAD: u8 = 300 + 1"
+            );
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                (
+                    "expr.operator-types",
+                    4,
+                    statement.find(operator).unwrap() + 1
+                ),
+                "{source}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unavailable_types_keep_comparison_shift_and_not_diagnostics() {
+    for condition in ["BAD > 0", "1 > 0"] {
+        for branches in ["{ x = 1 }", "{ x = 1 } else { x = 1 }"] {
+            for (operand, rule, marker) in [
+                ("x == true", "expr.operator-types", "=="),
+                ("x != true", "expr.operator-types", "!="),
+                ("x << true", "expr.operator-types", "<<"),
+                ("x >> true", "expr.operator-types", ">>"),
+                ("not x", "expr.not", "not"),
+            ] {
+                let statement = format!("    fix q = {operand}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    var x: u8 = 0\n    if {condition} {branches}\n{statement}\n    return x\n}}\nfix BAD: u8 = 300 + 1"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (rule, 4, statement.find(marker).unwrap() + 1),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn width_operator_bool_errors_point_at_the_operator_on_either_side() {
+    for operator in ["&", "|", "^", "+%", "-%", "*%", "+|", "-|", "*|"] {
+        for ty in ["u8", "i32"] {
+            for (left, right) in [("a", "true"), ("true", "a")] {
+                let statement = format!("    fix q = {left} {operator} {right}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    fix a: {ty} = 1\n{statement}\n    return 0\n}}"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        3,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_boolean_ordering_respects_the_comparison_position() {
+    for operator in ["<", "<=", ">", ">="] {
+        for (left, right, rule, marker) in [
+            ("true", "nope", "expr.operator-types", operator),
+            ("nope", "true", "decl.local-scope", "nope"),
+        ] {
+            let statement = format!("    fix q = {left} {operator} {right}");
+            let source = format!("fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                (rule, 2, statement.find(marker).unwrap() + 1),
+                "{source}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn boolean_equality_with_numeric_operands_is_symmetric() {
+    for expression in ["true == false", "true != false", "true == true == false"] {
+        let source = format!("fn main() -> u8 {{ fix q = {expression}\nreturn 0 }}");
+        assert!(suz::compile(source.as_bytes()).is_ok(), "{source}");
+    }
+    for operand in ["\"x\"", "textbuf \"x\""] {
+        let source = format!("fn main() -> u8 {{\n    fix q = true == {operand}\n    return 0\n}}");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("expr.operator-types", 2, 18),
+            "{source}: {error:?}"
+        );
+    }
+    let source = "fn main() -> u8 {\n    fix q = true == nope\n    return 0\n}";
+    let error = suz::compile(source.as_bytes()).unwrap_err();
+    assert_eq!(
+        (error.rule(), error.line, error.column),
+        ("decl.local-scope", 2, 21)
+    );
+
+    for operator in ["==", "!="] {
+        for ty in ["u8", "i32", "f32", "f64"] {
+            for (left, right) in [("true", "a"), ("a", "true"), ("(true)", "(a)")] {
+                let statement = format!("    fix q = {left} {operator} {right}");
+                let source = format!(
+                    "fn main() -> u8 {{\n    fix a: {ty} = 1\n{statement}\n    return 0\n}}"
+                );
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        3,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+    for operand in ["1", "1.0", "expr { 1 }", "true == true == 1"] {
+        let statement = format!("    fix q = true == {operand}");
+        let source = format!("fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        let column = if operand == "true == true == 1" {
+            statement.rfind("==").unwrap() + 1
+        } else {
+            statement.find("==").unwrap() + 1
+        };
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("expr.operator-types", 2, column),
+            "{source}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn equality_type_mismatches_report_the_operator_for_all_operand_orders() {
+    let declarations = "struct Pt { x: u8 }\nstruct Other { x: u8 }\nenum Mode: u8 { A, B }\nenum OtherMode: u8 { A, B }\n";
+    let values = [
+        "Pt { x: 1 }",
+        "Other { x: 1 }",
+        "Mode.A",
+        "OtherMode.A",
+        "true",
+        "\\a",
+        "\"a\"",
+        "textbuf \"a\"",
+        "1",
+    ];
+    for (i, left) in values.iter().enumerate() {
+        for (j, right) in values.iter().enumerate() {
+            if i == j || (i == 6 && j == 7) || (i == 7 && j == 6) {
+                continue;
+            }
+            for operator in ["==", "!="] {
+                let statement = format!("    fix q = {left} {operator} {right}");
+                let source =
+                    format!("{declarations}fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+                let error = suz::compile(source.as_bytes()).unwrap_err();
+                assert_eq!(
+                    (error.rule(), error.line, error.column),
+                    (
+                        "expr.operator-types",
+                        6,
+                        statement.find(operator).unwrap() + 1
+                    ),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
+    for value in values {
+        let statement = format!("    fix q = {value} == nope");
+        let source = format!("{declarations}fn main() -> u8 {{\n{statement}\n    return 0\n}}");
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(
+            (error.rule(), error.line, error.column),
+            ("decl.local-scope", 6, statement.find("nope").unwrap() + 1),
+            "{source}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn equality_preserves_text_join_and_contextual_c_literals() {
+    let source = br#"
+struct Pt { x: u8 }
+enum Mode: u8 { A, B }
+fn main() -> u8 {
+    fix s: symbol = "a"
+    fix t: text = "a"
+    fix p = Pt { x: 1 }
+    fix m = Mode.A
+    fix c: _int = 1
+    if not (s == t == s) { return 1 }
+    if not (t == s == t) { return 2 }
+    if s != t || t != s { return 3 }
+    if not (p == Pt { x: 1 }) || p != p { return 4 }
+    if m != Mode.A || m == Mode.B { return 5 }
+    if not (c == (1)) || not ((1) == c) { return 6 }
+    if c != 1 || 1 != c || not (-1 < c < 2) { return 7 }
+    return 0
+}
+"#;
+    let directory = TemporaryDirectory::new();
+    let c_file = directory.0.join("equality.c");
+    fs::write(&c_file, suz::compile(source).unwrap()).unwrap();
+    let output = build_and_run_c(&c_file, &directory.0.join("equality"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}

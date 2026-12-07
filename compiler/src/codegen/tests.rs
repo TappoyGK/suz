@@ -46,6 +46,7 @@ fn emitted_float_constants_preserve_ieee_bits() {
             for bits in [bits, bits | (1 << (width - 1))] {
                 let value = expression(
                     &CheckedExpression {
+                        proof: 0,
                         ty: Type::Float(ty),
                         value: Value::Float(bits),
                     },
@@ -81,6 +82,7 @@ fn emitted_float_constants_preserve_ieee_bits() {
 
 fn boolean(value: Value) -> CheckedExpression {
     CheckedExpression {
+        proof: 0,
         ty: Type::Bool,
         value,
     }
@@ -299,6 +301,7 @@ fn comparison_codegen_sequences_and_reuses_operands() {
     {
         let operands = (0..operators.len() + 1)
             .map(|id| CheckedExpression {
+                proof: 0,
                 ty: Type::Integer(IntegerType::I64),
                 value: Value::Local(id),
             })

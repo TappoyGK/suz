@@ -112,6 +112,8 @@ impl Analysis {
                 location,
             } => {
                 let source = self.expr(left, region, arena);
+                self.local_append_requirements
+                    .insert(*location, (source[&vec![]], arena.expect("current arena")));
                 self.append_requirements.push((
                     source[&vec![]],
                     arena.expect("current arena"),
@@ -537,9 +539,15 @@ impl Analysis {
     ) {
         for statement in statements {
             match statement {
-                CheckedStatement::Arena { body, end, .. } => {
+                CheckedStatement::Arena {
+                    body,
+                    end,
+                    location,
+                } => {
                     let locals = self.locals.enter();
                     let inner = self.region(region, *end);
+                    self.regions[inner].start = Some(*location);
+                    self.regions[inner].arena = true;
                     let active_loop = self.active_loop.take();
                     self.statements(body, inner, Some(inner));
                     self.active_loop = active_loop;
@@ -684,6 +692,8 @@ impl Analysis {
                             .push((input.elem_id, self.locals.insert(input.elem_id, elem_cell)));
                     }
                     let iteration = self.region(region, self.regions[region].end);
+                    self.regions[iteration].start = Some(bulk.iteration_location);
+                    self.regions[iteration].expression_iteration = true;
                     let previous_loop = self.active_loop;
                     self.active_loop = previous_loop.or(Some(iteration));
                     for axis in &bulk.axes {
@@ -737,8 +747,12 @@ impl Analysis {
                         self.block(b, region, arena);
                     }
                 }
-                CheckedStatement::Loop { condition, body } => {
-                    self.loop_body(body, condition.as_ref(), region, arena);
+                CheckedStatement::Loop {
+                    location,
+                    condition,
+                    body,
+                } => {
+                    self.loop_body(body, condition.as_ref(), region, arena, *location);
                 }
                 CheckedStatement::For(for_stmt) => {
                     let crate::check::ir::CheckedFor {
@@ -783,7 +797,7 @@ impl Analysis {
                         };
                         self.write(Place::Direct(cell), value, location);
                     }
-                    self.loop_body(body, None, region, arena);
+                    self.loop_body(body, None, region, arena, for_stmt.location);
                     self.locals.leave(locals);
                 }
                 CheckedStatement::Match {

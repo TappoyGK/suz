@@ -241,7 +241,21 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    fn resolve_dependencies(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        let mut names = Vec::new();
+        let mut failures = super::failures::Failures::default();
+        failures.accept(dependencies(expr, &mut names));
+        // 非定数の構文を見つける前に読んだ名前にも、独立した違反があり得る。
+        for (dependency, location) in names {
+            failures.accept(self.resolve(&dependency, location));
+        }
+        failures.finish()
+    }
+
     fn resolve_range(&mut self, id: usize) -> Result<(), Diagnostic> {
+        if let Some(error) = self.bindings.invalid_ranges.get(&id) {
+            return Err(error.clone());
+        }
         if self.resolved_ranges[id] {
             return Ok(());
         }
@@ -251,6 +265,15 @@ impl Resolver<'_> {
                 crate::diagnostic!("const.initializer", "cyclic constant dependency"),
             ));
         }
+        let result = self.range_initializer(id);
+        self.visiting_ranges.remove(&id);
+        if let Err(error) = &result {
+            std::rc::Rc::make_mut(&mut self.bindings.invalid_ranges).insert(id, error.clone());
+        }
+        result
+    }
+
+    fn range_initializer(&mut self, id: usize) -> Result<(), Diagnostic> {
         let decl = self.ranges[id].clone();
         let lo = self.evaluate_range_bound(&decl.start_expr)?;
         let hi_raw = self.evaluate_range_bound(&decl.end_expr)?;
@@ -289,7 +312,6 @@ impl Resolver<'_> {
         let max = hi.to_i128().expect("range max fits in i128");
         self.ranges[id].ty.set_bounds(min, max);
         self.resolved_ranges[id] = true;
-        self.visiting_ranges.remove(&id);
         debug_assert_eq!(std::rc::Rc::strong_count(&self.bindings.ranges), 1);
         std::rc::Rc::make_mut(&mut self.bindings.ranges)[id]
             .ty
@@ -438,11 +460,7 @@ impl Resolver<'_> {
         &mut self,
         expr: &Expression,
     ) -> Result<crate::numeric::Int, Diagnostic> {
-        let mut names = Vec::new();
-        dependencies(expr, &mut names)?;
-        for (dependency, location) in names {
-            self.resolve(&dependency, location)?;
-        }
+        self.resolve_dependencies(expr)?;
         let mut scope = self.bindings.clone();
         scope.constant_initializer = true;
         let checked = super::exact::comparison_value(expr, &scope)?;
@@ -477,6 +495,9 @@ impl Resolver<'_> {
     }
 
     fn resolve(&mut self, name: &str, location: Location) -> Result<(), Diagnostic> {
+        if let Some(error) = self.bindings.invalid_constants.get(name) {
+            return Err(error.clone());
+        }
         if self.bindings.contains_key(name) {
             return Ok(());
         }
@@ -492,7 +513,23 @@ impl Resolver<'_> {
                 crate::diagnostic!("const.initializer", "cyclic constant dependency"),
             ));
         }
-        let value = self.initializer(declaration)?;
+        let value = match self.initializer(declaration) {
+            Ok(value) => value,
+            Err(error) => {
+                self.visiting.remove(name);
+                std::rc::Rc::make_mut(&mut self.bindings.invalid_constants)
+                    .insert(name.to_owned(), error.clone());
+                if let Some(annotation) = declaration.annotation
+                    && let Ok(ty) = self
+                        .bindings
+                        .resolve_type_at(annotation, declaration.location)
+                {
+                    std::rc::Rc::make_mut(&mut self.bindings.unavailable_types)
+                        .insert(name.to_owned(), ty);
+                }
+                return Err(error);
+            }
+        };
         // initializer の一時スコープは戻り時に破棄済み。共有表の全件コピーを起こさない。
         debug_assert_eq!(std::rc::Rc::strong_count(&self.bindings.constants), 1);
         std::rc::Rc::make_mut(&mut self.bindings.constants).insert(
@@ -518,11 +555,7 @@ impl Resolver<'_> {
     ) -> Result<CheckedExpression, Diagnostic> {
         // 選択されない分岐も含めて、すべての依存を解決する。
         // 定数式の文法・型・循環の判定は短絡評価に左右されない。
-        let mut names = Vec::new();
-        dependencies(&declaration.initializer, &mut names)?;
-        for (dependency, location) in names {
-            self.resolve(&dependency, location)?;
-        }
+        self.resolve_dependencies(&declaration.initializer)?;
         if let Some(ty) = declaration.annotation {
             self.resolve_type_ranges(ty, declaration.location)?;
         }
@@ -596,7 +629,8 @@ fn prepare_ranges<'a>(
         }
     }
     for id in 0..ranges.len() {
-        resolver.resolve_range(id)?;
+        // 不正な上下限は未確定のまま残し、利用時には原因の診断を返す。
+        let _ = resolver.resolve_range(id);
     }
     Ok(resolver)
 }
@@ -619,7 +653,9 @@ pub(super) fn resolve(
 ) -> Result<(Scope, Vec<crate::ast::RangeDeclaration>, Vec<Location>), Diagnostic> {
     let mut resolver = prepare_ranges(declarations, enums, ranges, scope)?;
     for declaration in declarations {
-        resolver.resolve(&declaration.name, declaration.location)?;
+        // 失敗した定数は別表に保持し、独立した定数と関数本体の検査を続ける。
+        // 不正な値を定数表へ挿入しないので、その値に依存する判定は行わない。
+        let _ = resolver.resolve(&declaration.name, declaration.location);
     }
     Ok((resolver.bindings, resolver.ranges, resolver.warnings))
 }

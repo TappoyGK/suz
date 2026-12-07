@@ -99,7 +99,7 @@ fn main() -> u8 {
 
 ### text-033 textをsymbolへ暗黙変換しない
 - 主根拠：`[text.from-symbol]`
-- 結果：コンパイルエラー `[type.expected]` 2:30
+- 結果：コンパイルエラー `[type.expected]` 2:25
 
 ```suz
 fn main() -> u8 {

@@ -291,7 +291,9 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
             Statement::Return(value) | Statement::Fail(value) | Statement::Recover(value) => {
                 visit(value, false, in_value)?
             }
-            Statement::Loop { condition, body } => {
+            Statement::Loop {
+                condition, body, ..
+            } => {
                 if let Some(condition) = condition {
                     visit(condition, false, in_value)?;
                 }
@@ -439,7 +441,11 @@ pub(super) fn lower_return_handler(
         let id = *next_id;
         *next_id += 1;
         let value = std::mem::replace(&mut expr.value, Value::Local(id));
-        let mut operation = CheckedExpression { ty: expr.ty, value };
+        let mut operation = CheckedExpression {
+            proof: 0,
+            ty: expr.ty,
+            value,
+        };
         let (handler, slice) = match &mut operation.value {
             Value::ArrayView { handler, .. }
             | Value::Slice { handler, .. }
@@ -495,6 +501,7 @@ pub(super) fn lower_return_handler(
             domains: None,
             arithmetic: false,
             kind: super::exact::ExactKind::Leaf(Box::new(CheckedExpression {
+                proof: 0,
                 ty: crate::ast::Type::Exact,
                 value: Value::Local(id),
             })),
@@ -509,6 +516,7 @@ pub(super) fn lower_return_handler(
             id,
             ty: crate::ast::Type::Exact,
             initializer: Box::new(CheckedExpression {
+                proof: 0,
                 ty: crate::ast::Type::Exact,
                 value: Value::Exact(old),
             }),
@@ -541,6 +549,7 @@ pub(super) fn lower_return_handler(
         let old = std::mem::replace(
             left,
             CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Local(id),
             },
@@ -584,8 +593,8 @@ pub(super) fn lower_return_handler(
 fn contains_break(statements: &[Statement]) -> bool {
     use crate::ast::visit::{self, Visitor};
     struct Breaks(bool);
-    impl Visitor for Breaks {
-        fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    impl<'ast> Visitor<'ast> for Breaks {
+        fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
             match statement {
                 Statement::Break(_) => self.0 = true,
                 // 入れ子のループ内のbreakは、その内側のループに属する。
@@ -594,7 +603,7 @@ fn contains_break(statements: &[Statement]) -> bool {
             }
             visit::walk_statement(self, statement)
         }
-        fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
             if matches!(expr.kind, ExpressionKind::Closure(_)) {
                 return Ok(());
             }
@@ -621,7 +630,9 @@ pub(super) fn stops(statements: &[Statement]) -> bool {
             level: crate::ast::LogLevel::Panic,
             ..
         } => true,
-        Statement::Loop { condition, body } => {
+        Statement::Loop {
+            condition, body, ..
+        } => {
             condition
                 .as_ref()
                 .is_none_or(|e| matches!(e.kind, ExpressionKind::Bool(true)))
@@ -647,8 +658,8 @@ pub(super) fn check_return_shape(function: &crate::ast::Function) -> Result<(), 
         return Ok(());
     }
     struct Returns(bool);
-    impl Visitor for Returns {
-        fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    impl<'ast> Visitor<'ast> for Returns {
+        fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
             self.0 |= matches!(
                 statement,
                 Statement::Return(_)
@@ -660,7 +671,7 @@ pub(super) fn check_return_shape(function: &crate::ast::Function) -> Result<(), 
             );
             visit::walk_statement(self, statement)
         }
-        fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
             if matches!(expr.kind, ExpressionKind::Closure(_)) {
                 return Ok(()); // 内側のreturn・panicは外側の関数の終了条件に数えない。
             }
@@ -705,8 +716,8 @@ pub(super) fn check_return_shape(function: &crate::ast::Function) -> Result<(), 
 pub(super) fn error_arms_escape(arms: &[crate::ast::MatchArm<crate::ast::ErrorArmBody>]) -> bool {
     use crate::ast::visit::{self, Visitor};
     struct Jumps(bool);
-    impl Visitor for Jumps {
-        fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
+    impl<'ast> Visitor<'ast> for Jumps {
+        fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
             self.0 |= matches!(
                 statement,
                 Statement::Return(_)
@@ -716,7 +727,7 @@ pub(super) fn error_arms_escape(arms: &[crate::ast::MatchArm<crate::ast::ErrorAr
             );
             visit::walk_statement(self, statement)
         }
-        fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
             if matches!(expr.kind, ExpressionKind::Closure(_)) {
                 return Ok(());
             }

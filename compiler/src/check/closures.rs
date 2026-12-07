@@ -86,6 +86,7 @@ pub(super) fn check(
         }
         captures.push(CheckedCapture {
             value: binding.constant.clone().unwrap_or(CheckedExpression {
+                proof: 0,
                 ty: binding.ty,
                 value: Value::Local(binding.id),
             }),
@@ -119,6 +120,7 @@ pub(super) fn check(
         }
     }
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Function(shape),
         value: Value::Closure(Box::new(CheckedClosure { function, captures })),
     })
@@ -137,8 +139,8 @@ fn referenced_outer_names(
         outer: &'a Scope,
         names: BTreeSet<String>,
     }
-    impl Visitor for Names<'_> {
-        fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+    impl<'ast> Visitor<'ast> for Names<'_> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
             if let ExpressionKind::Name(name) | ExpressionKind::Call { name, .. } = &expr.kind
                 && (self.outer.locals.contains_key(name)
                     || self.outer.bulk_scope.borrow().locals.contains_key(name)

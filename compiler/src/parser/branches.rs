@@ -142,7 +142,6 @@ impl Parser<'_, '_> {
                 self.cursor += 1;
                 crate::ast::MatchPattern::Wildcard
             } else {
-                self.constant_expression = true;
                 let start = self.expression();
                 let pattern = match start {
                     Ok(start) if matches!(self.token().kind, Kind::Symbol("..=" | "..<")) => {
@@ -158,7 +157,6 @@ impl Parser<'_, '_> {
                     Ok(start) => Ok(crate::ast::MatchPattern::Value(start)),
                     Err(err) => Err(err),
                 };
-                self.constant_expression = false;
                 pattern?
             };
             self.expect(FixedToken::Symbol("=>"))?;

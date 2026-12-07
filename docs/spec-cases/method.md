@@ -490,7 +490,7 @@ fn main() -> u8 {
 
 ### method-029 <の定義から<=を補わない
 - 主根拠：`[operator.independent]`
-- 結果：コンパイルエラー `[operator.overload]` 5:13
+- 結果：コンパイルエラー `[operator.overload]` 5:15
 
 ```suz
 struct Vec2 { x: f32, y: f32 }
@@ -504,7 +504,7 @@ fn main() -> u8 {
 
 ### method-030 <の定義から>を補わない
 - 主根拠：`[operator.independent]`
-- 結果：コンパイルエラー `[operator.overload]` 5:13
+- 結果：コンパイルエラー `[operator.overload]` 5:15
 
 ```suz
 struct Vec2 { x: f32, y: f32 }

@@ -191,7 +191,7 @@ fn cli_reports_only_enabled_suppressed_warnings_with_reasons() {
             (vec!["--warn-unhandled-arithmetic"], ""),
             (
                 vec!["--warn-unhandled-arithmetic", "--log-allow"],
-                "input.suz:2:14: allowed: integer arithmetic has no 'or' handler [diagnostic.arithmetic] small\n",
+                "input.suz:2:14: allowed: integer arithmetic has no 'or' handler [diagnostic.arithmetic] small\n  |\n2 |     return 1 + 2 allow [diagnostic.arithmetic: small]\n  |              ^\n",
             ),
         ] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_suz"));

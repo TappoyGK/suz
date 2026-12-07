@@ -47,10 +47,10 @@ pub(in crate::check) fn check(
         ));
     }
     if target.ty.is_readonly_array() {
-        return Err(bulk.location.error(
+        return Err(bulk.access_location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
-                "array.write",
+                "array.readonly",
                 "cannot write through a readonly array reference"
             ),
         ));
@@ -155,7 +155,7 @@ pub(in crate::check) fn check(
         let id = *lowerer.context.next_id;
         *lowerer.context.next_id += 1;
         let name = format!("$bulk_out_elem_{id}");
-        lowerer.context.bindings.locals.insert(
+        lowerer.context.bindings.insert_local(
             name.clone(),
             Binding::local(id, out_elem_ty, false, false, bulk.location),
         );
@@ -226,7 +226,7 @@ pub(in crate::check) fn check(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_shared();
+        .change_at(bulk.location, |facts| facts.forget_shared());
     context
         .output
         .push(CheckedStatement::ArrayBulkWrite(Box::new(
@@ -265,13 +265,16 @@ pub(in crate::check) fn is_mask_expr(expr: &Expression, scope: &Scope) -> bool {
 
 /// マスク付き一括書き込み（`out#[条件] = 式`、`out#[条件] += 式`）を検査する。
 pub(in crate::check) fn check_mask(
-    base: &Expression,
+    access: &Expression,
     mask_expr: &Expression,
     value: &Expression,
     operator: Option<AssignmentOperator>,
     location: Location,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
+    let ExpressionKind::Slice { target: base, .. } = &access.kind else {
+        unreachable!()
+    };
     if matches!(operator, Some(AssignmentOperator::Append)) {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -314,10 +317,10 @@ pub(in crate::check) fn check_mask(
         ));
     }
     if target.ty.is_readonly_array() {
-        return Err(location.error(
+        return Err(access.location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
-                "array.write",
+                "array.readonly",
                 "cannot write through a readonly array reference"
             ),
         ));
@@ -377,7 +380,7 @@ pub(in crate::check) fn check_mask(
         let id = *lowerer.context.next_id;
         *lowerer.context.next_id += 1;
         let name = format!("$bulk_out_elem_{id}");
-        lowerer.context.bindings.locals.insert(
+        lowerer.context.bindings.insert_local(
             name.clone(),
             Binding::local(id, out_elem_ty, false, false, location),
         );
@@ -440,7 +443,7 @@ pub(in crate::check) fn check_mask(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_shared();
+        .change_at(location, |facts| facts.forget_shared());
     context
         .output
         .push(CheckedStatement::ArrayBulkWrite(Box::new(
@@ -472,7 +475,7 @@ struct Lowerer<'a, 'b> {
 impl Lowerer<'_, '_> {
     fn cleanup(&mut self) {
         for name in self.temp_names.drain(..) {
-            self.context.bindings.locals.remove(&name);
+            self.context.bindings.remove_local(&name);
         }
     }
 
@@ -738,7 +741,7 @@ impl Lowerer<'_, '_> {
         let elem_id = *self.context.next_id;
         *self.context.next_id += 1;
         let name = format!("$bulk_elem_{elem_id}");
-        self.context.bindings.locals.insert(
+        self.context.bindings.insert_local(
             name.clone(),
             Binding::local(elem_id, elem_ty, false, false, expr.location),
         );
@@ -773,7 +776,7 @@ impl Lowerer<'_, '_> {
         let local_id = *self.context.next_id;
         *self.context.next_id += 1;
         let name = format!("$bulk_scalar_{local_id}");
-        self.context.bindings.locals.insert(
+        self.context.bindings.insert_local(
             name.clone(),
             Binding::local(local_id, checked.ty, false, false, expr.location),
         );

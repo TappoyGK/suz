@@ -508,6 +508,7 @@ pub(super) fn constant_bool_raw(expr: &CheckedExpression) -> Option<bool> {
                     }
                 } else {
                     match left.ty {
+                        Type::Unresolved => unreachable!("unresolved type escaped parsing"),
                         Type::StaticFunction(_) | Type::Function(_) => return None,
                         Type::ArrayRef { .. }
                         | Type::Array(_)
@@ -595,6 +596,7 @@ fn equal_structs(left: &CheckedExpression, right: &CheckedExpression) -> Option<
     for (index, left) in left {
         let right = &right.iter().find(|(id, _)| id == index)?.1;
         let equal = constant_bool_raw(&CheckedExpression {
+            proof: 0,
             ty: Type::Bool,
             value: Value::Comparison {
                 locations: Vec::new(),
@@ -723,6 +725,7 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
                 origins[0] = (*location, 0);
             }
             lengths[0] = CheckedExpression {
+                proof: 0,
                 ty: Type::Integer(IntegerType::Len),
                 value: Value::Integer {
                     value: last - first,
@@ -737,6 +740,7 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
             constant_counts.push(count);
         }
         return Some(ArrayStep::Value(CheckedExpression {
+            proof: 0,
             ty: expr.ty,
             value: Value::Array {
                 metadata: Box::new(super::super::ir::ArrayMetadata {

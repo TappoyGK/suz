@@ -456,6 +456,9 @@ fn root_references_do_not_outlive_an_independent_destination_region() {
         .regions
         .push(crate::check::arena::lifetimes::Region {
             parent: None,
+            start: None,
+            arena: false,
+            expression_iteration: false,
             end: HERE,
         });
     let destination = analysis.cell(1, HERE, Type::Bool.pointer());

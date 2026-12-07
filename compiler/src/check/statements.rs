@@ -14,6 +14,8 @@ use crate::{
     ast::{Location, Statement, Type},
 };
 
+mod recovery;
+
 #[derive(Clone)]
 pub(super) struct Binding {
     pub(super) constant: Option<CheckedExpression>,
@@ -68,7 +70,14 @@ pub(super) fn block_with_bindings(
     loop_depth: usize,
     mut declared: Vec<String>,
 ) -> Result<Vec<CheckedStatement>, Diagnostic> {
-    let statements = check_statements(input, bindings, next_id, loop_depth, &mut declared)?;
+    let statements = match check_statements(input, bindings, next_id, loop_depth, &mut declared) {
+        Ok(statements) => statements,
+        Err(error) => {
+            return Err(recovery::independent_unused(
+                input, bindings, &declared, error,
+            ));
+        }
+    };
     finish_scope(bindings, declared)?;
     Ok(statements)
 }
@@ -89,9 +98,15 @@ pub(super) fn check_statements(
     };
     let saved_loop = context.bindings.loop_depth;
     context.bindings.loop_depth = loop_depth;
-    let result = input
-        .iter()
-        .try_for_each(|statement| check_statement(statement, &mut context));
+    let result = if context.bindings.invalid_constants.is_empty()
+        && context.bindings.invalid_ranges.is_empty()
+    {
+        input
+            .iter()
+            .try_for_each(|statement| check_statement(statement, &mut context))
+    } else {
+        recovery::check(input, &mut context)
+    };
     context.bindings.loop_depth = saved_loop;
     result?;
     Ok(context.output)
@@ -106,6 +121,28 @@ pub(super) struct StatementContext<'a> {
 }
 
 fn check_statement(
+    statement: &Statement,
+    context: &mut StatementContext<'_>,
+) -> Result<(), Diagnostic> {
+    let first = context.bindings.array_bounds.values.next_value.get();
+    check_statement_inner(statement, context)?;
+    let last = context.bindings.array_bounds.values.next_value.get();
+    let mut facts = context.bindings.array_bounds.facts.borrow_mut();
+    // 文の結果を束縛へ移した後は評価用の仮名を消す。外側の式が取得済みの値は残す。
+    for value in (first..last).rev() {
+        facts.forget_value(usize::MAX - 1 - value);
+        context
+            .bindings
+            .array_bounds
+            .values
+            .fallback_paths
+            .borrow_mut()
+            .remove(&(usize::MAX - 1 - value));
+    }
+    Ok(())
+}
+
+fn check_statement_inner(
     statement: &Statement,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
@@ -225,7 +262,7 @@ fn check_statement(
                 super::arrays::facts::Facts::join_all(&exits);
             context.output.push(CheckedStatement::Match {
                 id,
-                target,
+                target: Box::new(target),
                 arms: checked,
                 pattern_warnings: patterns.warnings,
             });
@@ -235,7 +272,11 @@ fn check_statement(
             check_for(statement, context)?;
         }
 
-        Statement::Loop { condition, body } => {
+        Statement::Loop {
+            location,
+            condition,
+            body,
+        } => {
             context.bindings.program_loops_used.set(true);
             super::arrays::bounds::forget_loop_writes(body, condition.as_ref(), context.bindings);
             context
@@ -279,9 +320,11 @@ fn check_statement(
             }
             *context.bindings.array_bounds.facts.borrow_mut() =
                 super::arrays::facts::Facts::join_all(&breaks);
-            context
-                .output
-                .push(CheckedStatement::Loop { condition, body });
+            context.output.push(CheckedStatement::Loop {
+                location: *location,
+                condition,
+                body,
+            });
         }
         Statement::Break(location) | Statement::Continue(location) => {
             if context.loop_depth == 0 {
@@ -404,6 +447,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         target,
         reverse,
         body,
+        ..
     } = for_stmt.as_ref();
 
     let (checked_target, index_type, variable_type) = match target {
@@ -568,7 +612,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         if let (Some((index_name, index_location)), Some(idx_ty)) = (index, index_type) {
             let index_id = *context.next_id;
             *context.next_id += 1;
-            context.bindings.locals.insert(
+            context.bindings.insert_local(
                 index_name.clone(),
                 Binding::local(index_id, idx_ty, false, true, *index_location),
             );
@@ -579,7 +623,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         };
     let id = *context.next_id;
     *context.next_id += 1;
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, variable_type, false, true, *location),
     );
@@ -677,6 +721,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
     context
         .output
         .push(CheckedStatement::For(Box::new(super::ir::CheckedFor {
+            location: for_stmt.loop_location,
             index: checked_index,
             id,
             variable_type,
@@ -768,11 +813,14 @@ fn check_binding(
     *context.next_id += 1;
     context.declared.push(name.clone());
     let ty = initializer.ty;
-    context.bindings.locals.insert(
+    context.bindings.insert_local(
         name.clone(),
         Binding::local(id, ty, *mutable, false, *location),
     );
     super::arrays::bounds::register(id, ty, *mutable, dimensions_known, context.bindings);
+    if !*mutable {
+        super::value_facts::shapes::bind(id, &[], &initializer, *location, context.bindings);
+    }
     super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);
@@ -812,6 +860,11 @@ fn check_assign(
         unreachable!("matching statement handler")
     };
 
+    if let Some(error) = context.bindings.invalid_constants.get(name)
+        && !context.bindings.contains_key(name)
+    {
+        return Err(error.clone());
+    }
     let binding = context.bindings.get(name).ok_or_else(|| {
         location.error(
             ErrorKind::InvalidSource,
@@ -858,7 +911,7 @@ fn check_assign(
     } else {
         super::expression::coerced(value, Some(ty), context.bindings)?
     };
-    let assign_rhs = (!*compound && indices.is_empty() && ty.is_integer())
+    let assign_rhs = (indices.is_empty() && ty.is_integer())
         .then(|| super::arrays::bounds::affine(&value, context.bindings))
         .flatten();
     lower_return_handler(&mut value, &mut context.output, context.next_id, *location);
@@ -868,8 +921,10 @@ fn check_assign(
         .array_bounds
         .facts
         .borrow_mut()
-        .forget_path(id, &indices);
-    super::arrays::bounds::record_binding_equality(id, assign_rhs, *location, context.bindings);
+        .change_at(*location, |facts| {
+            facts.forget_path(id, &indices);
+            super::arrays::bounds::record_binding_equality_into(id, assign_rhs, *location, facts);
+        });
     context.output.push(CheckedStatement::Assign {
         root_type: binding.ty,
         location: *location,
@@ -886,7 +941,7 @@ pub(super) fn finish_scope(bindings: &mut Scope, declared: Vec<String>) -> Resul
     let mut removed = Vec::with_capacity(declared.len());
     let mut first_unused = None;
     for name in declared {
-        let binding = bindings.locals.remove(&name).unwrap();
+        let binding = bindings.remove_local(&name).unwrap();
         if binding.mutable && !binding.assigned.get() && first_unused.is_none() {
             first_unused = Some(binding.location.error(
                 ErrorKind::InvalidSource,

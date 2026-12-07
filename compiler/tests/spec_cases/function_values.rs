@@ -385,8 +385,13 @@ fn function_values_distinguish_declarations_from_misplaced_fn_marks() {
         assert!(error.to_string().contains("[fn.value-mark]"), "{error}");
     }
     for binding in ["fix f = fn pick", "fix f = 1", "var f = fn pick"] {
+        let assignment = if binding.starts_with("var ") {
+            "f = fn pick\n"
+        } else {
+            ""
+        };
         let source = format!(
-            "fn pick(n: i32) -> i32 {{ return n }}\nfn main() -> u8 {{\n{binding}\nfix g = fn f\nreturn 0\n}}"
+            "fn pick(n: i32) -> i32 {{ return n }}\nfn main() -> u8 {{\n{binding}\nfix g = fn f\n{assignment}return 0\n}}"
         );
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert_eq!(
@@ -420,22 +425,28 @@ fn function_values_show_the_required_and_actual_types() {
 }
 
 #[test]
-fn function_values_report_duplicate_type_names_at_the_existing_collector_site() {
-    // 異種の型名の重複は、既存の列挙型→構造体の収集順と同じ位置で報告する。
-    for (first, second, line, column) in [
-        ("struct Same { value: i32 }", "enum Same: u8 { One }", 1, 8),
-        ("enum Same: u8 { One }", "struct Same { value: i32 }", 2, 8),
-        ("struct Same { value: i32 }", "fnshape Same() -> void", 1, 8),
-        ("fnshape Same() -> void", "struct Same { value: i32 }", 2, 8),
-        ("enum Same: u8 { One }", "fnshape Same() -> void", 2, 9),
-        ("fnshape Same() -> void", "enum Same: u8 { One }", 1, 9),
-        ("fnshape Same() -> void", "fnshape Same(i32) -> void", 2, 9),
+fn duplicate_type_names_report_the_later_name_and_relate_the_first() {
+    // 宣言の種類や収集順によらず、後の名前を主位置とする。
+    for (first, second, first_column, column) in [
+        ("struct Same { value: i32 }", "enum Same: u8 { One }", 8, 6),
+        ("enum Same: u8 { One }", "struct Same { value: i32 }", 6, 8),
+        ("struct Same { value: i32 }", "fnshape Same() -> void", 8, 9),
+        ("fnshape Same() -> void", "struct Same { value: i32 }", 9, 8),
+        ("enum Same: u8 { One }", "fnshape Same() -> void", 6, 9),
+        ("fnshape Same() -> void", "enum Same: u8 { One }", 9, 6),
+        ("fnshape Same() -> void", "fnshape Same(i32) -> void", 9, 9),
     ] {
         let source = format!("{first}\n{second}\nfn main() -> u8 {{ return 0 }}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert_eq!(
-            error.to_string(),
-            format!("{line}:{column}: duplicate type name [decl.duplicate]")
+            (error.rule(), error.line, error.column),
+            ("decl.duplicate", 2, column)
+        );
+        assert_eq!(error.related.len(), 1);
+        let first = &error.related[0];
+        assert_eq!(
+            (first.rule(), first.line, first.column),
+            ("decl.duplicate", 1, first_column)
         );
     }
 }

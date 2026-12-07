@@ -46,8 +46,8 @@ impl AxisInitLowerer<'_, '_> {
             axes: &'a HashMap<String, usize>,
             found: bool,
         }
-        impl Visitor for Finder<'_> {
-            fn expression(&mut self, expr: &Expression) -> Result<(), Diagnostic> {
+        impl<'ast> Visitor<'ast> for Finder<'_> {
+            fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
                 if self.found {
                     return Ok(());
                 }
@@ -130,7 +130,7 @@ impl AxisInitLowerer<'_, '_> {
             if let Some(axis_index) = self.bare_axis(idx) {
                 let length_proven = if let Some(existing_dim) = self.axis_dims[axis_index] {
                     if in_dims[dim] != existing_dim {
-                        return Err(idx.location.error(
+                        return Err(idx.start_location().error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "array.enum-index",
@@ -174,7 +174,7 @@ impl AxisInitLowerer<'_, '_> {
                         self.scope,
                     )
                 {
-                    return Err(idx.location.error(
+                    return Err(idx.start_location().error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "array.constant-index",
@@ -184,7 +184,9 @@ impl AxisInitLowerer<'_, '_> {
                 }
                 let step_proof =
                     bounds::index(&checked_target, &checked_idx, dim, false, self.scope);
-                let bounds_proven = step_proof.is_some();
+                // 空の要素環境は、反復前に実行する固定添字の検査を消す根拠にしない。
+                let bounds_proven =
+                    step_proof.is_some() && !self.scope.array_bounds.facts.borrow().infeasible();
                 if bounds_proven {
                     bounds::narrow(&mut checked_idx, self.scope);
                 }
@@ -332,7 +334,7 @@ impl AxisInitLowerer<'_, '_> {
                     if self.bare_axis(idx).is_some() {
                         axis_count += 1;
                     } else if self.uses_any_axis(idx) {
-                        return Err(idx.location.error(
+                        return Err(idx.start_location().error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "array.index",
@@ -406,7 +408,7 @@ impl AxisInitLowerer<'_, '_> {
                             .and_then(Type::array_id)
                             .is_some();
                         if is_array {
-                            return Err(idx.location.error(
+                            return Err(idx.start_location().error(
                                 ErrorKind::InvalidSource,
                                 crate::diagnostic!(
                                     "array.index",

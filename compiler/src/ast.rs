@@ -238,6 +238,7 @@ pub(crate) enum ForTarget {
 /// `for`・`rev` 文。`Statement` 全体のサイズを抑えるため `Box` で保持する。
 #[derive(Clone)]
 pub(crate) struct ForStatement {
+    pub loop_location: Location,
     pub index: Option<(String, Location)>,
     pub name: String,
     pub location: Location,
@@ -284,6 +285,7 @@ pub(crate) enum Statement {
     },
     For(Box<ForStatement>),
     Loop {
+        location: Location,
         condition: Option<Expression>,
         body: Vec<Statement>,
     },
@@ -319,6 +321,7 @@ pub(crate) enum Statement {
 /// 1次元配列への一括書き込み文（`out#[] = 式`、`out#[s:e] = 式`、複合代入）。
 #[derive(Clone)]
 pub(crate) struct ArrayBulkWrite {
+    pub access_location: Location,
     pub target: Expression,
     pub selector: BulkSelector,
     pub value: Expression,
@@ -374,6 +377,37 @@ pub(crate) struct Expression {
     pub location: Location,
     /// 構文上の高さ。後置・左結合の演算を追加する前の上限検査に使う。
     pub height: usize,
+}
+
+impl Expression {
+    /// 式全体への要求は、演算子や後置構文の位置ではなく式の先頭を指す。
+    /// 左結合の長い式でも呼び出しスタックを増やさない。
+    pub fn start_location(&self) -> Location {
+        let mut expression = self;
+        loop {
+            expression = match &expression.kind {
+                ExpressionKind::Binary { left, .. }
+                | ExpressionKind::Logical { left, .. }
+                | ExpressionKind::TextAppend { left, .. } => left,
+                ExpressionKind::Comparison { operands, .. } => {
+                    let Some(first) = operands.first() else {
+                        return expression.location;
+                    };
+                    first
+                }
+                ExpressionKind::MethodCall { target, .. }
+                | ExpressionKind::Receiver { target, .. }
+                | ExpressionKind::Invoke { target, .. }
+                | ExpressionKind::Slice { target, .. }
+                | ExpressionKind::MultiIndex { target, .. }
+                | ExpressionKind::With { target, .. }
+                | ExpressionKind::Field { target, .. } => target,
+                ExpressionKind::ArithmeticHandler { operand, .. }
+                | ExpressionKind::Cast { operand, .. } => operand,
+                _ => return expression.location,
+            };
+        }
+    }
 }
 
 /// 文字列テンプレートの文字列部分、または補間する値。

@@ -75,6 +75,7 @@ pub(super) fn value(
             && signature.errors == required.errors
         {
             return Ok(CheckedExpression {
+                proof: 0,
                 ty: Type::StaticFunction(id),
                 value: Value::Function {
                     id: signature.id,
@@ -185,6 +186,7 @@ pub(super) fn value(
         signature.id
     };
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Function {
             id,
@@ -202,14 +204,14 @@ pub(super) fn invoke(
 ) -> Result<CheckedExpression, Diagnostic> {
     let target = call_target(target, scope)?;
     let (Type::StaticFunction(id) | Type::Function(id)) = target.ty else {
-        return Err(expr.location.error(
+        return Err(expr.start_location().error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("fn.value-call", "call target must be a function value"),
         ));
     };
     let signature = scope.function_types.borrow()[id].clone();
     if arguments.len() != signature.parameters.len() {
-        return Err(expr.location.error(
+        return Err(expr.start_location().error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "fn.call",
@@ -224,6 +226,7 @@ pub(super) fn invoke(
         .collect::<Result<_, _>>()?;
     let result = super::errors::finish(
         CheckedExpression {
+            proof: 0,
             ty: signature.result,
             value: Value::Invoke {
                 location: expr.location,
@@ -236,7 +239,7 @@ pub(super) fn invoke(
         expr,
         scope,
     )?;
-    super::arrays::bounds::forget_call(scope);
+    super::arrays::bounds::forget_call(scope, expr.location);
     Ok(result)
 }
 
@@ -301,12 +304,14 @@ pub(super) fn argument(
             ));
         }
         return Ok(CheckedExpression {
+            proof: 0,
             ty: required,
             value: Value::Local(binding.id),
         });
     }
     let value = expression::coerced(expr, Some(Type::StaticFunction(id)), scope)?;
     Ok(CheckedExpression {
+        proof: 0,
         ty: required,
         value: Value::FunctionBorrow(Box::new(value)),
     })
@@ -322,6 +327,7 @@ fn call_target(expr: &Expression, scope: &Scope) -> Result<CheckedExpression, Di
         {
             let binding = scope.get(name).unwrap();
             Ok(CheckedExpression {
+                proof: 0,
                 ty: binding.ty,
                 value: Value::Local(binding.id),
             })

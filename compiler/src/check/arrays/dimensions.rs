@@ -23,9 +23,11 @@ pub(in crate::check) fn bind(
 ) -> Result<(), Diagnostic> {
     for dimension in names {
         let length = CheckedExpression {
+            proof: 0,
             ty: Type::Integer(IntegerType::Len),
             value: Value::ArrayLength {
                 target: Box::new(CheckedExpression {
+                    proof: 0,
                     ty,
                     value: Value::Local(array),
                 }),
@@ -40,10 +42,12 @@ pub(in crate::check) fn bind(
             let canonical = scope.array_bounds.names[&id];
             scope.array_bounds.arrays.get_mut(&array).unwrap()[dimension.index] = Some(canonical);
             output.push(CheckedStatement::Expression(CheckedExpression {
+                proof: 0,
                 ty: Type::Void,
                 value: Value::ArrayDimensionGuard {
                     name: dimension.name.clone(),
                     left: Box::new(CheckedExpression {
+                        proof: 0,
                         ty: length.ty,
                         value: Value::Local(id),
                     }),
@@ -69,7 +73,7 @@ pub(in crate::check) fn bind(
         let id = *next_id;
         scope.array_bounds.names.insert(id, fact);
         *next_id += 1;
-        scope.locals.insert(
+        scope.insert_local(
             dimension.name.clone(),
             Binding::local(id, length.ty, false, false, dimension.location),
         );

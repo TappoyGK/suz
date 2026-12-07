@@ -7,7 +7,7 @@ use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{EnumDeclaration, IntegerType, RangeDeclaration, RangeType},
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 
 impl Parser<'_, '_> {
@@ -21,7 +21,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("src.ident", "expected a range type name"),
             ));
         };
-        super::names::check(super::names::Shape::Type, name, location)?;
+        self.check_name(super::names::Shape::Type, name, location);
         let name = name.to_owned();
         self.cursor += 1;
         if self.token().kind != Kind::Symbol(":") {
@@ -41,13 +41,18 @@ impl Parser<'_, '_> {
             _ => None,
         }
         .ok_or_else(|| {
-            self.error(
+            let error = self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "range.decl",
                     "range base must be a fixed-width integer type"
                 ),
-            )
+            );
+            if matches!(self.token().kind, Kind::TypeName(_) | Kind::Ident(_)) {
+                self.declaration_abort(error)
+            } else {
+                error
+            }
         })?;
         self.cursor += 1;
         if self.token().kind != Kind::Symbol("=") {
@@ -57,14 +62,12 @@ impl Parser<'_, '_> {
             ));
         }
         self.cursor += 1;
-        self.constant_expression = true;
         let start_expr = self.expression()?;
         let range_location = self.location();
         let inclusive = match self.token().kind {
             Kind::Symbol("..=") => true,
             Kind::Symbol("..<") => false,
             _ => {
-                self.constant_expression = false;
                 return Err(self.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
@@ -79,7 +82,6 @@ impl Parser<'_, '_> {
             self.token().kind,
             Kind::End | Kind::Newline | Kind::BlankLine
         ) {
-            self.constant_expression = false;
             return Err(range_location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
@@ -89,7 +91,6 @@ impl Parser<'_, '_> {
             ));
         }
         let end_expr = self.expression()?;
-        self.constant_expression = false;
         Ok(RangeDeclaration {
             name,
             location,
@@ -106,11 +107,13 @@ impl Parser<'_, '_> {
 
 // 後方の宣言も参照できるよう、構造体・関数・型注釈を解析する前に値域制限型を登録する。
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
+    failures: super::ParseFailures,
 ) -> Result<(Vec<RangeDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
+        failures,
         applications: Default::default(),
         type_parameters: Vec::new(),
         pending_needs: Vec::new(),
@@ -120,6 +123,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums,
         enum_names: enum_names.clone(),
         ranges: &[],
@@ -130,8 +135,8 @@ pub(super) fn collect(
         fnshape_names: Default::default(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
+        statement_start: None,
         depth: 0,
         limit_location: None,
     };
@@ -139,16 +144,18 @@ pub(super) fn collect(
     let mut range_names = std::collections::BTreeMap::new();
     let mut depth = 0usize;
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && p.token().kind == Kind::Keyword("range") {
-            let declaration = p.range_declaration(ranges.len())?;
-            if enum_names.contains_key(&declaration.name)
-                || range_names.contains_key(&declaration.name)
-            {
-                return Err(declaration.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate type name"),
-                ));
-            }
+            let start = p.cursor;
+            let declaration = match p.range_declaration(ranges.len()) {
+                Ok(declaration) => declaration,
+                Err(error) => {
+                    p.recover_type_declaration(start, error)?;
+                    continue;
+                }
+            };
             range_names.insert(declaration.name.clone(), ranges.len());
             ranges.push(declaration);
             continue;

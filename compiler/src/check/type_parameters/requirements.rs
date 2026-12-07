@@ -164,6 +164,7 @@ fn invoke(
     // この値がC生成へ届いたり、組み込み算術へ呼び出し境界を追加したりすることはない。
     crate::check::errors::finish(
         CheckedExpression {
+            proof: 0,
             ty: scope.resolve_type_at(need.result, expr.location)?,
             value: Value::Call {
                 id: usize::MAX,
@@ -270,6 +271,7 @@ pub(in crate::check) fn operation(
                 values.push(expression::expression(operand, None, scope)?);
             }
             Ok(Some(CheckedExpression {
+                proof: 0,
                 ty: Type::Bool,
                 value: Value::Comparison {
                     locations: locations.clone(),
@@ -429,7 +431,7 @@ pub(super) fn satisfy(
     };
     let mut argument = |index: usize, ty: Type| {
         let name = format!("$requirement{index}");
-        context.locals.insert(
+        context.insert_local(
             name.clone(),
             crate::check::statements::Binding::local(index, ty, true, false, location),
         );

@@ -161,9 +161,10 @@ fn validate_exact(exact: &Exact, location: Location, scope: &Scope) -> Result<()
                     | BinaryOperator::Remainder
                     | BinaryOperator::EuclideanRemainder
             ) {
-                let nonzero = right
-                    .range
-                    .is_some_and(|r| r.min > Int::from_i128(0) || r.max < Int::from_i128(0))
+                let nonzero = right.proven_nonzero
+                    || right
+                        .range
+                        .is_some_and(|r| r.min > Int::from_i128(0) || r.max < Int::from_i128(0))
                     || exact_leaf_nonzero(right, scope);
                 if !nonzero {
                     return Err(expr_error(
@@ -275,6 +276,18 @@ fn validate_checked(
             }
             Ok(())
         }
+        Value::ArrayView {
+            target,
+            start: Some(index),
+            end: None,
+            index: true,
+            proven: true,
+            handler: None,
+            ..
+        } if matches!(index.ty, Type::Enum(_)) => {
+            validate_checked(target, location, scope)?;
+            validate_checked(index, location, scope)
+        }
         _ => Err(expr_error(
             location,
             "calls, operator methods, and fallible operations are not allowed in contract expressions",
@@ -307,8 +320,8 @@ pub(in crate::check) fn validate_and_assume(
     // 2. @ensures を @expects 成立済みスコープ（+ return 束縛）で検証する。
     let mut ensures_scope = scope.clone();
     if scope.result != Type::Void {
-        let return_id = usize::MAX - 1;
-        ensures_scope.locals.insert(
+        let return_id = super::super::value_facts::fresh(&ensures_scope);
+        ensures_scope.insert_local(
             "return".into(),
             Binding {
                 constant: None,

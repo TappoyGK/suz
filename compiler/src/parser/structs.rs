@@ -10,7 +10,7 @@ use crate::{
         EnumDeclaration, Expression, ExpressionKind, FieldInitializer, StructDeclaration,
         StructField, Type,
     },
-    lexer::{Kind, Token},
+    lexer::Kind,
 };
 use std::collections::BTreeSet;
 
@@ -40,7 +40,12 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         self.check_height(target.height, location)?;
         let previous_limit = self.limit_location.replace(location);
-        let fields = self.delimited_list("{", "}", Self::with_field_initializer);
+        let fields = self.delimited_list(
+            "{",
+            "}",
+            super::diagnostic_help::Start::Name,
+            Self::with_field_initializer,
+        );
         self.limit_location = previous_limit;
         let fields = fields?;
         if fields.is_empty() {
@@ -99,7 +104,7 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("struct.field", "expected a field name"),
             ));
         };
-        super::names::check(super::names::Shape::Value, name, location)?;
+        self.check_name(super::names::Shape::Value, name, location);
         let name = name.to_owned();
         self.cursor += 1;
         if self.token().kind != Kind::Symbol(":") {
@@ -111,7 +116,7 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         let ty = self.stored_type()?;
         if ty == Type::Void {
-            return Err(location.error(
+            self.failures.record(location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.void", "field type cannot be void"),
             ));
@@ -145,7 +150,7 @@ impl Parser<'_, '_> {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
-    tokens: &[Token<'_>],
+    tokens: &crate::lexer::source::Lexed<'_>,
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     ranges: &[crate::ast::RangeDeclaration],
@@ -154,8 +159,10 @@ pub(super) fn collect(
     fnshape_names: &super::NameIndex,
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
+    failures: super::ParseFailures,
 ) -> Result<(Vec<StructDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
+        failures,
         need_groups,
         applications,
         type_parameters: Vec::new(),
@@ -165,6 +172,8 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         allows: Vec::new(),
         tokens,
+        fragments: &tokens.fragments,
+        templates: &tokens.templates,
         enums,
         enum_names: enum_names.clone(),
         ranges,
@@ -175,8 +184,8 @@ pub(super) fn collect(
         fnshape_names: fnshape_names.clone(),
         restricted_condition: false,
         cursor: 0,
-        constant_expression: false,
         in_value: false,
+        statement_start: None,
         depth: 0,
         limit_location: None,
     };
@@ -187,6 +196,9 @@ pub(super) fn collect(
     let mut external_header = None;
     let mut c_names = BTreeSet::new();
     while p.token().kind != Kind::End {
+        if p.skip_rejected_declaration() {
+            continue;
+        }
         if depth == 0 && p.token().kind == Kind::Symbol("@") {
             p.collect_need()?;
             continue;
@@ -226,109 +238,109 @@ pub(super) fn collect(
             && p.token().kind == Kind::Keyword("struct")
         {
             let start = p.cursor;
-            p.cursor += 1;
-            let location = p.location();
-            let external = if let Some(header) = &external_header {
-                let c_name = match p.token().kind {
-                    Kind::Ident(name) | Kind::Keyword(name) | Kind::TypeName(name) => {
-                        name.to_owned()
-                    }
-                    _ => {
-                        return Err(p.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("ffi.struct", "expected a C struct tag"),
-                        ));
-                    }
-                };
-                if c_name.starts_with("suz_") {
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!("ffi.name", "C names starting with suz_ are reserved"),
-                    ));
-                }
-                if !c_names.insert(c_name.clone()) {
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!("ffi.duplicate", "duplicate C struct tag"),
-                    ));
-                }
-                if p.tokens
-                    .get(p.cursor + 1)
-                    .is_some_and(|t| t.kind == Kind::Keyword("as"))
-                {
-                    p.cursor += 2;
-                }
-                Some(crate::ast::ExternStruct {
-                    header: header.clone(),
-                    c_name,
-                })
-            } else {
-                None
-            };
-            let Kind::Ident(name) = p.token().kind else {
-                return Err(p.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("src.ident", "expected a struct name or Suz alias"),
-                ));
-            };
-            super::names::check(super::names::Shape::Type, name, p.location())?;
-            let name = name.to_owned();
-            // 列挙型との重複と同じく、構造体の名前の位置で報告する。
-            if fnshape_names.contains_key(&name)
-                || enum_names.contains_key(&name)
-                || range_names.contains_key(&name)
-                || header_names.contains_key(&name)
-            {
-                return Err(location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("decl.duplicate", "duplicate type name"),
-                ));
-            }
-            p.cursor += 1;
-            let type_parameters = if p.token().kind == Kind::Symbol("[") {
-                if external.is_some() {
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "generic.parameters",
-                            "extern structs cannot have type parameters"
-                        ),
-                    ));
-                }
-                p.generic_parameters()?
-            } else {
-                Vec::new()
-            };
-            p.expect(FixedToken::Symbol("{"))?;
-            let mut braces = 1;
-            while braces != 0 {
-                match p.token().kind {
-                    Kind::Symbol("{") => braces += 1,
-                    Kind::Symbol("}") => braces -= 1,
-                    Kind::End => {
-                        return Err(p.error(
-                            ErrorKind::InvalidSource,
-                            crate::diagnostic!("struct.field", "unclosed struct declaration"),
-                        ));
-                    }
-                    _ => {}
-                }
+            let parsed = (|| {
                 p.cursor += 1;
+                let location = p.location();
+                let external = if let Some(header) = &external_header {
+                    let c_name = match p.token().kind {
+                        Kind::Ident(name) | Kind::Keyword(name) | Kind::TypeName(name) => {
+                            name.to_owned()
+                        }
+                        _ => {
+                            return Err(p.error(
+                                ErrorKind::InvalidSource,
+                                crate::diagnostic!("ffi.struct", "expected a C struct tag"),
+                            ));
+                        }
+                    };
+                    if c_name.starts_with("suz_") {
+                        p.failures.record(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "ffi.name",
+                                "C names starting with suz_ are reserved"
+                            ),
+                        ));
+                    }
+                    if !c_names.insert(c_name.clone()) {
+                        p.failures.record(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!("ffi.duplicate", "duplicate C struct tag"),
+                        ));
+                    }
+                    if p.tokens
+                        .get(p.cursor + 1)
+                        .is_some_and(|t| t.kind == Kind::Keyword("as"))
+                    {
+                        p.cursor += 2;
+                    }
+                    Some(crate::ast::ExternStruct {
+                        header: header.clone(),
+                        c_name,
+                    })
+                } else {
+                    None
+                };
+                let Kind::Ident(name) = p.token().kind else {
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("src.ident", "expected a struct name or Suz alias"),
+                    ));
+                };
+                p.check_name(super::names::Shape::Type, name, p.location());
+                let name = name.to_owned();
+                p.cursor += 1;
+                let type_parameters = if p.token().kind == Kind::Symbol("[") {
+                    if external.is_some() {
+                        p.failures.record(p.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "generic.parameters",
+                                "extern structs cannot have type parameters"
+                            ),
+                        ));
+                    }
+                    p.generic_parameters()?
+                } else {
+                    Vec::new()
+                };
+                p.expect(FixedToken::Symbol("{"))?;
+                let mut braces = 1;
+                while braces != 0 {
+                    match p.token().kind {
+                        Kind::Symbol("{") => braces += 1,
+                        Kind::Symbol("}") => braces -= 1,
+                        // フィールドの解析で最初に不足する区切りを診断する。
+                        // 先に EOF を報告すると、途中で遭遇した不正なトークンを隠す。
+                        Kind::End => break,
+                        _ => {}
+                    }
+                    p.cursor += 1;
+                }
+                Ok::<_, Diagnostic>(StructDeclaration {
+                    symbolic: !type_parameters.is_empty(),
+                    type_parameters,
+                    needs: Vec::new(),
+                    application: None,
+                    external,
+                    name,
+                    location,
+                    fields: Vec::new(),
+                    start,
+                    end: p.cursor,
+                })
+            })();
+            match parsed {
+                Ok(declaration) => {
+                    requirement_ranges.push(std::mem::take(&mut p.pending_needs));
+                    header_names.insert(declaration.name.clone(), headers.len());
+                    headers.push(declaration);
+                }
+                Err(error) => {
+                    p.recover_type_declaration(start, error)?;
+                    p.pending_needs.clear();
+                }
             }
-            requirement_ranges.push(std::mem::take(&mut p.pending_needs));
-            header_names.insert(name.clone(), headers.len());
-            headers.push(StructDeclaration {
-                symbolic: !type_parameters.is_empty(),
-                type_parameters,
-                needs: Vec::new(),
-                application: None,
-                external,
-                name,
-                location,
-                fields: Vec::new(),
-                start,
-                end: p.cursor,
-            });
             continue;
         }
         match p.token().kind {
@@ -358,17 +370,30 @@ pub(super) fn collect(
         };
         p.pending_needs = ranges;
         decl.needs = p.declaration_needs()?;
-        decl.fields = p.delimited_list("{", "}", Parser::field_declaration)?;
+        decl.fields = match p.delimited_list(
+            "{",
+            "}",
+            super::diagnostic_help::Start::Name,
+            Parser::field_declaration,
+        ) {
+            Ok(fields) => fields,
+            Err(error) => {
+                p.recover_type_declaration(decl.start, error)?;
+                continue;
+            }
+        };
         if decl.fields.is_empty() {
-            return Err(decl.location.error(
+            p.failures.record(decl.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("struct.nonempty", "struct requires at least one field"),
             ));
         }
-        let mut names = BTreeSet::new();
         for field in &decl.fields {
-            if decl.external.is_some() && !super::ffi::numeric_type(field.ty) {
-                return Err(field.location.error(
+            if decl.external.is_some()
+                && field.ty != Type::Unresolved
+                && !super::ffi::numeric_type(field.ty)
+            {
+                p.failures.record(field.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "ffi.struct",
@@ -376,20 +401,13 @@ pub(super) fn collect(
                     ),
                 ));
             }
-            if !names.insert(&field.name) {
-                return Err(field.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("struct.field", "duplicate field name"),
-                ));
-            }
         }
+        super::declarations::duplicates(
+            decl.fields.iter().map(|f| (&f.name, f.location)),
+            "struct.field",
+            &p.failures,
+        );
     }
-    validate_layout_range(
-        0,
-        declarations.len(),
-        |id| &declarations[id],
-        &p.applications.borrow().arrays,
-    )?;
     Ok((declarations, struct_names))
 }
 
@@ -404,6 +422,7 @@ pub(crate) fn validate_layout_range<'a>(
     if start == end {
         return Ok(());
     }
+    let mut first: Option<Diagnostic> = None;
     for include_pointers in [false, true] {
         // 先に値だけの循環を調べ、その後に非nilポインタを含む初期化の循環を調べる。
         // nilableの辺は初期化をnilで打ち切れるため、後者の依存から除く。
@@ -461,35 +480,59 @@ pub(crate) fn validate_layout_range<'a>(
                 let (child, field) = dependencies[id - start][*next];
                 *next += 1;
                 if states[child - start] == 1 {
-                    if !include_pointers {
-                        return Err(field.location.error(
+                    let cycle_start = stack.iter().position(|&(id, _)| id == child).unwrap();
+                    let location = stack[cycle_start..]
+                        .iter()
+                        .map(|&(id, _)| declaration(id).location)
+                        .min_by_key(|location| (location.line, location.column))
+                        .unwrap();
+                    let mut error = if !include_pointers {
+                        location.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!(
                                 "struct.recursion",
                                 "struct contains itself by value"
                             ),
-                        ));
-                    }
-                    let cycle_start = stack.iter().position(|&(id, _)| id == child).unwrap();
-                    let fields = stack[cycle_start..]
-                        .iter()
-                        .map(|&(id, next)| {
-                            format!(
-                                "{}.{}",
-                                declaration(id).name,
-                                dependencies[id - start][next - 1].1.name
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" -> ");
-                    return Err(field.location.error(
+                        )
+                    } else {
+                        let fields = stack[cycle_start..]
+                            .iter()
+                            .map(|&(id, next)| {
+                                format!(
+                                    "{}.{}",
+                                    declaration(id).name,
+                                    dependencies[id - start][next - 1].1.name
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" -> ");
+                        location.error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "arena.recursive-struct",
+                                "non-nil initialization cycle: {}",
+                                fields
+                            ),
+                        )
+                    };
+                    error.related.push(field.location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
-                            "arena.recursive-struct",
-                            "non-nil initialization cycle: {}",
-                            fields
+                            if include_pointers {
+                                "arena.recursive-struct"
+                            } else {
+                                "struct.recursion"
+                            },
+                            "field closes this type dependency cycle"
                         ),
                     ));
+                    // 同じ宣言で値による循環と必須初期化の循環が成立すれば、値による循環を優先する。
+                    if first
+                        .as_ref()
+                        .is_none_or(|old| (error.line, error.column) < (old.line, old.column))
+                    {
+                        first = Some(error);
+                    }
                 }
                 if states[child - start] == 0 {
                     states[child - start] = 1;
@@ -498,5 +541,5 @@ pub(crate) fn validate_layout_range<'a>(
             }
         }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }

@@ -340,6 +340,7 @@ pub(super) fn emit_comparison(
                 };
                 if let Some(ty) = ty {
                     return CheckedExpression {
+                        proof: 0,
                         ty: Type::Integer(ty),
                         value: Value::Integer { value, minus: None },
                     };

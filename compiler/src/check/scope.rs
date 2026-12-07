@@ -6,6 +6,8 @@ use super::statements::Binding;
 use crate::ast::{IntegerType, Type};
 use std::{collections::BTreeMap, rc::Rc};
 
+mod ranges;
+
 #[derive(Clone)]
 pub(super) struct Signature {
     pub type_parameters: usize,
@@ -165,12 +167,23 @@ pub(super) struct Scope {
     pub hint_depth: Rc<std::cell::Cell<usize>>,
     pub outputs: Outputs,
     pub locals: BTreeMap<String, Binding>,
+    // 未確定の宣言を含む本体だけ、回復時の削除と別名更新に使う索引を保持する。
+    pub recovery_locals: BTreeMap<usize, String>,
+    pub recovery_references: std::collections::BTreeSet<usize>,
+    // 入れ子の失敗で無効化した実束縛。外側の回復へ渡す差分を失敗時だけ記録する。
+    pub recovery_removed: Vec<(String, Binding)>,
     /// 一括配列生成の検査中だけ一時的に束縛する軸変数・仮ローカルと ID カウンタ（`Scope::clone` を避ける）。
     pub bulk_scope: Rc<std::cell::RefCell<BulkScope>>,
     pub value_captures: std::collections::BTreeSet<String>,
     pub uncaptured: std::collections::BTreeSet<String>,
     // 不変の宣言は共有し、ローカル束縛の状態だけを複製する。
     pub constants: Rc<BTreeMap<String, Binding>>,
+    /// 値を確定できなかった束縛。利用箇所で値を仮定せず、元の違反を返す。
+    pub invalid_constants: Rc<BTreeMap<String, crate::Diagnostic>>,
+    /// 値が未確定でも、明示注釈や既存の束縛から独立に分かる型。
+    pub unavailable_types: Rc<BTreeMap<String, Type>>,
+    /// 上下限を確定できなかった値域。仮の上下限を意味検査へ渡さない。
+    pub invalid_ranges: Rc<BTreeMap<usize, crate::Diagnostic>>,
     pub enums: Rc<Vec<crate::ast::EnumDeclaration>>,
     pub enum_names: Rc<BTreeMap<String, usize>>,
     pub ranges: Rc<Vec<crate::ast::RangeDeclaration>>,
@@ -212,10 +225,16 @@ impl Scope {
             hint_depth: Default::default(),
             outputs: self.outputs.clone(),
             locals: Default::default(),
+            recovery_locals: Default::default(),
+            recovery_references: Default::default(),
+            recovery_removed: Default::default(),
             bulk_scope: self.bulk_scope.clone(),
             value_captures: Default::default(),
             uncaptured: Default::default(),
             constants: self.constants.clone(),
+            invalid_constants: self.invalid_constants.clone(),
+            unavailable_types: self.unavailable_types.clone(),
+            invalid_ranges: self.invalid_ranges.clone(),
             enums: self.enums.clone(),
             enum_names: self.enum_names.clone(),
             ranges: self.ranges.clone(),
@@ -228,6 +247,51 @@ impl Scope {
             errors: self.errors.clone(),
             current_ensures: self.current_ensures.clone(),
         }
+    }
+
+    pub fn insert_local(&mut self, name: String, binding: Binding) -> Option<Binding> {
+        self.array_bounds
+            .mutable_names
+            .set(binding.id, binding.mutable);
+        if !self.invalid_constants.is_empty() || !self.invalid_ranges.is_empty() {
+            if let Some(previous) = self.locals.get(&name) {
+                self.recovery_locals.remove(&previous.id);
+                self.recovery_references.remove(&previous.id);
+            }
+            self.recovery_locals.insert(binding.id, name.clone());
+            if self.structs.contains_arena_references(binding.ty) {
+                self.recovery_references.insert(binding.id);
+            }
+        }
+        self.locals.insert(name, binding)
+    }
+
+    pub fn remove_local(&mut self, name: &str) -> Option<Binding> {
+        let binding = self.locals.remove(name)?;
+        self.recovery_locals.remove(&binding.id);
+        self.recovery_references.remove(&binding.id);
+        Some(binding)
+    }
+
+    /// 失敗した文が導入した束縛だけを除く。forの一時変数も同じID空間に属する。
+    pub fn rollback_locals(&mut self, first_id: usize) {
+        for (_, name) in self.recovery_locals.split_off(&first_id) {
+            self.locals.remove(&name);
+        }
+        self.recovery_references.split_off(&first_id);
+    }
+
+    pub fn aliased_locals(&self, calls: bool) -> Vec<&String> {
+        let captured = self.ref_captured.borrow();
+        self.recovery_references
+            .iter()
+            .chain(
+                captured
+                    .iter()
+                    .filter(|id| calls && !self.recovery_references.contains(id)),
+            )
+            .filter_map(|id| self.recovery_locals.get(id))
+            .collect()
     }
 
     pub fn contains_function(&self, ty: Type) -> bool {
@@ -261,6 +325,7 @@ impl Scope {
             .get(name)
             .or_else(|| self.constants.get(name))
             .map(|b| b.ty)
+            .or_else(|| self.unavailable_types.get(name).copied())
     }
     #[inline(never)]
     pub fn get(&self, name: &str) -> Option<Binding> {
@@ -324,6 +389,7 @@ impl Scope {
         location: crate::ast::Location,
     ) -> Result<Type, crate::Diagnostic> {
         if let Type::Range(r) = ty {
+            self.require_range(r.id)?;
             return Ok(Type::Range(self.ranges[r.id].ty));
         }
         if !matches!(
@@ -345,6 +411,7 @@ impl Scope {
             });
         }
         if let Some(ty) = self.structs.plain_shape(ty) {
+            self.require_type_ranges(ty)?;
             return Ok(ty);
         }
         if self.structs.shapes.has_generics {
@@ -362,6 +429,7 @@ impl Scope {
             Mode::Instance(types) => types.resolve(ty),
             Mode::Ordinary | Mode::GenericCheck => ty,
         };
+        self.require_type_ranges(ty)?;
         super::type_parameters::struct_requirements(ty, self, location)?;
         Ok(ty)
     }
@@ -516,10 +584,16 @@ impl Default for Scope {
             float_hints: Rc::default(),
             outputs: Default::default(),
             locals: BTreeMap::new(),
+            recovery_locals: Default::default(),
+            recovery_references: Default::default(),
+            recovery_removed: Default::default(),
             bulk_scope: Rc::new(std::cell::RefCell::new(BulkScope::default())),
             value_captures: Default::default(),
             uncaptured: Default::default(),
             constants: Rc::default(),
+            invalid_constants: Rc::default(),
+            unavailable_types: Rc::default(),
+            invalid_ranges: Rc::default(),
             enums: Rc::default(),
             enum_names: Rc::default(),
             ranges: Rc::default(),

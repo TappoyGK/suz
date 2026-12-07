@@ -260,12 +260,31 @@ fn two_calls_do_not_exchange_their_actual_arguments() {
 fn missing_callee_is_an_error_not_an_empty_effect() {
     let mut caller = body(0);
     let result = caller.node();
-    caller.direct_calls.push(call(99, vec![], result, 0));
+    let mut missing = call(99, vec![], result, 0);
+    let candidate = Location { line: 2, column: 1 };
+    missing.notes.insert(CallNote {
+        location: candidate,
+        message: "possible call target: missing".into(),
+    });
+    caller.direct_calls.push(missing);
     let error = match infer(&BTreeMap::from([(0, Rc::new(caller))])) {
         Ok(_) => panic!("unknown callee was accepted"),
         Err(error) => error,
     };
     assert_eq!(error.rule_id, "arena.summary");
+    assert!(
+        error
+            .related
+            .iter()
+            .any(|n| n.line == candidate.line
+                && n.message().contains("possible call target: missing"))
+    );
+    assert!(
+        !error
+            .related
+            .iter()
+            .any(|n| n.message().contains("object is allocated"))
+    );
 }
 
 #[test]
@@ -692,11 +711,14 @@ fn text_slice_and_c_bytes_keep_the_callers_origin_and_return_limit() {
     let mut callee = body(1);
     let (region, arena) = callee.parameters(&[(Type::Text, HERE, false)], HERE);
     let bytes = CheckedExpression {
+        proof: 0,
         ty: Type::CPointer,
         value: Value::CBytes(Box::new(CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Slice {
                 target: Box::new(CheckedExpression {
+                    proof: 0,
                     ty: Type::Text,
                     value: Value::Local(0),
                 }),
@@ -746,10 +768,12 @@ fn text_slice_fallback_cannot_hide_a_shorter_lived_source() {
         analysis.locals.insert(0, local);
         analysis.constraints.push(Constraint::Copy(local, source));
         let borrowed = CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Local(0),
         };
         let static_text = CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Text {
                 text: "static".into(),
@@ -761,6 +785,7 @@ fn text_slice_fallback_cannot_hide_a_shorter_lived_source() {
             (borrowed, static_text)
         };
         let sliced = CheckedExpression {
+            proof: 0,
             ty: Type::Text,
             value: Value::Slice {
                 target: Box::new(target),
@@ -782,8 +807,10 @@ fn static_text_and_symbol_bytes_do_not_acquire_an_arena_lifetime() {
     for ty in [Type::Text, Type::Symbol] {
         let mut callee = body(1);
         let bytes = CheckedExpression {
+            proof: 0,
             ty: Type::CPointer,
             value: Value::CBytes(Box::new(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Text {
                     text: "static".into(),
