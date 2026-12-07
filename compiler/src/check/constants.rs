@@ -64,6 +64,7 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
             col_values.push(val);
         }
         return Some(CheckedExpression {
+            proof: 0,
             ty: expr.ty,
             value: Value::Array {
                 values: col_values,
@@ -214,7 +215,11 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
         }
         Type::Bool => Value::Bool(constant_bool_raw(expr)?),
     };
-    Some(CheckedExpression { ty: expr.ty, value })
+    Some(CheckedExpression {
+        proof: 0,
+        ty: expr.ty,
+        value,
+    })
 }
 
 // 文法と型は選択されないオペランドも検査する。以下の評価は選択された経路だけをたどり、
@@ -467,6 +472,7 @@ fn validate_evaluation(expr: &CheckedExpression) -> Result<(), Diagnostic> {
             for (operator, pair) in operators.iter().zip(operands.windows(2)) {
                 validate_evaluation(&pair[1])?;
                 let pair = CheckedExpression {
+                    proof: 0,
                     ty: Type::Bool,
                     value: Value::Comparison {
                         locations: Vec::new(),
@@ -553,7 +559,11 @@ fn slice_result(expr: &CheckedExpression) -> Option<CheckedExpression> {
             text: text[*positions.get(first)?..*positions.get(last)?].to_owned(),
         }
     };
-    Some(CheckedExpression { ty: expr.ty, value })
+    Some(CheckedExpression {
+        proof: 0,
+        ty: expr.ty,
+        value,
+    })
 }
 fn slice_value(expr: &CheckedExpression) -> Option<CheckedExpression> {
     slice_result(expr).or_else(|| {

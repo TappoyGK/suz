@@ -27,6 +27,7 @@ pub(super) fn integer_parts(
     };
     if let IntegerOperation::NegatedLiteral(value) = operation {
         let literal = CheckedExpression {
+            proof: 0,
             ty: expr.ty,
             value: Value::Integer {
                 value: *value,

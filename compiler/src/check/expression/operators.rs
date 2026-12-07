@@ -117,9 +117,10 @@ pub(super) fn check(
                 }
                 FailureHandler::Value(value) => {
                     let exits = matches!(value.kind, ExpressionKind::Panic(_));
-                    CheckedHandler::Value(Box::new(super::super::arrays::bounds::with_fallback(
+                    CheckedHandler::Value(Box::new(super::super::value_facts::value_fallback(
                         bindings,
                         exits,
+                        value.location,
                         || super::coerced(value, Some(checked.ty), bindings),
                     )?))
                 }
@@ -395,7 +396,11 @@ pub(super) fn check(
                 }
                 _ => unreachable!(),
             };
-            CheckedExpression { ty, value }
+            CheckedExpression {
+                proof: 0,
+                ty,
+                value,
+            }
         }
         ExpressionKind::Not(inner) => {
             let mut failures = super::super::failures::Failures::default();
@@ -420,6 +425,7 @@ pub(super) fn check(
             failures.finish()?;
             let operand = operand.unwrap();
             CheckedExpression {
+                proof: 0,
                 ty: Type::Bool,
                 value: Value::Not(Box::new(operand)),
             }
@@ -488,12 +494,14 @@ pub(super) fn check(
                     if is_empty_array_literal(operand) {
                         first_empty_array.get_or_insert(index);
                         return Ok(CheckedExpression {
+                            proof: 0,
                             ty: Type::Void,
                             value: Value::Void,
                         });
                     }
                     if has_array_operand && is_nil_literal(operand) {
                         return Ok(CheckedExpression {
+                            proof: 0,
                             ty: Type::Void,
                             value: Value::Void,
                         });
@@ -591,6 +599,7 @@ pub(super) fn check(
                 .map(|operand| {
                     if join_text && operand.ty == Type::Symbol {
                         CheckedExpression {
+                            proof: 0,
                             ty: Type::Text,
                             value: Value::TextView(Box::new(operand)),
                         }
@@ -691,6 +700,7 @@ pub(super) fn check(
                 }
             }
             CheckedExpression {
+                proof: 0,
                 ty: Type::Bool,
                 value: Value::Comparison {
                     locations: locations.clone(),

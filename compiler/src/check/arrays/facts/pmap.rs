@@ -78,10 +78,121 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
         }
     }
 
+    /// 共有している経路だけ複製し、単独所有の節は再利用して挿入する。
+    /// 分岐環境の O(1) 複製を保ち、直列の束縛追加では木の再確保を避ける。
+    pub(super) fn insert_mut(&mut self, key: K, val: V) {
+        Self::insert_mut_node(&mut self.root, key, val);
+    }
+
+    fn insert_mut_node(root: &mut Option<Rc<PMapNode<K, V>>>, key: K, val: V) {
+        let Some(node) = root else {
+            *root = Some(Self::make_node(key, val, None, None));
+            return;
+        };
+        let node = Rc::make_mut(node);
+        match key.cmp(&node.key) {
+            std::cmp::Ordering::Less => Self::insert_mut_node(&mut node.left, key, val),
+            std::cmp::Ordering::Greater => Self::insert_mut_node(&mut node.right, key, val),
+            std::cmp::Ordering::Equal => {
+                node.val = val;
+                return;
+            }
+        }
+        Self::balance_mut(root);
+    }
+
+    fn balance_mut(root: &mut Option<Rc<PMapNode<K, V>>>) {
+        let Some(node) = root else { return };
+        let node = Rc::make_mut(node);
+        Self::update_height(node);
+        let balance =
+            Self::node_height(node.left.as_ref()) - Self::node_height(node.right.as_ref());
+        if balance > 1 {
+            let left = node.left.as_ref().unwrap();
+            if Self::node_height(left.left.as_ref()) < Self::node_height(left.right.as_ref()) {
+                Self::rotate_mut(&mut node.left, true);
+            }
+            Self::rotate_mut(root, false);
+        } else if balance < -1 {
+            let right = node.right.as_ref().unwrap();
+            if Self::node_height(right.right.as_ref()) < Self::node_height(right.left.as_ref()) {
+                Self::rotate_mut(&mut node.right, false);
+            }
+            Self::rotate_mut(root, true);
+        }
+    }
+
+    fn update_height(node: &mut PMapNode<K, V>) {
+        node.height = (1 + Self::node_height(node.left.as_ref())
+            .max(Self::node_height(node.right.as_ref()))) as u8;
+    }
+
+    fn rotate_mut(root: &mut Option<Rc<PMapNode<K, V>>>, left: bool) {
+        let mut old = root.take().unwrap();
+        let node = Rc::make_mut(&mut old);
+        let mut next = if left {
+            node.right.take()
+        } else {
+            node.left.take()
+        }
+        .unwrap();
+        let promoted = Rc::make_mut(&mut next);
+        if left {
+            node.right = promoted.left.take();
+        } else {
+            node.left = promoted.right.take();
+        }
+        Self::update_height(node);
+        if left {
+            promoted.left = Some(old);
+        } else {
+            promoted.right = Some(old);
+        }
+        Self::update_height(promoted);
+        *root = Some(next);
+    }
+
     pub(super) fn remove(&self, key: &K) -> Self {
         Self {
             root: Self::remove_node(self.root.as_ref(), key),
         }
+    }
+
+    /// 使い終わった取得値を消す際も、共有していない経路の節を再利用する。
+    pub(super) fn remove_mut(&mut self, key: &K) {
+        Self::remove_mut_node(&mut self.root, key);
+    }
+
+    fn remove_mut_node(root: &mut Option<Rc<PMapNode<K, V>>>, key: &K) {
+        let Some(node) = root else { return };
+        let node = Rc::make_mut(node);
+        match key.cmp(&node.key) {
+            std::cmp::Ordering::Less => Self::remove_mut_node(&mut node.left, key),
+            std::cmp::Ordering::Greater => Self::remove_mut_node(&mut node.right, key),
+            std::cmp::Ordering::Equal => {
+                if node.left.is_none() {
+                    *root = node.right.take();
+                    return;
+                }
+                if node.right.is_none() {
+                    *root = node.left.take();
+                    return;
+                }
+                (node.key, node.val) = Self::take_min_mut(&mut node.right);
+            }
+        }
+        Self::balance_mut(root);
+    }
+
+    fn take_min_mut(root: &mut Option<Rc<PMapNode<K, V>>>) -> (K, V) {
+        if root.as_ref().unwrap().left.is_none() {
+            let node = Rc::unwrap_or_clone(root.take().unwrap());
+            *root = node.right;
+            return (node.key, node.val);
+        }
+        let result = Self::take_min_mut(&mut Rc::make_mut(root.as_mut().unwrap()).left);
+        Self::balance_mut(root);
+        result
     }
 
     fn remove_min(node: &Rc<PMapNode<K, V>>) -> (K, V, Option<Rc<PMapNode<K, V>>>) {
@@ -228,6 +339,31 @@ impl<K: Ord + Clone, V: Clone> PMap<K, V> {
         walk(self.root.as_ref(), f);
     }
 
+    /// 連続範囲に条件を満たす要素があれば、その場で探索を終える。
+    pub(super) fn any_matching(
+        &self,
+        cmp: &mut impl FnMut(&K) -> std::cmp::Ordering,
+        predicate: &mut impl FnMut(&K, &V) -> bool,
+    ) -> bool {
+        fn walk<K, V>(
+            node: Option<&Rc<PMapNode<K, V>>>,
+            cmp: &mut impl FnMut(&K) -> std::cmp::Ordering,
+            predicate: &mut impl FnMut(&K, &V) -> bool,
+        ) -> bool {
+            let Some(n) = node else { return false };
+            match cmp(&n.key) {
+                std::cmp::Ordering::Less => walk(n.right.as_ref(), cmp, predicate),
+                std::cmp::Ordering::Greater => walk(n.left.as_ref(), cmp, predicate),
+                std::cmp::Ordering::Equal => {
+                    predicate(&n.key, &n.val)
+                        || walk(n.left.as_ref(), cmp, predicate)
+                        || walk(n.right.as_ref(), cmp, predicate)
+                }
+            }
+        }
+        walk(self.root.as_ref(), cmp, predicate)
+    }
+
     /// `cmp(k) == Equal` となる連続範囲の要素だけを O(log n + k) で走査する。
     pub(super) fn for_each_matching(
         &self,
@@ -345,6 +481,85 @@ impl<K: Ord + Clone, V: Clone + PartialEq> PMap<K, V> {
 mod tests {
     use super::{PMap, PMapNode};
     use std::rc::Rc;
+
+    #[test]
+    fn range_existence_matches_enumeration_and_stops_at_first_match() {
+        let map = PMap::from_sorted((0..1024).map(|n| ((n / 16, n % 16), n)).collect());
+        for group in -1..=64 {
+            for wanted in [-1, 0, 7, 15, 16] {
+                let mut expected = false;
+                map.for_each_matching(&mut |(g, _)| g.cmp(&group), &mut |(_, n), _| {
+                    expected |= *n == wanted;
+                });
+                assert_eq!(
+                    map.any_matching(&mut |(g, _)| g.cmp(&group), &mut |(_, n), _| *n == wanted),
+                    expected
+                );
+            }
+        }
+        let mut visits = 0;
+        assert!(
+            map.any_matching(&mut |_| std::cmp::Ordering::Equal, &mut |_, _| {
+                visits += 1;
+                true
+            })
+        );
+        assert_eq!(visits, 1);
+    }
+
+    #[test]
+    fn in_place_updates_preserve_snapshots_and_avl_balance() {
+        for order in [
+            (0..257).collect::<Vec<_>>(),
+            (0..257).rev().collect(),
+            (0..257).map(|i| (i * 79) % 257).collect(),
+        ] {
+            let mut map = PMap::default();
+            let mut expected = std::collections::BTreeMap::new();
+            let mut snapshots = Vec::new();
+            for (step, key) in order.into_iter().enumerate() {
+                if step % 17 == 0 {
+                    snapshots.push((map.clone(), expected.clone()));
+                }
+                map.insert_mut(key, step);
+                expected.insert(key, step);
+                assert_balanced_bst(map.root.as_ref());
+            }
+            for key in 0..257 {
+                map.insert_mut(key, key + 1000);
+                expected.insert(key, key + 1000);
+            }
+            snapshots.push((map.clone(), expected.clone()));
+            for step in 0..257 {
+                if step % 17 == 0 {
+                    snapshots.push((map.clone(), expected.clone()));
+                }
+                let key = (step * 113) % 257;
+                map.remove_mut(&key);
+                expected.remove(&key);
+                assert_balanced_bst(map.root.as_ref());
+            }
+            assert!(map.is_empty());
+            snapshots.push((map, expected));
+            for (snapshot, expected) in snapshots {
+                let mut actual = std::collections::BTreeMap::new();
+                snapshot.for_each(&mut |key, val| {
+                    actual.insert(*key, *val);
+                });
+                assert_eq!(actual, expected);
+                assert_balanced_bst(snapshot.root.as_ref());
+            }
+        }
+        let mut map = PMap::default();
+        map.insert_mut(1, 10);
+        let root = Rc::as_ptr(map.root.as_ref().unwrap());
+        map.insert_mut(1, 20);
+        assert_eq!(root, Rc::as_ptr(map.root.as_ref().unwrap()));
+        let before = map.clone();
+        map.insert_mut(1, 30);
+        assert_eq!(before.get(&1), Some(&20));
+        assert_eq!(map.get(&1), Some(&30));
+    }
 
     fn assert_balanced_bst<K: Ord, V>(node: Option<&Rc<PMapNode<K, V>>>) -> i32 {
         let Some(n) = node else {

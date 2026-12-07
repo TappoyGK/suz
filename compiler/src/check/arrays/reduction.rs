@@ -217,6 +217,7 @@ pub(in crate::check) fn build_exact(
     let integer_acc_ty = Some(select_integer_acc_ty(acc_range));
 
     let checked = CheckedExpression {
+        proof: 0,
         ty: Type::Exact,
         value: Value::ArrayReduction(Box::new(CheckedArrayReduction {
             kind: *kind,
@@ -283,6 +284,7 @@ fn check_boolean(
     check_no_return_in_element(&element_value, value.location)?;
 
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Bool,
         value: Value::ArrayReduction(Box::new(CheckedArrayReduction {
             kind,
@@ -361,6 +363,7 @@ fn check_float_or_reject(
     };
 
     Ok(CheckedExpression {
+        proof: 0,
         ty: float_ty,
         value: Value::ArrayReduction(Box::new(CheckedArrayReduction {
             kind,
@@ -780,6 +783,7 @@ fn check_return_value(
     if scope.result == Type::Void {
         if matches!(value.kind, ExpressionKind::Void) {
             return Ok(CheckedExpression {
+                proof: 0,
                 ty: Type::Void,
                 value: Value::Void,
             });

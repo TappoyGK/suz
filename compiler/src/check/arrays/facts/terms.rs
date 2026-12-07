@@ -17,7 +17,7 @@ pub(in crate::check) enum Term {
 }
 
 /// 項 + 定数オフセット（`term + offset`）。
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(in crate::check) struct Affine {
     pub term: Term,
     pub offset: i128,

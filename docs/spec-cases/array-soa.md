@@ -185,7 +185,7 @@ struct Item { v: i32 }
 fn read_opt(a: soa .[Item]?) -> i32 {
     let items = a {
         fix col = items.v
-        return ifexpr len col == 0 { 10 } else { col.[0] or 0 }
+        return ifexpr len col == 0 { 10 } else { col.[0] }
     }
     return 20
 }

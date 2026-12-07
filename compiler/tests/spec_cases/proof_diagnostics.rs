@@ -1,6 +1,44 @@
 //! 証明失敗の条件・根拠・失効は、実際に検査した経路と原文位置に対応する。
 use suz::diagnostics::Applicability;
 
+#[test]
+fn interval_failure_reports_inputs_result_and_required_bounds_without_inventing_relations() {
+    let source = "@expects(0 <= i && i <= 3 && 0 <= j && j <= 5)\nfn read(i: i32, j: i32) -> i32 {\nfix a = new .[7 as i32; 10]\nreturn a.[i * j]\n}\nfn main() -> u8 { return 0 }";
+    let diagnostic = error(source, "array.access-handler");
+    let text = notes(&diagnostic);
+    for expected in [
+        "known range of i at evaluation: 0..=3",
+        "known range of j at evaluation: 0..=5",
+        "calculated range of (i * j): 0..=15",
+        "required: index in 0..=9",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {diagnostic}");
+    }
+    assert!(!text.contains("relationship is not used"), "{diagnostic}");
+    let source = "fn read(i: i32, j: i32) -> i32 {\nfix a = new .[7 as i32; 10]\nif 0 <= i && 0 <= j && i * j < 10 { return a.[i * j] }\nreturn 0\n}\nfn main() -> u8 { return 0 }";
+    let diagnostic = error(source, "array.access-handler");
+    let text = notes(&diagnostic);
+    assert!(!text.contains("len a + -10"), "{diagnostic}");
+    assert!(
+        !text.contains("retained fact: (i * j) < 10"),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        text.matches("axis 1 of a has length 10").count(),
+        1,
+        "{diagnostic}"
+    );
+    assert!(!text.contains("retained fact: len a"), "{diagnostic}");
+    assert!(!text.contains("retained fact: 10"), "{diagnostic}");
+    assert!(
+        diagnostic.related.iter().any(|note| note.line == 3
+            && note
+                .message()
+                .contains("this relationship is not used to narrow ranges: (i * j) < 10")),
+        "{diagnostic}"
+    );
+}
+
 fn error(source: &str, rule: &str) -> suz::Diagnostic {
     let d = suz::compile(source.as_bytes()).unwrap_err();
     assert_eq!(d.rule(), rule, "{source}\n{d}");

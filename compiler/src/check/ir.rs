@@ -156,7 +156,7 @@ pub(crate) enum CheckedStatement {
     Expression(CheckedExpression),
     Match {
         id: usize,
-        target: CheckedExpression,
+        target: Box<CheckedExpression>,
         arms: Vec<(CheckedMatchPattern, Vec<CheckedStatement>)>,
         pattern_warnings: Vec<Location>,
     },
@@ -363,6 +363,8 @@ pub(crate) struct CheckedArrayReduction {
 pub(crate) struct CheckedExpression {
     pub ty: Type,
     pub value: Value,
+    /// 評価時点の値を指す証明専用IDに1を足した値。0は未登録。実行時のIRには影響しない。
+    pub proof: usize,
 }
 /// [`crate::ast::FailureHandler`] の検査結果。代替値または戻り値を型付きの式として保持する。
 #[derive(Clone)]

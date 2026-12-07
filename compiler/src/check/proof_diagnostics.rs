@@ -108,7 +108,7 @@ fn predicate_using(p: &PredExpr, scope: &Scope, names: Option<&Names<'_>>) -> Op
     })
 }
 pub(super) fn checked(v: &CheckedExpression, scope: &Scope) -> Option<String> {
-    if let Some(text) = pred_expr_from_checked(v).and_then(|p| predicate(&p, scope)) {
+    if let Some(text) = display_predicate(v).and_then(|p| predicate(&p, scope)) {
         return Some(text);
     }
     use super::ir::Value;
@@ -153,6 +153,22 @@ pub(super) fn checked(v: &CheckedExpression, scope: &Scope) -> Option<String> {
     }
 }
 
+/// 診断表示だけ取得値の番号を元の式へ戻す。証明には取得時の番号を使い続ける。
+pub(super) fn display_value(value: &CheckedExpression) -> CheckedExpression {
+    fn clear(value: &mut CheckedExpression) {
+        value.proof = 0;
+        value
+            .value
+            .visit_constant_parts_mut(&mut clear, &mut |_| {});
+    }
+    let mut shown = value.clone();
+    clear(&mut shown);
+    shown
+}
+fn display_predicate(value: &CheckedExpression) -> Option<PredExpr> {
+    pred_expr_from_checked(&display_value(value))
+}
+
 pub(super) fn array_condition(
     target: &CheckedExpression,
     start: Option<&CheckedExpression>,
@@ -160,18 +176,19 @@ pub(super) fn array_condition(
     index: bool,
     axis: usize,
     scope: &Scope,
-    error: Option<&mut Diagnostic>,
+    mut error: Option<&mut Diagnostic>,
 ) -> String {
-    let target_pred = pred_expr_from_checked(target);
+    let summarized = error
+        .as_deref_mut()
+        .and_then(|error| ranges::array(error, target, start, end, index, axis, scope));
+    let target_pred = display_predicate(target);
     let length = target_pred
         .as_ref()
         .map(|p| PredExpr::Len(Box::new(p.clone()), axis));
     let start_pred = start
-        .and_then(pred_expr_from_checked)
+        .and_then(display_predicate)
         .or_else(|| (!index).then_some(PredExpr::Int(0)));
-    let end_pred = end
-        .and_then(pred_expr_from_checked)
-        .or_else(|| length.clone());
+    let end_pred = end.and_then(display_predicate).or_else(|| length.clone());
     let len_text = length
         .as_ref()
         .and_then(|p| predicate(p, scope))
@@ -206,7 +223,7 @@ pub(super) fn array_condition(
         } else {
             needed
         };
-        facts(error, &needed, scope);
+        facts_except(error, &needed, scope, summarized.as_ref());
     }
     if index {
         format!("0 <= {start_text} < {len_text}")
@@ -297,7 +314,17 @@ pub(super) fn note(error: &mut Diagnostic, at: Location, text: String) {
         crate::diagnostic!("contract.proof-diagnostic", "{text}"),
     ));
 }
+mod ranges;
 pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
+    facts_except(error, needed, scope, None);
+}
+
+fn facts_except(
+    error: &mut Diagnostic,
+    needed: &PredExpr,
+    scope: &Scope,
+    summarized: Option<&PredExpr>,
+) {
     if !tracing() {
         return;
     }
@@ -314,6 +341,9 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     for (p, origins, lost) in scope.array_bounds.facts.borrow().diagnostic_facts() {
+        if lost.is_none() && summarized == Some(&p) {
+            continue;
+        }
         let mut locals = Vec::new();
         let mut shared = false;
         p.collect_deps(&mut locals, &mut shared);
@@ -323,7 +353,67 @@ pub(super) fn facts(error: &mut Diagnostic, needed: &PredExpr, scope: &Scope) {
         let Some(text) = predicate_using(&p, scope, Some(&names)) else {
             continue;
         };
+        fn term_count(p: &PredExpr) -> usize {
+            match p {
+                PredExpr::Int(_) => 0,
+                PredExpr::Binary(_, left, right) => term_count(left) + term_count(right),
+                PredExpr::Neg(inner) | PredExpr::Cast(inner, _) => term_count(inner),
+                _ => 1,
+            }
+        }
+        fn unsupported(p: &PredExpr) -> bool {
+            fn linear(
+                p: &PredExpr,
+                sign: i128,
+                terms: &mut std::collections::BTreeMap<PredExpr, i128>,
+            ) -> bool {
+                use crate::ast::BinaryOperator::{Add, Subtract};
+                match p {
+                    PredExpr::Int(_) => true,
+                    PredExpr::Binary(op @ (Add | Subtract), left, right) => {
+                        linear(left, sign, terms)
+                            && linear(right, if *op == Add { sign } else { -sign }, terms)
+                    }
+                    PredExpr::Neg(inner) => linear(inner, -sign, terms),
+                    PredExpr::Binary(..) => false,
+                    _ => {
+                        *terms.entry(p.clone()).or_default() += sign;
+                        true
+                    }
+                }
+            }
+            match p {
+                PredExpr::Compare { left, right, .. } => {
+                    let mut terms = std::collections::BTreeMap::new();
+                    if linear(left, 1, &mut terms) && linear(right, -1, &mut terms) {
+                        terms.retain(|_, coefficient| *coefficient != 0);
+                        terms.len() > 2
+                            || terms.values().any(|n| n.abs() > 1)
+                            || (terms.len() == 2 && terms.values().sum::<i128>() != 0)
+                    } else {
+                        unsupported(left) || unsupported(right)
+                    }
+                }
+                PredExpr::Binary(crate::ast::BinaryOperator::Multiply, left, right) => {
+                    term_count(left) > 0 && term_count(right) > 0
+                }
+                PredExpr::Binary(_, left, right)
+                | PredExpr::And(left, right)
+                | PredExpr::Or(left, right) => unsupported(left) || unsupported(right),
+                PredExpr::Not(inner) | PredExpr::Neg(inner) => unsupported(inner),
+                _ => false,
+            }
+        }
         for at in origins {
+            if lost.is_none() && unsupported(&p) {
+                let msg = format!(
+                    "this relationship is not used to narrow ranges: {text}; use individual value bounds or an or fallback"
+                );
+                if seen.insert((at, msg.clone())) {
+                    note(error, at, msg);
+                }
+                continue;
+            }
             let msg = format!(
                 "{}: {text}",
                 if lost.is_some() {

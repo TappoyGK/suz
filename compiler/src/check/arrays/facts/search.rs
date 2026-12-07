@@ -4,6 +4,179 @@ use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
 impl Facts {
+    /// 各腕の結果項と外側の項の関係を、途中の局所項を介した推移も含めて合流する。
+    /// 全項対の閉包は作らず、結果からの順方向・逆方向の探索を各腕で一度ずつ行う。
+    pub fn join_value(paths: &[Facts], result: usize) -> Facts {
+        let result_value = Affine::term(Term::Local(result));
+        // 同じ整数グラフから同じ代表値を返す腕では、整数の到達不能性も共通。
+        // 明示的なfalseの腕を除き、グラフ探索を繰り返さず同じ関係を残せる。
+        if let Some(first) = paths.first().map(Self::resolved)
+            && first
+                .extra
+                .as_ref()
+                .is_none_or(|extra| extra.exclusions == 0)
+            && paths.iter().skip(1).map(Self::resolved).all(|path| {
+                first.edges.ptr_eq(&path.edges)
+                    && first.nonneg_locals.ptr_eq(&path.nonneg_locals)
+                    && first.range_locals == path.range_locals
+                    && first.canonical(&result_value) == path.canonical(&result_value)
+                    && path
+                        .extra
+                        .as_ref()
+                        .is_none_or(|extra| extra.exclusions == 0)
+            })
+        {
+            let reachable: Vec<_> = paths
+                .iter()
+                .filter(|path| path.has_predicate(&PredExpr::Bool(false)).is_none())
+                .cloned()
+                .collect();
+            return if reachable.is_empty() {
+                first.clone()
+            } else {
+                Self::join_all_eager(&reachable)
+            };
+        }
+        let unreachable = paths.first();
+        let paths: Vec<_> = paths
+            .iter()
+            .filter(|path| !path.infeasible())
+            .map(|path| {
+                let mut refined = path.refined().clone();
+                refined.extra = path.resolved().extra.clone();
+                refined
+            })
+            .collect();
+        if paths.is_empty() {
+            return unreachable.cloned().unwrap_or_default();
+        }
+        let mut joined = Self::join_all_eager(&paths);
+        // 同じグラフで同じ代表値を返す腕は、関係の再探索なしで全推移を保つ。
+        // 辺が異なる腕には適用せず、異なる中間項を経由する共通関係も下で求める。
+        if let Some(first) = paths.first()
+            && paths.iter().skip(1).all(|path| {
+                first.edges.ptr_eq(&path.edges)
+                    && first.nonneg_locals.ptr_eq(&path.nonneg_locals)
+                    && first.range_locals == path.range_locals
+                    && first.canonical(&result_value) == path.canonical(&result_value)
+                    && path
+                        .extra
+                        .as_ref()
+                        .is_none_or(|extra| extra.exclusions == 0)
+            })
+            && first
+                .extra
+                .as_ref()
+                .is_none_or(|extra| extra.exclusions == 0)
+        {
+            return joined;
+        }
+        let mut exclusions = BTreeMap::new();
+        for path in &paths {
+            exclusions.extend(path.exclusion_candidates(&result_value));
+        }
+        for (constant, location) in exclusions {
+            if paths
+                .iter()
+                .all(|path| path.proves_ne(&result_value, &Affine::constant(constant)))
+            {
+                joined.add_exclusion(&result_value, &Affine::constant(constant), location);
+            }
+        }
+        let (mut prepared, _) = Self::prepare_binding_join(&paths);
+        // 全腕で同じ別名であっても、結果を始点とする推移は必要。
+        for path in &mut prepared {
+            path.materialize_binding(result);
+        }
+        let value = Term::Local(result);
+        let graphs: Vec<_> = prepared.iter().map(Self::adjacency).collect();
+        let mut candidates = BTreeSet::new();
+        let distances: Vec<_> = graphs
+            .iter()
+            .map(|(terms, adj)| {
+                candidates.extend(terms.iter().cloned());
+                let index = terms.binary_search(&value).ok()?;
+                let mut reverse = vec![Vec::new(); terms.len()];
+                for (u, edges) in adj.iter().enumerate() {
+                    for (v, edge) in edges {
+                        reverse[*v].push((u, edge.clone()));
+                    }
+                }
+                Some((
+                    Self::shortest_from(index, terms.len(), adj),
+                    Self::shortest_from(index, terms.len(), &reverse),
+                ))
+            })
+            .collect();
+        for term in candidates {
+            if term == value {
+                continue;
+            }
+            for reversed in [false, true] {
+                let mut maximum = None;
+                let mut origins = Origins::Empty;
+                let mut complete = true;
+                for ((terms, _), distances) in graphs.iter().zip(&distances) {
+                    let edge = terms.binary_search(&term).ok().and_then(|i| {
+                        let (forward, backward) = distances.as_ref()?;
+                        if reversed {
+                            backward[i].as_ref()
+                        } else {
+                            forward[i].as_ref()
+                        }
+                    });
+                    let Some(edge) = edge else {
+                        complete = false;
+                        break;
+                    };
+                    maximum = Some(maximum.map_or(edge.bound, |m: i128| m.max(edge.bound)));
+                    origins = origins.merge(&edge.origins);
+                }
+                if complete && let Some(bound) = maximum {
+                    let (u, v) = if reversed {
+                        (term.clone(), value.clone())
+                    } else {
+                        (value.clone(), term.clone())
+                    };
+                    joined.add_diff(u, v, bound, origins);
+                }
+            }
+        }
+        joined
+    }
+
+    /// 型の範囲・除外による端点縮小を含めた負閉路を検出する。
+    /// 合流時にだけ問い合わせ、到達不能な腕も通常の構文・型検査は行う。
+    pub(in crate::check) fn infeasible(&self) -> bool {
+        if self.has_predicate(&PredExpr::Bool(false)).is_some() {
+            return true;
+        }
+        let this = self.refined();
+        let (terms, adj) = this.adjacency();
+        let n = terms.len();
+        let mut distances = vec![0i128; n];
+        for round in 0..n {
+            let mut changed = false;
+            for (u, edges) in adj.iter().enumerate() {
+                for (v, edge) in edges {
+                    if let Some(bound) = distances[u].checked_add(edge.bound)
+                        && bound < distances[*v]
+                    {
+                        distances[*v] = bound;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return false;
+            }
+            if round + 1 == n {
+                return true;
+            }
+        }
+        false
+    }
+
     /// 疎グラフの隣接リスト（`u -> [(v, Edge)]`）を構築する。
     pub(super) fn adjacency(&self) -> (Vec<Term>, Vec<Vec<(usize, Edge)>>) {
         let mut terms_set = BTreeSet::new();
@@ -58,7 +231,8 @@ impl Facts {
         (terms, adj)
     }
 
-    /// 単一始点最短路（SPFA、緩和回数上限で負閉路でも必ず停止）。
+    /// 単一始点最短路。通常はキューで疎な辺だけを処理し、緩和が多い場合は
+    /// 全単純路を覆うBellman–Fordへ切り替える。緩和回数を証明の打ち切りには使わない。
     pub(super) fn shortest_from(
         start: usize,
         n: usize,
@@ -89,7 +263,10 @@ impl Facts {
                     None => true,
                     Some(cur) => cand < cur.bound,
                 };
-                if better && relax_count[*v] < n {
+                if better && relax_count[*v] >= n {
+                    return Self::shortest_bellman(start, n, adj);
+                }
+                if better {
                     dist[*v] = Some(Edge {
                         bound: cand,
                         origins: du.origins.merge(&edge.origins),
@@ -100,6 +277,40 @@ impl Facts {
                         in_queue[*v] = true;
                     }
                 }
+            }
+        }
+        dist
+    }
+
+    fn shortest_bellman(start: usize, n: usize, adj: &[Vec<(usize, Edge)>]) -> Vec<Option<Edge>> {
+        let mut dist: Vec<Option<Edge>> = vec![None; n];
+        dist[start] = Some(Edge {
+            bound: 0,
+            origins: Origins::Empty,
+        });
+        for _ in 1..n {
+            let previous = dist.clone();
+            let mut changed = false;
+            for (u, edges) in adj.iter().enumerate() {
+                let Some(source) = &previous[u] else { continue };
+                for (v, edge) in edges {
+                    let Some(bound) = source.bound.checked_add(edge.bound) else {
+                        continue;
+                    };
+                    if dist[*v]
+                        .as_ref()
+                        .is_none_or(|current| bound < current.bound)
+                    {
+                        dist[*v] = Some(Edge {
+                            bound,
+                            origins: source.origins.merge(&edge.origins),
+                        });
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
             }
         }
         dist
@@ -173,11 +384,26 @@ impl Facts {
                     .as_ref()
                     .is_some_and(|e| e.predicates.ptr_eq(&first_rc.predicates))
             }) {
-                return Some(first_rc.clone());
+                let mut shared = first_rc.as_ref().clone();
+                shared.clear_refinement();
+                return Some(Rc::new(shared));
             }
-            let rebuilt = ExtraFacts::rebuild_from_kept(&first_rc.predicates, |expr, _| {
-                rest.iter().all(|p| p.has_predicate(expr).is_some())
-            });
+            let mut changed = BTreeSet::new();
+            for path in rest {
+                let Some(extra) = &path.extra else {
+                    return None;
+                };
+                first_rc
+                    .predicates
+                    .diff_keys(&extra.predicates, &mut changed);
+            }
+            let mut rebuilt = first_rc.as_ref().clone();
+            for expr in changed {
+                if rest.iter().any(|p| p.has_predicate(&expr).is_none()) {
+                    rebuilt.remove_predicate(&expr);
+                }
+            }
+            rebuilt.clear_refinement();
             (!rebuilt.predicates.is_empty()).then(|| Rc::new(rebuilt))
         });
         if resolved.iter().any(|f| f.edges.is_empty()) {

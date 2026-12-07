@@ -40,6 +40,7 @@ pub(super) fn check(
                 ));
             }
             let mut checked = Vec::new();
+            let result = super::super::value_facts::fresh(bindings);
             let base_facts = bindings.array_bounds.facts.borrow().clone();
             let mut exits = Vec::new();
             for (arm, pattern) in arms.iter().zip(patterns.values) {
@@ -50,12 +51,17 @@ pub(super) fn check(
                     arm.location,
                     bindings,
                 );
-                checked.push((pattern, super::coerced(&arm.body, Some(ty), bindings)?));
+                let value = super::coerced(&arm.body, Some(ty), bindings)?;
+                if ty.is_integer() {
+                    super::super::value_facts::bind(result, &value, arm.location, bindings);
+                }
+                checked.push((pattern, value));
                 exits.push(bindings.array_bounds.facts.borrow().clone());
             }
             *bindings.array_bounds.facts.borrow_mut() =
-                super::super::arrays::facts::Facts::join_all(&exits);
+                super::super::arrays::facts::Facts::join_value(&exits, result);
             CheckedExpression {
+                proof: if ty.is_integer() { result + 1 } else { 0 },
                 ty,
                 value: Value::Match {
                     target: Box::new(target),
@@ -78,6 +84,7 @@ pub(super) fn check(
                 ));
             }
             let mut checked = Vec::new();
+            let result = super::super::value_facts::fresh(bindings);
             let mut fallthrough = bindings.array_bounds.facts.borrow().clone();
             let mut exits = Vec::new();
             for (condition, value) in branches {
@@ -94,19 +101,34 @@ pub(super) fn check(
                     ));
                 }
                 *bindings.array_bounds.facts.borrow_mut() = true_facts;
-                checked.push((
-                    checked_condition,
-                    super::coerced(value, Some(ty), bindings)?,
-                ));
+                let checked_value = super::coerced(value, Some(ty), bindings)?;
+                if ty.is_integer() {
+                    super::super::value_facts::bind(
+                        result,
+                        &checked_value,
+                        value.location,
+                        bindings,
+                    );
+                }
+                checked.push((checked_condition, checked_value));
                 exits.push(bindings.array_bounds.facts.borrow().clone());
                 fallthrough = false_facts;
             }
             *bindings.array_bounds.facts.borrow_mut() = fallthrough;
             let checked_otherwise = super::coerced(otherwise, Some(ty), bindings)?;
+            if ty.is_integer() {
+                super::super::value_facts::bind(
+                    result,
+                    &checked_otherwise,
+                    otherwise.location,
+                    bindings,
+                );
+            }
             exits.push(bindings.array_bounds.facts.borrow().clone());
             *bindings.array_bounds.facts.borrow_mut() =
-                super::super::arrays::facts::Facts::join_all(&exits);
+                super::super::arrays::facts::Facts::join_value(&exits, result);
             CheckedExpression {
+                proof: if ty.is_integer() { result + 1 } else { 0 },
                 ty,
                 value: Value::If {
                     branches: checked,

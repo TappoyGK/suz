@@ -212,8 +212,10 @@ fn build<const DECLARED_OPERATIONS: bool>(
                 return Err(type_error(value.ty));
             }
             let (min, max) = domain::bounds(value.ty).unwrap();
-            let range = if !value.ty.symbolic() {
-                super::contracts::narrow_leaf_range(&value, min, max, bindings)
+            // 定数初期化子の未評価の代替式は、定数評価が選ぶまで失敗と確定しない。
+            let range = if !value.ty.symbolic() && !bindings.constant_initializer {
+                super::contracts::checked_int_range(&value, bindings)
+                    .unwrap_or_else(|| Range::bounds(min, max))
             } else {
                 Range::bounds(min, max)
             };
@@ -286,27 +288,11 @@ fn build<const DECLARED_OPERATIONS: bool>(
     })
 }
 
-fn exact_affine(kind: &ExactKind, bindings: &Scope) -> Option<super::arrays::facts::Affine> {
-    match kind {
-        ExactKind::Literal(n) => n.to_i128().map(super::arrays::facts::Affine::constant),
-        ExactKind::Leaf(value) => super::arrays::bounds::affine(value, bindings),
-        ExactKind::Binary(BinaryOperator::Add, a, b) => {
-            if let ExactKind::Literal(k) = &b.kind {
-                return exact_affine(&a.kind, bindings)?.shifted(k.to_i128()?);
-            }
-            if let ExactKind::Literal(k) = &a.kind {
-                return exact_affine(&b.kind, bindings)?.shifted(k.to_i128()?);
-            }
-            None
-        }
-        ExactKind::Binary(BinaryOperator::Subtract, a, b) => {
-            if let ExactKind::Literal(k) = &b.kind {
-                return exact_affine(&a.kind, bindings)?.shifted(k.to_i128()?.checked_neg()?);
-            }
-            None
-        }
-        _ => None,
-    }
+pub(super) fn exact_affine(
+    kind: &ExactKind,
+    bindings: &Scope,
+) -> Option<super::arrays::facts::Affine> {
+    super::value_facts::exact_affine(kind, bindings)
 }
 pub(super) fn check(
     expr: &Expression,
@@ -390,6 +376,7 @@ pub(super) fn check(
     };
     if ty == Type::Exact {
         return Ok(CheckedExpression {
+            proof: 0,
             ty,
             value: Value::Exact(Box::new(exact)),
         });
@@ -431,6 +418,7 @@ pub(super) fn check(
     }
     let location = exact.location;
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::IntegerArithmetic {
             operation: IntegerOperation::Exact(Box::new(exact)),
@@ -619,6 +607,7 @@ pub(super) fn cast(
             ));
         }
         return Ok(CheckedExpression {
+            proof: 0,
             ty: target,
             value: if kind == CastKind::Wrap {
                 Value::Truncate(Box::new(operand))
@@ -666,9 +655,10 @@ pub(super) fn cast(
                     constant_struct: None,
                     kind: CastKind::Checked,
                     operand: Box::new(operand),
-                    fallback: Box::new(super::arrays::bounds::with_fallback(
+                    fallback: Box::new(super::value_facts::value_fallback(
                         bindings,
                         exits,
+                        v.location,
                         || super::expression::coerced(v, Some(target), bindings),
                     )?),
                 }
@@ -688,10 +678,15 @@ pub(super) fn cast(
                 )?),
             },
         };
-        return Ok(CheckedExpression { ty: target, value });
+        return Ok(CheckedExpression {
+            proof: 0,
+            ty: target,
+            value,
+        });
     }
     super::expression::casts::require_handler(&operand, target, safe, location, bindings)?;
     Ok(CheckedExpression {
+        proof: 0,
         ty: target,
         value: Value::Cast(Box::new(operand)),
     })

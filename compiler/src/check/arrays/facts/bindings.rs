@@ -1,6 +1,7 @@
 //! 束縛の等式を平坦な代表項の表で保持し、忘却・合流・捕捉で表とグラフを接続する。
 //! 利用元: [`super::Facts`]。主要規則: `[array.bounds-proof]`。
 
+use super::aliases::AliasMap;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -12,33 +13,80 @@ pub(super) struct Binding {
 
 #[derive(Clone, Default, Debug)]
 pub(super) struct Bindings {
-    pub(super) names: PMap<usize, Binding>,
+    pub(super) names: AliasMap<usize, Binding>,
     /// 代表の変更時は、その代表に属する名前だけを引く。
-    representatives: PMap<(Term, usize), ()>,
+    representatives: AliasMap<(Term, usize), ()>,
 }
 
 impl Bindings {
     fn insert(&mut self, id: usize, binding: Binding) {
         self.remove(id);
-        self.representatives = self
-            .representatives
+        self.representatives
             .insert((binding.value.term.clone(), id), ());
-        self.names = self.names.insert(id, binding);
+        self.names.insert(id, binding);
     }
 
     fn remove(&mut self, id: usize) -> Option<Binding> {
         #[cfg(test)]
         tests::REMOVALS.set(tests::REMOVALS.get() + 1);
         let binding = self.names.get(&id)?.clone();
-        self.names = self.names.remove(&id);
-        self.representatives = self
-            .representatives
+        self.names.remove(&id);
+        self.representatives
             .remove(&(binding.value.term.clone(), id));
         Some(binding)
     }
 }
 
 impl Facts {
+    /// 文を越えて参照されない評価用の項を除き、残る束縛への関係を投影する。
+    pub fn forget_value(&mut self, id: usize) {
+        self.materialize_mut();
+        // 取得用の整数別名は正規化済みで、辺もほかの別名もこの名前を経由しない。
+        // 独自の型・述語を持たない別名の削除に、寸法を含む全辺の走査は不要。
+        if self.bindings.names.get(&id).is_some()
+            && self
+                .extra
+                .as_ref()
+                .is_none_or(|extra| extra.local_counts.get(&id).is_none())
+            && self.nonneg_locals.get(&id).is_none()
+            && !self.range_locals.iter().any(|(local, _, _)| *local == id)
+        {
+            Rc::make_mut(&mut self.bindings).remove(id);
+            return;
+        }
+        self.forget_local(id);
+        let mut dimensions = BTreeSet::new();
+        let compare_dimension = |term: &Term| match term {
+            Term::Dim(root, _) => root.cmp(&id),
+            Term::Zero | Term::Local(_) => std::cmp::Ordering::Less,
+            Term::PathDim(..) => std::cmp::Ordering::Greater,
+        };
+        // 一時値の破棄は頻繁に行うため、対応する寸法の隣接辺だけを調べる。
+        for edges in [&self.edges, &self.reverse_edges] {
+            edges.for_each_matching(
+                &mut |(term, _)| compare_dimension(term),
+                &mut |(term, _), _| {
+                    dimensions.insert(term.clone());
+                },
+            );
+        }
+        self.bindings.representatives.for_each_matching(
+            &mut |(term, _)| compare_dimension(term),
+            &mut |(term, _), _| {
+                dimensions.insert(term.clone());
+            },
+        );
+        if dimensions.is_empty() {
+            return;
+        }
+        for term in dimensions {
+            self.forget_representative(&term);
+        }
+        self.forget_where(|term| matches!(term, Term::Dim(root, _) if *root == id));
+    }
+    pub fn canonical(&self, value: &Affine) -> Option<Affine> {
+        self.resolved().normalize(value).map(|(value, _)| value)
+    }
     /// 捕捉済み変数のうち、現在の条件に現れるものだけを忘れる。
     /// 呼び出しごとに捕捉の履歴全体を走査せず、忘却の順はID順のまま保つ。
     pub fn forget_locals(&mut self, ids: &BTreeSet<usize>) {
@@ -90,6 +138,11 @@ impl Facts {
 
     /// 束縛・単純代入の直後だけ呼び、代表まで正規化した等式を記録する。
     pub fn record_binding(&mut self, id: usize, value: Affine, location: Location) {
+        self.record_value(id, value, Origins::One(location));
+    }
+
+    /// 評価済みの値の別名を記録する。単なる読み出し位置は条件の根拠へ追加しない。
+    pub fn record_value(&mut self, id: usize, value: Affine, source: Origins) {
         self.materialize_mut();
         let Some((value, origins)) = self.normalize(&value) else {
             return;
@@ -99,9 +152,21 @@ impl Facts {
         }
         let binding = Binding {
             value,
-            origins: origins.merge(&Origins::One(location)),
+            origins: origins.merge(&source),
         };
         Rc::make_mut(&mut self.bindings).insert(id, binding);
+        // 代表への別名追加はグラフの区間を変えない。既存の除外がこの名前を
+        // 参照するときだけ解釈し直し、無関係な一時別名では索引を保持する。
+        if let Some(extra) = &mut self.extra
+            && extra.exclusion_locals.get(&id).is_some()
+        {
+            let extra = Rc::make_mut(extra);
+            extra.refined = OnceCell::new();
+            extra.refinement_seed = None;
+            extra.refinement_dirty = PMap::default();
+            extra.exclusion_index = OnceCell::new();
+        }
+        self.refresh_refined_bindings();
         // 格納先の型が保証する範囲も代表の範囲へ移す。既に導ける制約は追加しない。
         let term = Term::Local(id);
         let (lo, hi) = self.range_of(&term).map_or_else(
@@ -126,11 +191,31 @@ impl Facts {
         }
     }
 
+    fn refresh_refined_bindings(&mut self) {
+        if let Some(extra) = &mut self.extra
+            && (extra.refined.get().is_some() || extra.refinement_seed.is_some())
+        {
+            let extra = Rc::make_mut(extra);
+            if let Some(mut refined) = extra.refined.take() {
+                Rc::make_mut(&mut refined).bindings = self.bindings.clone();
+                let _ = extra.refined.set(refined);
+            }
+            if let Some(seed) = &mut extra.refinement_seed {
+                Rc::make_mut(seed).bindings = self.bindings.clone();
+            }
+        }
+    }
+
     /// 経路で異なる記録と、代表を捕捉できない名前だけをグラフに戻す。
-    fn materialize_binding(&mut self, id: usize) {
+    pub(super) fn materialize_binding(&mut self, id: usize) {
         let Some(binding) = Rc::make_mut(&mut self.bindings).remove(id) else {
             return;
         };
+        if let Some(extra) = &mut self.extra
+            && extra.exclusion_locals.get(&id).is_some()
+        {
+            Rc::make_mut(extra).exclusion_index = OnceCell::new();
+        }
         self.add_binding_edges(id, binding);
     }
 
@@ -190,7 +275,6 @@ impl Facts {
             self.edges = self.edges.remove(&(u.clone(), v.clone()));
             self.reverse_edges = self.reverse_edges.remove(&(v.clone(), u.clone()));
         }
-        self.invalidate_bounds_cache();
         let (lo, hi) = self.range_of(term).map_or_else(
             || (self.is_implicit_nonneg(term).then_some(0), None),
             |(lo, hi)| (Some(lo), Some(hi)),
@@ -214,6 +298,10 @@ impl Facts {
                     origins: Origins::Empty,
                 },
             ));
+        }
+        // 辺も型の境界もない代表の付け替えは、無関係な除外の区間を変えない。
+        if !edges.is_empty() {
+            self.invalidate_bounds_cache();
         }
         let bindings = Rc::make_mut(&mut self.bindings);
         bindings.remove(chosen);
@@ -242,6 +330,7 @@ impl Facts {
                 self.add_raw_diff(u, v, bound, edge.origins.merge(&representative.origins));
             }
         }
+        self.refresh_refined_bindings();
     }
 
     pub(super) fn forget_binding_path(&mut self, root: usize, fields: &[usize]) {
@@ -278,6 +367,16 @@ impl Facts {
             common.names.diff_keys(&path.bindings.names, &mut changed);
         }
         for id in changed {
+            // 共通値でも根拠が変わる。古い別名で正規化した除外索引は再利用しない。
+            for path in &mut paths {
+                if let Some(extra) = &mut path.extra
+                    && extra.exclusion_locals.get(&id).is_some()
+                {
+                    let extra = Rc::make_mut(extra);
+                    extra.exclusion_index = OnceCell::new();
+                    extra.clear_refinement();
+                }
+            }
             let records: Vec<_> = paths
                 .iter()
                 .map(|p| p.bindings.names.get(&id).cloned())

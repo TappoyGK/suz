@@ -77,6 +77,7 @@ pub(super) fn expression(
             }
             let right = content(right, scope)?;
             Ok(CheckedExpression {
+                proof: 0,
                 ty: Type::Text,
                 value: Value::TextAppend {
                     left: Box::new(left),
@@ -117,6 +118,7 @@ pub(super) fn template(
         ));
     }
     Ok(CheckedExpression {
+        proof: 0,
         ty: if symbol { Type::Symbol } else { Type::Text },
         value: Value::Template {
             parts,
@@ -148,6 +150,7 @@ pub(super) fn buffer(
         .transpose()?;
     let value = content(value, scope)?;
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Text,
         value: Value::TextBuffer {
             capacity,

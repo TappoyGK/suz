@@ -9,7 +9,7 @@ use super::{
         facts::{Affine, PredExpr, Term},
     },
     constants::constant_integer,
-    ir::{CheckedExpression, IntegerOperation, Value},
+    ir::{CheckedExpression, Value},
     scope::{Scope, Signature},
     statements::Binding,
 };
@@ -85,6 +85,7 @@ impl<'a> SubstEnv<'a> {
 
 fn dim_checked_expr(arg: &CheckedExpression, axis: usize) -> CheckedExpression {
     CheckedExpression {
+        proof: 0,
         ty: Type::Integer(crate::ast::IntegerType::Len),
         value: Value::ArrayLength {
             target: Box::new(arg.clone()),
@@ -136,11 +137,7 @@ fn subst_affine(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<
             None
         }
         ExpressionKind::Len(inner) => {
-            let target = subst_checked_target(inner, env, scope)?;
-            let checked = CheckedExpression {
-                ty: Type::Integer(crate::ast::IntegerType::Len),
-                value: Value::Len(Box::new(target)),
-            };
+            let checked = subst_length(inner, env, scope)?;
             affine(&checked, scope)
         }
         ExpressionKind::Negate(inner) => {
@@ -199,6 +196,7 @@ fn subst_checked_target(
                 return Some(c.clone());
             }
             Some(CheckedExpression {
+                proof: 0,
                 ty: binding.ty,
                 value: Value::Local(binding.id),
             })
@@ -222,6 +220,7 @@ fn subst_checked_target(
             let ty = s.fields[idx].ty;
             let base = if base.ty.pointee().is_some() {
                 CheckedExpression {
+                    proof: 0,
                     ty: base.ty.pointee().unwrap(),
                     value: Value::Deref(Box::new(base)),
                 }
@@ -229,6 +228,7 @@ fn subst_checked_target(
                 base
             };
             Some(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Field {
                     target: Box::new(base),
@@ -240,6 +240,7 @@ fn subst_checked_target(
             let base = subst_checked_target(inner, env, scope)?;
             let pointee = base.ty.pointee()?;
             Some(CheckedExpression {
+                proof: 0,
                 ty: pointee,
                 value: Value::Deref(Box::new(base)),
             })
@@ -248,101 +249,54 @@ fn subst_checked_target(
     }
 }
 
-/// `Facts` で証明済みの定数上下限を使って `range` を狭める。
-fn narrow_by_facts(range: &mut Range, a: &Affine, scope: &Scope) {
-    let (lo, hi) = scope.array_bounds.facts.borrow().proven_bounds(&a.term);
-    if let Some(l) = lo.and_then(|v| v.checked_add(a.offset)) {
-        let l_int = Int::from_i128(l);
-        if l_int > range.min {
-            range.min = l_int;
+/// 矩形配列の列挙型選択は、選択値によらず残る軸の寸法を保つ。
+/// 契約の純粋性と添字型は宣言時に検査済みであり、ここでは添字を再評価しない。
+fn subst_length(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<CheckedExpression> {
+    fn target(
+        expr: &Expression,
+        env: &SubstEnv<'_>,
+        scope: &Scope,
+    ) -> Option<(CheckedExpression, usize)> {
+        match &expr.kind {
+            ExpressionKind::Group(inner) => target(inner, env, scope),
+            ExpressionKind::Slice {
+                target: base,
+                index: true,
+                start: Some(_),
+                end: None,
+                fallback: None,
+                ..
+            } => {
+                let (base, axis) = target(base, env, scope)?;
+                let arrays = scope.structs.arrays.borrow();
+                let array = arrays.get(base.ty.array_id()?);
+                if axis + 1 >= array.rank()
+                    || !matches!(
+                        array.dims[axis],
+                        Some(crate::ast::arrays::ArrayIndexType::Enum(_))
+                    )
+                {
+                    return None;
+                }
+                Some((base, axis + 1))
+            }
+            _ => Some((subst_checked_target(expr, env, scope)?, 0)),
         }
     }
-    if let Some(h) = hi.and_then(|v| v.checked_add(a.offset)) {
-        let h_int = Int::from_i128(h);
-        if h_int < range.max {
-            range.max = h_int;
-        }
-    }
-}
-
-/// 算術・キャストの葉ノードの型範囲 `[min, max]` を、`Facts` で証明済みの定数上下限で狭める。
-/// 定数畳み込み（例：`0 as u8`）は行わず、ローカル束縛・配列寸法の記憶済み条件のみを使う。
-pub(in crate::check) fn narrow_leaf_range(
-    expr: &CheckedExpression,
-    min: i128,
-    max: i128,
-    scope: &Scope,
-) -> Range {
-    let mut range = Range::bounds(min, max);
-    if scope.array_bounds.facts.borrow().is_empty() {
-        return range;
-    }
-    if let Some(a) = affine(expr, scope)
-        && a.term != Term::Zero
-    {
-        narrow_by_facts(&mut range, &a, scope);
-    }
-    if range.min <= range.max {
-        range
+    let (target, axis) = target(expr, env, scope)?;
+    if axis == 0 {
+        Some(CheckedExpression {
+            proof: 0,
+            ty: Type::Integer(crate::ast::IntegerType::Len),
+            value: Value::Len(Box::new(target)),
+        })
     } else {
-        Range::bounds(min, max)
+        Some(dim_checked_expr(&target, axis))
     }
 }
 
-/// 検査済み整数式の証明済み値域 `(min, max)` を求める（`Exact`・`Facts`・型境界を統合）。
-pub(in crate::check) fn checked_int_range(
-    expr: &CheckedExpression,
-    scope: &Scope,
-) -> Option<Range> {
-    if let Ok(Some(n)) = constant_integer(expr) {
-        return Some(Range::point(Int::from_i128(n)));
-    }
-    match &expr.value {
-        Value::Len(target) => {
-            if let Some(n) = super::arrays::bounds::known_length(target, 0, scope) {
-                return Some(Range::point(Int::from_i128(n)));
-            }
-        }
-        Value::ArrayLength { target, dimension } => {
-            if let Some(n) = super::arrays::bounds::known_length(target, *dimension, scope) {
-                return Some(Range::point(Int::from_i128(n)));
-            }
-        }
-        _ => {}
-    }
-    let mut range = match &expr.value {
-        Value::Exact(e) => e.range,
-        Value::IntegerArithmetic {
-            operation: IntegerOperation::Exact(e),
-            handler: None,
-            ..
-        } => e.range,
-        Value::Cast(inner)
-            if expr.ty.is_integer() && (inner.ty.is_integer() || inner.ty == Type::Exact) =>
-        {
-            let inner_r = checked_int_range(inner, scope);
-            let ty_r = expr
-                .ty
-                .integer_bounds()
-                .map(|(lo, hi)| Range::bounds(lo, hi));
-            match (inner_r, ty_r) {
-                (Some(a), Some(b)) => Some(Range {
-                    min: a.min.max(b.min),
-                    max: a.max.min(b.max),
-                }),
-                (a, b) => a.or(b),
-            }
-        }
-        _ => expr
-            .ty
-            .integer_bounds()
-            .map(|(lo, hi)| Range::bounds(lo, hi)),
-    }?;
-    if let Some(a) = affine(expr, scope) {
-        narrow_by_facts(&mut range, &a, scope);
-    }
-    (range.min <= range.max).then_some(range)
-}
+use super::value_facts::narrow_by_facts;
+pub(in crate::check) use super::value_facts::{checked_int_range, narrow_leaf_range};
 
 /// 契約式内の整数式の証明済み値域を求める（仮引数・`return` を環境で置換）。
 fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<Range> {
@@ -373,6 +327,7 @@ fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<R
                 return checked_int_range(c, scope);
             }
             let local = CheckedExpression {
+                proof: 0,
                 ty: binding.ty,
                 value: Value::Local(binding.id),
             };
@@ -395,11 +350,7 @@ fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<R
             l.binary(*operator, r).ok().flatten()
         }
         ExpressionKind::Len(inner) => {
-            let target = subst_checked_target(inner, env, scope)?;
-            let checked = CheckedExpression {
-                ty: Type::Integer(crate::ast::IntegerType::Len),
-                value: Value::Len(Box::new(target)),
-            };
+            let checked = subst_length(inner, env, scope)?;
             checked_int_range(&checked, scope)
         }
         ExpressionKind::Field { .. } => {
@@ -607,6 +558,7 @@ fn prove_comparison_pair(
             ComparisonOperator::NotEqual => {
                 facts.proves_lt(&l, &r).is_some()
                     || facts.proves_lt(&r, &l).is_some()
+                    || facts.proves_ne(&l, &r)
                     || (r.term == Term::Zero && r.offset == 0 && facts.proves_nonzero(&l))
                     || (l.term == Term::Zero && l.offset == 0 && facts.proves_nonzero(&r))
             }
@@ -703,6 +655,26 @@ fn prove_condition(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> bool
             }
             if !negated {
                 return prove_condition(cur, env, scope);
+            }
+            if let ExpressionKind::Logical {
+                operator,
+                left,
+                right,
+            } = &cur.kind
+            {
+                let negate = |value: &Expression| Expression {
+                    kind: ExpressionKind::Not(Box::new(value.clone())),
+                    location: value.location,
+                    height: value.height + 1,
+                };
+                let a = prove_condition(&negate(left), env, scope);
+                let b = prove_condition(&negate(right), env, scope);
+                if match operator {
+                    LogicalOperator::And => a || b,
+                    LogicalOperator::Or => a && b,
+                } {
+                    return true;
+                }
             }
             if let ExpressionKind::Comparison {
                 operators,
@@ -904,7 +876,84 @@ fn explain_failure(
     env: &SubstEnv<'_>,
     scope: &Scope,
 ) {
-    if let Some(pred) = subst_pred(condition, env, scope) {
+    fn ranges(
+        diag: &mut Diagnostic,
+        expr: &Expression,
+        env: &SubstEnv<'_>,
+        scope: &Scope,
+        seen: &mut std::collections::BTreeSet<String>,
+    ) {
+        match &expr.kind {
+            ExpressionKind::Name(name) if seen.insert(name.clone()) => {
+                if let Some(range) = subst_range(expr, env, scope) {
+                    super::proof_diagnostics::note(
+                        diag,
+                        expr.location,
+                        format!(
+                            "known range of {name} at evaluation: {}..={}",
+                            range.min, range.max
+                        ),
+                    );
+                }
+            }
+            ExpressionKind::Comparison { operands, .. } => {
+                for operand in operands {
+                    ranges(diag, operand, env, scope, seen);
+                    if let Some(range) = subst_range(operand, env, scope) {
+                        let text = super::proof_diagnostics::expression(operand, scope);
+                        super::proof_diagnostics::note(
+                            diag,
+                            operand.location,
+                            format!("calculated range of {text}: {}..={}", range.min, range.max),
+                        );
+                    }
+                }
+            }
+            ExpressionKind::Binary { left, right, .. }
+            | ExpressionKind::Logical { left, right, .. } => {
+                ranges(diag, left, env, scope, seen);
+                ranges(diag, right, env, scope, seen);
+            }
+            ExpressionKind::Group(inner)
+            | ExpressionKind::Negate(inner)
+            | ExpressionKind::Not(inner) => ranges(diag, inner, env, scope, seen),
+            _ => {}
+        }
+    }
+    ranges(
+        diag,
+        condition,
+        env,
+        scope,
+        &mut std::collections::BTreeSet::new(),
+    );
+    let display_bindings: Vec<_> = env
+        .bindings
+        .iter()
+        .map(|(name, value)| (*name, super::proof_diagnostics::display_value(value)))
+        .collect();
+    let display_dimensions: Vec<_> = env
+        .dimensions
+        .iter()
+        .map(|(name, (value, axis))| {
+            (
+                *name,
+                (super::proof_diagnostics::display_value(value), *axis),
+            )
+        })
+        .collect();
+    let display_env = SubstEnv {
+        bindings: display_bindings
+            .iter()
+            .map(|(name, value)| (*name, value))
+            .collect(),
+        dimensions: display_dimensions
+            .iter()
+            .map(|(name, (value, axis))| (*name, (value, *axis)))
+            .collect(),
+        allow_locals: env.allow_locals,
+    };
+    if let Some(pred) = subst_pred(condition, &display_env, scope) {
         if let Some(text) = super::proof_diagnostics::predicate(&pred, scope) {
             super::proof_diagnostics::note(
                 diag,
@@ -962,10 +1011,29 @@ pub(super) fn record_ensures_for_call(
     location: Location,
     scope: &Scope,
 ) {
-    let Some((signature, call_args)) = ensures_call else {
+    let Some((signature, mut call_args)) = ensures_call else {
         return;
     };
+    // #メソッドの事後条件は取得時の受け手ではなく、更新後の格納先を指す。
+    // 通常の値引数は取得時の事実を保ち、selfの経路だけを現在値へ戻す。
+    fn current_receiver(value: &mut CheckedExpression) {
+        value.proof = 0;
+        match &mut value.value {
+            Value::Field { target, .. } | Value::Cast(target) => current_receiver(target),
+            _ => {}
+        }
+    }
+    for argument in &mut call_args {
+        if let Value::Receiver {
+            target,
+            mutable: true,
+        } = &mut argument.value
+        {
+            current_receiver(target);
+        }
+    }
     let result_expr = CheckedExpression {
+        proof: 0,
         ty: binding_ty,
         value: Value::Local(binding_id),
     };

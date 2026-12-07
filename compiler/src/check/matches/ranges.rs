@@ -711,6 +711,7 @@ fn char_prev(v: u32) -> Option<u32> {
 
 fn char_expr(codepoint: u32) -> CheckedExpression {
     CheckedExpression {
+        proof: 0,
         ty: Type::Char,
         value: Value::Integer {
             value: codepoint as i128,
@@ -721,6 +722,7 @@ fn char_expr(codepoint: u32) -> CheckedExpression {
 
 fn int_expr(ty: Type, n: Int) -> CheckedExpression {
     CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Integer {
             value: n.to_i128().expect("checked finite integer fits in i128"),
@@ -731,6 +733,7 @@ fn int_expr(ty: Type, n: Int) -> CheckedExpression {
 
 fn c_int_expr(ty: Type, value: Int, location: Location) -> CheckedExpression {
     CheckedExpression {
+        proof: 0,
         ty,
         value: Value::CIntegerLiteral { value, location },
     }
@@ -738,6 +741,7 @@ fn c_int_expr(ty: Type, value: Int, location: Location) -> CheckedExpression {
 
 pub(super) fn exact_expr(n: Int, location: Location) -> CheckedExpression {
     CheckedExpression {
+        proof: 0,
         ty: Type::Exact,
         value: Value::Exact(Box::new(exact::Exact {
             domains: None,

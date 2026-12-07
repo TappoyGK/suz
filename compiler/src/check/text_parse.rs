@@ -137,7 +137,11 @@ pub(super) fn parse(
         }
         _ => return None,
     };
-    Some(CheckedExpression { ty: target, value })
+    Some(CheckedExpression {
+        proof: 0,
+        ty: target,
+        value,
+    })
 }
 
 pub(super) fn integer_value(bits: u64, ty: IntegerType) -> Value {

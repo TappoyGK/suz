@@ -900,6 +900,7 @@ pub(super) fn call(
     };
     let result = super::errors::finish(
         CheckedExpression {
+            proof: 0,
             ty: concrete(signature.result),
             value: Value::Call {
                 id,

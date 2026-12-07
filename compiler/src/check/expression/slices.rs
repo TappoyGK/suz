@@ -105,6 +105,7 @@ pub(crate) fn check(expr: &Expression, bindings: &Scope) -> Result<CheckedExpres
         None => None,
     };
     Ok(CheckedExpression {
+        proof: 0,
         ty,
         value: Value::Slice {
             target: Box::new(target),

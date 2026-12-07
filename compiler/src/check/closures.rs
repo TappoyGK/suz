@@ -86,6 +86,7 @@ pub(super) fn check(
         }
         captures.push(CheckedCapture {
             value: binding.constant.clone().unwrap_or(CheckedExpression {
+                proof: 0,
                 ty: binding.ty,
                 value: Value::Local(binding.id),
             }),
@@ -119,6 +120,7 @@ pub(super) fn check(
         }
     }
     Ok(CheckedExpression {
+        proof: 0,
         ty: Type::Function(shape),
         value: Value::Closure(Box::new(CheckedClosure { function, captures })),
     })

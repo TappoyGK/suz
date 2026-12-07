@@ -27,6 +27,7 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
             let declaration = &scope.structs.get(id);
             let fields = initializers(declaration, fields, expr.location, false, scope)?;
             Ok(CheckedExpression {
+                proof: 0,
                 ty: target.ty,
                 value: Value::With {
                     target: Box::new(target),
@@ -41,6 +42,7 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
             let declaration = &scope.structs.get(id);
             let values = initializers(declaration, fields, expr.location, true, scope)?;
             Ok(CheckedExpression {
+                proof: 0,
                 ty: Type::Struct(id),
                 value: Value::Struct { fields: values },
             })
@@ -75,6 +77,7 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
                         .intern_dims(field_ty, array.dims, col_soa)
                         .array_reference(target.ty.is_readonly_array());
                     return Ok(CheckedExpression {
+                        proof: 0,
                         ty,
                         value: Value::SoaColumn {
                             target: Box::new(target),
@@ -92,6 +95,7 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
             };
             let (index, ty) = field(target.ty, name, expr.location, scope)?;
             Ok(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Field {
                     target: Box::new(target),

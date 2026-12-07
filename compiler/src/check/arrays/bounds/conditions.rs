@@ -95,6 +95,7 @@ fn proves_exact_nonneg(exact: &Exact, scope: &Scope) -> Option<Vec<Location>> {
             .proves_le(&Affine::constant(0), &a);
     }
     let wrapped = CheckedExpression {
+        proof: 0,
         ty: Type::Integer(crate::ast::IntegerType::I64),
         value: Value::Exact(Box::new(exact.clone())),
     };
@@ -358,6 +359,9 @@ fn pred_expr_from_exact(exact: &Exact) -> Option<PredExpr> {
 
 /// 検査済みの純粋な式から、条件一致判定用の正規化済み `PredExpr` を構築する。
 pub(in crate::check) fn pred_expr_from_checked(expr: &CheckedExpression) -> Option<PredExpr> {
+    if expr.proof != 0 && matches!(expr.value, Value::Local(_)) {
+        return Some(PredExpr::Local(expr.proof - 1));
+    }
     match &expr.value {
         Value::Bool(b) => Some(PredExpr::Bool(*b)),
         Value::Integer { value, .. } => Some(PredExpr::Int(*value)),
@@ -597,6 +601,7 @@ pub(in crate::check) fn eval_condition(
             }
             Ok((
                 CheckedExpression {
+                    proof: 0,
                     ty: Type::Bool,
                     value: Value::Not(Box::new(operand)),
                 },
@@ -670,6 +675,7 @@ pub(in crate::check) fn eval_condition(
                 running_t = right_t;
                 running_f = right_f;
                 checked = CheckedExpression {
+                    proof: 0,
                     ty: Type::Bool,
                     value: Value::Logical {
                         operator: op,

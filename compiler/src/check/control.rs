@@ -441,7 +441,11 @@ pub(super) fn lower_return_handler(
         let id = *next_id;
         *next_id += 1;
         let value = std::mem::replace(&mut expr.value, Value::Local(id));
-        let mut operation = CheckedExpression { ty: expr.ty, value };
+        let mut operation = CheckedExpression {
+            proof: 0,
+            ty: expr.ty,
+            value,
+        };
         let (handler, slice) = match &mut operation.value {
             Value::ArrayView { handler, .. }
             | Value::Slice { handler, .. }
@@ -497,6 +501,7 @@ pub(super) fn lower_return_handler(
             domains: None,
             arithmetic: false,
             kind: super::exact::ExactKind::Leaf(Box::new(CheckedExpression {
+                proof: 0,
                 ty: crate::ast::Type::Exact,
                 value: Value::Local(id),
             })),
@@ -511,6 +516,7 @@ pub(super) fn lower_return_handler(
             id,
             ty: crate::ast::Type::Exact,
             initializer: Box::new(CheckedExpression {
+                proof: 0,
                 ty: crate::ast::Type::Exact,
                 value: Value::Exact(old),
             }),
@@ -543,6 +549,7 @@ pub(super) fn lower_return_handler(
         let old = std::mem::replace(
             left,
             CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Local(id),
             },

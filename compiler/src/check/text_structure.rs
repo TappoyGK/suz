@@ -201,6 +201,7 @@ pub(super) fn parse(text: &str, id: usize, scope: &Scope) -> Option<CheckedExpre
                 .map(|(index, field)| Some((index, convert(field.ty, values, text, scope)?)))
                 .collect::<Option<_>>()?;
             return Some(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::Struct { fields },
             });
@@ -250,14 +251,20 @@ pub(super) fn parse(text: &str, id: usize, scope: &Scope) -> Option<CheckedExpre
         };
         if ty == Type::Text {
             return Some(CheckedExpression {
+                proof: 0,
                 ty,
                 value: Value::TextView(Box::new(CheckedExpression {
+                    proof: 0,
                     ty: Type::Symbol,
                     value,
                 })),
             });
         }
-        Some(CheckedExpression { ty, value })
+        Some(CheckedExpression {
+            proof: 0,
+            ty,
+            value,
+        })
     }
     convert(Type::Struct(id), &mut values.iter(), text, scope)
 }
