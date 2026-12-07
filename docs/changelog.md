@@ -2,6 +2,20 @@
 
 利用者に関わる変更をバージョンごとに記載する。
 
+## v0.3.11
+
+- コンパイルエラーの主位置と違反の報告順を統一し、独立した違反と先行エラーから派生する診断を区別した。字句・構文・型・定数・契約の検査で、原因と異なる位置や順序に診断が出る問題を修正した。（[#219](https://github.com/TappoyGK/suz/issues/219)・[#315](https://github.com/TappoyGK/suz/pull/315)）
+- 診断に行番号付きのソース引用、該当範囲の下線、関連箇所の`note`、確度を区別した修正案の`help`を追加した。Unicodeの表示幅・CRLF・長い行に対応し、`--color auto|always|never`で診断の色を選べるようにした。診断表示に使うunicode-widthのライセンスを同梱した。（[#303](https://github.com/TappoyGK/suz/issues/303)・[#329](https://github.com/TappoyGK/suz/pull/329)）
+- 配列アクセスの`.`・`#`の欠落を原因位置で説明し、読み取り専用の値への書き込みでは制限の由来を表示するようにした。意図が曖昧な入力には、確実な置換として修正を勧めないようにした。（[#288](https://github.com/TappoyGK/suz/issues/288)・[#332](https://github.com/TappoyGK/suz/pull/332)）
+- 構文・名前・型・メソッド呼び出しなどの基本エラーに、原因位置と修正案内を追加した。閉じ括弧や必要な`or`の欠落を説明し、不正な文字や途中で終わった入力でも具体的な診断を返すようにした。（[#304](https://github.com/TappoyGK/suz/issues/304)・[#333](https://github.com/TappoyGK/suz/pull/333)）
+- 契約・配列の範囲保証に失敗したとき、未証明の条件、引数の対応、覚えていた根拠と代入・呼び出しによって失った条件を示すようにした。診断用の履歴を差分で処理し、失敗する入力の重複走査を削減した。（[#311](https://github.com/TappoyGK/suz/issues/311)・[#336](https://github.com/TappoyGK/suz/pull/336)）
+- 寿命・arenaの診断で、参照の由来・確保先・保存先の寿命を対比するようにした。反復内の確保警告では確保経路と回収されない作業領域を示し、報告する診断だけを組み立てることで余分な解析を削減した。（[#312](https://github.com/TappoyGK/suz/issues/312)・[#337](https://github.com/TappoyGK/suz/pull/337)）
+- 整数の等式追跡で、不要な上下限の問い合わせ・関係探索・分岐ごとの束縛表更新を削減し、多数の束縛や合流を含む入力の検査を高速化した。（[#300](https://github.com/TappoyGK/suz/issues/300)・[#340](https://github.com/TappoyGK/suz/pull/340)）
+- 寿命解析で確保候補と診断履歴を共有し、呼び出し先の結果または新しい実体を返す関数を連ねた際に、検査時間が関数数の2乗で増える問題を改善した。（[#177](https://github.com/TappoyGK/suz/issues/177)・[#341](https://github.com/TappoyGK/suz/pull/341)）
+- 整数の区間・項どうしの関係・除外定数を共通の証明モデルへ統合し、算術式、束縛、代入、分岐、代替値をまたいで範囲保証と契約証明に使えるようにした。整数の除算・剰余・ビット演算や定数名の範囲を添字・切り出しへ接続し、非負かつ非零の値から正であることを証明できるようにした。（[#345](https://github.com/TappoyGK/suz/issues/345)・[#346](https://github.com/TappoyGK/suz/pull/346)）
+- 構造体の初期化・コピー・`with`・フィールド取得で配列の長さを引き継ぎ、列挙型で選ぶ部分配列の寸法と、呼び出し結果を直接返す場合の`@ensures`を証明に使えるようにした。証明失敗時には分かった範囲と必要な範囲・関係を表示するようにした。（[#345](https://github.com/TappoyGK/suz/issues/345)・[#346](https://github.com/TappoyGK/suz/pull/346)）
+- 除外条件の索引と分岐環境を共有し、一時値の破棄では関係する辺だけを更新するようにした。除外条件の問い合わせ・分岐・合流を繰り返す入力で、全条件の再構築と重複探索を削減した。（[#345](https://github.com/TappoyGK/suz/issues/345)・[#346](https://github.com/TappoyGK/suz/pull/346)）
+
 ## v0.3.10
 
 - Homebrew配布の既定CコンパイラをLLVM Clang 23系に揃え、`--cc`・`SUZ_CC`・PATHの順で選択できるようにした。macOS SDKを事前検査・コンパイル・リンクへ一貫して渡し、生成Cとランタイムを並列コンパイルするようにした。`emit-c`の出力スクリプトも同じビルド方式に対応した。（[#306](https://github.com/TappoyGK/suz/issues/306)・[#310](https://github.com/TappoyGK/suz/pull/310)）
