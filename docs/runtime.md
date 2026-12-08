@@ -142,11 +142,11 @@ _Noreturn void suz_env_panic(void);
 
 **[runtime.log-filter]** [log.filter] で除外したログは、生成Cには出力処理も本文式・埋め込み式の評価も含めず、そのログだけが使う本文や表示用の文字列も含めない。Cの最適化設定によらず適用する。独立した宣言や生成対象の式が必要とする文字列は、静的データと起動時の登録を維持する。未使用の宣言や関数を除去する規則ではない。
 
-**[runtime.log-evaluation]** ログの埋め込み値の評価・保持と出力開始の順序は [log.evaluation] に従う。生成Cでの保持方法は [runtime.log-storage] に従う。
+**[runtime.log-evaluation]** 本文式・埋め込み式の評価・保持と出力開始の順序は [log.evaluation] に従う。生成Cでの保持方法は [runtime.log-storage] に従う。
 
 **[runtime.log-fragments]** `suz_log_begin(level, source, line)` は `suz_log_level` の `SUZ_LOG_DEBUG`・`SUZ_LOG_INFO`・`SUZ_LOG_WARN`・`SUZ_LOG_ERROR`・`SUZ_LOG_IGNORE` を受け取り、出力のロックを取得して接頭辞を書く。`suz_log_end()` は改行を出力してロックを解放する。ランタイム本体は、言語仕様の [log.output] と [log.fragments] に従って、接頭辞・本文の各断片・末尾の改行を `suz_env_log` へ順に渡す。分割位置と呼び出し回数によらず、連結した出力バイト列は同じでなければならない。
 
-ロックにはatomic_flagを使い、別の出力が保持していれば取得できるまで繰り返す。Suzの単一スレッド実行では競合による待ちは起きない。埋め込み式はロック取得前に評価し、環境関数からの再入は禁止する（[runtime.env-log]）。別スレッドからの出力は言語仕様の対象外であり、このロックの存在をSuzの並行実行の保証としてはならない。
+ロックにはatomic_flagを使い、別の出力が保持していれば取得できるまで繰り返す。Suzの単一スレッド実行では競合による待ちは起きない。本文式・埋め込み式はロック取得前に評価し、環境関数からの再入は禁止する（[runtime.env-log]）。別スレッドからの出力は言語仕様の対象外であり、このロックの存在をSuzの並行実行の保証としてはならない。
 
 [log.fragments] のアトミック性は、環境関数への受け渡しを複数回に分ける場合も、環境層が出力をバッファへ保留する場合も維持する。排他範囲は、本文式またはすべての埋め込み式の評価が完了した後に開始し、末尾の改行を渡した後に終了する。
 
@@ -154,7 +154,7 @@ _Noreturn void suz_env_panic(void);
 
 **[runtime.ignore-output]** [err.ignore-output] の記録が無効な場合、出力処理と記録だけに使う理由・位置のデータを生成しない。有効な場合、1件の接頭辞・理由・改行を [runtime.log-fragments] と同じロックで囲む。
 
-**[runtime.panic-fragments]** `suz_panic_begin(source, line, column)` は出力ロックを取得し、`SUZ_LOG_PANIC`で位置の接頭辞を出力する。続く本文は評価済みの値を`suz_log_*`の断片出力関数へ渡す。`suz_panic_end()`は改行を出力し、ロックを保持したまま`suz_env_panic()`で終了する。`suz_panic`もこの開始・終了処理を使う。埋め込み式の評価はロック取得前に完了させる。本文の整形・出力は[runtime.log-storage]と同じく動的確保を行わない。
+**[runtime.panic-fragments]** `suz_panic_begin(source, line, column)` は出力ロックを取得し、`SUZ_LOG_PANIC`で位置の接頭辞を出力する。続く本文は評価済みの値を`suz_log_*`の断片出力関数へ渡す。`suz_panic_end()`は改行を出力し、ロックを保持したまま`suz_env_panic()`で終了する。`suz_panic`もこの開始・終了処理を使う。本文式・埋め込み式の評価はロック取得前に完了させる。本文の整形・出力は[runtime.log-storage]と同じく動的確保を行わない。
 
 **[runtime.value-format]** 値の表示は言語仕様の [symbol.value-format] と [symbol.float-format] に従う。整数・浮動小数点の表示は実行環境のロケールに依存させず、小数点には `.` を使う。`f32` の最短表記は `f32` として読み戻す条件で、`f64` は `f64` として読み戻す条件で決める。
 

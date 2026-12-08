@@ -22,6 +22,17 @@ fn main() -> u8 {
 info log-001.suz:3: hello
 ```
 
+### log-030 ログの本文式も省略できない
+- 主根拠：`[log.syntax]`
+- 結果：コンパイルエラー `[log.syntax]` 2:13
+
+```suz
+fn main() -> u8 {
+    log info
+    return 0
+}
+```
+
 ### log-002 テンプレートをソース上で複数行にする
 - 主根拠：`[symbol.template-line]`
 - 結果：コンパイルエラー `[symbol.template-line]` 2:20
@@ -134,6 +145,71 @@ fn main() -> u8 {
 
 ```text
 info log-006.suz:2: inner
+```
+
+### log-019 評価済みの整数とtextの範囲を保持する
+- 主根拠：`[log.evaluation]`
+- 補助根拠：`[text.append]`
+- 結果：正常終了
+
+後ろの埋め込みが値を変更しても、前の埋め込みは取得した整数と文字列範囲を表示する。
+
+```suz
+struct State { n: u8, message: text }
+fn change(p: mut State) -> u8 {
+    p#n += 1
+    p#message <- "!"
+    log info "inner"
+    return p.n
+}
+fn main() -> u8 {
+    fix p = new State { n: 1, message: textbuf[16] "a" }
+    log info ("${p.n}:${p.message}:${change(p)}:${p.n}:${p.message}")
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info log-019.suz:5: inner
+info log-019.suz:10: 1:a:2:2:a!
+```
+
+### log-031 panicの本文評価中の失敗
+- 主根拠：`[log.evaluation]`
+- 補助根拠：`[panic.runtime]`、`[rt.div-zero]`
+- 結果：パニック `[rt.div-zero]` 2:15
+
+理由を作る関数の失敗位置だけを表示し、外側のpanicの接頭辞は出力しない。
+
+```suz
+fn reason(zero: u8) -> text {
+    fix n = 1 / zero
+    return textbuf "${n}"
+}
+fn main() -> u8 {
+    panic reason(0)
+}
+```
+
+### log-032 or panicの埋め込み評価中の失敗
+- 主根拠：`[log.evaluation]`
+- 補助根拠：`[err.or-panic]`、`[rt.div-zero]`
+- 結果：パニック `[rt.div-zero]` 4:15
+
+失敗処理の理由を評価している途中で別の失敗に達した場合も、外側の未完成の理由は出力しない。
+
+```suz
+error Problem { Bad }
+fn risky() -> u8 or Problem { fail Problem.Bad }
+fn reason(zero: u8) -> text {
+    fix n = 1 / zero
+    return textbuf "${n}"
+}
+fn main() -> u8 {
+    return risky() or panic "outer ${reason(0)}"
+}
 ```
 
 ### log-007 定義されていないテンプレートのエスケープ
@@ -300,51 +376,34 @@ warn log-012.suz:7: 3
 error log-012.suz:8: failed
 ```
 
-### log-013 panicでも正確な整数を表示する
-- 主根拠：`[arith.exact-use]`
-- 補助根拠：`[panic.runtime]`
-- 結果：正常終了 101
-
-```suz
-fn main() -> u8 {
-    fix count: u8 = 255
-    panic ("count: ${count + 1}")
-}
-```
-
-**標準エラー：**
-
-```text
-panic log-013.suz:3:5: count: 256
-```
-
-### log-019 評価済みの整数とtextの範囲を保持する
-- 主根拠：`[log.evaluation]`
-- 補助根拠：`[text.append]`
+### log-033 除外したログでは本文と埋め込みを評価しない
+- 主根拠：`[log.filter]`
 - 結果：正常終了
 
-後ろの埋め込みが値を変更しても、前の埋め込みは取得した整数と文字列範囲を表示する。
+既定の最低レベルinfoではdebugを除外する。評価されるとpanicする呼び出しも実行しない。
 
 ```suz
-struct State { n: u8, message: text }
-fn change(p: mut State) -> u8 {
-    p#n += 1
-    p#message <- "!"
-    log info "inner"
-    return p.n
-}
+fn message() -> text { panic "unexpected body evaluation" }
+fn value() -> u8 { panic "unexpected interpolation evaluation" }
 fn main() -> u8 {
-    fix p = new State { n: 1, message: textbuf[16] "a" }
-    log info ("${p.n}:${p.message}:${change(p)}:${p.n}:${p.message}")
+    log debug message()
+    log debug "${value()}"
     return 0
 }
 ```
 
-**標準エラー：**
+### log-024 除外ログにも反復内確保の警告を適用する
+- 主根拠：`[log.filter]`
+- 補助根拠：`[arena.loop-allocation]`
+- 結果：正常終了 / 警告：`[arena.loop-allocation]` 3:19
 
-```text
-info log-019.suz:5: inner
-info log-019.suz:10: 1:a:2:2:a!
+```suz
+fn main() -> u8 {
+    for i in 0..<2 {
+        log debug textbuf "${i}"
+    }
+    return 0
+}
 ```
 
 ### log-020 通常の本文式と埋め込み式
@@ -376,6 +435,101 @@ info log-020.suz:6: 256:2:3:255:ok
 info log-020.suz:7: n=7
 info log-020.suz:9: literal: ${n}
 info log-020.suz:10: next=256
+```
+
+### log-025 条件式の腕へ断片出力の特例を広げない
+- 主根拠：`[output.template]`
+- 補助根拠：`[symbol.template]`
+- 結果：コンパイルエラー `[symbol.template]` 2:28
+
+log-020のtextbufを使う本文と異なり、実行時テンプレートを通常のtext式として使えない。
+
+```suz
+fn show(n: u8) -> void {
+    log info ifexpr true { "${n}" } else { "" }
+}
+fn main() -> u8 { return 0 }
+```
+
+### log-023 本文式から短命なtextを持ち出せない
+- 主根拠：`[output.template]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 4:17
+
+```suz
+fn main() -> u8 {
+    log info expr {
+        var saved: text = ""
+        arena { saved = textbuf "inner" }
+        saved
+    }
+    return 0
+}
+```
+
+### log-026 panicでも正確な整数を表示する
+- 主根拠：`[arith.exact-use]`
+- 補助根拠：`[panic.runtime]`
+- 結果：正常終了 101
+
+```suz
+fn main() -> u8 {
+    fix count: u8 = 255
+    panic ("count: ${count + 1}")
+}
+```
+
+**標準エラー：**
+
+```text
+panic log-026.suz:3:5: count: 256
+```
+
+### log-027 空のpanic理由も受理する
+- 主根拠：`[panic.stmt]`
+- 結果：正常終了 101
+
+理由が空でも接頭辞・位置・改行を出力する。標準エラーのコロンの後ろには半角空白が1つある。
+
+```suz
+fn main() -> u8 {
+    panic ""
+}
+```
+
+**標準エラー：**
+
+```text
+panic log-027.suz:2:5: 
+```
+
+### log-028 丸括弧で囲んだtextをpanic理由にする
+- 主根拠：`[panic.stmt]`
+- 結果：正常終了 101
+
+```suz
+fn main() -> u8 {
+    fix message = "stopped"
+    panic (message)
+}
+```
+
+**標準エラー：**
+
+```text
+panic log-028.suz:3:5: stopped
+```
+
+### log-029 裸のpanicは拒否する
+- 主根拠：`[panic.stmt]`
+- 結果：コンパイルエラー `[panic.stmt]` 2:10
+
+log-027の空の理由と異なり、理由式そのものを省略できない。
+
+```suz
+fn main() -> u8 {
+    panic
+}
 ```
 
 ### log-021 関数呼び出しをor panicの本文にする
@@ -413,47 +567,4 @@ fn reason() -> text { panic "unexpected evaluation" }
 fn main() -> u8 {
     return risky(true) or panic reason().[0:] or "fallback"
 }
-```
-
-### log-023 本文式から短命なtextを持ち出せない
-- 主根拠：`[arena.lifetime]`
-- 結果：コンパイルエラー `[arena.store]` 4:17
-
-```suz
-fn main() -> u8 {
-    log info expr {
-        var saved: text = ""
-        arena { saved = textbuf "inner" }
-        saved
-    }
-    return 0
-}
-```
-
-### log-024 除外ログにも反復内確保の警告を適用する
-- 主根拠：`[log.filter]`
-- 補助根拠：`[arena.loop-allocation]`
-- 結果：正常終了 / 警告：`[arena.loop-allocation]` 3:19
-
-```suz
-fn main() -> u8 {
-    for i in 0..<2 {
-        log debug textbuf "${i}"
-    }
-    return 0
-}
-```
-
-### log-025 条件式の腕へ断片出力の特例を広げない
-- 主根拠：`[output.template]`
-- 補助根拠：`[symbol.template]`
-- 結果：コンパイルエラー `[symbol.template]` 2:28
-
-log-020のtextbufを使う本文と異なり、実行時テンプレートを通常のtext式として使えない。
-
-```suz
-fn show(n: u8) -> void {
-    log info ifexpr true { "${n}" } else { "" }
-}
-fn main() -> u8 { return 0 }
 ```

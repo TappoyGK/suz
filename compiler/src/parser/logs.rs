@@ -30,6 +30,15 @@ impl Parser<'_, '_> {
             }
         };
         self.cursor += 1;
+        if matches!(
+            self.token().kind,
+            Kind::Newline | Kind::BlankLine | Kind::End | Kind::Symbol("}")
+        ) {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("log.syntax", "expected a log body expression"),
+            ));
+        }
         let body = self.expression()?;
         Ok(Statement::Log {
             body,

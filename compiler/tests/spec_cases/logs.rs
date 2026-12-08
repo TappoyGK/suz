@@ -2,6 +2,41 @@ use crate::{integer_bounds::INTEGER_BOUNDS, support::batch::Batch, test_util::Te
 use std::{fs, process::Command};
 
 #[test]
+fn missing_output_bodies_keep_the_statement_diagnostic() {
+    for (prefix, rule) in [("log info", "log.syntax"), ("panic", "panic.stmt")] {
+        for suffix in ["\nreturn 0\n}", "\n\nreturn 0\n}", "}", ""] {
+            let source = format!("fn main() -> u8 {{\n    {prefix}{suffix}");
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(error.rule(), rule, "{source}: {error}");
+            assert_eq!((error.line, error.column), (2, 5 + prefix.len()));
+        }
+    }
+}
+
+#[test]
+fn output_templates_omit_empty_literal_fragments_on_every_panic_path() {
+    for statement in ["log info", "panic", "risky() or panic"] {
+        for body in ["\"\"", "\"${n}\"", "\"${n}:${n}\""] {
+            let source = format!(
+                "error Err {{ Bad }}\nfn risky() -> u8 or Err {{ fail Err.Bad }}\nfn main() -> u8 {{ fix n: i64 = 5\n{statement} {body}\nreturn 0 }}"
+            );
+            let c = suz::compile(source.as_bytes()).unwrap();
+            assert!(!c.contains("suz_log_text(\"\", 0)"), "{source}\n{c}");
+            assert_eq!(
+                c.matches("suz_log_i64(").count(),
+                body.matches("${n}").count(),
+                "{source}"
+            );
+            assert_eq!(
+                c.contains("suz_log_text(\":\", 1)"),
+                body.contains(':'),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn logs_preserve_integer_boundaries_boolean_values_and_utf8_bytes() {
     let mut source = String::from("fn main() -> u8 {\n");
     let mut expected = String::new();

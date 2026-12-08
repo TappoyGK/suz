@@ -1302,7 +1302,7 @@ fix shifted = (value << count) or return expr {
 
 ### 7.13 テンプレート式
 
-**[symbol.template]** 二重引用符で囲むテンプレートは、symbolを要求される場所ではsymbolを生成し、それ以外ではtextを生成する。textとして使う定数テンプレートは静的な文字列を参照し、インターン化しない。実行時の埋め込みを持つテンプレートをtextの値にするには [text.buffer] のtextbufが必要であり、省略するとコンパイルエラーである。ただし、追記の右辺に直接書くテンプレートは [text.append]、log・panicの本文は [output.template] に従う。取得済みのtextの値をsymbolにするには、要求型だけでは変換せず [text.to-symbol] のasを使う。エスケープ、本文、埋め込み、1行の制約、値の表示は [symbol.escape]、[symbol.template-text]、[symbol.interpolation]、[symbol.template-line]、[symbol.value-format] に従う。空のテンプレートは空文字列を表す。ログ文に直接書くテンプレートは [log.fragments] に従う。
+**[symbol.template]** 二重引用符で囲むテンプレートは、symbolを要求される場所ではsymbolを生成し、それ以外ではtextを生成する。textとして使う定数テンプレートは静的な文字列を参照し、インターン化しない。実行時の埋め込みを持つテンプレートをtextの値にするには [text.buffer] のtextbufが必要であり、省略するとコンパイルエラーである。ただし、追記の右辺に直接書くテンプレートは [text.append]、log・panic・or panicの本文に直接書くテンプレート（丸括弧だけで囲む場合を含む）は [output.template] に従う。取得済みのtextの値をsymbolにするには、要求型だけでは変換せず [text.to-symbol] のasを使う。エスケープ、本文、埋め込み、1行の制約、値の表示は [symbol.escape]、[symbol.template-text]、[symbol.interpolation]、[symbol.template-line]、[symbol.value-format] に従う。空のテンプレートは空文字列を表す。ログ文に直接書くテンプレートは [log.fragments] に従う。
 
 symbolの要求型は、各構文の型検査規則に従って決める。以下は代表例であり、要求型が伝わる場所をこの列挙だけに限定しない。
 
@@ -3127,7 +3127,7 @@ needs Comparable[T] {
 
 理由の本文の整形・出力のための動的メモリ確保とシンボルプール登録は行わない。本文全体の長さに比例した作業領域を要求しない。これらは整形・出力についての制約であり、本文式・埋め込み式そのもののnew・textbuf・関数呼び出しによる確保を禁止しない。出力の実装は [runtime.panic-fragments] に従う。改行やNULを含む理由も、バイト列をそのまま出力する。
 
-**[panic.flow]** `panic` 文は [fn.flow-analysis] で先へ進まない文として扱い、[fn.value-return-required] の条件も満たす。各関数・クロージャの本体で独立に判定し、内側のクロージャの `panic` を外側の終了条件に数えない。後続の到達不能な文も通常どおり型検査する。入れ子の深さは [src.nesting-depth] に従い、テンプレートが文を含むブロックの1段下、埋め込み式がさらに1段下となる。
+**[panic.flow]** `panic` 文は [fn.flow-analysis] で先へ進まない文として扱い、[fn.value-return-required] の条件も満たす。各関数・クロージャの本体で独立に判定し、内側のクロージャの `panic` を外側の終了条件に数えない。後続の到達不能な文も通常どおり型検査する。入れ子の深さは [src.nesting-depth] に従い、本文式が文を含むブロックの1段下、テンプレートの埋め込み式がさらに1段下となる。
 
 ```suz
 fn get_mode(code: u8) -> symbol {
@@ -3257,7 +3257,7 @@ fix b = top + 1     // パニックする
 
 ## 14. ログ
 
-**[log.syntax]** ログは、`log` と [log.level] のレベルのあとに本文式を1つ書く。本文式には [output.template] を適用する。
+**[log.syntax]** ログは、`log` と [log.level] のレベルのあとに本文式を1つ書く。本文式には [output.template] を適用する。本文式を省いたログはコンパイルエラーである。
 
 **[output.template]** `log`・`panic`・`or panic`の本文にはtextを要求する通常の式を書く。symbolからの暗黙変換は [text.from-symbol] に従う。直接のテンプレートと、それを丸括弧だけで囲んだ本文は [log.fragments] の断片出力とし、記法と表示は [symbol.template-line]・[symbol.template-text]・[symbol.escape]・[symbol.interpolation]・[symbol.value-format]・[symbol.float-format] に従う。埋め込みには通常の式を認め、型・nil・境界・算術・失敗処理・寿命・式内の制御移動の規則を共通に適用する。それ以外の本文式はtextとして1回評価し、得た参照範囲をそのまま出力する。内容の再解釈、出力だけのためのコピー・インターン化は行わない。条件式などの腕のテンプレートには [symbol.template] を適用し、断片出力の特例を広げない。
 
@@ -3281,9 +3281,9 @@ fix b = top + 1     // パニックする
 
 **[log.filter-panic]** `panic`文・`or panic`・実行時検査によるpanicは、最低ログレベルによる選別の対象にしない。実行時の出力と終了コード101は変更しない。
 
-**[log.evaluation]** [log.filter]で生成対象となったログでは、直接テンプレートの埋め込み式を左から右へ各1回評価し、取得した値をすべて保持してから出力ロックを取得し、出力を始める。textは取得した参照と範囲を保持し、内容全体を複製しない。通常のtext本文式も1回の評価を完了してから出力する。評価中の呼び出しによるログは外側の出力開始前に完結する。評価途中のpanic・実行時パニックはその失敗の位置・診断で終了し、外側の接頭辞や未完成の本文を出さない。出力開始後の失敗は [runtime.output-failure](runtime.md) に従う。参照は全埋め込みの評価完了後の出力まで有効でなければならず、内側の作業領域を出ると無効になるtextの保持は拒否する。本文式・埋め込み式による確保には通常のarena・寿命検査・[arena.loop-allocation]を適用する。暗黙の作業領域や自動巻き戻しは追加しない。
+**[log.evaluation]** [log.filter]で生成対象となったログ、panic、失敗時のor panicの本文では、直接テンプレートの埋め込み式を左から右へ各1回評価し、取得した値をすべて保持してから出力ロックを取得し、出力を始める。textは取得した参照と範囲を保持し、内容全体を複製しない。通常のtext本文式も1回の評価を完了してから出力する。評価中の呼び出しによるログは外側の出力開始前に完結する。評価途中のpanic・実行時パニックはその失敗の位置・診断で終了し、外側の接頭辞や未完成の本文を出さない。出力開始後の失敗は [runtime.output-failure](runtime.md) に従う。
 
-**[log.fragments]** ログ文に直接書いたテンプレート（丸括弧だけで囲む場合を含む）は、固定部分と評価済みの埋め込み値を、本文の順に断片として出力する。ログ本文の整形と出力のために動的メモリを確保せず、本文をシンボルプールへ登録しない。内容がコンパイル時に決まる場合も同じとする。埋め込む `symbol` は実体全体、`text` は指す範囲のバイト列を使う。出力形式は [log.output] に従う。1つのログ文の接頭辞から末尾の改行までは、同じランタイムが出力する別のログやパニック診断を挟まず、ひとまとまりとして出力する。本文全体の長さに比例した作業領域を要求しない。これらは整形・出力についての制約であり、本文式・埋め込み式そのもののnew・textbuf・関数呼び出しによる確保を禁止しない。
+**[log.fragments]** ログ文に直接書いたテンプレート（丸括弧だけで囲む場合を含む）は、固定部分と評価済みの埋め込み値を、本文の順に断片として出力する。ログ本文の整形と出力のために動的メモリを確保せず、本文をシンボルプールへ登録しない。内容がコンパイル時に決まる場合も同じとする。埋め込む `symbol` は実体全体、`text` は指す範囲のバイト列を使う。出力形式は [log.output] に従う。1つのログ文の接頭辞から末尾の改行までは、同じランタイムが出力する別のログやパニック診断を挟まず、ひとまとまりとして出力する。本文全体の長さに比例した作業領域を要求しない。これらは整形・出力についての制約であり、本文式・埋め込み式そのもののnew・textbuf・関数呼び出しによる確保を禁止しない。暗黙の作業領域や自動巻き戻しは追加しない。
 
 **処理量の上限を定めない。**
 
@@ -3579,8 +3579,8 @@ RevStatement     ::= "rev" LoopVars "in" LoopTarget Block
 LoopVars         ::= IDENT ( "," IDENT )?
 LoopTarget       ::= Condition ( RangeOperator Condition )? | IDENT
 RangeOperator    ::= "..<" | "..="
-PanicStatement   ::= "panic" TEMPLATE
-LogStatement     ::= "log" LogLevel TEMPLATE
+PanicStatement   ::= "panic" Expression
+LogStatement     ::= "log" LogLevel Expression
 LogLevel         ::= "debug" | "info" | "warn" | "error"
 AllowStatement   ::= "allow" AllowItem ( "," AllowItem )* Block
 AllowClause      ::= "allow" AllowItem ( "," AllowItem )*
@@ -3602,7 +3602,7 @@ AllowItem        ::= ALLOW_ITEM
 ```ebnf
 Expression       ::= LogicalOr ArithmeticHandler?
 ArithmeticHandler ::= "or" ( Expression | "return" Expression? | "fail" Expression?
-                            | "panic" TEMPLATE | "ignore" IGNORE_REASON | ErrorHandler )
+                            | "panic" Expression | "ignore" IGNORE_REASON | ErrorHandler )
 ErrorHandler     ::= "error" "{" NL* ErrorArm ( NL+ ErrorArm )* NL* "}"
 ErrorArm         ::= ( IDENT "." IDENT | "_" ) "=>" ErrorArmBody
 ErrorArmBody     ::= Expression | Block | ReturnStatement | FailStatement
@@ -3622,7 +3622,7 @@ Shift            ::= Sum ( ( "<<" | ">>" | ">>>" | "<<%" | ">>%" | ">>>%" | "<<|
 Sum              ::= Product ( ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) Product )*
 Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
 Cast             ::= Unary ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
-CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" TEMPLATE )
+CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
 Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | Postfix
 Postfix          ::= Primary ( "." IDENT | "#" IDENT "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
@@ -3636,7 +3636,7 @@ EnumArrayItem    ::= Expression ":" ArrayItem
 ArrayItems       ::= ArrayItem ( "," ArrayItem )* ","?
 ArrayItem        ::= Expression | "[" ( EnumArrayItems | ArrayItems ) "]"
 Index            ::= Expression | Expression? ":" Expression? | Expression ( "," Expression )+
-IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" TEMPLATE )
+IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" Expression )
 Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer
                    | "(" Expression ")" | IfExpression | MatchExpression | BlockExpression
 ArrayReduction   ::= ( "sum" | "min" | "max" | "all" | "any" ) "[" BulkInitAxes? "=>" Expression "]" IndexHandler?

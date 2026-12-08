@@ -66,6 +66,7 @@ pub(super) fn emit(
     }
     for (index, part) in parts.iter().enumerate() {
         let output = match part {
+            TemplatePart::Text(text) if text.is_empty() => continue,
             TemplatePart::Text(text) => {
                 format!("suz_log_text({}, {});", c_string(text), text.len())
             }
@@ -127,6 +128,7 @@ pub(super) fn panic_expression(
     let mut outputs = Vec::new();
     for part in parts {
         match part {
+            TemplatePart::Text(text) if text.is_empty() => continue,
             TemplatePart::Text(text) => {
                 outputs.push(format!("suz_log_text({}, {})", c_string(text), text.len()))
             }
