@@ -22,17 +22,6 @@ fn main() -> u8 {
 info log-001.suz:3: hello
 ```
 
-### log-030 ログの本文式も省略できない
-- 主根拠：`[log.syntax]`
-- 結果：コンパイルエラー `[log.syntax]` 2:13
-
-```suz
-fn main() -> u8 {
-    log info
-    return 0
-}
-```
-
 ### log-002 テンプレートをソース上で複数行にする
 - 主根拠：`[symbol.template-line]`
 - 結果：コンパイルエラー `[symbol.template-line]` 2:20
@@ -402,6 +391,17 @@ fn main() -> u8 {
     for i in 0..<2 {
         log debug textbuf "${i}"
     }
+    return 0
+}
+```
+
+### log-030 ログの本文式も省略できない
+- 主根拠：`[log.syntax]`
+- 結果：コンパイルエラー `[log.syntax]` 2:13
+
+```suz
+fn main() -> u8 {
+    log info
     return 0
 }
 ```
