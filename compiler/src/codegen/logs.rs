@@ -23,7 +23,7 @@ pub(super) fn emit(
     let indent = "    ".repeat(depth);
     writeln!(c, "{indent}{{").unwrap();
     // 出力ロックを取得する前に全補間値を評価する。
-    // 名前とフィールドから読んだ値を保持し、断片出力中は読み直さない。
+    // 左から右へ一度ずつ評価した値とtextの範囲を保持し、出力中は読み直さない。
     for (index, part) in parts.iter().enumerate() {
         if let TemplatePart::Value(value) = part {
             let evaluated = expression(value, context);

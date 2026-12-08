@@ -189,15 +189,23 @@ fn check_statement_inner(
                 context.bindings,
             )?)),
         Statement::Log {
-            parts,
+            body,
             location,
             level,
         } => {
-            let checked = super::text::parts(parts, context.bindings)?;
+            // 除外ログだけが使うsymbol定数を、プログラム全体の起動時登録へ漏らさない。
+            // 型・警告・寿命の検査は通常どおり行い、定数の登録先だけを分ける。
+            let texts = &context.bindings.outputs.constant_texts;
+            let outer_texts = std::mem::take(&mut *texts.borrow_mut());
+            let checked = super::text::output(body, context.bindings);
+            // 検査失敗時も外側の登録先を戻す。束縛表を複製せず、式の代入効果を維持する。
+            let constant_texts = std::mem::replace(&mut *texts.borrow_mut(), outer_texts);
+            let checked = checked?;
             context.output.push(CheckedStatement::Log {
                 level: *level,
                 parts: checked,
                 location: *location,
+                constant_texts,
             });
         }
         Statement::Expression(value) => {

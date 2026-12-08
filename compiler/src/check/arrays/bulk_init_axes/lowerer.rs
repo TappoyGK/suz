@@ -677,8 +677,8 @@ impl AxisInitLowerer<'_, '_> {
             ExpressionKind::Deref(inner) => {
                 ExpressionKind::Deref(Box::new(self.rewrite_expr(inner, must_eval)?))
             }
-            ExpressionKind::Panic(parts) => {
-                ExpressionKind::Panic(self.rewrite_template_parts(parts, must_eval)?)
+            ExpressionKind::Panic(body) => {
+                ExpressionKind::Panic(Box::new(self.rewrite_expr(body, must_eval)?))
             }
             ExpressionKind::Template(parts) => {
                 ExpressionKind::Template(self.rewrite_template_parts(parts, must_eval)?)
@@ -822,11 +822,11 @@ impl AxisInitLowerer<'_, '_> {
             Statement::Recover(e) => Ok(Statement::Recover(self.rewrite_expr(e, false)?)),
             Statement::Log {
                 level,
-                parts,
+                body,
                 location,
             } => Ok(Statement::Log {
                 level: *level,
-                parts: self.rewrite_template_parts(parts, false)?,
+                body: self.rewrite_expr(body, false)?,
                 location: *location,
             }),
             Statement::Break(_) | Statement::Continue(_) | Statement::Ignore(_) => Ok(stmt.clone()),

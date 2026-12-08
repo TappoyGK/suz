@@ -242,8 +242,8 @@ fn main() -> u8 {
     for i in 0..<1000 {
         fix fraction = 1.5
         fix yes = true
-        log info "value ${i} / ${fraction} / ${yes} / ${State.Ready}"
-        log info ""
+        log info ("value ${i + 1} / ${fraction} / ${yes} / ${State.Ready}")
+        log info (ifexpr yes { "" } else { "unreachable" })
     }
     return 0
 }
@@ -265,7 +265,12 @@ int main(void) {
         String::from_utf8_lossy(&result.stderr)
     );
     let expected: String = (0..1000)
-        .map(|i| format!("info text.suz:6: value {i} / 1.5 / true / Ready\ninfo text.suz:7: \n"))
+        .map(|i| {
+            format!(
+                "info text.suz:6: value {} / 1.5 / true / Ready\ninfo text.suz:7: \n",
+                i + 1
+            )
+        })
         .collect();
     assert_eq!(result.stderr, expected.as_bytes());
 }

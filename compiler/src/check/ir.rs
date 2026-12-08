@@ -152,6 +152,7 @@ pub(crate) enum CheckedStatement {
         level: crate::ast::LogLevel,
         parts: Vec<crate::ast::TemplatePart<CheckedExpression>>,
         location: Location,
+        constant_texts: std::collections::BTreeSet<String>,
     },
     Expression(CheckedExpression),
     Match {

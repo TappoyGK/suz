@@ -473,8 +473,8 @@ fn checked_form(
         ExpressionKind::Receiver { target, mutable } => {
             super::methods::receiver(target, *mutable, bindings)?
         }
-        ExpressionKind::Panic(parts) => super::errors::panic(
-            parts,
+        ExpressionKind::Panic(body) => super::errors::panic(
+            body,
             expr.location,
             required.unwrap_or(Type::Void),
             bindings,

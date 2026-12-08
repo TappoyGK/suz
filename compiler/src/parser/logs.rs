@@ -1,4 +1,4 @@
-//! log文とpanic文のテンプレートを解析し、出力文のASTを作る。
+//! log文とpanic文の本文式を解析し、出力文のASTを作る。
 //!
 //! 利用元: [`crate::parser::statements`]。
 //! 主な対象規則: `[log.level]`、`[log.syntax]`、`[symbol.interpolation]`。
@@ -6,7 +6,7 @@
 use super::Parser;
 use crate::{
     Diagnostic, ErrorKind,
-    ast::{Expression, ExpressionKind, Statement, TemplatePart},
+    ast::{Expression, Statement, TemplatePart},
     lexer::{
         Kind,
         templates::{self, Segment},
@@ -30,15 +30,9 @@ impl Parser<'_, '_> {
             }
         };
         self.cursor += 1;
-        let Kind::Template(_) = self.token().kind else {
-            return Err(self.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("log.syntax", "expected a log template"),
-            ));
-        };
-        let parts = self.output_template()?;
+        let body = self.expression()?;
         Ok(Statement::Log {
-            parts,
+            body,
             location,
             level,
         })
@@ -47,54 +41,22 @@ impl Parser<'_, '_> {
     pub(super) fn panic(&mut self) -> Result<Statement, Diagnostic> {
         let location = self.location();
         self.cursor += 1;
-        let Kind::Template(raw) = self.token().kind else {
+        if matches!(
+            self.token().kind,
+            Kind::Newline | Kind::BlankLine | Kind::End | Kind::Symbol("}")
+        ) {
             return Err(self.error(
                 ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "panic.stmt",
-                    "expected a panic template without parentheses"
-                ),
-            ));
-        };
-        if raw == "\"\"" {
-            return Err(self.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("panic.stmt", "panic requires a non-empty template"),
+                crate::diagnostic!("panic.stmt", "expected a panic reason expression"),
             ));
         }
-        let parts = self.output_template()?;
-        // テンプレートの検査・走査はlogと共通。Panicレベルが終了する文であることを表す。
+        let body = self.expression()?;
+        // 本文の検査・走査はlogと共通。Panicレベルが終了する文であることを表す。
         Ok(Statement::Log {
-            parts,
+            body,
             location,
             level: crate::ast::LogLevel::Panic,
         })
-    }
-
-    // 出力用テンプレートだけを制限し、値を作るsymbolテンプレートは通常の式を許可する。
-    fn output_template(&mut self) -> Result<Vec<TemplatePart<Expression>>, Diagnostic> {
-        fn readable(value: &Expression) -> bool {
-            match &value.kind {
-                ExpressionKind::Name(_) | ExpressionKind::Variant { .. } => true,
-                ExpressionKind::Field { target, .. } => readable(target),
-                _ => false,
-            }
-        }
-        let parts = self.nested(self.location(), Self::template)?;
-        for part in &parts {
-            if let TemplatePart::Value(value) = part
-                && !readable(value)
-            {
-                return Err(value.start_location().error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "output.embed-value",
-                        "output interpolation requires a name or its field access"
-                    ),
-                ));
-            }
-        }
-        Ok(parts)
     }
 
     pub(super) fn template(&mut self) -> Result<Vec<TemplatePart<Expression>>, Diagnostic> {

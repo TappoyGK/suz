@@ -128,14 +128,11 @@ impl Parser<'_, '_> {
             return self.error_handler();
         }
         if self.token().kind == Kind::Keyword("panic") {
-            let crate::ast::Statement::Log {
-                parts, location, ..
-            } = self.panic()?
-            else {
+            let crate::ast::Statement::Log { body, location, .. } = self.panic()? else {
                 unreachable!()
             };
             return Ok(FailureHandler::Value(Box::new(
-                self.node(ExpressionKind::Panic(parts), location)?,
+                self.node(ExpressionKind::Panic(Box::new(body)), location)?,
             )));
         }
         if self.token().kind == Kind::Keyword("ignore") {

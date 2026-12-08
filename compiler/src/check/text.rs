@@ -51,6 +51,27 @@ pub(super) fn parts(
         .collect()
 }
 
+/// 直接テンプレートは断片として検査し、それ以外の本文はtextを要求する。
+/// 丸括弧だけを剥がし、条件式の腕などへ断片出力の特例を広げない。
+pub(super) fn output(
+    body: &Expression,
+    scope: &Scope,
+) -> Result<Vec<TemplatePart<CheckedExpression>>, Diagnostic> {
+    let mut body = body;
+    while let crate::ast::ExpressionKind::Group(inner) = &body.kind {
+        body = inner;
+    }
+    if let crate::ast::ExpressionKind::Template(input) = &body.kind {
+        parts(input, scope)
+    } else {
+        Ok(vec![TemplatePart::Value(super::expression::coerced(
+            body,
+            Some(Type::Text),
+            scope,
+        )?)])
+    }
+}
+
 pub(super) fn expression(
     expr: &Expression,
     required: Option<Type>,

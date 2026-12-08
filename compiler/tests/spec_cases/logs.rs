@@ -52,10 +52,10 @@ fn templates_validate_syntax_escapes_and_embedded_expressions() {
         ("log info \"first\nsecond\"", "symbol.template-line"),
         ("log info \"${1 // comment}\"", "symbol.template-line"),
         ("log off \"text\"", "log.level"),
-        ("log info 1", "log.syntax"),
+        ("log info 1", "type.expected"),
         (
             "fix n: u16 = 2\nlog info \"${n as u8 or return 1}\"",
-            "output.embed-value",
+            "expr.or-return-position",
         ),
         ("log info \"a\" log info \"b\"", "src.statement-end"),
     ] {
@@ -211,10 +211,12 @@ fn main() -> u8 {
 }
 
 #[test]
-fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
-    let declarations = "error Err { Bad }\nstruct Point { x: u8 }\nfnshape Action() -> u8\nfn call(f: fn Action) -> u8 { return f() }\nfn read() -> u8 { return 1 }\nfn risky() -> u8 or Err { fail Err.Bad }\n";
+fn output_interpolations_accept_computation_for_logs_and_both_panic_forms() {
+    let declarations = "error Err { Bad }\nstruct Point { x: u8 }\nfn Point.read() -> u8 { return self.x }\nfn Point.+(other: Point) -> u8 { return self.x + other.x }\nfnshape Action() -> u8\nfn call(f: fn Action) -> u8 { return f() }\nfn read() -> u8 { return 1 }\nfn risky() -> u8 or Err { fail Err.Bad }\n";
     for expression in [
         "read()",
+        "point.read()",
+        "point + point",
         "f()",
         "call(fn []() -> u8 { return 1 })",
         "n + 1",
@@ -223,11 +225,9 @@ fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
         "not true",
         "n as u16",
         "n as% u8",
-        "message.[0:1]",
-        "message.[0]",
+        "message.[0:1] or \"\"",
+        "message.[0] or \\?",
         "len message",
-        "point with { x: 2 }",
-        "Point { x: 2 }",
         "\"nested\"",
         "ifexpr true { 1 } else { 2 }",
         "matchexpr n { _ => 1 }",
@@ -247,8 +247,7 @@ fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
             let source = format!(
                 "{declarations}fn main() -> u8 {{ fix n = 1\nfix message: symbol = \"x\"\nfix point = Point {{ x: 1 }}\nfix f: static fn Action = fn read\n{output} \"${{{expression}}}\"\nreturn 0 }}"
             );
-            let error = suz::compile(source.as_bytes()).unwrap_err().to_string();
-            assert!(error.contains("[output.embed-value]"), "{source}\n{error}");
+            suz::compile(source.as_bytes()).unwrap_or_else(|error| panic!("{source}\n{error}"));
         }
     }
     // 通常のsymbolテンプレートは、計算した値を整形する用途を引き続き持つ。
