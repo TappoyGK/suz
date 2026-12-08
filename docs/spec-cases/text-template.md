@@ -2,6 +2,209 @@
 
 [目次と書式](../spec-cases.md)
 
+### text-069 直接のtext引数は各呼び出しでtextbufを省略できる
+- 主根拠：`[text.argument-template]`
+- 結果：正常終了
+
+丸括弧付きのテンプレートも対象とする。返されたtextは呼び出し後も現在の作業領域で利用できる。
+
+```suz
+fn keep(s: text) -> text { return s }
+struct Label { value: text }
+fn Label.echo(s: text) -> text { return s }
+fn Label#save(s: text) -> void { self#value = s }
+fnshape Keep(text) -> text
+fn apply(f: fn Keep, n: i32) -> text { return f("n=${n}") }
+fn main() -> u8 {
+    fix n: i32 = 7
+    fix saved = keep((("n=${n}")))
+    if saved != "n=7" { return 1 }
+    var label = Label { value: "" }
+    if label.echo("n=${n}") != saved { return 2 }
+    label#save("n=${n}")
+    if label.value != saved { return 3 }
+    fix f: static fn Keep = fn keep
+    if f("n=${n}") != saved { return 4 }
+    if apply(fn [](s: text) -> text { return s }, n) != saved { return 5 }
+    return 0
+}
+```
+
+### text-070 text引数でも分岐の腕にはtextbufを書く
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[symbol.template]`
+- 結果：コンパイルエラー `[symbol.template]` 4:32
+
+```suz
+fn keep(s: text) -> text { return s }
+fn main() -> u8 {
+    fix n: i32 = 7
+    fix s = keep(ifexpr true { "n=${n}" } else { "" })
+    return 0
+}
+```
+
+### text-071 確定した型引数がtextなら直接テンプレートを渡せる
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[generic.inference]`
+- 結果：正常終了
+
+```suz
+fn keep[T](s: T) -> T { return s }
+fn first[T](a: T, b: T) -> T { return a }
+struct Box[T] { value: T }
+fn Box[T].echo(s: T) -> T { return s }
+fn Box[T]#save(s: T) -> void { self#value = s }
+fn main() -> u8 {
+    fix n: i32 = 7
+    fix t: text = "known"
+    if keep[text]("${n}") != "7" { return 1 }
+    if first("${n}", t) != "7" { return 2 }
+    if first(t, "${n}") != t { return 3 }
+    var box = Box[text] { value: "" }
+    if box.echo("${n}") != "7" { return 4 }
+    box#save("${n}")
+    if box.value != "7" { return 5 }
+    fix f = fn keep[text]
+    if f("${n}") != "7" { return 6 }
+    return 0
+}
+```
+
+### text-072 実行時テンプレートだけから未確定の型引数をtextにしない
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[generic.inference]`
+- 結果：コンパイルエラー `[generic.inference]` 4:13
+
+```suz
+fn keep[T](s: T) -> T { return s }
+fn main() -> u8 {
+    fix n: i32 = 7
+    fix s = keep("${n}")
+    return 0
+}
+```
+
+### text-073 省略形でも内側の作業領域から外側へ保存できない
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 5:13
+
+```suz
+fn keep(s: text) -> text { return s }
+fn main() -> u8 {
+    fix n: i32 = 7
+    var saved: text = ""
+    arena { saved = keep("${n}") }
+    return 0
+}
+```
+
+### text-074 反復ごとに回収しない省略形の確保を警告する
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[arena.loop-allocation]`
+- 結果：正常終了 / 警告：`[arena.loop-allocation]` 4:31
+
+```suz
+fn take(s: text) -> void {}
+fn main() -> u8 {
+    arena {
+        for n in 0..<2 { take("${n}") }
+    }
+    return 0
+}
+```
+
+### text-075 各反復の内側の作業領域へ組み立てれば警告しない
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[arena.loop-allocation]`
+- 結果：正常終了
+
+```suz
+fn take(s: text) -> void {}
+fn main() -> u8 {
+    for n in 0..<2 { arena { take("${n}") } }
+    return 0
+}
+```
+
+### text-076 呼び出し先を保持してから引数と埋め込みを左から評価する
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[fn.value-evaluation]`、`[fn.call]`
+- 結果：正常終了
+
+```suz
+fnshape Take(text, i32) -> bool
+struct State { target: static fn Take, trace: i32 }
+fn original(s: text, n: i32) -> bool { return s == "23" && n == 4 }
+fn changed(s: text, n: i32) -> bool { return false }
+fn pick(p: mut State) -> static fn Take {
+    p#trace = 1
+    return p.target
+}
+fn next(p: mut State, n: i32) -> i32 {
+    p#target = fn changed
+    p#trace = p.trace * 10 + n
+    return n
+}
+fn main() -> u8 {
+    fix p = new State { target: fn original, trace: 0 }
+    if not pick(p)("${next(p, 2)}${next(p, 3)}", next(p, 4)) { return 1 }
+    if p.trace != 1234 { return 2 }
+    return 0
+}
+```
+
+### text-077 埋め込みの失敗後は後続引数と本体を評価しない
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[text.buffer-failure]`
+- 結果：パニック `[rt.div-zero]` 1:40
+
+```suz
+fn divide(zero: i32) -> i32 { return 1 / zero }
+fn later() -> i32 { log info "later"
+return 2 }
+fn take(s: text, n: i32) -> void { log info "body" }
+fn main() -> u8 {
+    take("${divide(0)}${later()}", later())
+    return 0
+}
+```
+
+### text-078 定数テンプレートとsymbol要求を省略形の確保へ変えない
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[symbol.template]`
+- 結果：正常終了
+
+```suz
+fn keep(s: text) -> text { return s }
+fn intern(s: symbol) -> symbol { return s }
+fn main() -> u8 {
+    var saved: text = ""
+    arena { saved = keep("n=${1 + 2}") }
+    if saved != "n=3" { return 1 }
+    fix n: i32 = 3
+    fix s = intern("n=${n}")
+    if s != saved { return 2 }
+    return 0
+}
+```
+
+### text-079 演算子のオペランドは直接の実引数に含めない
+- 主根拠：`[text.argument-template]`
+- 補助根拠：`[symbol.template]`
+- 結果：コンパイルエラー `[symbol.template]` 5:35
+
+```suz
+struct Label { value: text }
+fn Label.+(s: text) -> text { return s }
+fn main() -> u8 {
+    fix n: i32 = 7
+    fix s = Label { value: "" } + "${n}"
+    return 0
+}
+```
+
 ### text-024 symbol生成でも埋め込みを左から右へ1回ずつ評価する
 - 主根拠：`[symbol.interpolation]`
 - 結果：正常終了

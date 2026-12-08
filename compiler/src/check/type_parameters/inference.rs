@@ -14,13 +14,19 @@ struct Candidate {
     location: Location,
 }
 
+pub(super) struct Inferred {
+    pub types: Vec<Type>,
+    /// 直接テンプレートの既定型だけから決まったtext。実行時テンプレートだけなら拒否する。
+    pub template_only: Vec<bool>,
+}
+
 pub(super) fn resolve(
     signature: &Signature,
     arguments: &[Expression],
     scope: &Scope,
     location: Location,
     defer_checks: bool,
-) -> Result<Vec<Type>, Diagnostic> {
+) -> Result<Inferred, Diagnostic> {
     let mut candidates: Vec<_> = signature
         .type_parameter_names
         .as_deref()
@@ -67,7 +73,12 @@ pub(super) fn resolve(
         }
     }
 
-    candidates
+    let template_only = candidates
+        .iter()
+        .zip(&fixed)
+        .map(|((_, candidate), fixed)| !fixed && candidate.is_some_and(|c| c.ty == Type::Text))
+        .collect();
+    let types = candidates
         .into_iter()
         .map(|(name, candidate)| {
             candidate.map(|c| c.ty).ok_or_else(|| {
@@ -81,7 +92,11 @@ pub(super) fn resolve(
                 )
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Inferred {
+        types,
+        template_only,
+    })
 }
 
 // 仮引数の型構造だけを分解する。固定部分の変換可否は、型引数の決定後に
@@ -272,6 +287,7 @@ fn defaulted(expr: &Expression, scope: &Scope) -> Option<Type> {
         return Some(ty);
     }
     match &expr.kind {
+        ExpressionKind::Template(_) => Some(Type::Text),
         ExpressionKind::Integer { .. } => Some(Type::Integer(IntegerType::I64)),
         ExpressionKind::Float(_) => Some(Type::Float(FloatType::F64)),
         ExpressionKind::Group(inner)
@@ -338,6 +354,11 @@ fn known_type(expr: &Expression, scope: &Scope) -> Option<Type> {
     }
     if let ExpressionKind::Group(inner) = &expr.kind {
         return known_type(inner, scope);
+    }
+    // 要求型でtextにもsymbolにもなる直接テンプレートは、ほかの実引数の
+    // 確定型を優先する。定数かどうかは引数本体の一度だけの検査で確認する。
+    if matches!(expr.kind, ExpressionKind::Template(_)) {
+        return None;
     }
     expression::operand_type(expr, scope)
 }

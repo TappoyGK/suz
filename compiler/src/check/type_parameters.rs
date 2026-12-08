@@ -63,10 +63,13 @@ pub(super) fn call(
             ),
         ));
     }
+    let mut template_only = Vec::new();
     let types: Vec<_> = if signature.method.is_some() {
         explicit.to_vec()
     } else if explicit.is_empty() {
-        inference::resolve(signature, arguments, scope, expr.location, true)?
+        let inferred = inference::resolve(signature, arguments, scope, expr.location, true)?;
+        template_only = inferred.template_only;
+        inferred.types
     } else {
         explicit
             .iter()
@@ -97,6 +100,13 @@ pub(super) fn call(
         .iter()
         .zip(&signature.parameters)
         .map(|(arg, ty)| {
+            if signature.method.is_some_and(|m| m.operator.is_some()) {
+                return super::expression::coerced(
+                    arg,
+                    Some(scope.substitute(*ty, &types, expr.location)?),
+                    scope,
+                );
+            }
             super::function_values::argument(
                 arg,
                 scope.substitute(*ty, &types, expr.location)?,
@@ -104,6 +114,32 @@ pub(super) fn call(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // 未確定のTを実行時テンプレートからtextへ決めない。定数テンプレートは
+    // 既存どおり推論元にでき、検査済みIRを使うことで埋め込みを再検査しない。
+    if template_only.iter().any(|only| *only) {
+        for (ty, arg) in signature.parameters.iter().zip(&checked_arguments) {
+            if let Type::Parameter(id) = ty
+                && matches!(
+                    &arg.value,
+                    Value::Template {
+                        constant: Some(_),
+                        ..
+                    }
+                )
+            {
+                template_only[*id] = false;
+            }
+        }
+        if template_only.iter().any(|only| *only) {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.inference",
+                    "cannot infer text from runtime templates; specify type arguments or textbuf explicitly"
+                ),
+            ));
+        }
+    }
     let call_location = if matches!(expr.kind, ExpressionKind::MethodCall { .. }) {
         expr.start_location()
     } else {
@@ -367,7 +403,9 @@ pub(super) fn call_hint(
     location: Location,
 ) -> Option<Type> {
     let types = if explicit.is_empty() {
-        inference::resolve(signature, arguments, scope, location, false).ok()?
+        inference::resolve(signature, arguments, scope, location, false)
+            .ok()?
+            .types
     } else {
         if explicit.len() != signature.type_parameters {
             return None;

@@ -182,6 +182,31 @@ pub(super) fn coerced(
 }
 
 // この文脈は引数の境界だけに適用する。括弧はその境界を保ち、
+// textの直接テンプレートだけ現在の作業領域への組み立てを許す。
+pub(super) fn call_argument(
+    expr: &Expression,
+    expected: Type,
+    bindings: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let _hints = HintSession::new(bindings);
+    let mut direct = expr;
+    while let ExpressionKind::Group(inner) = &direct.kind {
+        direct = inner;
+    }
+    let checked = if expected == Type::Text
+        && let ExpressionKind::Template(parts) = &direct.kind
+    {
+        let mut checked = super::text::argument(parts, direct.location, bindings)?;
+        finish_expression(&mut checked, direct, bindings);
+        checked
+    } else {
+        expression_inner(expr, Some(expected), bindings, Widening::All, None)?
+    };
+    super::text::register_constants(&checked, bindings);
+    Ok(checked)
+}
+
+// この文脈は引数の境界だけに適用する。括弧はその境界を保ち、
 // その他の部分式はそれぞれ通常の検査文脈を使う。
 pub(super) fn generic_argument(
     expr: &Expression,

@@ -2,6 +2,126 @@ use super::symbol_runtime::build_with_environment;
 use std::process::Command;
 
 #[test]
+fn implicit_text_arguments_preserve_storage_and_constant_templates() {
+    let source = r#"fn keep(s: text) -> text { return s }
+fn implicit(n: i32) -> text { return keep(("n=${n}")) }
+fn explicit(n: i32) -> text { return keep(textbuf "n=${n}") }
+fn constant() -> text { return keep("n=${1 + 2}") }
+fn main() -> u8 { return 0 }
+"#;
+    let (_dir, path) = build_with_environment(
+        source,
+        r#"
+int main(void) {
+    assert(suz_program() == 0);
+    suz_arena_init(4096, 4096, 4096, "driver", 1, 1);
+    (void)suz_fn_2(7);
+    size_t used = suz_arena_position.used;
+    size_t calls = text_calls;
+    suz_text_view a = suz_fn_1(7);
+    size_t implicit_size = suz_arena_position.used - used;
+    used = suz_arena_position.used;
+    suz_text_view b = suz_fn_2(7);
+    assert(suz_arena_position.used - used == implicit_size);
+    assert(a.storage != NULL && b.storage != NULL && a.storage != b.storage);
+    assert(a.length == 3 && b.length == 3 && memcmp(a.bytes, "n=7", 3) == 0);
+    assert(memcmp(a.bytes, b.bytes, 3) == 0);
+    used = suz_arena_position.used;
+    suz_text_view c = suz_fn_3();
+    assert(c.storage == NULL && c.length == 3 && memcmp(c.bytes, "n=3", 3) == 0);
+    assert(suz_arena_position.used == used && text_calls == calls);
+    assert(suz_symbol_pool_used() == 0);
+    suz_arena_destroy();
+    return 0;
+}
+"#,
+    );
+    let output = Command::new(path).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn implicit_text_argument_failure_points_to_the_template() {
+    let source = "fn keep(t: text) -> text { return t }\nfn build(n: i32) -> text {\n    return keep(((\"n=${n}\")))\n}\nfn main() -> u8 { return 0 }\n";
+    let (_dir, path) = build_with_environment(
+        source,
+        r#"
+int main(void) {
+    assert(suz_program() == 0);
+    suz_arena_init(0, 4096, 4096, "driver", 1, 1);
+    text_fail_after = text_calls;
+    (void)suz_fn_1(7);
+    return 2;
+}
+"#,
+    );
+    let output = Command::new(path).output().unwrap();
+    assert_eq!(output.status.code(), Some(101), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("panic text.suz:3:19:"), "{stderr}");
+    assert!(stderr.contains("[rt.arena-storage]"), "{stderr}");
+}
+
+#[test]
+fn implicit_text_arguments_do_not_leak_into_nested_or_operator_positions() {
+    for body in [
+        "fix t: text = \"${n}\"",
+        "var t: text = \"\"\nt = \"${n}\"",
+        "fix t = keep(ifexpr true { \"${n}\" } else { \"\" })",
+        "fix t = keep(matchexpr true { true => \"${n}\"\nfalse => \"\" })",
+        "fix t = keep(expr { \"${n}\" })",
+        "fix t = Box { value: \"${n}\" }",
+        "fix t: #[text] = new #[\"${n}\"]",
+        "fix t = Box { value: \"\" } + \"${n}\"",
+    ] {
+        let source = format!(
+            "struct Box {{ value: text }}\nfn Box.+(s: text) -> text {{ return s }}\nfn keep(s: text) -> text {{ return s }}\nfn main() -> u8 {{ fix n: i32 = 7\n{body}\nreturn 0 }}"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), "symbol.template", "{body}: {error}");
+    }
+    let error =
+        suz::compile(b"fn bad(n: i32) -> text { return \"${n}\" }\nfn main() -> u8 { return 0 }")
+            .unwrap_err();
+    assert_eq!(error.rule(), "symbol.template", "{error}");
+}
+
+#[test]
+fn implicit_text_arguments_require_independent_generic_evidence() {
+    for args in ["\"${n}\"", "((\"${n}\"))"] {
+        let source = format!(
+            "fn keep[T](t: T) -> T {{ return t }}\nfn main() -> u8 {{ fix n: i32 = 7\nfix s = keep({args})\nreturn 0 }}"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), "generic.inference", "{error}");
+        assert!(error.message().contains("textbuf"), "{error}");
+    }
+    let output = crate::test_util::compile_and_run_c23(
+        r#"
+fn first[T](a: T, b: T) -> T { return a }
+fn keep[T](s: T) -> T { return s }
+fn main() -> u8 {
+    fix n: i32 = 7
+    fix t: text = "known"
+    fix s: symbol = "known"
+    if first("${n}", t) != "7" { return 1 }
+    if first(t, "${n}") != "known" { return 2 }
+    if first("${n}", s) != "7" { return 3 }
+    if first(s, "${n}") != "known" { return 4 }
+    if first("${n}", "${1 + 2}") != "7" { return 5 }
+    if first("${1 + 2}", "${n}") != "3" { return 6 }
+    if keep("${1 + 2}") != "3" { return 7 }
+    if keep[text]("${n}") != "7" { return 8 }
+    if keep(textbuf "${n}") != "7" { return 9 }
+    return 0
+}
+"#,
+        "template-inference.suz",
+    );
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
 fn text_buffers_omit_empty_literal_fragments() {
     // 実行結果では見えない、断片ビューの初期化と走査の余分な回数を検出する。
     for (template, fragments) in [("\"a${n}\"", 2), ("\"${n}\"", 1), ("\"\"", 0)] {
