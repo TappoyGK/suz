@@ -106,8 +106,8 @@ fn main() -> u8 {
     fix s: symbol = "known"
     if first("${n}", t) != "7" { return 1 }
     if first(t, "${n}") != "known" { return 2 }
-    if first("${n}", s) != "7" { return 3 }
-    if first(s, "${n}") != "known" { return 4 }
+    if first[symbol]("${n}", s) != "7" { return 3 }
+    if first[symbol](s, "${n}") != "known" { return 4 }
     if first("${n}", "${1 + 2}") != "7" { return 5 }
     if first("${1 + 2}", "${n}") != "3" { return 6 }
     if keep("${1 + 2}") != "3" { return 7 }
@@ -119,6 +119,31 @@ fn main() -> u8 {
         "template-inference.suz",
     );
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn template_inference_preserves_conflicts_with_non_text_arguments() {
+    for other in ["sy", "n"] {
+        for template in ["\"abc\"", "\"${1 + 2}\"", "\"n=${n}\""] {
+            for template in [template.to_owned(), format!("(({template}))")] {
+                for (first, second) in [(other, template.as_str()), (template.as_str(), other)] {
+                    let call = format!("    fix r = first({first}, {second})");
+                    let source = format!(
+                        "fn first[T](a: T, b: T) -> T {{ return a }}\nfn main() -> u8 {{\n    fix n: i32 = 7\n    fix sy: symbol = \"s\"\n{call}\n    return 0\n}}"
+                    );
+                    let error = suz::compile(source.as_bytes()).expect_err(&source);
+                    assert_eq!(error.rule(), "generic.inference", "{source}: {error}");
+                    assert!(error.message().contains("conflicting types"), "{error}");
+                    assert_eq!(
+                        (error.line, error.column),
+                        (5, call.find(", ").unwrap() + 3)
+                    );
+                    assert_eq!(error.related.len(), 1, "{error}");
+                    assert_eq!((error.related[0].line, error.related[0].column), (5, 19));
+                }
+            }
+        }
+    }
 }
 
 #[test]

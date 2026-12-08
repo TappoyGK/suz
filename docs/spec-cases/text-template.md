@@ -4,6 +4,7 @@
 
 ### text-069 直接のtext引数は各呼び出しでtextbufを省略できる
 - 主根拠：`[text.argument-template]`
+- 補助根拠：`[arith.exact-use]`
 - 結果：正常終了
 
 丸括弧付きのテンプレートも対象とする。返されたtextは呼び出し後も現在の作業領域で利用できる。
@@ -26,6 +27,8 @@ fn main() -> u8 {
     fix f: static fn Keep = fn keep
     if f("n=${n}") != saved { return 4 }
     if apply(fn [](s: text) -> text { return s }, n) != saved { return 5 }
+    fix wide: i32 = 2147483647
+    if keep("${wide + 1}") != "2147483648" { return 6 }
     return 0
 }
 ```
@@ -162,8 +165,10 @@ fn main() -> u8 {
 
 ```suz
 fn divide(zero: i32) -> i32 { return 1 / zero }
-fn later() -> i32 { log info "later"
-return 2 }
+fn later() -> i32 {
+    log info "later"
+    return 2
+}
 fn take(s: text, n: i32) -> void { log info "body" }
 fn main() -> u8 {
     take("${divide(0)}${later()}", later())

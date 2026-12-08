@@ -12,11 +12,26 @@ use crate::{
 struct Candidate {
     ty: Type,
     location: Location,
+    template_only: bool,
+}
+
+impl Candidate {
+    fn argument(ty: Type, expr: &Expression) -> Self {
+        let mut direct = expr;
+        while let ExpressionKind::Group(inner) = &direct.kind {
+            direct = inner;
+        }
+        Self {
+            ty,
+            location: expr.location,
+            template_only: matches!(direct.kind, ExpressionKind::Template(_)),
+        }
+    }
 }
 
 pub(super) struct Inferred {
     pub types: Vec<Type>,
-    /// 直接テンプレートの既定型だけから決まったtext。実行時テンプレートだけなら拒否する。
+    /// 直接テンプレートだけから決まった型。実行時テンプレートだけなら拒否する。
     pub template_only: Vec<bool>,
 }
 
@@ -39,8 +54,7 @@ pub(super) fn resolve(
         if let Some(actual) = actual {
             constrain(
                 *parameter,
-                *actual,
-                argument.location,
+                Candidate::argument(*actual, argument),
                 scope,
                 &mut candidates,
                 &[],
@@ -62,8 +76,7 @@ pub(super) fn resolve(
             {
                 constrain(
                     *parameter,
-                    actual,
-                    argument.location,
+                    Candidate::argument(actual, argument),
                     scope,
                     &mut candidates,
                     &fixed,
@@ -75,8 +88,7 @@ pub(super) fn resolve(
 
     let template_only = candidates
         .iter()
-        .zip(&fixed)
-        .map(|((_, candidate), fixed)| !fixed && candidate.is_some_and(|c| c.ty == Type::Text))
+        .map(|(_, candidate)| candidate.is_some_and(|c| c.template_only))
         .collect();
     let types = candidates
         .into_iter()
@@ -103,15 +115,15 @@ pub(super) fn resolve(
 // 通常の引数検査で確認し、構造体の型引数には暗黙変換を適用しない。
 fn constrain(
     parameter: Type,
-    actual: Type,
-    location: Location,
+    actual: Candidate,
     scope: &Scope,
     candidates: &mut [(&str, Option<Candidate>)],
     fixed: &[bool],
     defer_checks: bool,
 ) -> Result<(), Diagnostic> {
     let mut constraints = Constraints {
-        location,
+        location: actual.location,
+        template_only: actual.template_only,
         scope,
         candidates,
         fixed,
@@ -120,9 +132,9 @@ fn constrain(
         functions: Vec::new(),
     };
     if let Type::Parameter(id) = parameter {
-        return constraints.parameter(id, actual);
+        return constraints.parameter(id, actual.ty);
     }
-    constraints.apply(parameter, actual)?;
+    constraints.apply(parameter, actual.ty)?;
     while let Some((parameter, actual)) = constraints.functions.pop() {
         let expected = scope.function_types.borrow()[parameter].clone();
         let actual = scope.function_types.borrow()[actual].clone();
@@ -144,6 +156,7 @@ fn constrain(
 // 構造体・ポインタは型構造を直接たどる。循環しうる関数型だけ訪問済みの組を記録する。
 struct Constraints<'a, 'n> {
     location: Location,
+    template_only: bool,
     scope: &'a Scope,
     candidates: &'a mut [(&'n str, Option<Candidate>)],
     fixed: &'a [bool],
@@ -233,6 +246,9 @@ impl Constraints<'_, '_> {
             return Ok(());
         }
         let (name, candidate) = &mut self.candidates[id];
+        if let Some(candidate) = candidate.as_mut() {
+            candidate.template_only &= self.template_only;
+        }
         if let Some(previous) = *candidate {
             if previous.ty != actual {
                 let conflict = |a, b| {
@@ -275,6 +291,7 @@ impl Constraints<'_, '_> {
             *candidate = Some(Candidate {
                 ty: actual,
                 location: self.location,
+                template_only: self.template_only,
             });
         }
         Ok(())
@@ -287,7 +304,6 @@ fn defaulted(expr: &Expression, scope: &Scope) -> Option<Type> {
         return Some(ty);
     }
     match &expr.kind {
-        ExpressionKind::Template(_) => Some(Type::Text),
         ExpressionKind::Integer { .. } => Some(Type::Integer(IntegerType::I64)),
         ExpressionKind::Float(_) => Some(Type::Float(FloatType::F64)),
         ExpressionKind::Group(inner)
@@ -354,11 +370,6 @@ fn known_type(expr: &Expression, scope: &Scope) -> Option<Type> {
     }
     if let ExpressionKind::Group(inner) = &expr.kind {
         return known_type(inner, scope);
-    }
-    // 要求型でtextにもsymbolにもなる直接テンプレートは、ほかの実引数の
-    // 確定型を優先する。定数かどうかは引数本体の一度だけの検査で確認する。
-    if matches!(expr.kind, ExpressionKind::Template(_)) {
-        return None;
     }
     expression::operand_type(expr, scope)
 }
