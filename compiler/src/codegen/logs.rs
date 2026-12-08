@@ -23,7 +23,7 @@ pub(super) fn emit(
     let indent = "    ".repeat(depth);
     writeln!(c, "{indent}{{").unwrap();
     // 出力ロックを取得する前に全補間値を評価する。
-    // 名前とフィールドから読んだ値を保持し、断片出力中は読み直さない。
+    // 左から右へ一度ずつ評価した値とtextの範囲を保持し、出力中は読み直さない。
     for (index, part) in parts.iter().enumerate() {
         if let TemplatePart::Value(value) = part {
             let evaluated = expression(value, context);
@@ -66,6 +66,7 @@ pub(super) fn emit(
     }
     for (index, part) in parts.iter().enumerate() {
         let output = match part {
+            TemplatePart::Text(text) if text.is_empty() => continue,
             TemplatePart::Text(text) => {
                 format!("suz_log_text({}, {});", c_string(text), text.len())
             }
@@ -127,6 +128,7 @@ pub(super) fn panic_expression(
     let mut outputs = Vec::new();
     for part in parts {
         match part {
+            TemplatePart::Text(text) if text.is_empty() => continue,
             TemplatePart::Text(text) => {
                 outputs.push(format!("suz_log_text({}, {})", c_string(text), text.len()))
             }

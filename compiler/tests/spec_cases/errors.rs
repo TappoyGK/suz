@@ -80,8 +80,6 @@ fn fallible_signatures_reject_unhandled_or_undeclared_errors() {
         "fn main() -> u8 { fix n = Err.First as u8 or 0\nreturn n }",
         "fn main() -> u8 { fix e = 0 as Err or Err.First\nreturn 0 }",
         "fn main() -> u8 { fix e = Err.First + Err.Second\nreturn 0 }",
-        "fn main() -> u8 { fix n = risky() or panic \"\"\nreturn 0 }",
-        "fn main() -> u8 { fix n = risky() or panic(\"bad\")\nreturn 0 }",
         "fn send() -> void or Err { fail Err.First }\nfn main() -> u8 { send() or ignore [] }",
         "fn send() -> void or Err { fail Err.First }\nfn main() -> u8 { send() or ignore [x\ty]\nreturn 0 }",
         "fn main() -> u8 { fix n = 1 as u8 or ignore [理由]\nreturn 0 }",
@@ -104,7 +102,7 @@ fn panic_handlers_work_for_existing_operations_and_calls() {
     ];
     let sources = cases.iter().map(|operation| {
         format!(
-            "error Err {{ Bad }}\nfn risky() -> i32 or Err {{ fail Err.Bad }}\nfn main() -> u8 {{ fix reason = 7\nfix n = {operation} or panic \"bad ${{reason}}\"\nreturn 0 }}"
+            "error Err {{ Bad }}\nfn risky() -> i32 or Err {{ fail Err.Bad }}\nfn main() -> u8 {{ fix reason: u8 = 255\nfix n = {operation} or panic (\"bad ${{reason + 1}}\")\nreturn 0 }}"
         )
     }).collect::<Vec<_>>();
     let inputs = sources
@@ -115,7 +113,7 @@ fn panic_handlers_work_for_existing_operations_and_calls() {
     for (operation, output) in cases.iter().zip(outputs) {
         assert_eq!(output.status.code(), Some(101), "{operation}: {output:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).ends_with(": bad 7\n"),
+            String::from_utf8_lossy(&output.stderr).ends_with(": bad 256\n"),
             "{operation}: {output:?}"
         );
     }

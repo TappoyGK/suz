@@ -1247,7 +1247,7 @@ C固有型の比較は [ffi.c-integer]・[ffi.literal-range] に従う。ラッ�
 
 **[expr.cast-risk]** 算術式からの変換は [arith.cast] に従う。それ以外の `as` が失敗しうるかは、変換元と変換先の型から判定する。整数型同士では、変換元の全範囲（[facts.model]・[facts.conditions]・[facts.dimensions] により記憶済みの定数上下限が導ける場合は、その狭めた範囲）が変換先に収まれば常に成功する。整数型から浮動小数点型、同じ浮動小数点型への変換、`f32` から `f64` への変換も常に成功する。列挙型から整数型は、すべての列挙子の整数値が変換先に収まれば常に成功する。`char` と整数型の間は [char.cast] に従う。その他の許される `as` は失敗しうる変換である。
 
-**[expr.cast-handler]** 失敗しうる `as` には、`or 式`、`or return`、`or panic テンプレート`のいずれかによる処理が必要である。`or panic`の動作は [err.or-panic] に従う。ただし、定数式からの変換で成功を確認できる場合は、[const.cast-check] に従って省略できる。`symbol`・`text` から数値型・`bool`・`char`・構造体型への `as` と、整数型への `as%`・`as|` には [symbol.cast-handler] を適用し、成功する定数式でも `or` を必須とする。必要な `or` を省略するとコンパイルエラーである。`or` はキーワードである。必要なorが欠ける場合の主診断位置は、その変換のasとする。必要なorが欠ける場合は、変換元と変換先の型、整数型ならそれぞれの範囲を関連診断で示す。代替値と失敗時の動作は利用者が選び、コンパイラは勝手に選ぶ置換を出さない。
+**[expr.cast-handler]** 失敗しうる `as` には、`or 式`、`or return`、`or panic 本文式`のいずれかによる処理が必要である。`or panic`の動作は [err.or-panic] に従う。ただし、定数式からの変換で成功を確認できる場合は、[const.cast-check] に従って省略できる。`symbol`・`text` から数値型・`bool`・`char`・構造体型への `as` と、整数型への `as%`・`as|` には [symbol.cast-handler] を適用し、成功する定数式でも `or` を必須とする。必要な `or` を省略するとコンパイルエラーである。`or` はキーワードである。必要なorが欠ける場合の主診断位置は、その変換のasとする。必要なorが欠ける場合は、変換元と変換先の型、整数型ならそれぞれの範囲を関連診断で示す。代替値と失敗時の動作は利用者が選び、コンパイラは勝手に選ぶ置換を出さない。
 
 **[expr.cast-fallback]** `値 as 型 or 式` は、変換に成功した場合は変換後の値を、失敗した場合は `or` の式の値を結果にする。代替値には変換先の型を要求する。変換元は 1 回だけ評価し、代替値は失敗した場合だけ 1 回評価する。
 
@@ -1283,7 +1283,7 @@ fix wave = code as Wave or Wave.Sine
 
 ### 7.12 整数演算の失敗処理
 
-**[expr.arithmetic-handler]** 整数の算術式と失敗しうるシフトには、`式 or 代替値`、`式 or return`、`式 or panic テンプレート` による失敗処理を付けられる。算術式では [arith.handler] に従い、式全体のゼロ除算と格納時の範囲超過を処理する。シフトでは、その `<<`・`>>`・`>>>` および失敗しうる `<<|`（[expr.sat-shift]）の失敗を処理する。`or` を省略した場合は13.2節のパニックの規則に従う。失敗処理を付けられない演算にorを付けた場合の主診断位置は、そのorとする。
+**[expr.arithmetic-handler]** 整数の算術式と失敗しうるシフトには、`式 or 代替値`、`式 or return`、`式 or panic 本文式` による失敗処理を付けられる。算術式では [arith.handler] に従い、式全体のゼロ除算と格納時の範囲超過を処理する。シフトでは、その `<<`・`>>`・`>>>` および失敗しうる `<<|`（[expr.sat-shift]）の失敗を処理する。`or` を省略した場合は13.2節のパニックの規則に従う。失敗処理を付けられない演算にorを付けた場合の主診断位置は、そのorとする。
 
 **[expr.arithmetic-fallback]** 演算に成功した場合はその結果を使い、失敗した場合だけ代替値を評価する。代替値には演算結果の型を要求する。`or return` は、失敗した場合に関数から戻り、その戻り値の型と書き方は [expr.cast-return] に従う。`or panic`は失敗した場合だけ [err.or-panic] に従ってパニックする。`expr` 系内部での制御移動には [expr.jump-prohibited] を適用する。
 
@@ -1302,7 +1302,7 @@ fix shifted = (value << count) or return expr {
 
 ### 7.13 テンプレート式
 
-**[symbol.template]** 二重引用符で囲むテンプレートは、symbolを要求される場所ではsymbolを生成し、それ以外ではtextを生成する。textとして使う定数テンプレートは静的な文字列を参照し、インターン化しない。実行時の埋め込みを持つテンプレートをtextの値にするには [text.buffer] のtextbufが必要であり、省略するとコンパイルエラーである。ただし、追記の右辺に直接書くテンプレートは [text.append]、log・panicの本文は [output.template] に従う。取得済みのtextの値をsymbolにするには、要求型だけでは変換せず [text.to-symbol] のasを使う。エスケープ、本文、埋め込み、1行の制約、値の表示は [symbol.escape]、[symbol.template-text]、[symbol.interpolation]、[symbol.template-line]、[symbol.value-format] に従う。空のテンプレートは空文字列を表す。ログ文に直接書くテンプレートは [log.fragments] に従う。
+**[symbol.template]** 二重引用符で囲むテンプレートは、symbolを要求される場所ではsymbolを生成し、それ以外ではtextを生成する。textとして使う定数テンプレートは静的な文字列を参照し、インターン化しない。実行時の埋め込みを持つテンプレートをtextの値にするには [text.buffer] のtextbufが必要であり、省略するとコンパイルエラーである。ただし、追記の右辺に直接書くテンプレートは [text.append]、log・panic・or panicの本文に直接書くテンプレート（丸括弧だけで囲む場合を含む）は [output.template] に従う。取得済みのtextの値をsymbolにするには、要求型だけでは変換せず [text.to-symbol] のasを使う。エスケープ、本文、埋め込み、1行の制約、値の表示は [symbol.escape]、[symbol.template-text]、[symbol.interpolation]、[symbol.template-line]、[symbol.value-format] に従う。空のテンプレートは空文字列を表す。ログ文に直接書くテンプレートは [log.fragments] に従う。
 
 symbolの要求型は、各構文の型検査規則に従って決める。以下は代表例であり、要求型が伝わる場所をこの列挙だけに限定しない。
 
@@ -1440,7 +1440,7 @@ fix sat_bad = "12x" as| u8 or 7
 
 `sat_hi` は255、`sat_lo` は0、`sat_signed` は−128、`sat_bad` は7となる。最初の3つは変換に成功し、代替値を評価しない。
 
-**[symbol.cast-handler]** `symbol` からの `as`・`as%`・`as|` には、`or 式`、`or return`、`or panic テンプレート`のいずれかを必ず付ける。`or panic`の動作は [err.or-panic] に従う。定数式からの変換でも省略できない。[const.cast-check] による成功時の省略規則は適用しない。`as% 型`・`as| 型` の直後の `or` も、その変換の失敗処理として結合する。代替値には変換先の型を要求し、変換が失敗した場合だけ評価する。`or return` の戻り値と記述位置、`expr` 系内部での脱出禁止、`or` の結合には [expr.cast-return]、[expr.or-return-position]、[expr.jump-prohibited]、[expr.cast-binding] を適用する。必要なorが欠ける場合の主診断位置は、その変換のas・as%・as|とする。
+**[symbol.cast-handler]** `symbol` からの `as`・`as%`・`as|` には、`or 式`、`or return`、`or panic 本文式`のいずれかを必ず付ける。`or panic`の動作は [err.or-panic] に従う。定数式からの変換でも省略できない。[const.cast-check] による成功時の省略規則は適用しない。`as% 型`・`as| 型` の直後の `or` も、その変換の失敗処理として結合する。代替値には変換先の型を要求し、変換が失敗した場合だけ評価する。`or return` の戻り値と記述位置、`expr` 系内部での脱出禁止、`or` の結合には [expr.cast-return]、[expr.or-return-position]、[expr.jump-prohibited]、[expr.cast-binding] を適用する。必要なorが欠ける場合の主診断位置は、その変換のas・as%・as|とする。
 
 ```suz
 fix count = "1_000" as u16 or 0
@@ -1570,7 +1570,7 @@ textフィールドの作業領域への確保失敗は [rt.arena-allocation]、
 | 外部処理 | なし |
 | 利用者の制御 | 連続して文字を読む場合はfor・revを使える |
 
-**[text.slice-handler]** 切り出しと添字による読み取りには `or 式`、`or return`、`or panic テンプレート` のいずれかを必須とする。代替値には、切り出しでは `text`、読み取りでは `char` を要求し、失敗したときだけ評価する。`.[:]` は失敗しないため `or` を付けない。定数式にもこの規則を適用する。`or` の結合と脱出の記述位置には [expr.cast-binding]、[expr.cast-return]、[expr.or-return-position]、[expr.jump-prohibited] を適用する。orの要否に違反した場合の主診断位置は、対象のアクセスを始める.とする。
+**[text.slice-handler]** 切り出しと添字による読み取りには `or 式`、`or return`、`or panic 本文式` のいずれかを必須とする。代替値には、切り出しでは `text`、読み取りでは `char` を要求し、失敗したときだけ評価する。`.[:]` は失敗しないため `or` を付けない。定数式にもこの規則を適用する。`or` の結合と脱出の記述位置には [expr.cast-binding]、[expr.cast-return]、[expr.or-return-position]、[expr.jump-prohibited] を適用する。orの要否に違反した場合の主診断位置は、対象のアクセスを始める.とする。
 
 ```suz
 fix tail = line.[5:] or return 1
@@ -1679,7 +1679,7 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 
 **[arith.float]** 浮動小数点演算では、型が決まった浮動小数点オペランドと、式に要求される浮動小数点型を [conv.join] でそろえる。どちらからも型が決まらなければ `f64` とする。整数オペランドの型は、この型の選択に使わない。決まった型へオペランドを変換し、[rt.float] に従って計算する。
 
-**[arith.exact-use]** 比較のオペランド、`as`・`as%`・`as|` の変換元、symbolを作るテンプレートの埋め込み、textbuf・追記の右辺に直接書くテンプレートの埋め込み、`match`・`matchexpr` の対象、シフトの右オペランドでは、算術式を型へ格納せず正確な値のまま使う。128ビットの制限とゼロ除算の失敗条件は適用する。失敗処理を付けた算術式は境界となり、格納済みの値を渡す。
+**[arith.exact-use]** 比較のオペランド、`as`・`as%`・`as|` の変換元、symbolを作るテンプレートの埋め込み、textbuf・追記の右辺に直接書くテンプレートの埋め込み、log・panic・or panicの直接テンプレートの埋め込み、`match`・`matchexpr` の対象、シフトの右オペランドでは、算術式を型へ格納せず正確な値のまま使う。128ビットの制限とゼロ除算の失敗条件は適用する。失敗処理を付けた算術式は境界となり、格納済みの値を渡す。
 
 **[conv.compare]** 数値の比較は、型が異なる場合も数学的な値を正確に比較する（異なる値域制限型同士の直接比較は [range.compare] により禁止する）。整数と浮動小数点数の比較も含む。NaNには [expr.nan-comparison] を適用する。比較の連鎖は隣り合う値をそれぞれ比較する。整数と浮動小数点数の比較は動的メモリを確保せず、入力値によらない上限のある手順で処理する。オペランドの評価に伴う処理は別である。
 
@@ -1710,7 +1710,7 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 
 **[arith.eval-order]** オペランドは左から右へ評価する。ゼロ除算に到達した時点で残りの評価を止めて失敗する。格納先の範囲検査は算術式全体を評価した後に行う。失敗時は対応する失敗処理へ進み、なければパニックする。
 
-**[arith.handler]** 算術式の `or 式`・`or return`・`or panic テンプレート`は、式全体のゼロ除算と格納時の範囲超過を処理する。代替値には格納先の型を要求する。失敗処理を付けた式は外側の算術式の境界となり、外側の格納先の型を内部へ伝えない。
+**[arith.handler]** 算術式の `or 式`・`or return`・`or panic 本文式`は、式全体のゼロ除算と格納時の範囲超過を処理する。代替値には格納先の型を要求する。失敗処理を付けた式は外側の算術式の境界となり、外側の格納先の型を内部へ伝えない。
 
 **[arith.location]** ゼロ除算の診断は、その `/`・`%`・`%%` を示す。格納時の範囲超過と整数演算の警告は、算術式の最も外側の演算子を示す。
 
@@ -1792,7 +1792,7 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 
 **[array.access-order]** 対象の次元が添字の型の次元である場合（[array.enum-index]）を除き、添字・切り出しの境界には任意のSuz整数型を使え、各式の型は独立に決める。対象、最初の添字、次の添字の順に1回ずつ評価する。切り出しでは対象、開始、終了の順とする。各角括弧の式を評価してからその範囲を検査し、失敗した場合は後続の添字・境界を評価しない。各算術式は [arith.store] に従って型を確定してから添字・境界に使う。算術式自身の失敗と、配列アクセスの範囲外は別である。
 
-**[array.access-handler]** 読み出し・部分配列参照・切り出しには、[array.bounds-proof] で成功が保証される場合を除き、`or 式`・`or return`・`or panic テンプレート`のいずれかを要求する。成功が保証される場合に`or`を書くと [array.redundant-handler] の警告を出す。代替値には成功時の結果型を要求し、[type.expected] の暗黙変換を適用する。失敗時だけ評価する。結合と脱出位置は [expr.cast-binding]・[expr.or-return-position]・[expr.jump-prohibited] に従う。必要なorが欠ける場合の主診断位置は、保証を要するアクセスを始める.とする。min・maxの空配列ハンドラでは、リダクションの名前を指し、非空と証明できない軸の長さの条件を主診断で示す。必要なorが欠ける場合は、検査で未保証となった添字・切り出しの具体的な境界条件を主診断と関連診断で示す。覚えていた条件・根拠・忘れた位置の提示は [contract.proof-diagnostic] に従い、成功型に適合する代替値や境界の保証を [tool.diagnostic-help](tool.md) の意図次第の推測として案内する。
+**[array.access-handler]** 読み出し・部分配列参照・切り出しには、[array.bounds-proof] で成功が保証される場合を除き、`or 式`・`or return`・`or panic 本文式`のいずれかを要求する。成功が保証される場合に`or`を書くと [array.redundant-handler] の警告を出す。代替値には成功時の結果型を要求し、[type.expected] の暗黙変換を適用する。失敗時だけ評価する。結合と脱出位置は [expr.cast-binding]・[expr.or-return-position]・[expr.jump-prohibited] に従う。必要なorが欠ける場合の主診断位置は、保証を要するアクセスを始める.とする。min・maxの空配列ハンドラでは、リダクションの名前を指し、非空と証明できない軸の長さの条件を主診断で示す。必要なorが欠ける場合は、検査で未保証となった添字・切り出しの具体的な境界条件を主診断と関連診断で示す。覚えていた条件・根拠・忘れた位置の提示は [contract.proof-diagnostic] に従い、成功型に適合する代替値や境界の保証を [tool.diagnostic-help](tool.md) の意図次第の推測として案内する。
 
 `a.[i].[j] or value`の連続した添字・切り出しは1つの失敗処理で扱う。連続する全段の成功が保証される場合に`or`を書くと [array.redundant-handler] の警告を出し、それ以外は全体に`or`を要求する。途中で範囲外になっても、最後まで成功した場合の型の代替値を使う。途中に明示的なorがある場合、そこで結果を確定し、後続のアクセスはその結果を対象とする。フィールド参照・関数呼び出しを挟む場合は、その前でアクセスの結果を確定する。単なる丸括弧は連続するアクセスの失敗処理の範囲を変えない。
 
@@ -1878,7 +1878,7 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 - 軸束縛の形では、準備評価の対象となる軸付きアクセスについて、軸を使う次元は対応する出力軸との長さ一致を、固定の添字を使う整数の次元は範囲内であることを検査する（同じ添字の型（列挙型・値域制限型）の固定添字は範囲検査がいらない）。
 - 共通の寸法名や同じ添字の型（列挙型・値域制限型）の次元など静的に保証できる場合は検査を省略してよい。範囲外または長さ不一致は、要素へ書き込む前に [rt.array-bounds] でパニックする（文全体や準備評価の固定添字に対する`or`は設けない）。パニックの位置は、左辺切り出しの範囲外では代入演算子の位置、軸を書かない形の長さ不一致では長さの合わない配列オペランドの位置、軸束縛の形の長さ不一致ではその軸付きアクセスの位置、固定添字の範囲外ではその添字の式の位置とし、診断に理由を示す。右辺の切り出し（`a.[s:e]`）はループ前に評価する通常の式として [array.access-handler] を適用する。
 
-**[array.bulk-handler]** 一括書き込み、一括配列生成（[array.bulk-new]）、および配列のリダクション（[array.reduction]）の要素ごとの演算では、失敗しない演算はそのまま書ける。失敗しうる整数算術には代替値`or 式`または`or panic テンプレート`を書け（省略時は通常どおりパニック）、失敗しうる`as`には [expr.cast-handler] に従って`or 式`または`or panic テンプレート`を要求する。代替値は該当要素で失敗したときだけ評価する。要素式の中の`or return`はコンパイルエラーとする。
+**[array.bulk-handler]** 一括書き込み、一括配列生成（[array.bulk-new]）、および配列のリダクション（[array.reduction]）の要素ごとの演算では、失敗しない演算はそのまま書ける。失敗しうる整数算術には代替値`or 式`または`or panic 本文式`を書け（省略時は通常どおりパニック）、失敗しうる`as`には [expr.cast-handler] に従って`or 式`または`or panic 本文式`を要求する。代替値は該当要素で失敗したときだけ評価する。要素式の中の`or return`はコンパイルエラーとする。
 
 **[array.bulk-new]** `new soa? (# | .) [ => 式 ]`（軸なし）および `new soa? (# | .) [ 軸, ... => 式 ]`（軸指定、軸は1個以上）により、作業領域に新しい配列を確保しながら1回の走査で要素を計算して初期化できる。軸の並びは [src.trailing-comma] の対象外とし、複数行に書く場合も末尾のカンマは認めない（[array.bulk] で拒否する）。`new` を付けない定数配列の形（`.[=> 式]` 等）は [array.bulk] で拒否する。作業領域の要件は [arena.new] に従う。
 - **軸なし（`new #[=> 式]` 等）**：右辺には [array.bulk-ops] の配列演算を書き、非nil配列参照を1つ以上含めなければならない（配列参照がない場合は`new`の後の角括弧`[`の位置で [array.bulk] を報告する）。すべての配列参照は同じ次元数・同じ添字の種類でなければならず（不一致は該当する配列オペランドの位置で [array.bulk] を報告する）、確保の前に全次元の長さ一致を検査する（不一致は [rt.array-bounds] でパニックする）。
@@ -1905,7 +1905,7 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 - **要素式の型と結果の型**：`sum`・`min`・`max` の要素式の結果型は整数（`len_t`・値域制限型を含む）または浮動小数点（`f32`・`f64`）に限る（演算子メソッドの結果が数値であれば集約できる。それ以外の型は要素式の位置で [array.reduction] で拒否する）。浮動小数点の `sum`・`min`・`max` の結果の型および演算型は要素式の型とする（要求型には [type.expected] を適用する）。`all`・`any` の要素式の型および結果の型は `bool` とする（`bool` 以外は [type.expected] で拒否する）。
 - **整数の `sum`・`min`・`max`**：整数の `sum` は全要素の正確な和を値とする算術式のオペランドとし、要素ごとの途中切り詰めをせず外側の算術式全体を [arith.store] で1回だけ格納する。整数の `min`・`max` も要素式が整数の算術式のときは [arith.exact-use] に従って正確な値で比較し、選んだ値を外側の算術式へ渡す。失敗処理（`or`）と [diagnostic.arithmetic] の数え方は算術式と同じ（[diagnostic.arithmetic-target]）とする。範囲推定（[arith.width]）は全軸の長さの範囲の積から走査回数の範囲を求め、要素式の範囲と合わせて推定する（空の可能性があれば `0` を含め、128ビット制限を適用する）。
 - **浮動小数点の `sum`（8レーンの固定加算木）**：決定性と実行速度を両立するため、浮動小数点の `sum` の加算順は次の8レーン手順に固定する。(1) 累積変数 `L0`〜`L7` を `+0.0` で初期化する。(2) 走査順の通し番号 `i`（0始まり、多次元も外側から内側への昇順走査に沿う通し番号とし行境界でリセットしない）の要素を `L(i mod 8)` へ番号の小さい順に足す。(3) `Tj = Lj + L(j + 4)`（`j = 0..3`）、`U0 = T0 + T2`、`U1 = T1 + T3` とし、結果を `U0 + U1` とする。`f32`・`f64` とも各加算をその演算型で丸め、積と加算を暗黙に FMA へ縮約しない。短い配列・端数・空配列（`+0.0`）にも同じ手順を使う。要素式の評価順（副作用と失敗位置）は走査順のまま保つ。なお、この手順は添字順の逐次累積とは下位ビットが異なりうる。
-- **空形状の扱い**：準備評価と形状・固定添字の検査を完了したあと、いずれかの軸の長さが `0` なら要素式本体を0回評価し、`sum` は整数 `0` または浮動小数点 `+0.0`、`all` は `true`、`any` は `false` を返す。`min`・`max` は単位元を持たないため、[array.access-handler]・[array.bounds-proof]・[array.redundant-handler] と同じ規則を適用し、**走査するすべての軸の長さが1以上と静的に保証できる場合**（全次元が添字の型（列挙型・値域制限型）、全次元が長さ1以上の定数、全軸について `>= 1` が証明済み等）を除き、後ろに `or 式`・`or return`・`or panic テンプレート` を必須とする（全軸が非空と保証できる場合に冗長な空配列ハンドラを書くと [array.redundant-handler] で警告する）。多次元では一部の次元だけの非空保証では `or` を省略できない。
+- **空形状の扱い**：準備評価と形状・固定添字の検査を完了したあと、いずれかの軸の長さが `0` なら要素式本体を0回評価し、`sum` は整数 `0` または浮動小数点 `+0.0`、`all` は `true`、`any` は `false` を返す。`min`・`max` は単位元を持たないため、[array.access-handler]・[array.bounds-proof]・[array.redundant-handler] と同じ規則を適用し、**走査するすべての軸の長さが1以上と静的に保証できる場合**（全次元が添字の型（列挙型・値域制限型）、全次元が長さ1以上の定数、全軸について `>= 1` が証明済み等）を除き、後ろに `or 式`・`or return`・`or panic 本文式` を必須とする（全軸が非空と保証できる場合に冗長な空配列ハンドラを書くと [array.redundant-handler] で警告する）。多次元では一部の次元だけの非空保証では `or` を省略できない。
 - **浮動小数点の `min`・`max` の NaN と符号付きゼロ**：1つでも NaN があれば NaN を返す（NaN 伝播。空配列用の `or` は NaN では実行しない。返す NaN の符号とペイロードは定めない）。集約の比較に限り `-0.0 < +0.0` として扱う（通常の比較規則 [expr.nan-comparison] は変えない）。
 - **短絡評価**：`sum`・`min`・`max` は正常に進む限り全要素式を評価し、NaN・無限大等で結果が決まっても走査を止めない。`all`・`any` は結果が決まった最初の要素で走査を止め、それより後ろの要素式は評価しない（ただし準備評価と準備評価対象の長さ一致・固定添字検査は走査前に必ず行う）。
 - **入れ子**：リダクションは通常の式であり、一括書き込み・一括配列生成・別のリダクションの本体へ入れ子に書ける。内側の本体は [array.bulk-axes] のとおり外側から見て「必ず評価される位置」ではないため、外側の準備評価は内側の軸束縛を越えてアクセスを引き上げず、外側の軸長も内側のアクセスからは推論しない。内側のリダクションに入るたびに準備評価と（浮動小数点 `sum` の）8レーン初期化を行う。
@@ -2251,7 +2251,7 @@ fn main() -> u8 {
 
 **[err.or-fail]** `呼び出し or fail` は呼び出し先のエラーをそのまま返す。呼び出し先の全エラーが外側の関数のエラー指定に含まれている必要がある。`呼び出し or fail 式` は失敗時だけ式を評価してエラーを返し、その式には [err.fail] を適用する。どちらも [expr.or-return-position]・[expr.jump-prohibited] の位置の制約に従う。`return read() or fail` は禁止であり、`fix value = read() or fail` で受けてから `return value` と書く。
 
-**[err.or-panic]** `式 or panic テンプレート` は失敗時だけ理由を評価し、[panic.stmt]・[rt.panic] に従って出力して終了する。テンプレートの記法は [output.template]、丸括弧と空テンプレートの禁止は [panic.stmt] に従う。失敗する関数の呼び出しに加え、`or` を付けられる型変換、textまたは配列の切り出し・添字、整数演算でも使える。成功時には理由を評価しない。
+**[err.or-panic]** `式 or panic 本文式` は失敗時だけ本文式を評価し、[panic.stmt]・[rt.panic] に従って出力して終了する。本文式は [output.template] に従い、結合・優先順位は [expr.or-binding] の通常のor右辺と同じとする。失敗する関数の呼び出しに加え、orを付けられる型変換、textまたは配列の切り出し・添字、整数演算でも使える。成功時には本文式を評価しない。
 
 **[err.or-ignore]** `呼び出し or ignore [理由]` は成功型が `void` の呼び出しの失敗を無視して続行する。角括弧内の理由は [src.reason] に従い、出力の有無は [err.ignore-output] に従う。成功型が `void` 以外の呼び出しや、型変換・整数演算には使えない。
 
@@ -3121,13 +3121,13 @@ needs Comparable[T] {
 
 **[rt.panic]** パニックしたプログラムは、パニックした位置（ファイル、行、列）と理由を標準エラー出力に書き、終了コード 101 で終わる。
 
-**[panic.stmt]** `panic` の後ろにテンプレートを1つ書くと、理由を出力してプログラムを終了する文になる。丸括弧は付けない。空テンプレートはコンパイルエラーである。式としては使えない。テンプレートには [output.template] を適用する。
+**[panic.stmt]** `panic` の後ろに本文式を1つ書くと、理由を出力してプログラムを終了する文になる。本文式には [output.template] を適用する。丸括弧と空の理由を認める。空の理由でも接頭辞・位置・末尾の改行を出力して終了する。理由式を省略した裸のpanicはコンパイルエラーである。式としては使えない。
 
-**[panic.runtime]** 埋め込み式を左から右へ1回ずつ評価して値を保持した後、`panic ファイル名:行:列: 理由` と末尾の改行を標準エラーへ出力し、終了コード101で終了する。位置は `panic` キーワードを指す。同期・出力の処理量と待機は [log.fragments] に従う。
+**[panic.runtime]** 本文の評価・保持・途中失敗の扱いは [log.evaluation] に従い、評価完了後に `panic ファイル名:行:列: 理由` と末尾の改行を標準エラーへ出力し、終了コード101で終了する。位置は `panic` キーワードを指す。同期・出力の処理量と待機は [log.fragments] に従う。
 
-理由の本文の整形・出力のための動的メモリ確保とシンボルプール登録は行わない。本文全体の長さに比例した作業領域を要求しない。出力の実装は [runtime.panic-fragments] に従う。改行やNULを含む理由も、バイト列をそのまま出力する。
+理由の本文の整形・出力のための動的メモリ確保とシンボルプール登録は行わない。本文全体の長さに比例した作業領域を要求しない。これらは整形・出力についての制約であり、本文式・埋め込み式そのもののnew・textbuf・関数呼び出しによる確保を禁止しない。出力の実装は [runtime.panic-fragments] に従う。改行やNULを含む理由も、バイト列をそのまま出力する。
 
-**[panic.flow]** `panic` 文は [fn.flow-analysis] で先へ進まない文として扱い、[fn.value-return-required] の条件も満たす。各関数・クロージャの本体で独立に判定し、内側のクロージャの `panic` を外側の終了条件に数えない。後続の到達不能な文も通常どおり型検査する。入れ子の深さは [src.nesting-depth] に従い、テンプレートが文を含むブロックの1段下、埋め込み式がさらに1段下となる。
+**[panic.flow]** `panic` 文は [fn.flow-analysis] で先へ進まない文として扱い、[fn.value-return-required] の条件も満たす。各関数・クロージャの本体で独立に判定し、内側のクロージャの `panic` を外側の終了条件に数えない。後続の到達不能な文も通常どおり型検査する。入れ子の深さは [src.nesting-depth] に従い、本文式が文を含むブロックの1段下、テンプレートの埋め込み式がさらに1段下となる。
 
 ```suz
 fn get_mode(code: u8) -> symbol {
@@ -3257,11 +3257,9 @@ fix b = top + 1     // パニックする
 
 ## 14. ログ
 
-**[log.syntax]** ログは、`log` と [log.level] のレベルのあとにテンプレートを1つ書く。テンプレートには [output.template] を適用する。
+**[log.syntax]** ログは、`log` と [log.level] のレベルのあとに本文式を1つ書く。本文式には [output.template] を適用する。本文式を省いたログはコンパイルエラーである。
 
-**[output.template]** `log`・`panic`・`or panic`のテンプレートの記法と値の表示は [symbol.template-line]・[symbol.template-text]・[symbol.escape]・[symbol.interpolation]・[symbol.value-format]・[symbol.float-format] に従う。埋め込みに書ける式は [output.embed-value] に従う。
-
-**[output.embed-value]** `log`・`panic`・`or panic` のテンプレートの埋め込みには、名前と、そのフィールド参照だけを書ける。名前は、ブロック内の `fix`・`var`、仮引数、ループ変数、キャプチャーした名前、トップレベルの `fix`、enum・errorのバリアントを指す。関数呼び出し、演算、型変換、切り出し・添字、`len`、`with`、リテラル、入れ子のテンプレート、値ブロック、丸括弧で囲んだ式はコンパイルエラーである。計算が必要なら、先に `fix` などで値を受けてから埋め込む。symbolを生成するテンプレート、textbufのテンプレート、追記の右辺に直接書くテンプレートには適用しない。埋め込める値の型は [symbol.interpolation] に従う。
+**[output.template]** `log`・`panic`・`or panic`の本文にはtextを要求する通常の式を書く。symbolからの暗黙変換は [text.from-symbol] に従う。直接のテンプレートと、それを丸括弧だけで囲んだ本文は [log.fragments] の断片出力とし、記法と表示は [symbol.template-line]・[symbol.template-text]・[symbol.escape]・[symbol.interpolation]・[symbol.value-format]・[symbol.float-format] に従う。埋め込みには通常の式を認め、型・nil・境界・算術・失敗処理・寿命・式内の制御移動の規則を共通に適用する。それ以外の本文式はtextとして1回評価し、得た参照範囲をそのまま出力する。内容の再解釈、出力だけのためのコピー・インターン化は行わない。条件式などの腕のテンプレートには [symbol.template] を適用し、断片出力の特例を広げない。
 
 **[log.level]** `log` の直後には `debug`・`info`・`warn`・`error` のいずれかを書く。重要度は `debug < info < warn < error` とする。4種類とも [log.evaluation] と [log.fragments] に従い、出力後は後続の文へ進む。`log error` も関数やプログラムを終了しない。`panic`・`ignore`・`off` はログレベルとして書けない。レベルが欠ける・不正な場合は、`debug`・`info`・`warn`・`error` のいずれかを書く案を [tool.diagnostic-help](tool.md) の意図次第の推測として示し、確実な置換にしない。
 
@@ -3277,24 +3275,24 @@ fix b = top + 1     // パニックする
 | `error` | error |
 | `off` | なし |
 
-除外したログ文は実行時に何もしない。埋め込み式も評価しない。生成Cからの除外は [runtime.log-filter] に従う。
+除外したログ文は実行時に何もしない。本文式・埋め込み式とも評価せず、副作用や確保も発生しない。生成Cからの除外は [runtime.log-filter] に従う。
 
-除外するログも、字句・構文・名前解決・型・定数評価・制御・警告の検査対象とする。`allow`と抑制理由の出力を含め、ログの除外によって診断の検査を省略しない。
+除外するログも、字句・構文・名前解決・型・定数評価・制御・寿命・警告の検査対象とする。`allow`と抑制理由の出力を含め、ログの除外によって診断の検査を省略しない。
 
 **[log.filter-panic]** `panic`文・`or panic`・実行時検査によるpanicは、最低ログレベルによる選別の対象にしない。実行時の出力と終了コード101は変更しない。
 
-**[log.evaluation]** [log.filter]で生成対象となったログでは、すべての埋め込み式を左から右へ1回ずつ評価し、値を保持した後、そのログ文の出力を始める。埋め込みには [output.embed-value] を適用する。
+**[log.evaluation]** [log.filter]で生成対象となったログ、panic、失敗時のor panicの本文では、直接テンプレートの埋め込み式を左から右へ各1回評価し、取得した値をすべて保持してから出力ロックを取得し、出力を始める。textは取得した参照と範囲を保持し、内容全体を複製しない。通常のtext本文式も1回の評価を完了してから出力する。評価中の呼び出しによるログは外側の出力開始前に完結する。評価途中のpanic・実行時パニックはその失敗の位置・診断で終了し、外側の接頭辞や未完成の本文を出さない。出力開始後の失敗は [runtime.output-failure](runtime.md) に従う。
 
-**[log.fragments]** ログ文に直接書いたテンプレートは、固定部分と評価済みの埋め込み値を、本文の順に断片として出力する。ログ本文の整形と出力のために動的メモリを確保せず、本文をシンボルプールへ登録しない。内容がコンパイル時に決まる場合も同じとする。埋め込む `symbol` は実体全体、`text` は指す範囲のバイト列を使う。出力形式は [log.output] に従う。1つのログ文の接頭辞から末尾の改行までは、同じランタイムが出力する別のログやパニック診断を挟まず、ひとまとまりとして出力する。本文全体の長さに比例した作業領域を要求しない。
+**[log.fragments]** ログ文に直接書いたテンプレート（丸括弧だけで囲む場合を含む）は、固定部分と評価済みの埋め込み値を、本文の順に断片として出力する。ログ本文の整形と出力のために動的メモリを確保せず、本文をシンボルプールへ登録しない。内容がコンパイル時に決まる場合も同じとする。埋め込む `symbol` は実体全体、`text` は指す範囲のバイト列を使う。出力形式は [log.output] に従う。1つのログ文の接頭辞から末尾の改行までは、同じランタイムが出力する別のログやパニック診断を挟まず、ひとまとまりとして出力する。本文全体の長さに比例した作業領域を要求しない。これらは整形・出力についての制約であり、本文式・埋め込み式そのもののnew・textbuf・関数呼び出しによる確保を禁止しない。暗黙の作業領域や自動巻き戻しは追加しない。
 
 **処理量の上限を定めない。**
 
 | 項目 | 規定 |
 |---|---|
-| 対象・条件 | 有効なログの整形・同期・出力。埋め込み式の評価は含めない。パニック診断と有効なignoreの記録にも、同期・出力の規定を適用する |
+| 対象・条件 | 有効なログの整形・同期・出力。本文式・埋め込み式の評価は含めない。パニック診断と有効なignoreの記録にも、同期・出力の規定を適用する |
 | 内部の計算量 | 整形は出力するバイト数nに対してO(n+1)。本文全体を保存する動的確保は行わない。単一スレッドの実行では出力ロックの競合による待ちは起きない。別スレッドからの出力は言語仕様の対象外とする |
 | 外部処理 | 整形済みの断片ごとに環境層の出力を呼ぶ。出力先の待機と中断時の再試行の上限は定めない。継続できない出力エラーでは残りを破棄する（[runtime.output-failure]）。パニックではさらに環境層の終了処理を呼び、フラッシュを含むその待機時間にも上限を定めない |
-| 利用者の制御 | ログの重要度とignoreの記録は別々に設定できる。除外したログは埋め込み式も評価しない。パニック診断は除外できない。設定は [tool.log-level]・[tool.log-ignore] を参照すること |
+| 利用者の制御 | ログの重要度とignoreの記録は別々に設定できる。除外したログは本文式・埋め込み式とも評価せず、副作用や確保も発生しない。パニック診断は除外できない。設定は [tool.log-level]・[tool.log-ignore] を参照すること |
 
 ```suz
 fix count: u8 = 3
@@ -3581,8 +3579,8 @@ RevStatement     ::= "rev" LoopVars "in" LoopTarget Block
 LoopVars         ::= IDENT ( "," IDENT )?
 LoopTarget       ::= Condition ( RangeOperator Condition )? | IDENT
 RangeOperator    ::= "..<" | "..="
-PanicStatement   ::= "panic" TEMPLATE
-LogStatement     ::= "log" LogLevel TEMPLATE
+PanicStatement   ::= "panic" Expression
+LogStatement     ::= "log" LogLevel Expression
 LogLevel         ::= "debug" | "info" | "warn" | "error"
 AllowStatement   ::= "allow" AllowItem ( "," AllowItem )* Block
 AllowClause      ::= "allow" AllowItem ( "," AllowItem )*
@@ -3604,7 +3602,7 @@ AllowItem        ::= ALLOW_ITEM
 ```ebnf
 Expression       ::= LogicalOr ArithmeticHandler?
 ArithmeticHandler ::= "or" ( Expression | "return" Expression? | "fail" Expression?
-                            | "panic" TEMPLATE | "ignore" IGNORE_REASON | ErrorHandler )
+                            | "panic" Expression | "ignore" IGNORE_REASON | ErrorHandler )
 ErrorHandler     ::= "error" "{" NL* ErrorArm ( NL+ ErrorArm )* NL* "}"
 ErrorArm         ::= ( IDENT "." IDENT | "_" ) "=>" ErrorArmBody
 ErrorArmBody     ::= Expression | Block | ReturnStatement | FailStatement
@@ -3624,7 +3622,7 @@ Shift            ::= Sum ( ( "<<" | ">>" | ">>>" | "<<%" | ">>%" | ">>>%" | "<<|
 Sum              ::= Product ( ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) Product )*
 Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
 Cast             ::= Unary ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
-CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" TEMPLATE )
+CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
 Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | Postfix
 Postfix          ::= Primary ( "." IDENT | "#" IDENT "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
@@ -3638,7 +3636,7 @@ EnumArrayItem    ::= Expression ":" ArrayItem
 ArrayItems       ::= ArrayItem ( "," ArrayItem )* ","?
 ArrayItem        ::= Expression | "[" ( EnumArrayItems | ArrayItems ) "]"
 Index            ::= Expression | Expression? ":" Expression? | Expression ( "," Expression )+
-IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" TEMPLATE )
+IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" Expression )
 Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer
                    | "(" Expression ")" | IfExpression | MatchExpression | BlockExpression
 ArrayReduction   ::= ( "sum" | "min" | "max" | "all" | "any" ) "[" BulkInitAxes? "=>" Expression "]" IndexHandler?

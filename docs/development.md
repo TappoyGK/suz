@@ -58,3 +58,5 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
 cargo test --locked
 git diff --check
 ```
+
+`docs/spec-cases/log.md`は、空のpanic理由を含む標準エラーの期待出力をバイト列どおり保持するため、`.gitattributes`で行末空白の検査（`blank-at-eol`）だけを除外する。空の理由でも接頭辞末尾の半角空白が出力されるためであり、ほかの空白検査と他ファイルの検査は維持する。

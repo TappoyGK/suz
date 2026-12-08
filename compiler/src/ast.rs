@@ -274,7 +274,7 @@ pub(crate) enum Statement {
     Objection(Vec<Statement>),
     Log {
         level: LogLevel,
-        parts: Vec<TemplatePart<Expression>>,
+        body: Expression,
         location: Location,
     },
     Expression(Expression),
@@ -729,7 +729,7 @@ pub(crate) enum ExpressionKind {
     Deref(Box<Expression>),
     Nil,
     /// or panicの内部表現。通常の値式としては構文から作らない。
-    Panic(Vec<TemplatePart<Expression>>),
+    Panic(Box<Expression>),
     Closure(Box<Closure>),
     FunctionValue {
         name: String,

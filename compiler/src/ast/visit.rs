@@ -98,7 +98,10 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
             }
             walk_handler(visitor, fallback)?;
         }
-        ExpressionKind::Template(parts) | ExpressionKind::Panic(parts) => {
+        ExpressionKind::Panic(body) => {
+            visitor.expression(body)?;
+        }
+        ExpressionKind::Template(parts) => {
             for part in parts {
                 if let TemplatePart::Value(value) = part {
                     visitor.expression(value)?;
@@ -229,12 +232,8 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         | Statement::Fail(value)
         | Statement::Recover(value)
         | Statement::Expression(value) => visitor.expression(value)?,
-        Statement::Log { parts, .. } => {
-            for part in parts {
-                if let TemplatePart::Value(value) = part {
-                    visitor.expression(value)?;
-                }
-            }
+        Statement::Log { body, .. } => {
+            visitor.expression(body)?;
         }
         Statement::Arena { body, .. }
         | Statement::Block(body)

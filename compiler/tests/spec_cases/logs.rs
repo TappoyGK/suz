@@ -2,6 +2,41 @@ use crate::{integer_bounds::INTEGER_BOUNDS, support::batch::Batch, test_util::Te
 use std::{fs, process::Command};
 
 #[test]
+fn missing_output_bodies_keep_the_statement_diagnostic() {
+    for (prefix, rule) in [("log info", "log.syntax"), ("panic", "panic.stmt")] {
+        for suffix in ["\nreturn 0\n}", "\n\nreturn 0\n}", "}", ""] {
+            let source = format!("fn main() -> u8 {{\n    {prefix}{suffix}");
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(error.rule(), rule, "{source}: {error}");
+            assert_eq!((error.line, error.column), (2, 5 + prefix.len()));
+        }
+    }
+}
+
+#[test]
+fn output_templates_omit_empty_literal_fragments_on_every_panic_path() {
+    for statement in ["log info", "panic", "risky() or panic"] {
+        for body in ["\"\"", "\"${n}\"", "\"${n}:${n}\""] {
+            let source = format!(
+                "error Err {{ Bad }}\nfn risky() -> u8 or Err {{ fail Err.Bad }}\nfn main() -> u8 {{ fix n: i64 = 5\n{statement} {body}\nreturn 0 }}"
+            );
+            let c = suz::compile(source.as_bytes()).unwrap();
+            assert!(!c.contains("suz_log_text(\"\", 0)"), "{source}\n{c}");
+            assert_eq!(
+                c.matches("suz_log_i64(").count(),
+                body.matches("${n}").count(),
+                "{source}"
+            );
+            assert_eq!(
+                c.contains("suz_log_text(\":\", 1)"),
+                body.contains(':'),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn logs_preserve_integer_boundaries_boolean_values_and_utf8_bytes() {
     let mut source = String::from("fn main() -> u8 {\n");
     let mut expected = String::new();
@@ -52,10 +87,10 @@ fn templates_validate_syntax_escapes_and_embedded_expressions() {
         ("log info \"first\nsecond\"", "symbol.template-line"),
         ("log info \"${1 // comment}\"", "symbol.template-line"),
         ("log off \"text\"", "log.level"),
-        ("log info 1", "log.syntax"),
+        ("log info 1", "type.expected"),
         (
             "fix n: u16 = 2\nlog info \"${n as u8 or return 1}\"",
-            "output.embed-value",
+            "expr.or-return-position",
         ),
         ("log info \"a\" log info \"b\"", "src.statement-end"),
     ] {
@@ -211,10 +246,12 @@ fn main() -> u8 {
 }
 
 #[test]
-fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
-    let declarations = "error Err { Bad }\nstruct Point { x: u8 }\nfnshape Action() -> u8\nfn call(f: fn Action) -> u8 { return f() }\nfn read() -> u8 { return 1 }\nfn risky() -> u8 or Err { fail Err.Bad }\n";
+fn output_interpolations_accept_computation_for_logs_and_both_panic_forms() {
+    let declarations = "error Err { Bad }\nstruct Point { x: u8 }\nfn Point.read() -> u8 { return self.x }\nfn Point.+(other: Point) -> u8 { return self.x + other.x }\nfnshape Action() -> u8\nfn call(f: fn Action) -> u8 { return f() }\nfn read() -> u8 { return 1 }\nfn risky() -> u8 or Err { fail Err.Bad }\n";
     for expression in [
         "read()",
+        "point.read()",
+        "point + point",
         "f()",
         "call(fn []() -> u8 { return 1 })",
         "n + 1",
@@ -223,11 +260,9 @@ fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
         "not true",
         "n as u16",
         "n as% u8",
-        "message.[0:1]",
-        "message.[0]",
+        "message.[0:1] or \"\"",
+        "message.[0] or \\?",
         "len message",
-        "point with { x: 2 }",
-        "Point { x: 2 }",
         "\"nested\"",
         "ifexpr true { 1 } else { 2 }",
         "matchexpr n { _ => 1 }",
@@ -247,8 +282,7 @@ fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
             let source = format!(
                 "{declarations}fn main() -> u8 {{ fix n = 1\nfix message: symbol = \"x\"\nfix point = Point {{ x: 1 }}\nfix f: static fn Action = fn read\n{output} \"${{{expression}}}\"\nreturn 0 }}"
             );
-            let error = suz::compile(source.as_bytes()).unwrap_err().to_string();
-            assert!(error.contains("[output.embed-value]"), "{source}\n{error}");
+            suz::compile(source.as_bytes()).unwrap_or_else(|error| panic!("{source}\n{error}"));
         }
     }
     // 通常のsymbolテンプレートは、計算した値を整形する用途を引き続き持つ。

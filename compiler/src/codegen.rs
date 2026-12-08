@@ -152,8 +152,8 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
             .collect(),
         ..ExpressionContext::default()
     };
-    // logの埋め込みは名前とフィールド参照だけ。ここには独立した宣言・式が必要とする
-    // symbol定数が入るため維持する。ログ本文と表示用の名前は、文の生成時だけ登録する。
+    // 独立した宣言・式が必要とするsymbol定数は維持する。
+    // ログだけが使う定数と表示用の名前は、生成対象の文でだけ登録する。
     for value in &program.constant_texts {
         text::constant(value, &mut context);
     }
