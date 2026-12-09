@@ -540,16 +540,6 @@ impl Parser<'_, '_> {
                     ));
                 }
             };
-            if first_name == "_" && second_name == "_" {
-                return Err(second_location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "array.iteration",
-                        "two wildcard loop variables iterate like one; write {} _ in",
-                        if reverse { "rev" } else { "for" }
-                    ),
-                ));
-            }
             let second_name = second_name.to_owned();
             self.cursor += 1;
             (
