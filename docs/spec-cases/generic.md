@@ -603,6 +603,25 @@ fn main() -> u8 {
 }
 ```
 
+### generic-026 失敗しない演算子は失敗する演算子の要求を満たさない
+- 主根拠：`[generic.needs-check]`
+- 補助根拠：`[generic.needs-shape]`・`[operator.fallible]`
+- 結果：コンパイルエラー `[generic.needs-check]` 7:13
+
+generic-025と同じ要求に、エラー指定を持たない演算子メソッドを渡す。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt { return Pt { x: self.x + d } }
+@needs T: +(i32) -> T or Off
+fn step[T](value: T, fallback: T) -> T { return value + 1 or fallback }
+fn main() -> u8 {
+    fix a = step(Pt { x: 1 }, Pt { x: 0 })
+    return 0
+}
+```
+
 ### generic-013 要求と宣言の間を空行で離さない
 - 主根拠：`[generic.needs-adjacent]`
 - 結果：コンパイルエラー `[generic.needs]` 2:1

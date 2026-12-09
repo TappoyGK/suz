@@ -2829,7 +2829,7 @@ fn Vec2.-() -> Vec2 {
 
 例えば `fn Vec2i.*(other: Vec2i) -> i32` と `fn Vec2i.*(k: i32) -> Vec2i` を定義した場合、`v * (n / d or 1)` は整数倍、`fix b: u8 = (v * w) + 1 or 0` は内積の結果を使う外側の算術式の失敗処理となる。`v * w or 0` と `v * k or v` は、呼び出し自体への失敗処理なので拒否する。
 
-**[operator.fallible]** 失敗する戻り値型を持つ演算子メソッドの呼び出しは、失敗する関数の呼び出しと同じく [err.must-handle] により `or` を必要とし、[err.or-fallback]・[err.or-fail]・[err.or-ignore]・[err.or-error] の失敗処理を付けられる。`or` の結合は [expr.or-binding] に従い、外側の `or` が内側の未処理のエラーを扱うことはない。`a + d + e or fallback` で最初の `+` が失敗するなら、その `+` の [err.must-handle] である。途中で代替値を使う場合は `(a + d or fallback) + e` と書く。`or return`・`or fail` の位置は [expr.or-return-position] に従い、途中で脱出する場合は束縛を分ける。左右のオペランドは [operator.call] のとおり評価してから呼び、成功時には失敗処理を評価しない。代替値や値を返す `or error` の腕で回復した場合は、その値を呼び出しの結果として外側の評価を続ける。脱出する失敗処理では後続の評価を行わない。未処理の主診断位置は、その演算子とする。
+**[operator.fallible]** 失敗する戻り値型を持つ演算子メソッドの呼び出しは、失敗する関数の呼び出しと同じく [err.must-handle] により `or` を必要とし、[err.or-fallback]・[err.or-return]・[err.or-fail]・[err.or-panic]・[err.or-error] の失敗処理を付けられる。成功型がvoidでないため、`or ignore` は [err.or-ignore] により使えない。`or` の結合は [expr.or-binding] に従い、外側の `or` が内側の未処理のエラーを扱うことはない。`a + d + e or fallback` で最初の `+` が失敗するなら、その `+` の [err.must-handle] である。途中で代替値を使う場合は `(a + d or fallback) + e` と書く。`or return`・`or fail` の位置は [expr.or-return-position] に従い、途中で脱出する場合は束縛を分ける。左右のオペランドは [operator.call] のとおり評価してから呼び、成功時には失敗処理を評価しない。代替値や値を返す `or error` の腕で回復した場合は、その値を呼び出しの結果として外側の評価を続ける。脱出する失敗処理では後続の評価を行わない。未処理の主診断位置は、その演算子とする。
 
 ```suz
 error Off { Out }
@@ -2996,7 +2996,7 @@ fn duplicate[T](value: T) -> mut T {
 
 **[generic.check]** 汎用宣言は使用されなくても定義時に構文・名前・型を検査する。型引数に依存する操作は有効な要求に基づいて検査し、要求の不足、引数・結果の型の不一致、失敗処理の欠落は定義側のコンパイルエラーとする。実行時に通らない分岐にも適用する。具体化時には、具体型による要求の充足と、値域・配置・共有・寿命・保存の制約を検査する。
 
-**[generic.needs-check]** メソッドの要求は、型引数を置き換えた後の引数・結果・エラー指定・読み取り／書き換えが、具体型のメソッドと一致しなければならない（契約を持つメソッド・演算子メソッドは [contract.needs] により要求を満たさない）。演算子メソッドは [operator.overload] の選択規則で選び、仮引数と結果の型を要求と照合する。組み込み演算は [generic.needs-builtin] で照合する。要求した操作を本体で使っていなくても、具体型がその要求を満たさなければコンパイルエラーである。要求の充足によって別の汎用宣言を選ぶことや、不成立時に別の実装を探すことはない。
+**[generic.needs-check]** メソッドの要求は、型引数を置き換えた後の引数・結果・エラー指定・読み取り／書き換えが、具体型のメソッドと一致しなければならない（契約を持つメソッド・演算子メソッドは [contract.needs] により要求を満たさない）。演算子メソッドは [operator.overload] の選択規則で選び、仮引数・結果の型・エラー指定を要求と照合する。組み込み演算は [generic.needs-builtin] で照合する。要求した操作を本体で使っていなくても、具体型がその要求を満たさなければコンパイルエラーである。要求の充足によって別の汎用宣言を選ぶことや、不成立時に別の実装を探すことはない。
 
 **[generic.needs-builtin]** 組み込み演算の要求は、置換後の対象型を左辺または単項のオペランドの型、括弧内の型を右辺の型として、次の条件で照合する。オペランドには型が確定した値を用い、各演算のオペランド型の制限を適用する。C固有整数型をSuzの整数型に含めない。
 
@@ -3512,7 +3512,7 @@ TypeAnnotation   ::= ":" Type
 
 FunctionDeclaration ::= "fn" IDENT TypeParameters? "(" Parameters? ")" "->" ReturnType Block
                       | "fn" MethodReceiver IDENT "(" Parameters? ")" "->" ReturnType Block
-                      | "fn" IDENT TypeParameters? "." OperatorMethod "(" Parameters? ")" "->" Type Block
+                      | "fn" IDENT TypeParameters? "." OperatorMethod "(" Parameters? ")" "->" ReturnType Block
 OperatorMethod  ::= "+" | "-" | "*" | "/" | "%" | "%%" | "+%" | "-%" | "*%" | "+|" | "-|" | "*|"
                   | "&" | "|" | "^" | "<<" | ">>" | ">>>" | "<<%" | ">>%" | ">>>%" | "<<|"
                   | "<" | "<=" | ">" | ">=" | "~" | "not" | "len"
