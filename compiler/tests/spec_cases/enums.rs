@@ -185,3 +185,36 @@ fn enum_types_remain_nominal_and_require_checked_conversions() {
         );
     }
 }
+
+#[test]
+fn omitted_enum_base_is_u8_and_never_chosen_from_variant_count() {
+    let many = |count: usize, base: &str| {
+        let variants = (0..count)
+            .map(|i| format!("V{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("enum Many{base} {{ {variants} }}\nfn main() -> u8 {{ return 0 }}")
+    };
+    suz::compile(many(256, "").as_bytes()).unwrap();
+    let error = suz::compile(many(257, "").as_bytes()).unwrap_err();
+    assert_eq!(error.rule(), "enum.variant", "{error}");
+    suz::compile(many(257, ": u16").as_bytes()).unwrap();
+    // 省略した列挙型の格納表現は、明示したu8と同じ1バイトの整数になる。
+    let c = suz::compile(
+        b"enum Half { Top, Bottom }\nstruct Slot { half: Half }\nfn main() -> u8 {\nfix s = Slot { half: Half.Bottom }\nreturn s.half as u8\n}",
+    )
+    .unwrap();
+    assert!(
+        c.contains("struct suz_struct_0 {\n    uint8_t suz_field_0;\n};"),
+        "{c}"
+    );
+    for (source, rule) in [
+        ("enum Half { }", "enum.nonempty"),
+        ("enum Half { Top = 1, Bottom }", "enum.variant"),
+        ("enum Half: { Top, Bottom }", "enum.base"),
+    ] {
+        let error = suz::compile(format!("{source}\nfn main() -> u8 {{ return 0 }}").as_bytes())
+            .unwrap_err();
+        assert_eq!(error.rule(), rule, "{source}: {error}");
+    }
+}

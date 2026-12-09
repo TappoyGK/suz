@@ -572,7 +572,7 @@ fix RIGHT = ORIGIN with { x: 1 }
 
 ### 5.4 列挙型
 
-**[enum.base]** 列挙型は `enum Wave: u8 { Sine, Saw }` のように書き、基底型には`i8`・`i16`・`i32`・`i64`・`u8`・`u16`・`u32`・`u64`のいずれかを必ず指定する。`len_t`・C固有型・値域制限型は基底型にできない。基底型の指定に関する主診断位置は、指定した型名とする。
+**[enum.base]** 列挙型は `enum Wave: u8 { Sine, Saw }` のように書き、基底型には`i8`・`i16`・`i32`・`i64`・`u8`・`u16`・`u32`・`u64`のいずれかを指定する。`enum Wave { Sine, Saw }` のように`: 基底型`全体を省略した場合は`u8`とし、`: u8`を明示した列挙型と同じに扱う。列挙子の数によって基底型を選ばないため、257個以上の列挙子を持つ列挙型は [enum.variant] により基底型の明示を要する。コロンだけを残す`enum Wave: { ... }`は認めない。`len_t`・C固有型・値域制限型は基底型にできない。基底型の指定に関する主診断位置は、指定した型名とする。
 
 **[enum.nonempty]** 列挙型には、列挙子が 1 つ以上必要である。列挙子がない列挙型の宣言はコンパイルエラーである。
 
@@ -3526,7 +3526,7 @@ StructDeclaration ::= "struct" IDENT TypeParameters? "{" NL* Fields "}"
 Fields           ::= Field ( "," NL* Field )* ","? NL*
 Field            ::= IDENT ":" Type
 
-EnumDeclaration  ::= "enum" IDENT ":" IntegerType
+EnumDeclaration  ::= "enum" IDENT ( ":" IntegerType )?
                      "{" NL* Variants "}"
 RangeDeclaration ::= "range" IDENT ":" IntegerType "=" ConstExpression ( "..=" | "..<" ) ConstExpression
 ErrorDeclaration ::= "error" IDENT "{" NL* Variants "}"

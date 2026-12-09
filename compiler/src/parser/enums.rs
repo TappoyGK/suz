@@ -45,13 +45,10 @@ impl Parser<'_, '_> {
         self.cursor += 1;
         let base = if error {
             IntegerType::U32
+        } else if self.token().kind != Kind::Symbol(":") {
+            // 基底型を省略した列挙型は、宣言行から格納サイズが分かるよう常にu8とする。
+            IntegerType::U8
         } else {
-            if self.token().kind != Kind::Symbol(":") {
-                return Err(self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("enum.base", "enum requires an integer base type"),
-                ));
-            }
             self.cursor += 1;
             let base = match self.token().kind {
                 Kind::TypeName(name) => {
