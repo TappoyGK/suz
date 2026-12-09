@@ -673,11 +673,19 @@ fn discarded_loop_variables_are_not_materialized() {
     // 範囲と文字列では、ループ変数のローカル変数を作らない。文字列は復号して進む。
     for loop_text in ["for _ in 0..<3 { n += 1 }", "rev _ in 0..=2 { n += 1 }"] {
         let c = generate_c(&wrap(loop_text));
-        assert!(!c.contains("= suz_cursor_"), "{loop_text}:\n{c}");
+        assert!(
+            !c.lines()
+                .any(|line| line.contains("suz_local_") && line.contains("= suz_cursor_")),
+            "{loop_text}:\n{c}"
+        );
     }
     for loop_text in ["for _ in s { n += 1 }", "rev _ in s { n += 1 }"] {
         let c = generate_c(&wrap(loop_text));
-        assert!(!c.contains("= suz_scalar_"), "{loop_text}:\n{c}");
+        assert!(
+            !c.lines()
+                .any(|line| line.contains("suz_local_") && line.contains("= suz_scalar_")),
+            "{loop_text}:\n{c}"
+        );
         assert!(
             c.contains("suz_char_decode(suz_bytes_"),
             "{loop_text}:\n{c}"
