@@ -508,25 +508,38 @@ impl Parser<'_, '_> {
         let reverse = self.token().kind == Kind::Keyword("rev");
         self.cursor += 1;
         let first_location = self.location();
-        let Kind::Ident(first_name) = self.token().kind else {
-            return Err(self.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("src.ident", "expected a loop variable name"),
-            ));
+        // `_`は名前を束縛しないループ変数を表す。
+        let first_name = match self.token().kind {
+            Kind::Wildcard => "_",
+            Kind::Ident(name) => {
+                self.check_name(super::names::Shape::Value, name, first_location);
+                name
+            }
+            _ => {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("src.ident", "expected a loop variable name"),
+                ));
+            }
         };
-        self.check_name(super::names::Shape::Value, first_name, first_location);
         let first_name = first_name.to_owned();
         self.cursor += 1;
         let (index, name, location) = if self.token().kind == Kind::Symbol(",") {
             self.cursor += 1;
             let second_location = self.location();
-            let Kind::Ident(second_name) = self.token().kind else {
-                return Err(self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("src.ident", "expected a loop variable name"),
-                ));
+            let second_name = match self.token().kind {
+                Kind::Wildcard => "_",
+                Kind::Ident(name) => {
+                    self.check_name(super::names::Shape::Value, name, second_location);
+                    name
+                }
+                _ => {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("src.ident", "expected a loop variable name"),
+                    ));
+                }
             };
-            self.check_name(super::names::Shape::Value, second_name, second_location);
             let second_name = second_name.to_owned();
             self.cursor += 1;
             (

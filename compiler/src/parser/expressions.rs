@@ -651,6 +651,13 @@ impl Parser<'_, '_> {
                 self.expect_close(")", location, super::diagnostic_help::Start::Expression)?;
                 ExpressionKind::Group(Box::new(inner))
             }
+            // `_`は名前を束縛しないため、値として読めない。
+            Kind::Wildcard => {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("src.ident", "'_' does not name a value"),
+                ));
+            }
             _ => {
                 return Err(self.error(
                     ErrorKind::InvalidSource,

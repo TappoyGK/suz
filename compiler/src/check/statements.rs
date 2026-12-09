@@ -530,6 +530,22 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
             super::ranges::check_references(start, context.bindings)?;
             let value = expression(start, None, context.bindings)?;
             if let Some(id) = value.ty.array_id().filter(|_| !value.ty.is_nilable()) {
+                // 配列への `_, _` は1変数形式と同じ反復になるため、2個目の `_` で拒否する。
+                // 配列以外の対象では、名前を書いた場合と同じ [for.pair-target] で拒否する。
+                if index
+                    .as_ref()
+                    .is_some_and(|(index_name, _)| index_name == "_")
+                    && name == "_"
+                {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "array.iteration",
+                            "two wildcard loop variables iterate like one; write {} _ in",
+                            if *reverse { "rev" } else { "for" }
+                        ),
+                    ));
+                }
                 let (rank, element, sub_dims, soa, first_index) = {
                     let arrays = context.bindings.structs.arrays.borrow();
                     let array = arrays.get(id);
@@ -588,7 +604,11 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         }
     };
 
-    if let Some((index_name, index_location)) = index {
+    // `_`は名前を束縛しないため、重複・隠蔽の対象にせず、本体から参照できる名前も作らない。
+    let wildcard = |name: &str| name == "_";
+    if let Some((index_name, index_location)) = index
+        && !wildcard(index_name)
+    {
         if context.bindings.functions.contains_key(index_name)
             || context.bindings.is_type_name(index_name)
             || context.bindings.contains_key(index_name)
@@ -605,37 +625,47 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
             ));
         }
     }
-    if context.bindings.functions.contains_key(name)
-        || context.bindings.is_type_name(name)
-        || context.bindings.contains_key(name)
+    if !wildcard(name)
+        && (context.bindings.functions.contains_key(name)
+            || context.bindings.is_type_name(name)
+            || context.bindings.contains_key(name))
     {
         return Err(location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("decl.shadowing", "loop variable shadows an existing name"),
         ));
     }
+    let binding_name = |name: &str, id: usize| {
+        if wildcard(name) {
+            format!("_#{id}")
+        } else {
+            name.to_owned()
+        }
+    };
 
     let mut declared = Vec::with_capacity(if index.is_some() { 2 } else { 1 });
     let checked_index =
         if let (Some((index_name, index_location)), Some(idx_ty)) = (index, index_type) {
             let index_id = *context.next_id;
             *context.next_id += 1;
+            let index_name = binding_name(index_name, index_id);
             context.bindings.insert_local(
                 index_name.clone(),
                 Binding::local(index_id, idx_ty, false, true, *index_location),
             );
-            declared.push(index_name.clone());
+            declared.push(index_name);
             Some((index_id, idx_ty))
         } else {
             None
         };
     let id = *context.next_id;
     *context.next_id += 1;
+    let name = binding_name(name, id);
     context.bindings.insert_local(
         name.clone(),
         Binding::local(id, variable_type, false, true, *location),
     );
-    declared.push(name.clone());
+    declared.push(name);
 
     super::arrays::bounds::forget_loop_writes(body, None, context.bindings);
     let pre_loop = if context.bindings.array_bounds.facts.borrow().is_empty() {
