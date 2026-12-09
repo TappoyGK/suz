@@ -253,7 +253,14 @@ pub struct EmbeddedFile {
     pub path: String,
     /// 読み取った元のファイル。出力で上書きしないために使う。
     pub source: std::path::PathBuf,
-    pub bytes: std::rc::Rc<[u8]>,
+    file: std::rc::Rc<embed::File>,
+}
+
+impl EmbeddedFile {
+    /// ファイルの内容。検査で読んだ内容を複製せずに返す。
+    pub fn bytes(&self) -> &[u8] {
+        self.file.bytes()
+    }
 }
 
 /// SuzのソースをC23へコンパイルする。
@@ -303,9 +310,9 @@ pub fn compile_in(
         .embeds
         .iter()
         .map(|file| EmbeddedFile {
-            path: codegen::embed_path(file),
+            path: file.name.clone(),
             source: file.source.clone(),
-            bytes: file.bytes.clone(),
+            file: file.clone(),
         })
         .collect();
     Ok(Compilation {

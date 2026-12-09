@@ -202,3 +202,37 @@ fn main() -> u8 {
     return BYTES.[len BYTES - 1]
 }
 ```
+
+### embed-013 埋め込みの長さを値域制限型の上限にする
+- 主根拠：`[embed.const]`
+- 補助根拠：`[range.bounds]`・`[const.expression]`
+- 結果：正常終了
+
+埋め込みの式は定数式なので、値域制限型の上下限にも書ける。値域制限型の宣言にだけ書いた埋め込みも、ほかの埋め込みと同じに解決する。
+
+```suz
+range Offset: u32 = 0..<(len embed_bytes "embed-013.suz" as u32 or 1)
+
+fn main() -> u8 {
+    fix first: Offset = 0
+    if first != 0 {
+        return 1
+    }
+    return 0
+}
+```
+
+### embed-014 値域制限型の上限の埋め込みが見つからない
+- 主根拠：`[embed.file]`
+- 補助根拠：`[range.bounds]`
+- 結果：コンパイルエラー `[embed.file]` 1:30
+
+値域制限型の上下限に書いた埋め込みにも、ファイルの解決の規則を適用する。
+
+```suz
+range Offset: u32 = 0..<(len embed_bytes "missing.bin" as u32 or 1)
+
+fn main() -> u8 {
+    return 0
+}
+```

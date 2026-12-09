@@ -176,7 +176,7 @@ fn compiler_api_requires_a_base_directory_for_embeds() {
     .unwrap();
     assert_eq!(compiled.embedded_files.len(), 1);
     assert!(compiled.embedded_files[0].path.starts_with("embed/"));
-    assert_eq!(&*compiled.embedded_files[0].bytes, b"\x07");
+    assert_eq!(compiled.embedded_files[0].bytes(), b"\x07");
 }
 
 #[test]

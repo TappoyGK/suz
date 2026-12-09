@@ -35,7 +35,7 @@ pub(super) fn expression(
             crate::diagnostic!("embed.file", "embedded file was not resolved: {path}"),
         ));
     };
-    let end = file.bytes.len() as u64;
+    let end = file.bytes().len() as u64;
     Ok(CheckedExpression {
         proof: 0,
         ty: ty(text, bindings),

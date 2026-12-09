@@ -5,7 +5,7 @@
 
 use crate::{Diagnostic, ErrorKind, ast::Location};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -23,15 +23,55 @@ pub(crate) struct Use {
     pub location: Location,
 }
 
-/// 読み取ったファイルの内容。同じファイルを指す埋め込みは、この値を共有する。
+/// 読み取ったファイルの内容。UTF-8の検査は読み取りのときに1回だけ行う。
+#[derive(Debug)]
+pub(crate) enum Contents {
+    Text { text: String, chars: u64 },
+    Bytes(Vec<u8>),
+}
+
+/// 読み取ったファイル。同じファイルを指す埋め込みは、この値を共有する。
 #[derive(Debug)]
 pub(crate) struct File {
     pub id: usize,
     /// シンボリックリンクを解決する前の、読み取ったファイルのパス。
     pub source: PathBuf,
-    pub bytes: Rc<[u8]>,
+    pub contents: Contents,
+    /// 出力ディレクトリから見たデータファイルのパス（[runtime.embed]）。
+    pub name: String,
+}
+
+impl File {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match &self.contents {
+            Contents::Text { text, .. } => text.as_bytes(),
+            Contents::Bytes(bytes) => bytes,
+        }
+    }
+
+    /// 内容がUTF-8として正しい場合の `text`。
+    pub(crate) fn text(&self) -> Option<&str> {
+        match &self.contents {
+            Contents::Text { text, .. } => Some(text),
+            Contents::Bytes(_) => None,
+        }
+    }
+
     /// 内容がUTF-8として正しい場合の文字数。
-    pub chars: Option<u64>,
+    pub(crate) fn chars(&self) -> Option<u64> {
+        match &self.contents {
+            Contents::Text { chars, .. } => Some(*chars),
+            Contents::Bytes(_) => None,
+        }
+    }
+}
+
+/// 内容の64ビットのFNV-1aハッシュと長さから、データファイルの名前を決める。
+fn data_name(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("embed/{hash:016x}-{}.bin", bytes.len())
 }
 
 /// パスの綴りから、読み取った内容を引く表。
@@ -57,20 +97,24 @@ fn failure(location: Location, rule: &'static str, message: String) -> Diagnosti
     )
 }
 
+/// 1回のコンパイルで読んだディレクトリの項目名。同じディレクトリを走査し直さない。
+type Directories = BTreeMap<PathBuf, BTreeSet<Vec<u8>>>;
+
 /// 綴りの各要素が、実在するディレクトリの項目名とバイト単位で一致することを確かめる。
-fn locate(root: &Path, path: &str) -> Result<PathBuf, String> {
+fn locate(root: &Path, path: &str, directories: &mut Directories) -> Result<PathBuf, String> {
     let mut current = root.to_path_buf();
     for part in path.split('/') {
-        let entries = fs::read_dir(&current).map_err(|e| format!("{}: {e}", current.display()))?;
-        let mut found = false;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", current.display()))?;
-            if entry.file_name().as_encoded_bytes() == part.as_bytes() {
-                found = true;
-                break;
+        if !directories.contains_key(&current) {
+            let entries =
+                fs::read_dir(&current).map_err(|e| format!("{}: {e}", current.display()))?;
+            let mut names = BTreeSet::new();
+            for entry in entries {
+                let entry = entry.map_err(|e| format!("{}: {e}", current.display()))?;
+                names.insert(entry.file_name().as_encoded_bytes().to_vec());
             }
+            directories.insert(current.clone(), names);
         }
-        if !found {
+        if !directories[&current].contains(part.as_bytes()) {
             return Err(format!("no entry named '{part}' in {}", current.display()));
         }
         current.push(part);
@@ -79,9 +123,10 @@ fn locate(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 /// ファイルの大きさの情報を信じず、読み取るバイト数にも上限を適用する。
-fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+fn read(path: &Path, limit: u64, expected: u64) -> Result<Option<Vec<u8>>, String> {
     let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut bytes = Vec::new();
+    // 大きさの情報で確保し、読み終えた内容を複製せずに持つ。
+    let mut bytes = Vec::with_capacity(expected.min(limit) as usize);
     file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -94,6 +139,8 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
     uses.sort_by_key(|u| (u.location.line, u.location.column));
     let mut embeds = Embeds::default();
     let mut identities: BTreeMap<(u64, u64), Rc<File>> = BTreeMap::new();
+    let mut directories = Directories::new();
+    let mut names: BTreeMap<String, Rc<File>> = BTreeMap::new();
     for item in uses {
         if let Some(file) = embeds.paths.get(&item.path) {
             check_text(item, file)?;
@@ -107,7 +154,7 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
             ));
         };
         let file_error = |message: String| failure(item.location, "embed.file", message);
-        let target = locate(root, &item.path).map_err(file_error)?;
+        let target = locate(root, &item.path, &mut directories).map_err(file_error)?;
         let metadata =
             fs::metadata(&target).map_err(|e| file_error(format!("{}: {e}", target.display())))?;
         if !metadata.is_file() {
@@ -133,18 +180,32 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
             if metadata.len() > limit {
                 return Err(too_large());
             }
-            let bytes = read(&target, limit)
+            let bytes = read(&target, limit, metadata.len())
                 .map_err(file_error)?
                 .ok_or_else(too_large)?;
-            let chars = std::str::from_utf8(&bytes)
-                .ok()
-                .map(|text| text.chars().count() as u64);
+            let id = embeds.files.len();
+            let mut name = data_name(&bytes);
+            // ハッシュと長さが同じで内容の違うファイルは、番号を付けて区別する。
+            if names
+                .get(&name)
+                .is_some_and(|other| other.bytes() != bytes.as_slice())
+            {
+                name = format!("{}-{id}.bin", name.trim_end_matches(".bin"));
+            }
+            let contents = match String::from_utf8(bytes) {
+                Ok(text) => {
+                    let chars = text.chars().count() as u64;
+                    Contents::Text { text, chars }
+                }
+                Err(error) => Contents::Bytes(error.into_bytes()),
+            };
             let file = Rc::new(File {
-                id: embeds.files.len(),
+                id,
                 source: target.clone(),
-                bytes: bytes.into(),
-                chars,
+                contents,
+                name: name.clone(),
             });
+            names.entry(name).or_insert_with(|| file.clone());
             embeds.files.push(file.clone());
             identities.insert(identity, file.clone());
             file
@@ -156,10 +217,10 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
 }
 
 fn check_text(item: &Use, file: &File) -> Result<(), Diagnostic> {
-    if !item.text || file.chars.is_some() {
+    if !item.text || file.text().is_some() {
         return Ok(());
     }
-    let offset = std::str::from_utf8(&file.bytes)
+    let offset = std::str::from_utf8(file.bytes())
         .err()
         .map_or(0, |e| e.valid_up_to());
     Err(failure(

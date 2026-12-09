@@ -336,7 +336,8 @@ pub(super) fn check(
         }
         // 定数評価が追加した配列・構造体・関数型の番号は、元の型表に属する。
         // 値域を確定した型表と同じスコープで定数を再評価し、古い番号を持ち越さない。
-        let scope = declaration_scope(&cloned, &enum_names, &range_names, &binding_names)?;
+        let mut scope = declaration_scope(&cloned, &enum_names, &range_names, &binding_names)?;
+        scope.outputs.embeds = embeds.clone();
         patched_program = cloned;
         (&patched_program, scope)
     } else {

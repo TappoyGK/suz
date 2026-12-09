@@ -70,7 +70,23 @@ pub fn unpack(
     for file in files {
         let target = directory.join(&file.path);
         fs::create_dir_all(target.parent().unwrap())?;
-        fs::write(&target, &file.bytes)?;
+        // 同じ名前で内容の違うデータを黙って上書きしない（[runtime.embed]）。
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut created) => std::io::Write::write_all(&mut created, file.bytes())?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::read(&target)? != file.bytes() {
+                    return Err(std::io::Error::other(format!(
+                        "{} already exists with different contents",
+                        target.display()
+                    )));
+                }
+            }
+            Err(error) => return Err(error),
+        }
     }
     for &(name, bytes) in assets::FILES {
         let target = directory.join(name);
