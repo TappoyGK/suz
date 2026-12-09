@@ -613,3 +613,19 @@ fn bulk_writes_report_readonly_at_the_access_with_origin_notes() {
     assert!(error.related.is_empty());
     assert!(error.presentation.unwrap().helps.is_empty());
 }
+
+#[test]
+fn readonly_origin_is_traced_inside_binary_destructuring() {
+    for (body, otherwise) in [
+        ("view#[0] = 1", ""),
+        ("", " else {\n        view#[0] = 1\n    }"),
+    ] {
+        let source = format!(
+            "fn main() -> u8 {{\n    fix buf = new #[0 as u8; 4]\n    fix view: .[u8] = buf\n    let [a: u8, ..rest] = buf {{\n        {body}\n    }}{otherwise}\n    return 0\n}}\n"
+        );
+        let error = error(&source, "array.readonly");
+        assert_eq!(error.related.len(), 1, "{source}\n{error:?}");
+        assert_eq!(error.related[0].line, 3);
+        assert!(!error.presentation.as_ref().unwrap().helps.is_empty());
+    }
+}

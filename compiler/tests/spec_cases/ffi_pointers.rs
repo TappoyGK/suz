@@ -171,8 +171,7 @@ fn c_pointer_calls_reject_wrong_types_nilability_and_untrusted_calls() {
 #[test]
 fn typed_c_pointers_are_limited_to_supported_extern_parameters() {
     for ty in [
-        "mut i32", "*Local", "*bool", "*len_t", "*char", "*text", "*symbol", "*mut i32",
-        "**i32",
+        "mut i32", "*Local", "*bool", "*len_t", "*char", "*text", "*symbol", "*mut i32", "**i32",
     ] {
         let source = format!(
             "struct Local {{ n: i32 }}\nextern \"f.h\" {{ fn take(p: {ty}) -> void }}\nfn main() -> u8 {{ return 0 }}"

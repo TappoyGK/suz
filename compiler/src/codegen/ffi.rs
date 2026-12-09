@@ -188,7 +188,11 @@ pub(super) fn cast_parts(
         );
     }
     let converted = format!("({}){name}", target.c_name());
-    if matches!(target, Type::Float(_)) {
+    // 浮動小数点への変換と、len_tからsize_tへの変換（[len.type-widen]）は常に成功する。
+    if matches!(target, Type::Float(_))
+        || (operand_ty == Type::Integer(IntegerType::Len)
+            && target == Type::CInteger(crate::ast::CIntegerType::Size))
+    {
         return (setup, "1".into(), converted);
     }
     let (lo, hi) = bounds(target);

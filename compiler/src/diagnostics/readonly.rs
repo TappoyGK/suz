@@ -228,6 +228,9 @@ fn block<'a>(
                         block(body, names, at, arrays)
                     })
                     .or_else(|| block(otherwise, names, at, arrays)),
+                // バイナリ分解の束縛は新しい名前（[decl.shadowing]）で、外側の名前を隠さない。
+                Statement::BinaryLet(binary) => block(&binary.body, names, at, arrays)
+                    .or_else(|| block(&binary.otherwise, names, at, arrays)),
                 _ => None,
             };
             if found.is_some() {

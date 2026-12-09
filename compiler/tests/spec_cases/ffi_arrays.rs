@@ -171,3 +171,30 @@ fn writable_void_pointers_match_the_c_header() {
         }
     }
 }
+
+/// `len_t`から`_size_t`への変換は、`or`を付けても範囲を検査しない（[len.type-widen]）。
+#[test]
+fn length_to_size_casts_with_fallback_emit_no_range_check() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("main.suz"),
+        "fn main() -> u8 {\n    fix xs = new #[0 as u8; 4]\n    fix s: _size_t = len xs as _size_t or 0\n    if s == 4 { return 0 }\n    return 1\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .current_dir(&directory.0)
+        .args(["emit-c", "main.suz", "-o", "out"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let c = fs::read_to_string(directory.0.join("out/program.c")).unwrap();
+    let line = c
+        .lines()
+        .find(|line| line.contains("const size_t suz_local_"))
+        .unwrap_or_else(|| panic!("{c}"));
+    assert!(
+        !line.contains("SIZE_MAX") && line.contains(", 1 ?"),
+        "{line}"
+    );
+    assert!(run(&directory).status.success());
+}
