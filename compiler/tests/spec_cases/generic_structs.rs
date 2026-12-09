@@ -270,7 +270,7 @@ fn main() -> u8 {
         ),
         (
             "struct Box[T] { value: T }\nfn render[T](b: Box[T]) -> symbol { return \"value: ${b.value}\" }\nfn main() -> u8 { return 0 }",
-            "symbol.interpolation",
+            "generic.operations",
         ),
     ] {
         let error = suz::compile(source.as_bytes()).unwrap_err();
