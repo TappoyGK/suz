@@ -289,11 +289,19 @@ fn compose(
         .iter()
         .map(|index| format!("    suz_text_buffer_dispose(&display_{index});\n"))
         .collect();
+    // 表示用の作業バッファがないときは、組み立てた結果をそのまま返す。
+    let at = position(location, context);
+    let finish = if dispose.is_empty() {
+        format!("    return {build}, parts, {count}, {at});\n")
+    } else {
+        format!(
+            "    const suz_text_view result = {build}, parts, {count}, {at});\n{dispose}    return result;\n"
+        )
+    };
     let helper = format!(
-        "static inline suz_text_view suz_textbuf_{id}({}) {{\n{body}    const suz_text_view parts[] = {{{}}};\n    const suz_text_view result = {build}, parts, {count}, {});\n{dispose}    return result;\n}}\n\n",
+        "static inline suz_text_view suz_textbuf_{id}({}) {{\n{body}    const suz_text_view parts[] = {{{}}};\n{finish}}}\n\n",
         parameters.join(", "),
         fragments.join(", "),
-        position(location, context)
     );
     context.functions.push_str(&helper);
     setup.push(format!("suz_textbuf_{id}({})", arguments.join(", ")));

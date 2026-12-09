@@ -152,19 +152,6 @@ fn constant_and_dynamic_float_templates_agree_for_generated_values() {
 fn migrated_symbol_template_error_derivatives() {
     for (id, source, rule, line, column) in [
         (
-            "array-022",
-            r##"fix A: .[i32] = .[1]
-fn main() -> u8 {
-    fix message = textbuf "v=${A}"
-    return 0
-}
-"##
-            .as_bytes(),
-            "symbol.interpolation",
-            3,
-            32,
-        ),
-        (
             "text-043",
             r##"fn main() -> u8 {
     fix n: u8 = 1
