@@ -686,8 +686,10 @@ fn discarded_loop_variables_are_not_materialized() {
                 .any(|line| line.contains("suz_local_") && line.contains("= suz_scalar_")),
             "{loop_text}:\n{c}"
         );
-        assert!(
+        // 順方向は次の文字へ進むために復号し、逆順は位置を戻すだけで復号しない。
+        assert_eq!(
             c.contains("suz_char_decode(suz_bytes_"),
+            loop_text.starts_with("for"),
             "{loop_text}:\n{c}"
         );
     }
