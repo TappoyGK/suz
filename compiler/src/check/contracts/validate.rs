@@ -197,6 +197,7 @@ fn validate_checked(
     match &expr.value {
         Value::Bool(_)
         | Value::Integer { .. }
+        | Value::CIntegerLiteral { .. }
         | Value::Float(_)
         | Value::Text { .. }
         | Value::Embed { .. }
