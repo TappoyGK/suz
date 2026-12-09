@@ -561,6 +561,23 @@ fn main() -> u8 {
 }
 ```
 
+### ffi-043 整数として計算すれば成り立つ条件も導かない
+- 主根拠：`[ffi.literal-range]`
+- 補助根拠：`[contract.expects]`
+- 結果：コンパイルエラー `[contract.expects]` 5:23
+
+`a < 8` から `a < 9` は、整数として計算すれば成り立つが導かない。
+
+```suz
+@expects(v < 9)
+fn f(v: _int) -> u8 { return 0 }
+fn main() -> u8 {
+    fix a: _int = 3
+    if a < 8 { return f(a) }
+    return 0
+}
+```
+
 ### ffi-042 C固有整数型のトップレベルのfixの名前を契約式に書く
 - 主根拠：`[const.expression]`
 - 補助根拠：`[ffi.literal-range]`
