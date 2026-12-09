@@ -905,9 +905,9 @@ fn main() -> u8 {
 **標準エラー：**
 
 ```text
-info method-044.suz:4: plus 9
-info method-044.suz:14: later
-info method-044.suz:4: plus 2
+info method-051.suz:4: plus 9
+info method-051.suz:14: later
+info method-051.suz:4: plus 2
 ```
 
 ### method-052 外側のorは内側の失敗する演算子を扱わない
