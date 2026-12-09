@@ -1521,7 +1521,23 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-066 書き込み可能な配列は読み取り専用の配列のパターンに一致しない
+### generic-066 型引数を含まない対象では一致しない腕を検査しない
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type]`
+- 結果：正常終了
+
+対象の型 `i64` は型引数を含まないので、一致する `i64` の腕だけを検査し、生成する。一致しない `f64` の腕は、本体に型の誤りがあってもエラーにせず、検査もしない。
+
+```suz
+fn main() -> u8 {
+    match type i64 {
+        i64 => { return 0 }
+        f64 => { return "x" + 1 }
+    }
+}
+```
+
+### generic-067 書き込み可能な配列は読み取り専用の配列のパターンに一致しない
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[match.type-exhaustive]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 4:9

@@ -13,7 +13,7 @@
 - 使わないループ変数を`_`と書けるようにした。2変数形式の片側にも書ける。（[#279](https://github.com/TappoyGK/suz/issues/279)・[#356](https://github.com/TappoyGK/suz/pull/356)）
 - 配列と構造体をテンプレートに埋め込んで表示できるようにした。入れ子の文字列は引用符とエスケープ付きで表示し、要素全体を複製せずに書き出す。（[#294](https://github.com/TappoyGK/suz/issues/294)・[#357](https://github.com/TappoyGK/suz/pull/357)）
 - 汎用宣言の型引数に、表示可能性の要求`@needs T: ${}`を書けるようにした。（[#295](https://github.com/TappoyGK/suz/issues/295)・[#358](https://github.com/TappoyGK/suz/pull/358)）
-- 型引数の名前を大文字1文字と数字に限り、読み取り・書き換えメソッドにメソッド固有の型引数を宣言できるようにした。式の静的な型を表す`typeof(式)`と、型で分岐する`match type`・`matchexpr type`、型引数を列挙した型に限る`@needs T: in(...)`を追加した。具体化では一致した腕だけのコードを生成する。（[#334](https://github.com/TappoyGK/suz/issues/334)・[#361](https://github.com/TappoyGK/suz/pull/361)）
+- 型引数の名前を、ASCIIの大文字1文字と、それに続く0文字以上の数字（`T`・`K`・`T2`）に限った。`Item`のように小文字を含む名前は使えなくなった。読み取り・書き換えメソッドにメソッド固有の型引数を宣言できるようにした。式の静的な型を表す`typeof(式)`と、型で分岐する`match type`・`matchexpr type`、型引数を列挙した型に限る`@needs T: in(...)`を追加した。具体化では一致した腕だけのコードを生成する。（[#334](https://github.com/TappoyGK/suz/issues/334)・[#361](https://github.com/TappoyGK/suz/pull/361)）
 
 ## v0.3.11
 

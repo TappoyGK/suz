@@ -380,41 +380,69 @@ fn candidates(
 }
 
 /// 同じ型に一致しうる2つの分岐を拒否する。集合の制約があれば、列挙した型で判定する。
+/// どちらの場合も、最も前で重なる腕と、それより前で最初に重なる腕を示す。
 fn overlaps<T>(
     arms: &[TypeArm<T>],
     patterns: &[Option<Type>],
     candidates: Option<&Vec<Type>>,
     scope: &Scope,
 ) -> Result<(), Diagnostic> {
-    for (later, (arm, pattern)) in arms.iter().zip(patterns).enumerate() {
-        let Some(pattern) = pattern else { continue };
-        for (earlier, other) in patterns[..later].iter().enumerate() {
-            let Some(other) = other else { continue };
-            let previous = &arms[earlier];
-            let overlap = match candidates {
-                Some(candidates) => candidates.iter().any(|c| {
-                    unify(*c, *other, &|k| bound_by(previous, k), scope).is_some()
-                        && unify(*c, *pattern, &|k| bound_by(arm, k), scope).is_some()
-                }),
-                None => overlapping(*other, *pattern, scope),
-            };
-            if overlap {
-                let mut diagnostic = arm.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "match.type-exhaustive",
-                        "this arm can match the same type as an earlier arm"
-                    ),
-                );
-                diagnostic.related.push(previous.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("match.type-exhaustive", "earlier arm"),
-                ));
-                return Err(diagnostic);
-            }
+    let pair = match candidates {
+        // 一覧の型ごとに一致する腕を1回だけ求め、腕の数と型の数の積に比例させる。
+        Some(candidates) => {
+            let matching: Vec<Vec<usize>> = candidates
+                .iter()
+                .map(|candidate| {
+                    patterns
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, pattern)| {
+                            pattern.is_some_and(|pattern| {
+                                unify(*candidate, pattern, &|k| bound_by(&arms[*index], k), scope)
+                                    .is_some()
+                            })
+                        })
+                        .map(|(index, _)| index)
+                        .collect()
+                })
+                .collect();
+            matching
+                .iter()
+                .filter_map(|arms| arms.get(1).copied())
+                .min()
+                .map(|later| {
+                    let earlier = matching
+                        .iter()
+                        .filter(|arms| arms[1..].contains(&later))
+                        .map(|arms| arms[0])
+                        .min()
+                        .expect("an overlapping candidate");
+                    (later, earlier)
+                })
         }
-    }
-    Ok(())
+        None => patterns.iter().enumerate().find_map(|(later, pattern)| {
+            let pattern = (*pattern)?;
+            patterns[..later]
+                .iter()
+                .position(|other| other.is_some_and(|other| overlapping(other, pattern, scope)))
+                .map(|earlier| (later, earlier))
+        }),
+    };
+    let Some((later, earlier)) = pair else {
+        return Ok(());
+    };
+    let mut diagnostic = arms[later].location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "match.type-exhaustive",
+            "this arm can match the same type as an earlier arm"
+        ),
+    );
+    diagnostic.related.push(arms[earlier].location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!("match.type-exhaustive", "earlier arm"),
+    ));
+    Err(diagnostic)
 }
 
 fn bound_by<T>(arm: &TypeArm<T>, k: usize) -> bool {
