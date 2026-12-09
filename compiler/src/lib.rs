@@ -227,6 +227,14 @@ pub struct CompilationOptions {
     pub arithmetic_mode: ArithmeticMode,
     pub symbol_pool_limit: SymbolPoolLimit,
     pub arena: ArenaOptions,
+    pub parallel: ParallelOptions,
+}
+
+/// `parallel` の並列度（[tool.parallel]）。`None` は実行時のオンラインのCPU数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParallelOptions {
+    pub degree: Option<std::num::NonZeroU16>,
+    pub prestart: bool,
 }
 
 #[derive(Debug)]
@@ -318,7 +326,7 @@ pub fn compile_in(
         .collect();
     Ok(Compilation {
         embedded_files,
-        c: codegen::generate(
+        c: codegen::generate_with_parallel(
             &checked,
             source_name,
             options.symbol_pool_limit,
@@ -326,6 +334,7 @@ pub fn compile_in(
             options.log_level,
             options.log_ignore,
             options.log_arena.then_some(options.arena_report),
+            options.parallel,
         ),
         warnings,
     })

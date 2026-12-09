@@ -34,9 +34,15 @@ typedef struct {
     size_t used;
     suz_arena_chunk *current;
 } suz_arena_cursor;
+/* parallelを含む生成Cでは、確保位置と計測をスレッドごとに持つ（[runtime.parallel-arena]）。 */
+#ifdef SUZ_PARALLEL
+#define SUZ_ARENA_THREAD _Thread_local
+#else
+#define SUZ_ARENA_THREAD
+#endif
 /* 生成Cは1つの翻訳単位。確保位置のアドレスを外部へ渡さず、拡張関数には値で渡す。
    外部呼出しでこの状態が書き換わらないため、通常経路ではレジスタに保持できる。 */
-static suz_arena_cursor suz_arena_position;
+static SUZ_ARENA_THREAD suz_arena_cursor suz_arena_position;
 typedef struct {
     suz_arena_chunk *first;
     uint64_t total;
@@ -44,6 +50,11 @@ typedef struct {
     uint64_t limit; /* 0は無制限。 */
 } suz_arena_state;
 extern suz_arena_state suz_arena;
+/* 現在のスレッドが確保するブロックの列の先頭。NULLなら親の列（suz_arena.first）。
+   parallelの子を実行する間だけ、子専用の列を指す。 */
+extern _Thread_local suz_arena_chunk **suz_arena_chain;
+/* 子へ渡せる回収済みのブロックを、共有の空きブロックの列へ移す。listはnextでつながった列。 */
+void suz_arena_pool_put(suz_arena_chunk *list);
 
 #if defined(SUZ_ARENA_GROW) && SUZ_ARENA_GROW == 0
 /* 拡張禁止の生成Cではブロックが変わらないため、使用位置だけを保存する。 */
@@ -74,9 +85,9 @@ void suz_arena_poison_reclaimed(suz_arena_chunk *saved, size_t used, suz_arena_c
 #ifdef SUZ_LOG_ARENA
 /* ブロック境界の余りを除いて、単一ブロックに置く場合の必要容量を測る。
    生成Cだけに置くため、無効時の確保経路には計測用の呼出しも状態も残らない。 */
-static size_t suz_arena_report_position;
-static size_t suz_arena_report_peak;
-static bool suz_arena_report_allocated;
+static SUZ_ARENA_THREAD size_t suz_arena_report_position;
+static SUZ_ARENA_THREAD size_t suz_arena_report_peak;
+static SUZ_ARENA_THREAD bool suz_arena_report_allocated;
 static bool suz_arena_report_initial_block;
 void suz_arena_report_summary(size_t peak, bool initial_block);
 static inline void suz_arena_report_restore(size_t *position) {

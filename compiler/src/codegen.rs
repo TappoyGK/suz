@@ -20,6 +20,7 @@ mod ffi;
 mod functions;
 mod helpers;
 mod logs;
+mod parallel;
 mod slices;
 mod soa;
 mod statements;
@@ -102,6 +103,11 @@ struct ExpressionContext {
     /// 後始末を含むC関数では、作業領域の回収を各出口で明示的に生成する。
     manual_arenas: bool,
     next_cleanup: usize,
+    /// 生成中のC関数が `uint64_t *suz_error` を受け取るか。
+    fallible: bool,
+    uses_parallel: bool,
+    next_spawn: usize,
+    next_spawn_function: usize,
 }
 
 impl ExpressionContext {
@@ -116,6 +122,7 @@ impl ExpressionContext {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn generate(
     program: &CheckedProgram,
     source_name: &str,
@@ -124,6 +131,29 @@ pub(crate) fn generate(
     log_level: crate::LogLevel,
     log_ignore: bool,
     arena_report: Option<crate::ArenaReportOptions>,
+) -> String {
+    generate_with_parallel(
+        program,
+        source_name,
+        symbol_pool_limit,
+        arena,
+        log_level,
+        log_ignore,
+        arena_report,
+        crate::ParallelOptions::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_with_parallel(
+    program: &CheckedProgram,
+    source_name: &str,
+    symbol_pool_limit: crate::SymbolPoolLimit,
+    arena: crate::ArenaOptions,
+    log_level: crate::LogLevel,
+    log_ignore: bool,
+    arena_report: Option<crate::ArenaReportOptions>,
+    parallel: crate::ParallelOptions,
 ) -> String {
     crate::embed::assign_names(&program.embeds);
     let mut c = String::from(
@@ -191,6 +221,10 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
         .iter()
         .map(|function| functions::emit(function, &mut context))
         .collect();
+    if context.uses_parallel {
+        // 確保位置をスレッドごとにするため、作業領域のヘッダーより前に定義する。
+        c.push_str("#define SUZ_PARALLEL 1\n");
+    }
     if context.uses_arena {
         if let Some(report) = arena_report {
             c.push_str("#define SUZ_LOG_ARENA 1\n");
@@ -205,6 +239,9 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
             }
         }
         c.push_str("#include \"suz_arena.h\"\n#include \"suz_textbuf.h\"\n");
+    }
+    if context.uses_parallel {
+        c.push_str("#include \"suz_parallel.h\"\n");
     }
     for (&(line, column), (id, function)) in &context.report_sites {
         writeln!(c, "static suz_arena_report_site suz_arena_report_site_{id} = {{ .id = {id}, .source = {}, .line = {line}, .column = {column}, .function = {}, .cached_parent = SIZE_MAX }};",
@@ -257,6 +294,15 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
         writeln!(text_init, "    suz_text_constant_{id} = suz_text_intern(suz_text_literal_{id}, UINT64_C({}), true, {});", value.len(), text::position(program.main_location, &context)).unwrap();
     }
     text_init.push_str(&context.constant_array_init);
+    if context.uses_parallel {
+        writeln!(
+            text_init,
+            "    suz_parallel_init(UINT64_C({}), {});",
+            parallel.degree.map_or(0, |n| n.get()),
+            parallel.prestart
+        )
+        .unwrap();
+    }
     let report = if arena_report.is_some() {
         "    suz_arena_report();\n"
     } else {

@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "suz_parse.h"
 #include "suz_char.h"
 #include "suz_text.h"
@@ -130,8 +131,8 @@ static void grow(suz_text_location location) {
     pool.capacity = capacity;
 }
 
-suz_text suz_text_intern(const char *bytes, uint64_t length, bool constant,
-                         suz_text_location location) {
+static suz_text intern(const char *bytes, uint64_t length, bool constant,
+                       suz_text_location location) {
     allocation_size(length, location);
     uint64_t scalars;
     uint32_t hash = hash_bytes(bytes, length, &scalars, location);
@@ -156,6 +157,17 @@ suz_text suz_text_intern(const char *bytes, uint64_t length, bool constant,
     pool.slots[slot_for(pool.slots, pool.capacity, hash, bytes, length)] = entry;
     ++pool.count;
     return entry;
+}
+
+/* parallelの子が同時に登録しても、プールを壊さず同じ内容に同じ値を返す。 */
+static atomic_flag intern_lock = ATOMIC_FLAG_INIT;
+
+suz_text suz_text_intern(const char *bytes, uint64_t length, bool constant,
+                         suz_text_location location) {
+    while (atomic_flag_test_and_set_explicit(&intern_lock, memory_order_acquire)) {}
+    suz_text result = intern(bytes, length, constant, location);
+    atomic_flag_clear_explicit(&intern_lock, memory_order_release);
+    return result;
 }
 
 const char *suz_text_bytes(suz_text value) {

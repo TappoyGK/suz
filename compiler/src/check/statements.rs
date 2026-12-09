@@ -161,7 +161,19 @@ fn check_statement_inner(
         Statement::ArrayBulkWrite(bulk) => super::arrays::bulk::check(bulk, context)?,
         Statement::BinaryLet(binary) => super::binary::statement(binary, context)?,
         Statement::Defer { .. } => super::cleanup::statement(statement, context)?,
+        Statement::Parallel { location, spawns } => {
+            super::parallel::statement(*location, spawns, context)?
+        }
         Statement::Recover(value, keyword) => {
+            if context.bindings.recovery.is_none()
+                && context.bindings.in_spawn
+                && !context.bindings.in_cleanup
+            {
+                return Err(keyword.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("parallel.escape", "recover cannot leave a spawn body"),
+                ));
+            }
             if context.bindings.recovery.is_none() && context.bindings.in_cleanup {
                 return Err(keyword.error(
                     ErrorKind::InvalidSource,
@@ -392,6 +404,21 @@ fn check_statement_inner(
             });
         }
         Statement::Break(location) | Statement::Continue(location) => {
+            if context.loop_depth == 0 && context.bindings.in_spawn && !context.bindings.in_cleanup
+            {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "parallel.escape",
+                        "{} cannot leave a spawn body",
+                        if matches!(statement, Statement::Break(_)) {
+                            "break"
+                        } else {
+                            "continue"
+                        }
+                    ),
+                ));
+            }
             if context.loop_depth == 0 && context.bindings.in_cleanup {
                 return Err(location.error(
                     ErrorKind::InvalidSource,

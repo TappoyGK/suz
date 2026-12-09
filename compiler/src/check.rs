@@ -27,6 +27,7 @@ pub(crate) mod ir;
 mod matches;
 mod methods;
 mod operator_methods;
+mod parallel;
 mod proof_diagnostics;
 mod ranges;
 mod scope;

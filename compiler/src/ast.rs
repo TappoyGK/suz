@@ -305,6 +305,12 @@ pub(crate) struct BinaryFormat {
     pub length: Option<Box<Expression>>,
 }
 
+/// `parallel` の本体に書く `spawn { ... }`。
+#[derive(Clone)]
+pub(crate) struct Spawn {
+    pub body: Vec<Statement>,
+}
+
 #[derive(Clone)]
 pub(crate) enum Statement {
     Arena {
@@ -336,6 +342,11 @@ pub(crate) enum Statement {
         error: bool,
         location: Location,
         body: Vec<Statement>,
+    },
+    /// `parallel { spawn { ... } ... }`。子は記述順に並べる。
+    Parallel {
+        location: Location,
+        spawns: Vec<Spawn>,
     },
     Log {
         level: LogLevel,

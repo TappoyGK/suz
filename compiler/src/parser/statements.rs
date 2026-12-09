@@ -283,6 +283,14 @@ impl Parser<'_, '_> {
                     body,
                 })
             }
+            Kind::Keyword("parallel") => self.parallel(),
+            Kind::Keyword("spawn") => Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "parallel.decl",
+                    "spawn must be written directly inside a parallel block"
+                ),
+            )),
             Kind::Keyword("arena") => {
                 let location = self.location();
                 self.cursor += 1;
@@ -474,6 +482,73 @@ impl Parser<'_, '_> {
                 }
             }
         }
+    }
+
+    /// `parallel { spawn { ... } ... }`。本体には `spawn` だけを1個以上書ける（[parallel.decl]）。
+    fn parallel(&mut self) -> Result<Statement, Diagnostic> {
+        let location = self.location();
+        if self.in_value {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "parallel.place",
+                    "parallel is forbidden inside value expressions"
+                ),
+            ));
+        }
+        self.cursor += 1;
+        let open = self.location();
+        self.expect(FixedToken::Symbol("{"))?;
+        self.newlines();
+        let mut spawns = Vec::new();
+        while self.token().kind != Kind::Symbol("}") {
+            if self.token().kind != Kind::Keyword("spawn") {
+                let mut error = self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "parallel.decl",
+                        "a parallel block may contain only spawn blocks"
+                    ),
+                );
+                if self.token().kind == Kind::End {
+                    self.missing_closer(&mut error, open, super::diagnostic_help::Start::Name);
+                }
+                return Err(error);
+            }
+            self.cursor += 1;
+            if self.token().kind != Kind::Symbol("{") {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("parallel.decl", "spawn requires a block"),
+                ));
+            }
+            let (body, _) = self.block()?;
+            spawns.push(crate::ast::Spawn { body });
+            match self.token().kind {
+                Kind::Newline | Kind::BlankLine => self.newlines(),
+                Kind::Symbol("}") => {}
+                _ => {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "src.statement-end",
+                            "expected a newline or '}}' after the statement"
+                        ),
+                    ));
+                }
+            }
+        }
+        if spawns.is_empty() {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "parallel.decl",
+                    "a parallel block requires at least one spawn"
+                ),
+            ));
+        }
+        self.expect_close("}", open, super::diagnostic_help::Start::Name)?;
+        Ok(Statement::Parallel { location, spawns })
     }
 
     pub(super) fn block(&mut self) -> Result<(Vec<Statement>, Location), Diagnostic> {

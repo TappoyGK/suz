@@ -3,8 +3,51 @@
 #include "suz_runtime.h"
 #include "suz_text.h"
 #include <assert.h>
+#include <stdatomic.h>
 
 suz_arena_state suz_arena;
+_Thread_local suz_arena_chunk **suz_arena_chain;
+/* parallelの子が共有する回収済みのブロックの列。総容量の集計とともにlockで排他する。
+   parallelを含まないプログラムでは常に空で、拡張の経路で1回の読み取りだけが増える。 */
+static suz_arena_chunk *pool;
+static atomic_bool pooled;
+static atomic_flag lock = ATOMIC_FLAG_INIT;
+
+static void acquire(void) {
+    while (atomic_flag_test_and_set_explicit(&lock, memory_order_acquire)) {}
+}
+
+static void release(void) {
+    atomic_flag_clear_explicit(&lock, memory_order_release);
+}
+
+static suz_arena_chunk **head(void) {
+    return suz_arena_chain ? suz_arena_chain : &suz_arena.first;
+}
+
+void suz_arena_pool_put(suz_arena_chunk *list) {
+    if (list == NULL) return;
+    suz_arena_chunk *last = list;
+    while (last->next) last = last->next;
+    acquire();
+    last->next = pool;
+    pool = list;
+    atomic_store_explicit(&pooled, true, memory_order_relaxed);
+    release();
+}
+
+/* 共有の列から収まるブロックを取り出す。 */
+static suz_arena_chunk *take(size_t size) {
+    if (!atomic_load_explicit(&pooled, memory_order_relaxed)) return NULL;
+    acquire();
+    suz_arena_chunk **candidate = &pool;
+    while (*candidate && (*candidate)->capacity < size) candidate = &(*candidate)->next;
+    suz_arena_chunk *chunk = *candidate;
+    if (chunk) *candidate = chunk->next;
+    atomic_store_explicit(&pooled, pool != NULL, memory_order_relaxed);
+    release();
+    return chunk;
+}
 
 /* 添字の符号を別に渡し、u64の最大値と負のi64の双方を切り詰めず診断する。 */
 _Noreturn void suz_array_bounds(const char *source, size_t line, size_t column, size_t dimension, uint64_t index, bool negative, int32_t length) {
@@ -60,12 +103,18 @@ _Noreturn void suz_array_dimensions(const char *source, size_t line, size_t colu
 /* mainが返ってから全ブロックを解放する。明示的なarenaの巻き戻しは再利用のため
    記憶領域を保持するが、プログラムの終了境界では保持する必要がない。 */
 void suz_arena_destroy(void) {
-    suz_arena_chunk *chunk = suz_arena.first;
-    while (chunk != NULL) {
+    for (suz_arena_chunk *chunk = suz_arena.first; chunk != NULL;) {
         suz_arena_chunk *next = chunk->next;
         suz_env_free(chunk);
         chunk = next;
     }
+    for (suz_arena_chunk *chunk = pool; chunk != NULL;) {
+        suz_arena_chunk *next = chunk->next;
+        suz_env_free(chunk);
+        chunk = next;
+    }
+    pool = NULL;
+    atomic_store_explicit(&pooled, false, memory_order_relaxed);
     suz_arena = (suz_arena_state){0};
 }
 
@@ -99,7 +148,7 @@ static suz_arena_chunk *allocate(uint64_t capacity, const char *source, size_t l
 #ifdef SUZ_ARENA_ASAN
 void suz_arena_poison_reclaimed(suz_arena_chunk *saved, size_t used, suz_arena_cursor current) {
     if (current.current == NULL) return;
-    suz_arena_chunk *chunk = saved ? saved : suz_arena.first;
+    suz_arena_chunk *chunk = saved ? saved : *head();
     /* 途中のブロックには使用位置を保存していない。既に毒の未使用部分も含めて
        末尾まで塗り直す。現在のブロックは使用位置まででよく、単一ブロック内の
        小さなarenaの回収で大容量の未使用領域を毎回塗り直すことを避ける。 */
@@ -142,21 +191,27 @@ _Noreturn void suz_arena_capacity_exceeded(size_t size, const char *source, size
 
 suz_arena_cursor suz_arena_expand(suz_arena_chunk *current, size_t size, const char *source, size_t line, size_t column) {
     if (size > SIZE_MAX - offsetof(suz_arena_chunk, bytes)) suz_arena_overflow(source, line, column);
-    suz_arena_chunk **unused = current ? &current->next : &suz_arena.first;
+    suz_arena_chunk **unused = current ? &current->next : head();
     suz_arena_chunk **candidate = unused;
     while (*candidate && (*candidate)->capacity < size) candidate = &(*candidate)->next;
     suz_arena_chunk *chunk = *candidate;
     if (chunk) {
         /* 未使用の列から適合するものだけを取り出す。小さいブロックも後続で再利用できる。 */
         *candidate = chunk->next;
-    } else {
+    } else if ((chunk = take(size)) == NULL) {
         if (suz_arena.grow == 0) suz_arena_capacity_exceeded(size, source, line, column);
         uint64_t capacity = size > suz_arena.grow ? size : suz_arena.grow;
+        /* 上限の検査と集計を一体で行い、子が同時に上限を超えて確保しないようにする。 */
+        acquire();
         uint64_t remaining = (suz_arena.limit ? suz_arena.limit : UINT64_MAX) - suz_arena.total;
         if (capacity > remaining) capacity = remaining;
-        if (capacity < size) suz_arena_capacity_exceeded(size, source, line, column);
-        chunk = allocate(capacity, source, line, column);
+        if (capacity < size) {
+            release();
+            suz_arena_capacity_exceeded(size, source, line, column);
+        }
         suz_arena.total += capacity;
+        release();
+        chunk = allocate(capacity, source, line, column);
     }
     chunk->next = *unused;
     *unused = chunk;

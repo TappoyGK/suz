@@ -763,6 +763,12 @@ impl Analysis {
                 CheckedStatement::Block(body) | CheckedStatement::Defer { body, .. } => {
                     self.block(body, region, arena)
                 }
+                // 子の確保は親の作業領域の寿命を持つ（[parallel.arena]）。
+                CheckedStatement::Parallel { spawns, .. } => {
+                    for spawn in spawns {
+                        self.block(&spawn.statements, region, arena);
+                    }
+                }
                 CheckedStatement::If {
                     branches,
                     otherwise,
