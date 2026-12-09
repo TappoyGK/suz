@@ -461,6 +461,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
             .map(|(&(line, column), &value)| (crate::ast::Location { line, column }, value))
             .collect(),
         constant_texts: globals.outputs.constant_texts.borrow().clone(),
+        c_integer_constants: globals.outputs.c_integer_constants.borrow().clone(),
         main_location: program.functions[main_id].keyword_location,
         structs: globals.structs.snapshot(),
         enums: program.enums.clone(),

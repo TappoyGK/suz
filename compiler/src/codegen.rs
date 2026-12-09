@@ -157,6 +157,12 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
     for value in &program.constant_texts {
         text::constant(value, &mut context);
     }
+    // 未使用のC固有整数型の定数も、宣言の初期値の範囲を生成Cで検査する。
+    for constant in &program.c_integer_constants {
+        if let crate::check::ir::Value::CIntegerLiteral { value, location } = constant.value {
+            ffi::literal(value, constant.ty, location, &mut context);
+        }
+    }
     for declaration in &program.structs {
         for field in &declaration.fields {
             if let crate::ast::Type::Float(ty) = field.ty {

@@ -131,7 +131,17 @@ pub(super) fn patterns<T>(
             MatchPattern::Value(pattern) => {
                 ranges::check_const_dependencies(pattern, bindings)?;
                 if matches!(ty, Type::CInteger(_)) {
-                    let checked = expression(pattern, Some(ty), bindings)?;
+                    // C固有整数型の定数名は、Suzの定数式ではないためパターンにしない。
+                    let checked = match super::ffi::literal(pattern, ty)? {
+                        Some(literal) => literal,
+                        None => {
+                            let checked = expression(pattern, Some(ty), bindings)?;
+                            if matches!(checked.value, Value::CIntegerLiteral { .. }) {
+                                return Err(super::ffi::c_dependent_constant(pattern.location));
+                            }
+                            checked
+                        }
+                    };
                     diagnostics::collect(&checked, &mut warnings);
                     let Value::CIntegerLiteral { value, .. } = checked.value else {
                         return Err(arm.location.error(
