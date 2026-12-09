@@ -114,7 +114,7 @@ fn output(ty: Type, name: &str, context: &mut ExpressionContext) -> String {
             format!("suz_log_{}({name});", ty.name())
         }
         Type::Struct(_) | Type::ArrayRef { .. } => format!(
-            "{};",
+            "({}, suz_display_log_flush());",
             super::display::top(ty, name, "suz_display_to_log", "NULL", context)
         ),
         _ => unreachable!("interpolation types are checked"),

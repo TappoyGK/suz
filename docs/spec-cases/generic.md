@@ -971,7 +971,19 @@ fn show[T](x: T) -> void { log info "${x}" }
 fn main() -> u8 { return 0 }
 ```
 
-### generic-038 メソッド固有の型引数を呼び出しごとに決める
+### generic-038 要求のない型引数をフィールドに含む構造体を埋め込まない
+- 主根拠：`[generic.operations]`
+- 補助根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[generic.operations]` 2:45
+
+`Box[T]` の値の表示には `T` の表示が要る。関連診断は、表示できないフィールドと型引数の宣言を示す。
+
+```suz
+struct Box[T] { value: T }
+fn show[T](b: Box[T]) -> void { log info "${b}" }
+fn main() -> u8 { return 0 }
+```
+### generic-039 メソッド固有の型引数を呼び出しごとに決める
 - 主根拠：`[generic.receiver-parameters]`
 - 補助根拠：`[generic.inference]`・`[method.call]`
 - 結果：正常終了
@@ -1000,7 +1012,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-039 メソッド固有の型引数に受け手の型引数の名前を使わない
+### generic-040 メソッド固有の型引数に受け手の型引数の名前を使わない
 - 主根拠：`[generic.receiver-parameters]`
 - 結果：コンパイルエラー `[generic.receiver-parameters]` 2:16
 
@@ -1010,7 +1022,7 @@ fn Box[T].pair[T](v: T) -> T { return v }
 fn main() -> u8 { return 0 }
 ```
 
-### generic-040 演算子メソッドはメソッド固有の型引数を持てない
+### generic-041 演算子メソッドはメソッド固有の型引数を持てない
 - 主根拠：`[generic.receiver-parameters]`
 - 補助根拠：`[operator.method]`
 - 結果：コンパイルエラー `[generic.receiver-parameters]` 2:8
@@ -1021,7 +1033,7 @@ fn Pt.+[T](d: T) -> Pt { return self }
 fn main() -> u8 { return 0 }
 ```
 
-### generic-041 明示する型引数はメソッド固有の型引数の個数に合わせる
+### generic-042 明示する型引数はメソッド固有の型引数の個数に合わせる
 - 主根拠：`[generic.receiver-parameters]`
 - 補助根拠：`[generic.type-arguments]`
 - 結果：コンパイルエラー `[generic.type-arguments]` 5:15
@@ -1038,7 +1050,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-042 メソッド固有の型引数の要求はその呼び出しで検査する
+### generic-043 メソッド固有の型引数の要求はその呼び出しで検査する
 - 主根拠：`[generic.needs-owner]`
 - 補助根拠：`[generic.receiver-parameters]`・`[generic.needs-check]`
 - 結果：コンパイルエラー `[generic.needs-check]` 9:7
@@ -1057,7 +1069,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-043 型引数の名前は大文字1文字と数字にする
+### generic-044 型引数の名前は大文字1文字と数字にする
 - 主根拠：`[name.type-parameter]`
 - 結果：コンパイルエラー `[name.type-parameter]` 1:9
 
@@ -1068,7 +1080,7 @@ fn keep[Item](x: Item) -> Item { return x }
 fn main() -> u8 { return 0 }
 ```
 
-### generic-044 型引数の名前に数字を続ける
+### generic-045 型引数の名前に数字を続ける
 - 主根拠：`[name.type-parameter]`
 - 結果：正常終了
 
@@ -1080,7 +1092,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-045 型引数で分岐し、一致した腕だけを実行する
+### generic-046 型引数で分岐し、一致した腕だけを実行する
 - 主根拠：`[match.type]`
 - 補助根拠：`[generic.needs-in]`
 - 結果：正常終了
@@ -1123,7 +1135,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-046 配列のパターンで要素型を束縛し、集合を引き継ぐ
+### generic-047 配列のパターンで要素型を束縛し、集合を引き継ぐ
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[match.type-check]`
 - 結果：正常終了
@@ -1190,7 +1202,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-047 in(...)にない型では呼び出せない
+### generic-048 in(...)にない型では呼び出せない
 - 主根拠：`[generic.needs-in]`
 - 結果：コンパイルエラー `[generic.needs-check]` 10:13
 
@@ -1209,7 +1221,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-048 in(...)の型に腕がない
+### generic-049 in(...)の型に腕がない
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[generic.needs-in]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 3:5
@@ -1224,7 +1236,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-049 in(...)にない型の腕を書かない
+### generic-050 in(...)にない型の腕を書かない
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[generic.needs-in]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 6:9
@@ -1241,7 +1253,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-050 in(...)のない型引数には最後の_が要る
+### generic-051 in(...)のない型引数には最後の_が要る
 - 主根拠：`[match.type-exhaustive]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 2:5
 
@@ -1255,7 +1267,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-051 使われない腕も定義時に検査する
+### generic-052 使われない腕も定義時に検査する
 - 主根拠：`[match.type-check]`
 - 補助根拠：`[generic.check]`
 - 結果：コンパイルエラー `[struct.access]` 3:27
@@ -1272,7 +1284,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-052 要素型の束縛と宣言された型の配列は重なる
+### generic-053 要素型の束縛と宣言された型の配列は重なる
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 5:9
@@ -1289,7 +1301,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-053 in(...)のない型引数の配列は具体型の配列と重なる
+### generic-054 in(...)のない型引数の配列は具体型の配列と重なる
 - 主根拠：`[match.type-exhaustive]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 4:9
 
@@ -1304,7 +1316,7 @@ fn f[T, U](v: T, w: U) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-054 in(...)で重ならないことを示せる
+### generic-055 in(...)で重ならないことを示せる
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[generic.needs-in]`
 - 結果：正常終了
@@ -1331,7 +1343,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-055 パターンの最上位に有効でない型引数名だけを書かない
+### generic-056 パターンの最上位に有効でない型引数名だけを書かない
 - 主根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-pattern]` 3:9
 
@@ -1345,7 +1357,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-056 _は最後の腕に書く
+### generic-057 _は最後の腕に書く
 - 主根拠：`[match.type-exhaustive]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 3:9
 
@@ -1359,7 +1371,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-057 matchexpr typeの腕ではreturnしない
+### generic-058 matchexpr typeの腕ではreturnしない
 - 主根拠：`[match.type]`
 - 補助根拠：`[expr.jump-prohibited]`
 - 結果：コンパイルエラー `[expr.jump-prohibited]` 3:16
@@ -1375,7 +1387,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-058 要求される型がなければmatchexpr typeの腕の型をそろえる
+### generic-059 要求される型がなければmatchexpr typeの腕の型をそろえる
 - 主根拠：`[match.type-check]`
 - 補助根拠：`[type.expected]`
 - 結果：コンパイルエラー `[match.type-check]` 4:14
@@ -1391,7 +1403,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-059 多次元配列のパターンでは要素型を束縛しない
+### generic-060 多次元配列のパターンでは要素型を束縛しない
 - 主根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-pattern]` 3:9
 
@@ -1405,7 +1417,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-060 配列の要素型以外の位置では束縛しない
+### generic-061 配列の要素型以外の位置では束縛しない
 - 主根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-pattern]` 4:9
 
@@ -1420,7 +1432,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-061 in(...)を渡す先の一覧は使用元の一覧を含む
+### generic-062 in(...)を渡す先の一覧は使用元の一覧を含む
 - 主根拠：`[generic.needs-in]`
 - 補助根拠：`[generic.forward-needs]`
 - 結果：コンパイルエラー `[generic.needs-check]` 4:31
@@ -1433,7 +1445,7 @@ fn f[T](v: T) -> i32 { return g(v) }
 fn main() -> u8 { return 0 }
 ```
 
-### generic-062 型の同一性で照合する
+### generic-063 型の同一性で照合する
 - 主根拠：`[match.type-pattern]`
 - 結果：正常終了
 
@@ -1473,12 +1485,12 @@ fn main() -> u8 {
 }
 ```
 
-### generic-063 in(...)のない型引数の要素型には最後の_が要る
+### generic-064 in(...)のない型引数の要素型には最後の_が要る
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-check]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 4:13
 
-generic-046 の `total` と異なり、`T` に `in(...)` がないので `E` は任意の型である。
+generic-047 の `total` と異なり、`T` に `in(...)` がないので `E` は任意の型である。
 
 ```suz
 fn f[T](xs: T) -> i32 {
@@ -1495,7 +1507,7 @@ fn f[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-064 対象に一致しえない腕を書かない
+### generic-065 対象に一致しえない腕を書かない
 - 主根拠：`[match.type-exhaustive]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 3:9
 
@@ -1509,7 +1521,7 @@ fn f[T](v: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-065 書き込み可能な配列は読み取り専用の配列のパターンに一致しない
+### generic-066 書き込み可能な配列は読み取り専用の配列のパターンに一致しない
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[match.type-exhaustive]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 4:9
