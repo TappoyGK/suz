@@ -1555,3 +1555,55 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### generic-068 比較の要求にエラー指定を書けない
+- 主根拠：`[generic.needs]`
+- 補助根拠：`[generic.needs-shape]`
+- 結果：コンパイルエラー `[generic.needs]` 2:8
+
+```suz
+error Off { Out }
+@needs T: <(T) -> bool or Off
+fn less[T](a: T, b: T) -> bool { return true }
+fn main() -> u8 { return 0 }
+```
+
+### generic-069 型引数の値に添字を使えない
+- 主根拠：`[type.expected]`
+- 補助根拠：`[generic.operations]`
+- 結果：コンパイルエラー `[type.expected]` 2:13
+
+```suz
+fn first[T](x: T) -> u8 {
+    fix y = x.[0]
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-070 型引数の値を `as` で変換できない
+- 主根拠：`[expr.as]`
+- 補助根拠：`[generic.operations]`
+- 結果：コンパイルエラー `[expr.as]` 2:15
+
+```suz
+fn show[T](x: T) -> u8 {
+    fix y = x as text
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-071 `${}` の要求があっても型引数の値を `as` で `text` へ変換できない
+- 主根拠：`[expr.as]`
+- 補助根拠：`[generic.operations]`
+- 結果：コンパイルエラー `[expr.as]` 3:15
+
+```suz
+@needs T: ${}
+fn show[T](x: T) -> u8 {
+    fix y = x as text
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
