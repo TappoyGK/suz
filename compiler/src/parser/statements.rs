@@ -109,12 +109,13 @@ impl Parser<'_, '_> {
             ));
         }
         let recover = self.token().kind == Kind::Keyword("recover");
+        let keyword = self.location();
         self.cursor += 1;
         let value = self.expression()?;
         Ok(if recover {
-            Statement::Recover(value)
+            Statement::Recover(value, keyword)
         } else {
-            Statement::Fail(value)
+            Statement::Fail(value, keyword)
         })
     }
 
@@ -420,6 +421,7 @@ impl Parser<'_, '_> {
                 })
             }
             Kind::Keyword("return") => {
+                let keyword = self.location();
                 self.cursor += 1;
                 if matches!(
                     self.token().kind,
@@ -429,13 +431,16 @@ impl Parser<'_, '_> {
                         | Kind::End
                         | Kind::Keyword("allow")
                 ) {
-                    return Ok(Statement::Return(Expression {
-                        kind: ExpressionKind::Void,
-                        height: 0,
-                        location: self.location(),
-                    }));
+                    return Ok(Statement::Return(
+                        Expression {
+                            kind: ExpressionKind::Void,
+                            height: 0,
+                            location: self.location(),
+                        },
+                        keyword,
+                    ));
                 }
-                Ok(Statement::Return(self.expression()?))
+                Ok(Statement::Return(self.expression()?, keyword))
             }
             Kind::Keyword("trusted") => {
                 self.cursor += 1;

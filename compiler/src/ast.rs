@@ -340,9 +340,10 @@ pub(crate) enum Statement {
         location: Location,
         value: Expression,
     },
-    Return(Expression),
-    Fail(Expression),
-    Recover(Expression),
+    /// 値と、キーワードの位置。
+    Return(Expression, Location),
+    Fail(Expression, Location),
+    Recover(Expression, Location),
     Ignore(Box<Ignore>),
 }
 

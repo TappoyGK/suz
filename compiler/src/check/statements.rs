@@ -160,9 +160,9 @@ fn check_statement_inner(
         }
         Statement::ArrayBulkWrite(bulk) => super::arrays::bulk::check(bulk, context)?,
         Statement::Defer { .. } => super::cleanup::statement(statement, context)?,
-        Statement::Recover(value) => {
+        Statement::Recover(value, keyword) => {
             if context.bindings.recovery.is_none() && context.bindings.in_cleanup {
-                return Err(value.location.error(
+                return Err(keyword.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "defer.escape",
@@ -199,12 +199,14 @@ fn check_statement_inner(
                 .push(CheckedStatement::Ignore(ignore.clone()));
         }
 
-        Statement::Fail(value) => context
-            .output
-            .push(CheckedStatement::Fail(super::errors::fail(
-                value,
-                context.bindings,
-            )?)),
+        Statement::Fail(value, _) => {
+            context
+                .output
+                .push(CheckedStatement::Fail(super::errors::fail(
+                    value,
+                    context.bindings,
+                )?))
+        }
         Statement::Log {
             body,
             location,
@@ -503,7 +505,7 @@ fn check_statement_inner(
 
         Statement::Assign { .. } => check_assign(statement, context)?,
 
-        Statement::Return(value) => {
+        Statement::Return(value, _) => {
             context.output.push(CheckedStatement::Return {
                 value: super::functions::return_value(value, context.bindings)?,
                 location: value.location,

@@ -139,9 +139,9 @@ fn statement_height(statement: &Statement) -> usize {
         Statement::Assign {
             value, compound, ..
         } => value.height - usize::from(*compound),
-        Statement::Return(value)
-        | Statement::Fail(value)
-        | Statement::Recover(value)
+        Statement::Return(value, _)
+        | Statement::Fail(value, _)
+        | Statement::Recover(value, _)
         | Statement::Expression(value) => value.height,
         Statement::Log { body, .. } => body.height,
         Statement::Arena { body, .. }
