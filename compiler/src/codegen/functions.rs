@@ -13,9 +13,10 @@ use std::fmt::Write;
 /// 16 バイトを超える構造体だけをポインタ渡しにして、小さな構造体の再帰等での速度低下を避ける。
 const SMALL_STRUCT_VALUE_LIMIT_BYTES: usize = 16;
 
+/// 大きさは小さな構造体の判定だけに使うので、usizeを超える大きさは最大値に飽和させる。
 fn align_up(offset: usize, align: usize) -> usize {
     let align = align.max(1);
-    (offset + (align - 1)) & !(align - 1)
+    offset.saturating_add(align - 1) & !(align - 1)
 }
 
 fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
@@ -55,21 +56,29 @@ fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
                 1
             };
             (
-                align_up(8 * ptr_count + 4 * array.runtime_dim_count(), 8),
+                align_up(
+                    (8 * ptr_count).saturating_add(4 * array.runtime_dim_count()),
+                    8,
+                ),
                 8,
             )
         }
         Type::Exact => (32, 16),
         Type::Struct(id) => {
+            if let Some(&layout) = context.struct_layouts.borrow().get(&id) {
+                return layout;
+            }
             let mut offset = 0usize;
             let mut align = 1usize;
             for field in &context.structs[id].fields {
                 let (field_size, field_align) = type_layout(field.ty, context);
                 offset = align_up(offset, field_align);
-                offset += field_size;
+                offset = offset.saturating_add(field_size);
                 align = align.max(field_align);
             }
-            (align_up(offset, align), align)
+            let layout = (align_up(offset, align), align);
+            context.struct_layouts.borrow_mut().insert(id, layout);
+            layout
         }
         Type::Void
         | Type::Array(_)
