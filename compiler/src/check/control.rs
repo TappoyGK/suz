@@ -625,6 +625,7 @@ pub(super) fn stops(statements: &[Statement]) -> bool {
         Statement::Let {
             body, otherwise, ..
         } => stops(body) && stops(otherwise),
+        Statement::BinaryLet(binary) => stops(&binary.body) && stops(&binary.otherwise),
         Statement::Match { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
         Statement::MatchType { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
         Statement::Return(_, _)

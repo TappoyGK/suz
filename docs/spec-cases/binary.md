@@ -635,3 +635,42 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### binary-029 本体とelseの両方が戻れば関数の末尾へ進まない
+- 主根拠：`[fn.flow-analysis]`
+- 補助根拠：`[binary.decl]`
+- 結果：正常終了 3
+
+```suz
+fix D: .[u8] = .[0x01, 0x02]
+fn main() -> u8 {
+    let [a: u8, b: u8] = D { return a + b } else { return 0 }
+}
+```
+
+### binary-030 関数をまたいで短命な入力の切り出しを返せない
+- 主根拠：`[binary.alias]`
+- 補助根拠：`[arena.summary]`
+- 結果：コンパイルエラー `[arena.store]` 11:16
+
+残余を返す関数の結果は、引数の配列の作業領域と寿命を引き継ぐ。
+
+```suz
+fn rest(data: .[u8]) -> .[u8] {
+    let [_: u8, ..tail] = data {
+        return tail
+    }
+    return data
+}
+
+fn leak() -> .[u8] {
+    arena {
+        fix buffer = new #[0 as u8; 4]
+        return rest(buffer)
+    }
+}
+
+fn main() -> u8 {
+    return len leak() as u8 or 0
+}
+```
