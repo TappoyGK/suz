@@ -17,6 +17,7 @@ mod expressions;
 #[cfg(test)]
 pub(crate) use expressions::decimal_digits;
 mod ffi;
+pub(crate) use ffi::numeric_type as numeric_c_type;
 mod function_types;
 mod functions;
 mod generics;

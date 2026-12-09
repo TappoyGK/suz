@@ -289,3 +289,162 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### ffi-025 len_tを_size_tへ暗黙に拡大し、asはorなしで変換する
+- 主根拠：`[len.type-widen]`
+- 結果：正常終了
+
+```suz
+fn bytes(n: _size_t) -> _size_t {
+    return n
+}
+fn main() -> u8 {
+    fix items: .[u8] = .[1, 2, 3]
+    fix n: _size_t = len items
+    fix m = len items as _size_t
+    if bytes(len items) != n || n != m { return 1 }
+    return 0
+}
+```
+
+### ffi-026 _size_tからlen_tへの変換にはorが必要
+- 主根拠：`[ffi.cast]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 3:15
+
+```suz
+fn main() -> u8 {
+    fix n: _size_t = 3
+    fix m = n as len_t
+    return 0
+}
+```
+
+### ffi-027 多次元配列のc_byte_lenは全要素のバイト数
+- 主根拠：`[ffi.byte-len]`
+- 結果：正常終了
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix grid = new #[0 as u16; 2, 3]
+        if len grid != 2 { return 1 }
+        if c_byte_len grid != 12 { return 2 }
+        if c_byte_len grid.[1] != 6 { return 3 }
+        fix empty = new #[0 as u32; 3, 0]
+        if len empty != 3 || c_byte_len empty != 0 { return 4 }
+    }
+    return 0
+}
+```
+
+### ffi-028 SoA配列自体のバイト列は取れない
+- 主根拠：`[ffi.bytes-source]`
+- 結果：コンパイルエラー `[ffi.bytes-source]` 5:17
+
+```suz
+struct Point { x: f32, y: f32 }
+fn main() -> u8 {
+    arena {
+        fix ps = new soa #[Point { x: 0.0, y: 0.0 }; 4]
+        fix n = c_byte_len ps
+    }
+    return 0
+}
+```
+
+### ffi-029 bool配列のバイト列は取れない
+- 主根拠：`[ffi.bytes-source]`
+- 結果：コンパイルエラー `[ffi.bytes-source]` 3:13
+
+```suz
+fn main() -> u8 {
+    fix flags: .[bool] = .[true, false]
+    fix n = c_byte_len flags
+    return 0
+}
+```
+
+### ffi-030 読み取り専用の配列を*Tへ渡せない
+- 主根拠：`[ffi.arena-pointer]`
+- 結果：コンパイルエラー `[ffi.arena-pointer]` 4:20
+
+```suz
+extern "example.h" { fn fill(p: *u8, n: _size_t) -> void }
+fn main() -> u8 {
+    fix data: .[u8] = .[1, 2, 3]
+    trusted { fill(data, len data) }
+    return 0
+}
+```
+
+### ffi-031 *voidは書き込み可能な配列だけを受け取る
+- 主根拠：`[ffi.arena-pointer]`
+- 結果：コンパイルエラー `[ffi.arena-pointer]` 4:19
+
+```suz
+extern "example.h" { fn raw(p: *void, n: _size_t) -> void }
+fn main() -> u8 {
+    fix data: .[u8] = .[1, 2, 3]
+    trusted { raw(data, c_byte_len data) }
+    return 0
+}
+```
+
+### ffi-032 *voidへ単一の実体を渡せない
+- 主根拠：`[ffi.arena-pointer]`
+- 結果：コンパイルエラー `[ffi.arena-pointer]` 5:23
+
+```suz
+extern "example.h" { fn raw(p: *void, n: _size_t) -> void }
+fn main() -> u8 {
+    arena {
+        fix p: mut i32 = new 0
+        trusted { raw(p, 4) }
+    }
+    return 0
+}
+```
+
+### ffi-033 要素型の異なる配列をCの型付きポインタへ渡せない
+- 主根拠：`[ffi.arena-pointer]`
+- 結果：コンパイルエラー `[ffi.arena-pointer]` 4:27
+
+```suz
+extern "example.h" { fn sum(p: *const u32, n: _size_t) -> u32 }
+fn main() -> u8 {
+    fix data: .[i32] = .[1, 2, 3]
+    trusted { fix s = sum(data, len data) }
+    return 0
+}
+```
+
+### ffi-034 nil許容の配列はletで確認してから渡す
+- 主根拠：`[ffi.arena-pointer]`
+- 結果：コンパイルエラー `[ffi.arena-pointer]` 4:27
+
+```suz
+extern "example.h" { fn sum(p: *const u8, n: _size_t) -> u32 }
+fn main() -> u8 {
+    fix data: .[u8]? = .[1, 2, 3]
+    trusted { fix s = sum(data, 3) }
+    return 0
+}
+```
+
+### ffi-035 内側の作業領域の配列から作ったバイト列を外へ持ち出せない
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[arena.store]` 7:13
+
+```suz
+fn main() -> u8 {
+    fix base: .[u8] = .[1]
+    trusted {
+        var outer = c_bytes base
+        arena {
+            fix data = new #[0 as u8; 4]
+            outer = c_bytes data
+        }
+    }
+    return 0
+}
+```

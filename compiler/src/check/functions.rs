@@ -958,6 +958,8 @@ pub(super) fn call(
         .map(|(argument, ty)| {
             if let Some(family) = super::generic::Family::of(*ty) {
                 super::expression::generic_argument(argument, concrete(*ty), family, scope)
+            } else if signature.external {
+                super::expression::extern_argument(argument, concrete(*ty), scope)
             } else if signature.method.is_some_and(|m| m.operator.is_some()) {
                 super::expression::coerced(argument, Some(concrete(*ty)), scope)
             } else {

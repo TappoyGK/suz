@@ -37,7 +37,7 @@
 
 **[runtime.c-extensions]** 生成Cとランタイム本体が使うClang拡張は、名前と用途を本規則に記載し、使用する変更と同時に更新する。浮動小数点の最適化を抑えるpragmaは [runtime.unsafe-math] に定める。FFIの関数型照合には `__typeof__` と `__builtin_types_compatible_p` を使う。C固有型の範囲検査にも128ビットの `_BitInt` を使う。同梱のRyuが使う拡張はRyuのREADMEで扱う。
 
-**[runtime.c-check]** `suz_config.h` は `__clang__` の定義、`__STDC_VERSION__ >= 202311L`、128ビット以上の `_BitInt`、C23の `<stdckdint.h>`、C23の `#embed`（`__has_embed` の定義）を要求する。条件を満たさない場合は必要な機能を英語の診断で示し、コンパイルエラーとする。Clang拡張を使用する場合は、プリプロセッサで検査できる機能を本ヘッダーで検査する。
+**[runtime.c-check]** `suz_config.h` は `__clang__` の定義、`__STDC_VERSION__ >= 202311L`、128ビット以上の `_BitInt`、C23の `<stdckdint.h>`、C23の `#embed`（`__has_embed` の定義）、`SIZE_MAX >= 2^31 - 1`（`len_t` の全値を `size_t` で表せること。[len.type-widen](spec.md)）を要求する。条件を満たさない場合は必要な機能を英語の診断で示し、コンパイルエラーとする。Clang拡張を使用する場合は、プリプロセッサで検査できる機能を本ヘッダーで検査する。
 
 **[runtime.integer-checked]** 算術式は、[arith.width] の推定範囲を表せる128ビット以下の `_BitInt` で正確に計算し、格納時に範囲を検査する。符号と絶対値を分けて保持してよい。64ビットの型に収まる部分は、その型で計算してよい。正の2のべき乗（2^63以下）を法とする `%%` で、左辺が加算・減算・乗算・単項マイナスと整数型の値・整数リテラルだけで構成される場合は、数学的に同じ結果になるため `uint64_t` のラップ演算と下位ビットマスクで計算してよい。シフトの検査は [rt.shift-count] と [rt.shift-overflow] に従う。検査に失敗した場合、結果の出力先は変更しない。
 

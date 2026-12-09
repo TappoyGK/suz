@@ -515,6 +515,8 @@ pub(super) fn widening(from: Type, to: Type) -> bool {
             Range::bounds(lo, hi).exact_float(b == FloatType::F32)
         }
         (Type::Float(FloatType::F32), Type::Float(FloatType::F64)) => true,
+        // len_t は 2^31-1 以下で、対象のCの size_t はそれ以上を表せる（[runtime.c-check]）。
+        (Type::Integer(IntegerType::Len), Type::CInteger(crate::ast::CIntegerType::Size)) => true,
         _ => false,
     }
 }
