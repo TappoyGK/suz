@@ -157,6 +157,11 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
                 visitor.expression(&arm.body)?;
             }
         }
+        ExpressionKind::MatchType { arms, .. } => {
+            for arm in arms {
+                visitor.expression(&arm.body)?;
+            }
+        }
         ExpressionKind::ArithmeticHandler { operand, fallback }
         | ExpressionKind::Cast {
             operand, fallback, ..
@@ -274,6 +279,11 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
             visitor.expression(target)?;
             for arm in arms {
                 walk_pattern(visitor, &arm.pattern)?;
+                visitor.scope(&arm.body, None)?;
+            }
+        }
+        Statement::MatchType { arms, .. } => {
+            for arm in arms {
                 visitor.scope(&arm.body, None)?;
             }
         }

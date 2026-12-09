@@ -175,6 +175,11 @@ fn statement_height(statement: &Statement) -> usize {
                 .max()
                 .unwrap_or(0),
         ),
+        Statement::MatchType { arms, .. } => arms
+            .iter()
+            .map(|a| block_height(&a.body))
+            .max()
+            .unwrap_or(0),
         Statement::Break(_) | Statement::Continue(_) | Statement::Ignore(_) => 0,
     }
 }
@@ -262,6 +267,7 @@ fn kind_height(kind: &ExpressionKind) -> usize {
                 .max()
                 .unwrap_or(0),
         ),
+        MatchType { arms, .. } => arms.iter().map(|a| a.body.height).max().unwrap_or(0),
         ArithmeticHandler { operand, fallback } => operand.height.max(handler_height(fallback)),
         Cast {
             operand, fallback, ..

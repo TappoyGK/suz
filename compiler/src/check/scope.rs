@@ -132,6 +132,8 @@ pub(super) struct NamedTypes {
     pub type_parameters: Rc<Vec<crate::ast::generics::TypeParameter>>,
     pub needs: Rc<Requirements>,
     pub instantiation_path: Rc<Vec<(usize, Vec<Type>)>>,
+    /// `match type` の分岐の中で、型引数を置き換える型。型引数の具体化より先に適用する。
+    pub substitution: Option<Rc<Vec<Type>>>,
 }
 
 #[derive(Clone)]
@@ -459,6 +461,10 @@ impl Scope {
         if self.structs.shapes.has_generics {
             super::type_parameters::shape_requirements(ty, self, location)?;
         }
+        let ty = match &self.named.substitution {
+            Some(substitution) => self.substitute(ty, substitution, location)?,
+            None => ty,
+        };
         let ty = self.substitute(
             ty,
             self.named

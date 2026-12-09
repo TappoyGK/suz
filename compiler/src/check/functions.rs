@@ -1030,6 +1030,7 @@ fn definition_scope(
         needs: Rc::new(needs.to_vec().into()),
         type_arguments: None,
         instantiation_path: Rc::default(),
+        substitution: None,
     });
     if !needs.is_empty() {
         super::type_parameters::definition_needs(&context, location)?;

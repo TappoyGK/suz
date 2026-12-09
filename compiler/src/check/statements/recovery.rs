@@ -134,6 +134,7 @@ impl<'ast> Visitor<'ast> for FirstLine {
             | Statement::Store { location, .. }
             | Statement::Log { location, .. }
             | Statement::Match { location, .. }
+            | Statement::MatchType { location, .. }
             | Statement::Binding { location, .. }
             | Statement::Assign { location, .. }
             | Statement::Break(location)

@@ -106,6 +106,8 @@ struct Parser<'a, 's> {
     generic_functions: std::rc::Rc<std::collections::BTreeSet<String>>,
     /// 次に読む型の全体に `typeof(式)` を書けるか。局所変数の型注釈・変換先・戻り値型だけで立てる。
     typeof_allowed: bool,
+    /// `match type` のパターンを読んでいる間は真。スコープにない型引数名を新しい束縛として登録する。
+    type_pattern: bool,
     allows: Vec<crate::warnings::AllowScope>,
     tokens: &'a [Token<'s>],
     fragments: &'a crate::lexer::source::Fragments<'s>,
@@ -304,6 +306,7 @@ fn parse_program(
         in_ensures: false,
         generic_functions: std::rc::Rc::new(generics::function_names(tokens)),
         typeof_allowed: false,
+        type_pattern: false,
         allows: Vec::new(),
         enums: &enums,
         enum_names,

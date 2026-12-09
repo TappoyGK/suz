@@ -275,6 +275,43 @@ fn check_statement_inner(
                 pattern_warnings: patterns.warnings,
             });
         }
+        Statement::MatchType {
+            subject,
+            arms,
+            location,
+        } => {
+            let plan = super::type_match::plan(*subject, arms, *location, context.bindings)?;
+            // 汎用定義の検査では、実行しない分岐の汎用呼び出しを具体化しない。
+            let instances = (!plan.selected).then(|| context.bindings.instances.borrow().clone());
+            let base_facts = context.bindings.array_bounds.facts.borrow().clone();
+            let mut exits = Vec::new();
+            let mut selected = Vec::new();
+            for scope in &plan.arms {
+                let arm = &arms[scope.index];
+                *context.bindings.array_bounds.facts.borrow_mut() = base_facts.clone();
+                let saved = super::type_match::enter(scope, arm, context.bindings)?;
+                let body = block(
+                    &arm.body,
+                    context.bindings,
+                    context.next_id,
+                    context.loop_depth,
+                );
+                super::type_match::leave(saved, context.bindings);
+                let body = body?;
+                if !super::arrays::bounds::block_exits(&body) {
+                    exits.push(context.bindings.array_bounds.facts.borrow().clone());
+                }
+                if plan.selected {
+                    selected = body;
+                }
+            }
+            if let Some(instances) = instances {
+                *context.bindings.instances.borrow_mut() = instances;
+            }
+            *context.bindings.array_bounds.facts.borrow_mut() =
+                super::arrays::facts::Facts::join_all(&exits);
+            context.output.push(CheckedStatement::Block(selected));
+        }
         Statement::For(_) => {
             context.bindings.program_loops_used.set(true);
             check_for(statement, context)?;

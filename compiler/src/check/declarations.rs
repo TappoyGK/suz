@@ -184,7 +184,8 @@ pub(super) fn dependencies(
         | ExpressionKind::Invoke { .. }
         | ExpressionKind::Block { .. }
         | ExpressionKind::If { .. }
-        | ExpressionKind::Match { .. } => {
+        | ExpressionKind::Match { .. }
+        | ExpressionKind::MatchType { .. } => {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(

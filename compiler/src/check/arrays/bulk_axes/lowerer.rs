@@ -521,6 +521,21 @@ impl AxisLowerer<'_, '_> {
                     arms: rewritten_arms,
                 }
             }
+            ExpressionKind::MatchType { subject, arms } => ExpressionKind::MatchType {
+                subject: *subject,
+                arms: arms
+                    .iter()
+                    .map(|arm| {
+                        Ok(crate::ast::TypeArm {
+                            pattern: arm.pattern,
+                            bindings: arm.bindings.clone(),
+                            first: arm.first,
+                            location: arm.location,
+                            body: self.rewrite_expr(&arm.body, false)?,
+                        })
+                    })
+                    .collect::<Result<_, Diagnostic>>()?,
+            },
             ExpressionKind::Block { statements, value } => {
                 let rewritten_stmts = statements
                     .iter()

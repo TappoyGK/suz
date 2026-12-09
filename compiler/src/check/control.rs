@@ -260,6 +260,11 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                     validate_statements(&arm.body, in_value)?;
                 }
             }
+            Statement::MatchType { arms, .. } => {
+                for arm in arms {
+                    validate_statements(&arm.body, in_value)?;
+                }
+            }
             Statement::For(for_stmt) => {
                 match &for_stmt.target {
                     crate::ast::ForTarget::Range { start, end, .. } => {
@@ -620,6 +625,7 @@ pub(super) fn stops(statements: &[Statement]) -> bool {
             body, otherwise, ..
         } => stops(body) && stops(otherwise),
         Statement::Match { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
+        Statement::MatchType { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
         Statement::Return(_)
         | Statement::Fail(_)
         | Statement::Recover(_)

@@ -419,6 +419,11 @@ impl Parser<'_, '_> {
             }
             Kind::Template(_) => ExpressionKind::Template(self.template()?),
             Kind::Keyword("ifexpr") => self.if_expression()?,
+            Kind::Keyword("matchexpr") if self.type_match_follows() => {
+                self.cursor += 1;
+                let (subject, arms) = self.type_match(Self::match_value_body)?;
+                ExpressionKind::MatchType { subject, arms }
+            }
             Kind::Keyword("matchexpr") => {
                 self.cursor += 1;
                 let target = Box::new(self.condition()?);

@@ -211,6 +211,18 @@ pub(crate) struct MatchArm<T = Vec<Statement>> {
     pub body: T,
 }
 
+/// `match type`・`matchexpr type` の一つの分岐。本体は文の列または値の式であり、Tで区別する。
+#[derive(Clone)]
+pub(crate) struct TypeArm<T = Vec<Statement>> {
+    /// 照合する型。`None` は `_`。
+    pub pattern: Option<Type>,
+    /// パターンが新たに束縛した型引数。番号は `first` から順に振る。
+    pub bindings: Vec<generics::TypeParameter>,
+    pub first: usize,
+    pub location: Location,
+    pub body: T,
+}
+
 /// 出力文のレベル。Panicはpanic文でのみ使い、出力後に終了する。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LogLevel {
@@ -283,6 +295,12 @@ pub(crate) enum Statement {
     Match {
         target: Expression,
         arms: Vec<MatchArm>,
+        location: Location,
+    },
+    /// `match type T { ... }`。
+    MatchType {
+        subject: Type,
+        arms: Vec<TypeArm>,
         location: Location,
     },
     For(Box<ForStatement>),
@@ -789,6 +807,11 @@ pub(crate) enum ExpressionKind {
     Match {
         target: Box<Expression>,
         arms: Vec<MatchArm<Expression>>,
+    },
+    /// `matchexpr type T { ... }`。
+    MatchType {
+        subject: Type,
+        arms: Vec<TypeArm<Expression>>,
     },
     ArithmeticHandler {
         operand: Box<Expression>,

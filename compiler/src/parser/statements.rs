@@ -159,6 +159,16 @@ impl Parser<'_, '_> {
             )),
             Kind::Keyword("log") => self.log(),
             Kind::Keyword("panic") => self.panic(),
+            Kind::Keyword("match") if self.type_match_follows() => {
+                let location = self.location();
+                self.cursor += 1;
+                let (subject, arms) = self.type_match(Self::match_statement_body)?;
+                Ok(Statement::MatchType {
+                    subject,
+                    arms,
+                    location,
+                })
+            }
             Kind::Keyword("match") => {
                 let location = self.location();
                 self.cursor += 1;

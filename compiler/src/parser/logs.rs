@@ -102,6 +102,7 @@ impl Parser<'_, '_> {
                         need_groups: self.need_groups.clone(),
                         generic_functions: self.generic_functions.clone(),
                         typeof_allowed: false,
+                        type_pattern: false,
                         allows: Vec::new(),
                         tokens,
                         fragments: self.fragments,

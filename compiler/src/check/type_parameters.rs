@@ -13,7 +13,7 @@ use crate::{
     Diagnostic, ErrorKind,
     ast::{Expression, ExpressionKind, FailureHandler, Location, Program, Type},
 };
-pub(super) use requirements::{hint, operation, struct_equality};
+pub(super) use requirements::{allowed_types, hint, operation, struct_equality};
 use std::rc::Rc;
 
 /// 具体化待ちの関数。依存経路は型引数が増え続ける再帰を検出するために保持する。

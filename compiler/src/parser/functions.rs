@@ -337,7 +337,7 @@ impl Parser<'_, '_> {
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "type.typeof",
-                        "typeof can only be the whole type of a local binding, a cast or a return type"
+                        "typeof can only be the whole type of a local binding, a cast, a return type or a match type subject"
                     ),
                 ));
             }
@@ -471,6 +471,18 @@ impl Parser<'_, '_> {
         {
             self.cursor += 1;
             return Ok(Type::Parameter(index));
+        }
+        if let Kind::Ident(name) = self.token().kind
+            && self.type_pattern
+            && super::names::is_type_parameter_spelling(name)
+        {
+            self.type_parameters
+                .push(crate::ast::generics::TypeParameter {
+                    name: name.into(),
+                    location: self.location(),
+                });
+            self.cursor += 1;
+            return Ok(Type::Parameter(self.type_parameters.len() - 1));
         }
         if let Kind::Ident(name) = self.token().kind
             && let Some(&id) = self.struct_names.get(name)

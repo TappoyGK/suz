@@ -374,6 +374,65 @@ fn error_spec(errors: &[crate::ast::ErrorVariant], scope: &Scope) -> String {
     format!(" or {}", names.join(", "))
 }
 
+/// `in(...)` の型の一覧を、宣言の位置で解決する。
+pub(in crate::check) fn allowed_types(need: &Need, scope: &Scope) -> Result<Vec<Type>, Diagnostic> {
+    need.parameters
+        .iter()
+        .map(|t| scope.resolve_type_at(*t, need.location))
+        .collect()
+}
+
+/// 具体型は一覧に含まれること、型引数は自身の `in(...)` が一覧に含まれることを確かめる。
+fn within(need: &Need, target: Type, scope: &Scope, location: Location) -> Result<(), Diagnostic> {
+    let allowed = allowed_types(need, scope)?;
+    let names = || {
+        allowed
+            .iter()
+            .map(|t| scope.type_name(*t))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let satisfied = if let Type::Parameter(parameter) = target {
+        scope
+            .named
+            .needs
+            .iter()
+            .filter(|n| n.parameter == parameter && n.operation == RequiredOperation::In)
+            .map(|n| allowed_types(n, scope))
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .any(|own| own.iter().all(|t| allowed.contains(t)))
+    } else {
+        allowed.contains(&target)
+    };
+    if satisfied {
+        return Ok(());
+    }
+    let mut error = location.error(
+        ErrorKind::InvalidSource,
+        if let Type::Parameter(_) = target {
+            crate::diagnostic!(
+                "generic.needs-check",
+                "type parameter {} must be limited by in(...) to types among in({})",
+                scope.type_name(target),
+                names()
+            )
+        } else {
+            crate::diagnostic!(
+                "generic.needs-check",
+                "type {} is not one of in({})",
+                scope.type_name(target),
+                names()
+            )
+        },
+    );
+    error.related.push(need.location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!("generic.needs", "requirement declared here"),
+    ));
+    Err(error)
+}
+
 pub(super) fn satisfy(
     need: &Need,
     types: &[Type],
@@ -381,6 +440,9 @@ pub(super) fn satisfy(
     location: Location,
 ) -> Result<(), Diagnostic> {
     let target = types[need.parameter];
+    if need.operation == RequiredOperation::In {
+        return within(need, target, scope, location);
+    }
     if need.operation == RequiredOperation::Display {
         // 表示可能性は、埋め込みと同じ表示可能型の判定で照合する。
         return crate::check::display::satisfied(target, scope).map_err(|notes| {
@@ -418,6 +480,7 @@ pub(super) fn satisfy(
                     RequiredOperation::Method { name, mutable } =>
                         format!("{}{name}", if *mutable { "#" } else { "." }),
                     RequiredOperation::Display => "${}".to_owned(),
+                    RequiredOperation::In => "in".to_owned(),
                 },
                 parameters
                     .iter()
@@ -474,6 +537,7 @@ pub(super) fn satisfy(
             type_parameters: scope.named.type_parameters.clone(),
             type_arguments: None,
             instantiation_path: Default::default(),
+            substitution: scope.named.substitution.clone(),
         }),
         ..Scope::default()
     };
@@ -519,7 +583,9 @@ pub(super) fn satisfy(
             return Ok(());
         }
         RequiredOperation::Operator(op) => operator(op, receiver.clone(), args.clone(), location)?,
-        RequiredOperation::Display => unreachable!("display requirements return early"),
+        RequiredOperation::Display | RequiredOperation::In => {
+            unreachable!("display and in requirements return early")
+        }
     };
     let expr = Expression {
         kind,

@@ -317,6 +317,62 @@ impl Parser<'_, '_> {
                 location,
             }));
         }
+        // `in(型, ...)` は型の集合の制約で、結果型やエラー指定を書かない。
+        if self.token().kind == Kind::Keyword("in")
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| t.kind == Kind::Symbol("("))
+        {
+            self.cursor += 1;
+            let types = self.delimited_list(
+                "(",
+                ")",
+                super::diagnostic_help::Start::Type,
+                Self::parse_type,
+            )?;
+            if self.cursor != end {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "generic.needs",
+                        "an in(...) requirement takes no result type or error specification"
+                    ),
+                ));
+            }
+            if types.is_empty() {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("generic.needs", "in(...) requires at least one type"),
+                ));
+            }
+            for (index, ty) in types.iter().enumerate() {
+                if self.binds_new(*ty, 0) {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs",
+                            "the types in in(...) cannot use type parameters"
+                        ),
+                    ));
+                }
+                if types[..index].contains(ty) {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("generic.needs", "in(...) lists the same type twice"),
+                    ));
+                }
+            }
+            return Ok(parameter.map(|parameter| Need {
+                definition: location,
+                parameter,
+                operation: RequiredOperation::In,
+                parameters: types,
+                result: Type::Void,
+                errors: Vec::new(),
+                location,
+            }));
+        }
         let operation = match self.token().kind {
             Kind::Symbol("." | "#") => {
                 let mutable = self.token().kind == Kind::Symbol("#");
