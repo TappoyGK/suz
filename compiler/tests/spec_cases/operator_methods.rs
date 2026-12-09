@@ -371,10 +371,11 @@ fn unary_minus_methods_reject_invalid_definitions_and_call_contexts() {
         ),
         ("fn Num.-() -> void {}", "", "operator.method"),
         ("fn Num#-() -> Num { return self }", "", "operator.method"),
+        // 失敗しうる単項`-`は定義できるが、呼び出し側で失敗を処理する。
         (
             "fn Num.-() -> Num or Err { return self }",
-            "",
-            "operator.method",
+            "fix a = -n",
+            "err.must-handle",
         ),
         ("fn Num.+() -> Num { return self }", "", "operator.method"),
         (
