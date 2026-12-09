@@ -532,7 +532,11 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
             if let Some(id) = value.ty.array_id().filter(|_| !value.ty.is_nilable()) {
                 // 配列への `_, _` は1変数形式と同じ反復になるため、2個目の `_` で拒否する。
                 // 配列以外の対象では、名前を書いた場合と同じ [for.pair-target] で拒否する。
-                if index.as_ref().is_some_and(|(index_name, _)| index_name == "_") && name == "_" {
+                if index
+                    .as_ref()
+                    .is_some_and(|(index_name, _)| index_name == "_")
+                    && name == "_"
+                {
                     return Err(location.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
