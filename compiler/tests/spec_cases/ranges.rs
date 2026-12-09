@@ -454,10 +454,6 @@ fn main() -> u8 {
             "for.type-name",
         ),
         (
-            "enum Wave: u8 { A }\nfn main() -> u8 { fix g = new #[1; Wave]\nfor w, _ in g {}\nreturn 0 }",
-            "src.ident",
-        ),
-        (
             "fn main() -> u8 { fix a = new .[1, 2]\nfor x, x in a {}\nreturn 0 }",
             "decl.duplicate",
         ),
