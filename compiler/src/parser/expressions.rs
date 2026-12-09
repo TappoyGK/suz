@@ -1031,30 +1031,48 @@ impl Parser<'_, '_> {
 
 /// 整数の綴りを10進の数字列にする。基数は綴りだけを変え、以後の規則は同じ値の10進表記と同じに扱う。
 pub(crate) fn decimal_digits(text: &str) -> String {
-    let radix = match text.as_bytes() {
+    let radix: u32 = match text.as_bytes() {
         [b'0', b'b', ..] => 2,
         [b'0', b'o', ..] => 8,
         [b'0', b'x', ..] => 16,
         _ => return text.replace('_', ""),
     };
-    let digits: Vec<u32> = text[2..]
-        .chars()
-        .filter(|c| *c != '_')
-        .map(|c| c.to_digit(radix).expect("validated by the lexer"))
-        .skip_while(|d| *d == 0)
-        .collect();
+    let shift = radix.trailing_zeros();
+    let digits = || {
+        text[2..]
+            .bytes()
+            .filter(|b| *b != b'_')
+            .map(move |b| (b as char).to_digit(radix).expect("validated by the lexer"))
+            .skip_while(|d| *d == 0)
+    };
+    let count = digits().count() as u32;
+    // よく使う大きさは整数として読み、そのまま10進に直す。
+    if count * shift <= 128 {
+        let value = digits().fold(0u128, |value, digit| (value << shift) | u128::from(digit));
+        return value.to_string();
+    }
     // どの型の範囲も超える大きさでは、値を求めず同じく範囲外になる数字列を返す。
     // 2048ビットを超える値は、f64の最大値も超える。
-    let bits = digits.len() as u64 * u64::from(radix.trailing_zeros());
-    if bits > 2048 + 4 {
+    if count * shift > 2048 + 4 {
         return format!("1{}", "0".repeat(700));
     }
-    // 10の9乗を基数とする桁の列へ、上位の数字から積み上げる。
+    // 30ビット以下にまとめた数字を、10の9乗を基数とする桁の列へ上位から積み上げる。
+    let per_chunk = 30 / shift;
     let mut limbs: Vec<u64> = Vec::new();
-    for digit in digits {
-        let mut carry = u64::from(digit);
+    let mut pending = count % per_chunk;
+    if pending == 0 {
+        pending = per_chunk;
+    }
+    let (mut chunk, mut width) = (0u64, 0u32);
+    for digit in digits() {
+        chunk = (chunk << shift) | u64::from(digit);
+        width += 1;
+        if width < pending {
+            continue;
+        }
+        let mut carry = chunk;
         for limb in &mut limbs {
-            let value = *limb * u64::from(radix) + carry;
+            let value = (*limb << (width * shift)) + carry;
             *limb = value % 1_000_000_000;
             carry = value / 1_000_000_000;
         }
@@ -1062,13 +1080,14 @@ pub(crate) fn decimal_digits(text: &str) -> String {
             limbs.push(carry % 1_000_000_000);
             carry /= 1_000_000_000;
         }
+        (chunk, width, pending) = (0, 0, per_chunk);
     }
-    let Some((last, rest)) = limbs.split_last() else {
-        return "0".into();
-    };
+    let (last, rest) = limbs
+        .split_last()
+        .expect("the value has more than 128 bits");
     let mut result = last.to_string();
     for limb in rest.iter().rev() {
-        result.push_str(&format!("{limb:09}"));
+        std::fmt::Write::write_fmt(&mut result, format_args!("{limb:09}")).unwrap();
     }
     result
 }

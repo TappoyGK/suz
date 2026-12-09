@@ -835,6 +835,57 @@ mod tests {
         }
     }
 
+    /// 1桁ずつ積み上げる素朴な変換。`decimal_digits` の結果と照らす。
+    fn naive_decimal(radix: u32, digits: &str) -> String {
+        let mut limbs: Vec<u64> = vec![0];
+        for digit in digits
+            .chars()
+            .map(|c| u64::from(c.to_digit(radix).unwrap()))
+        {
+            let mut carry = digit;
+            for limb in &mut limbs {
+                let value = *limb * u64::from(radix) + carry;
+                *limb = value % 10;
+                carry = value / 10;
+            }
+            while carry > 0 {
+                limbs.push(carry % 10);
+                carry /= 10;
+            }
+        }
+        while limbs.len() > 1 && limbs.last() == Some(&0) {
+            limbs.pop();
+        }
+        limbs.iter().rev().map(|d| d.to_string()).collect()
+    }
+
+    #[test]
+    fn radix_conversion_matches_digit_by_digit_conversion() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for (prefix, radix) in [("0b", 2), ("0o", 8), ("0x", 16)] {
+            for length in [
+                1usize, 2, 10, 21, 22, 32, 42, 43, 64, 100, 128, 129, 300, 500, 683,
+            ] {
+                let digits: String = (0..length)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        char::from_digit((seed % u64::from(radix)) as u32, radix).unwrap()
+                    })
+                    .collect();
+                if digits.trim_start_matches('0').len() as u32 * radix.trailing_zeros() > 2052 {
+                    continue;
+                }
+                assert_eq!(
+                    crate::parser::decimal_digits(&format!("{prefix}{digits}")),
+                    naive_decimal(radix, &digits),
+                    "{prefix}{digits}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn classifies_words_without_reserving_info() {
         assert_eq!(
