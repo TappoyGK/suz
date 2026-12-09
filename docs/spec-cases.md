@@ -195,4 +195,5 @@ Rust結合テストへ移管した例やリリース済みの例を削除して�
 | `bind-025`・`bind-027` | [execution.rs](../compiler/tests/spec_cases/execution.rs)（`migrated_binding_and_assignment_error_derivatives`） |
 | `method-015` | [methods.rs](../compiler/tests/spec_cases/methods.rs)（`migrated_method_write_target_error_derivatives`） |
 | `type-005` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_void_type_error_derivatives`） |
+| `type-024` | [enum.base] が基底型の省略を認めたため、省略を拒否する例を削除した。受理の例は [type-075](spec-cases/type-basic.md#type-075-enumの基底型を省略する) に置く。再利用しない |
 | `arena-003` | [diag-079](spec-cases/diag-stages.md#diag-079-ptrはポインタ型の修飾語ではない)へ移動（構文と型名解決の段階優先を検証） |
