@@ -2434,7 +2434,7 @@ fn main() -> u8 {
 
 **[contract.expects]** `@expects` は、すべての呼び出し位置で静的に証明できなければコンパイルエラーとする。呼び出しの証明は、すべての実引数の評価に伴う条件の無効化を反映したうえで、保持済みの実引数値について判定する。契約式に書いた寸法名は、その寸法名を最初に束縛する仮引数（[array.dimension-equality]）の実引数の対応する次元の長さとして判定する。契約用の暗黙の実行時検査は生成しない。関数本体の入口では、`@expects` の条件が成立しているものとして記憶する（[facts.conditions]）。
 
-**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。後始末（[defer.decl]）を登録した関数では、`return` 位置・成功型 `void` の関数の末尾到達・`or return` で実行する後始末を反映した状態で証明し、`return` は保持した戻り値を指す（[defer.proof]）。
+**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置と、成功型が `void` の関数（`void or エラー型` を含む）で本体の末尾まで実行して戻る経路で、静的に証明できなければコンパイルエラーとする。末尾まで実行して戻る経路の主診断位置は、関数の本体の閉じ波括弧とする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。後始末（[defer.decl]）を登録した関数では、`return` 位置・成功型 `void` の関数の末尾到達・`or return` で実行する後始末を反映した状態で証明し、`return` は保持した戻り値を指す（[defer.proof]）。
 
 **[contract.ensures-propagate]** 直接呼び出しが成功したとき、束縛の有無によらず、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[facts.model]・[facts.conditions]）。`#` メソッド（[method.self-write]）では、`self` に依存する条件も、呼び出しによる受け手の条件の無効化の後に、呼び出し後の受け手について引き継ぐ。引き継いだ条件の記憶・無効化と項として扱える範囲は [facts.model]・[facts.conditions]・[facts.dimensions] に従う。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件は持ち越さない。`or 代替値` は [facts.join] に従い成功側と代替値側を合流し、結果全体に成功側だけの条件を与えない。
 
