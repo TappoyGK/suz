@@ -476,14 +476,15 @@ fn main() -> u8 {
 
 ### method-044 mutポインタの要素では参照先を受け手にする
 - 主根拠：`[method.write-target]`
-- 補助根拠：`[array.value]`
+- 補助根拠：`[array.value]`・`[array.access-handler]`
 - 結果：正常終了
 
-要素がmutポインタなら、受け手は要素ではなく参照先である。読み取り専用の配列（`.[mut Cell]`）の要素からでも、参照先を更新できる。
+要素や、要素からたどったフィールドがmutポインタなら、受け手は要素ではなく参照先である。読み取り専用の配列（`.[mut Cell]`）やSoA配列の要素からでも、参照先を更新できる。要素は読み出しとして扱うため、添字は範囲を証明できる形で書く。
 
 ```suz
 struct Cell { v: i32 }
 fn Cell#inc() -> void { self#v += 1 }
+struct Holder { hits: i32, p: mut Cell }
 fn bump(ro: .[mut Cell]) -> void {
     if len ro > 0 { ro.[0]#inc() }
 }
@@ -495,6 +496,11 @@ fn main() -> u8 {
     ps.[1]#inc()
     bump(ps)
     if a.v != 3 || b.v != 11 { return 1 }
+    arena {
+        fix hs: soa #[Holder] = new soa #[Holder { hits: 0, p: b }; 2]
+        hs.[0].p#inc()
+        if b.v != 12 { return 2 }
+    }
     return 0
 }
 ```
