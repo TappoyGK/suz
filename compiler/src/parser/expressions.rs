@@ -874,7 +874,7 @@ impl Parser<'_, '_> {
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
                         "method.call",
-                        "use . to reach receiver fields or elements before calling a method"
+                        "use . to access receiver fields before calling a method"
                     ),
                 ));
             }
