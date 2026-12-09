@@ -1073,6 +1073,57 @@ fn main() -> u8 {
 }
 ```
 
+### method-058 notの演算子メソッドは失敗する戻り値型を持てない
+- 主根拠：`[operator.unary]`
+- 補助根拠：`[operator.fallible]`
+- 結果：コンパイルエラー `[operator.unary]` 3:4
+
+```suz
+error Off { Out }
+struct Flag { on: bool }
+fn Flag.not() -> bool or Off { return not self.on }
+fn main() -> u8 {
+
+    return 0
+}
+```
+
+### method-059 lenの演算子メソッドは失敗する戻り値型を持てない
+- 主根拠：`[operator.unary]`
+- 補助根拠：`[operator.fallible]`
+- 結果：コンパイルエラー `[operator.unary]` 3:4
+
+```suz
+error Off { Out }
+struct Bag { count: len_t }
+fn Bag.len() -> len_t or Off { return self.count }
+fn main() -> u8 {
+
+    return 0
+}
+```
+
+### method-060 失敗する演算子メソッドの呼び出しにor ignoreを付けない
+- 主根拠：`[operator.fallible]`
+- 補助根拠：`[err.or-ignore]`
+- 結果：コンパイルエラー `[err.or-ignore]` 9:15
+
+演算子メソッドは値を返すため、`or ignore` は使えない。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+fn main() -> u8 {
+    fix p = Pt { x: 5 }
+    fix q = p + 9 or ignore [unused]
+    return 0
+}
+```
+
 ### method-035 飽和演算子メソッドと複合代入
 - 主根拠：`[operator.method]`
 - 補助根拠：`[operator.unary]`、`[operator.compound]`
