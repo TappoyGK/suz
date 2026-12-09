@@ -385,6 +385,45 @@ pub(crate) enum CheckedHandler {
         location: Location,
     },
 }
+/// バイナリ分解の照合。`if` の条件に置き、一致すれば束縛先のローカルへ値を書いて真になる。
+/// `source` は対象を1回だけ評価して保持したローカルである。
+#[derive(Clone)]
+pub(crate) struct CheckedBinaryMatch {
+    pub source: usize,
+    /// `bytes(n)`・残余で束縛する読み取り専用の `.[u8]`。
+    pub view: Type,
+    pub elements: Vec<CheckedBinaryElement>,
+    /// 残余がなければ、末尾で入力を使い切ることを求める。
+    pub exact: bool,
+}
+#[derive(Clone)]
+pub(crate) struct CheckedBinaryElement {
+    pub read: BinaryRead,
+    /// 束縛先のローカルと型。
+    pub bind: Option<(usize, Type)>,
+}
+#[derive(Clone)]
+pub(crate) enum BinaryRead {
+    /// 上位ビットから読むビットフィールド。開始ビットは0〜7。
+    Bits {
+        start: u32,
+        width: u32,
+        signed: bool,
+        expected: Option<i128>,
+    },
+    /// バイト境界から読む整数・浮動小数点。
+    Bytes {
+        count: u32,
+        big: bool,
+        signed: bool,
+        float: bool,
+        expected: Option<i128>,
+    },
+    Text(Vec<u8>),
+    /// 長さ式。負数・範囲外は-1になる `i64` の値である。
+    Slice(Box<CheckedExpression>),
+    Rest,
+}
 /// 呼び出しの失敗処理。脱出するものはC生成前に文へ持ち上げる。
 #[derive(Clone)]
 pub(crate) enum CallHandler {
@@ -613,6 +652,10 @@ pub(crate) enum Value {
         arms: Vec<(CheckedMatchPattern, CheckedExpression)>,
         pattern_warnings: Vec<Location>,
     },
+    /// バイナリ分解の照合。`CheckedStatement::If` の唯一の条件にだけ現れる。
+    BinaryMatch(Box<CheckedBinaryMatch>),
+    /// 照合前の束縛先の初期値。`source` と同じ配列を指す長さ0の読み取り専用の参照。
+    BinaryView(Box<CheckedExpression>),
     IntegerArithmetic {
         operation: IntegerOperation,
         location: Location,
@@ -722,6 +765,15 @@ macro_rules! constant_children_visitor {
                 }
                 Self::TextAppend { left, right, .. } => {
                     visit(left); visit(right); return false;
+                }
+                Self::BinaryView(source) => visit(source),
+                Self::BinaryMatch(binary) => {
+                    for element in & $($mutable)? binary.elements {
+                        if let BinaryRead::Slice(length) = & $($mutable)? element.read {
+                            visit(length);
+                        }
+                    }
+                    return false;
                 }
                 Self::TextBuffer { capacity, value, .. } => {
                     if let Some(capacity) = capacity { visit(capacity); }

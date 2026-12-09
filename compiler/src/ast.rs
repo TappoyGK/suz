@@ -264,6 +264,47 @@ pub(crate) struct ForStatement {
 }
 
 /// 構文解析済みの文。束縛やフィールドの参照はまだソース上の名前で保持する。
+/// バイナリ分解の文。要素の書式と境界は検査で解釈する。
+#[derive(Clone)]
+pub(crate) struct BinaryLet {
+    /// 開き角括弧の位置。
+    pub location: Location,
+    pub elements: Vec<BinaryElement>,
+    pub value: Expression,
+    pub body: Vec<Statement>,
+    pub otherwise: Vec<Statement>,
+}
+
+#[derive(Clone)]
+pub(crate) enum BinaryElement {
+    /// 束縛・読み飛ばし・定数一致。書式のない定数は1バイト、またはASCII文字列である。
+    Field {
+        target: BinaryTarget,
+        format: Option<BinaryFormat>,
+        location: Location,
+    },
+    /// `..名前` または `..`。
+    Rest {
+        name: Option<String>,
+        location: Location,
+    },
+}
+
+#[derive(Clone)]
+pub(crate) enum BinaryTarget {
+    Bind(String),
+    Skip,
+    Value(Box<Expression>),
+}
+
+/// `u4`・`u16be`・`f32le`・`bytes(長さ式)` などの書式指定。
+#[derive(Clone)]
+pub(crate) struct BinaryFormat {
+    pub name: String,
+    pub location: Location,
+    pub length: Option<Box<Expression>>,
+}
+
 #[derive(Clone)]
 pub(crate) enum Statement {
     Arena {
@@ -278,6 +319,8 @@ pub(crate) enum Statement {
         body: Vec<Statement>,
         otherwise: Vec<Statement>,
     },
+    /// `let [要素, ...] = 式 { ... } else { ... }` のバイナリ分解。
+    BinaryLet(Box<BinaryLet>),
     Store {
         target: Box<Expression>,
         value: Box<Expression>,
@@ -927,7 +970,7 @@ impl ArrayReductionKind {
 }
 
 /// ignoreの実行位置と、補間・評価しない理由。記録を有効にした場合だけCへ出力する。
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Ignore {
     pub location: Location,
     pub reason: String,

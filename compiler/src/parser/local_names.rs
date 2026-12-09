@@ -297,6 +297,41 @@ impl<'ast> Visitor<'ast> for Names<'_, 'ast> {
                 })?;
                 self.scope(otherwise, None)
             }
+            Statement::BinaryLet(binary) => {
+                self.expression(&binary.value)?;
+                self.scoped(|this| {
+                    // 長さ式と定数は、それより前の束縛だけを見る。
+                    for element in &binary.elements {
+                        match element {
+                            ast::BinaryElement::Field {
+                                target,
+                                format,
+                                location,
+                            } => {
+                                if let Some(length) =
+                                    format.as_ref().and_then(|format| format.length.as_ref())
+                                {
+                                    this.expression(length)?;
+                                }
+                                match target {
+                                    ast::BinaryTarget::Bind(name) => {
+                                        this.declare(name, *location, false, Some("decl.shadowing"))
+                                    }
+                                    ast::BinaryTarget::Value(value) => this.expression(value)?,
+                                    ast::BinaryTarget::Skip => {}
+                                }
+                            }
+                            ast::BinaryElement::Rest {
+                                name: Some(name),
+                                location,
+                            } => this.declare(name, *location, false, Some("decl.shadowing")),
+                            ast::BinaryElement::Rest { name: None, .. } => {}
+                        }
+                    }
+                    this.body(&binary.body, None)
+                })?;
+                self.scope(&binary.otherwise, None)
+            }
             Statement::For(for_statement) => {
                 match &for_statement.target {
                     ast::ForTarget::Range { start, end, .. } => {

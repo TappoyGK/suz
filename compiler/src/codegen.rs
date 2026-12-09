@@ -5,6 +5,7 @@
 mod arena;
 mod arithmetic;
 mod arrays;
+mod binary;
 mod blocks;
 mod casts;
 mod characters;

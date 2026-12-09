@@ -81,6 +81,12 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
         return super::exact::stored(expr, context);
     }
     match expr.value {
+        Value::BinaryMatch(_) => unreachable!("a binary match is emitted by its if statement"),
+        Value::BinaryView(ref source) => format!(
+            "({}){{ .data = (const uint8_t *)({}).data, .lengths = {{ 0 }} }}",
+            expr.ty.c_name(),
+            expression(source, context)
+        ),
         Value::Array { .. } => super::arrays::constant(expr, context),
         Value::ArrayBulkInit(_) => unreachable!("ArrayBulkInit is allocated via Value::New"),
         Value::ArrayReduction(ref red) => super::arrays::emit_reduction(red, expr.ty, context),
