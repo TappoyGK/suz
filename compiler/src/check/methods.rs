@@ -13,6 +13,7 @@ fn name(ty: Type, member: &str, scope: &Scope) -> Option<String> {
     match ty.pointee().unwrap_or(ty) {
         Type::Struct(_) => Some(format!("{}.{member}", scope.method_owner_name(ty))),
         Type::Enum(e) if !e.is_error => Some(format!("{}.{member}", scope.method_owner_name(ty))),
+        Type::Range(_) => Some(format!("{}.{member}", scope.method_owner_name(ty))),
         _ => None,
     }
 }

@@ -48,6 +48,7 @@ fn build_signatures(
             let collision = match method.owner {
                 Type::Struct(id) => structs.get(id).fields.iter().any(|f| f.name == member),
                 Type::Enum(ty) => program.enums[ty.id].variants.iter().any(|v| v == member),
+                Type::Range(_) => false,
                 _ => unreachable!(),
             };
             if method.operator.is_some() && signatures.contains_key(&function.name) {

@@ -165,6 +165,53 @@ fn main() -> u8 {
 }
 ```
 
+### method-036 値域制限型の読み取りメソッドと更新メソッド
+- 主根拠：`[method.target-type]`
+- 補助根拠：`[method.call]`・`[method.self-write]`・`[range.arith]`
+- 結果：正常終了
+
+値域制限型にも`.`・`#`メソッドを定義できる。`.`のselfは型の範囲を持つ不変の値、`#`のselfは呼び出し元の保存場所である。`mut T`・確認済みの`mut? T`の参照先も受け手にできる。
+
+```suz
+range Col: i8 = 0..<24
+fn Col.next() -> Col {
+    if self < 23 { return self + 1 }
+    return 0
+}
+fn Col#advance() -> void {
+    if self < 23 { self = self + 1 } else { self = 0 }
+}
+fn Col#bump_or_reset() -> void { self = self + 1 or 0 }
+fn move_twice(c: mut Col) -> void {
+    c#advance()
+    c#advance()
+}
+fn move_if_present(c: mut? Col) -> void {
+    let p = c { p#advance() }
+}
+fn main() -> u8 {
+    fix last: Col = 23
+    if last.next() != 0 { return 1 }
+    var c: Col = 5
+    c#advance()
+    if c != 6 { return 2 }
+    var top: Col = 23
+    top#advance()
+    if top != 0 { return 3 }
+    var limit: Col = 23
+    limit#bump_or_reset()
+    if limit != 0 { return 4 }
+    arena {
+        fix p = new (22 as Col)
+        move_twice(p)
+        if .p != 0 { return 5 }
+        move_if_present(p)
+        if .p != 1 { return 6 }
+    }
+    return 0
+}
+```
+
 ### method-005 読み取りと更新で同じ名前を使わない
 - 主根拠：`[method.name]`
 - 結果：コンパイルエラー `[method.name]` 3:4
@@ -242,6 +289,23 @@ fn main() -> u8 {
 }
 ```
 
+### method-037 値域制限型の更新メソッドで範囲外へ格納するとパニックする
+- 主根拠：`[method.self-write]`
+- 補助根拠：`[range.arith]`・`[expr.arithmetic-handler]`
+- 結果：パニック `[rt.int-overflow]` 2:30
+
+`#`メソッドのselfへの算術の格納にも、値域制限型の変数への格納と同じ規則を適用する。範囲外になりうるだけでは拒否せず、実際に範囲外になりorがなければパニックする。
+
+```suz
+range Col: i8 = 0..<24
+fn Col#bump() -> void { self += 1 }
+fn main() -> u8 {
+    var c: Col = 23
+    c#bump()
+    return 0
+}
+```
+
 ### method-011 読み取りメソッドを#で呼べない
 - 主根拠：`[method.call]`
 - 結果：コンパイルエラー `[method.call]` 5:7
@@ -288,6 +352,24 @@ fn main() -> u8 {
 }
 ```
 
+### method-038 同じ範囲の別の値域制限型のメソッドは探さない
+- 主根拠：`[method.call]`
+- 補助根拠：`[range.widen]`
+- 結果：コンパイルエラー `[method.call]` 6:15
+
+メソッドは受け手の式の型そのものについて探す。範囲が同じでも、別の値域制限型や基底型のメソッドにはならない。
+
+```suz
+range Col: i8 = 0..<24
+range Row: i8 = 0..<24
+fn Col.next() -> Col { return ifexpr self < 23 { self + 1 } else { 0 } }
+fn main() -> u8 {
+    fix r: Row = 1
+    fix n = r.next()
+    return 0
+}
+```
+
 ### method-014 fixの値に更新メソッドを呼べない
 - 主根拠：`[method.write-target]`
 - 結果：コンパイルエラー `[method.write-target]` 6:5
@@ -299,6 +381,20 @@ fn Vec2#add(other: Vec2) -> void { self#x += other.x
 fn main() -> u8 {
     fix p = Vec2 { x: 1.0, y: 2.0 }
     p#add(p)
+    return 0
+}
+```
+
+### method-039 fixの値域制限型に更新メソッドを呼べない
+- 主根拠：`[method.write-target]`
+- 結果：コンパイルエラー `[method.write-target]` 5:5
+
+```suz
+range Col: i8 = 0..<24
+fn Col#advance() -> void { if self < 23 { self = self + 1 } else { self = 0 } }
+fn main() -> u8 {
+    fix c: Col = 1
+    c#advance()
     return 0
 }
 ```
@@ -383,6 +479,22 @@ fn main() -> u8 {
 ```suz
 struct Vec2 { x: f32, y: f32 }
 fn Vec2#+(other: Vec2) -> Vec2 { return self }
+fn main() -> u8 {
+
+    return 0
+}
+```
+
+### method-040 値域制限型に演算子メソッドを定義しない
+- 主根拠：`[operator.method]`
+- 補助根拠：`[range.arith]`
+- 結果：コンパイルエラー `[operator.method]` 2:8
+
+値域制限型は組み込みの算術を持つため、演算子メソッドで意味を重ねない。
+
+```suz
+range Col: i8 = 0..<24
+fn Col.+(other: Col) -> Col { return other }
 fn main() -> u8 {
 
     return 0
