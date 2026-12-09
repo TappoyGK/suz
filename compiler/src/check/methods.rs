@@ -202,7 +202,11 @@ pub(super) fn receiver(
     mutable: bool,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
-    if mutable && let Some(array) = element_array(target) {
+    // 要素や、要素からたどったフィールドがmutポインタなら、受け手はその参照先である。
+    if mutable
+        && let Some(array) = element_array(target)
+        && !through_pointer(target, scope)
+    {
         return element_receiver(target, array, scope);
     }
     let mut value = expression::expression(target, None, scope)?;
@@ -279,6 +283,19 @@ fn element_array(expr: &Expression) -> Option<&Expression> {
     }
 }
 
+/// 受け手の式から配列の要素までのどこかがポインタの値か。
+fn through_pointer(expr: &Expression, scope: &Scope) -> bool {
+    if expression::operand_type(expr, scope).is_some_and(|ty| ty.pointee().is_some()) {
+        return true;
+    }
+    match &expr.kind {
+        ExpressionKind::Group(inner) | ExpressionKind::Field { target: inner, .. } => {
+            through_pointer(inner, scope)
+        }
+        _ => false,
+    }
+}
+
 /// `#`メソッドの受け手にした配列要素は、代入先の要素と同じく住所として確定する。
 /// 添字は書き込みと同じく実行時に検査し、読み取り専用の配列の要素は受け手にしない。
 fn element_receiver(
@@ -286,21 +303,40 @@ fn element_receiver(
     array: &Expression,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
-    if let Some(ty) = expression::operand_type(array, scope)
-        && ty.is_readonly_array()
-    {
-        return Err(super::diagnostic_help::receiver(
-            target.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "method.write-target",
-                    "cannot call a # method on an element of a readonly array"
+    if let Some(ty) = expression::operand_type(array, scope) {
+        if ty.is_readonly_array() {
+            return Err(super::diagnostic_help::element_receiver(
+                target.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "method.write-target",
+                        "cannot call a # method on an element of a readonly array"
+                    ),
                 ),
-            ),
-            target,
-            ty,
-            scope,
-        ));
+                array,
+                ty,
+                "a writable array #[T] when mutation is intended; elements of a readonly array .[T] cannot receive a # method",
+                scope,
+            ));
+        }
+        // SoA配列の要素は連続した構造体の保存場所を持たないため、受け手にしない。
+        if let Some(id) = ty.array_id()
+            && scope.structs.arrays.borrow().get(id).soa
+        {
+            return Err(super::diagnostic_help::element_receiver(
+                target.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "method.write-target",
+                        "cannot call a # method on an element of a soa array"
+                    ),
+                ),
+                array,
+                ty,
+                "an ordinary array #[T] for elements that receive a # method; assign soa fields directly",
+                scope,
+            ));
+        }
     }
     let value = super::arrays::write_target(target, scope)?;
     Ok(CheckedExpression {

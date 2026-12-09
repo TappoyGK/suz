@@ -431,10 +431,6 @@ fn main() -> u8 {
         slots.[i]#add(expr { i = 1
             5 })
         if slots.[0] != 7 || slots.[1] != 0 { return 4 }
-        fix packed: soa #[Cell] = new soa #[Cell { hits: 0, col: 22 }; 2]
-        packed.[0]#hit()
-        packed.[0].col#advance()
-        if packed.[0].hits != 1 || packed.[0].col != 23 || packed.[1].hits != 0 { return 5 }
     }
     return 0
 }
@@ -442,7 +438,7 @@ fn main() -> u8 {
 
 ### method-042 範囲外の要素を受け手にすると、実引数の評価前にパニックする
 - 主根拠：`[method.write-target]`
-- 補助根拠：`[array.write]`
+- 補助根拠：`[rt.array-bounds]`・`[method.eval-order]`
 - 結果：パニック `[rt.array-bounds]` 7:49
 
 ```suz
@@ -474,6 +470,129 @@ fn main() -> u8 {
         fix slots: .[Col] = new .[1 as Col, 2]
         slots.[0]#advance()
     }
+    return 0
+}
+```
+
+### method-044 mutポインタの要素では参照先を受け手にする
+- 主根拠：`[method.write-target]`
+- 補助根拠：`[array.value]`
+- 結果：正常終了
+
+要素がmutポインタなら、受け手は要素ではなく参照先である。読み取り専用の配列（`.[mut Cell]`）の要素からでも、参照先を更新できる。
+
+```suz
+struct Cell { v: i32 }
+fn Cell#inc() -> void { self#v += 1 }
+fn bump(ro: .[mut Cell]) -> void {
+    if len ro > 0 { ro.[0]#inc() }
+}
+fn main() -> u8 {
+    fix a = new Cell { v: 1 }
+    fix b = new Cell { v: 10 }
+    fix ps: #[mut Cell] = new #[a, b]
+    ps.[0]#inc()
+    ps.[1]#inc()
+    bump(ps)
+    if a.v != 3 || b.v != 11 { return 1 }
+    return 0
+}
+```
+
+### method-045 SoA配列の要素を更新メソッドの受け手にしない
+- 主根拠：`[method.write-target]`
+- 補助根拠：`[array.soa-type]`
+- 結果：コンパイルエラー `[method.write-target]` 9:14
+
+SoA配列の要素は、構造体1個分の連続した保存場所を持たない。
+
+```suz
+struct Cell { hits: i32, col: i32 }
+fn Cell#merge(all: soa #[Cell]) -> void {
+    all.[0]#hits = 100
+    self#hits += 1
+}
+fn main() -> u8 {
+    arena {
+        fix cells: soa #[Cell] = new soa #[Cell { hits: 0, col: 0 }; 2]
+        cells.[0]#merge(cells)
+    }
+    return 0
+}
+```
+
+### method-046 配列の要素をたどる途中に#を書かない
+- 主根拠：`[method.call]`
+- 結果：コンパイルエラー `[method.call]` 5:10
+
+受け手の要素は`.`でたどり、`#`は呼び出すメソッドの直前にだけ置く。
+
+```suz
+range Col: i8 = 0..<24
+fn Col#advance() -> void { if self < 23 { self = self + 1 } else { self = 0 } }
+fn main() -> u8 {
+    fix slots: #[Col] = new #[1 as Col, 2]
+    slots#[0]#advance()
+    return 0
+}
+```
+
+### method-047 ref値域制限型に更新メソッドを呼べない
+- 主根拠：`[method.write-target]`
+- 結果：コンパイルエラー `[method.write-target]` 3:30
+
+```suz
+range Col: i8 = 0..<24
+fn Col#advance() -> void { if self < 23 { self = self + 1 } else { self = 0 } }
+fn bad(c: ref Col) -> void { c#advance() }
+fn main() -> u8 {
+    return 0
+}
+```
+
+### method-048 値域制限型の一時値に更新メソッドを呼べない
+- 主根拠：`[method.write-target]`
+- 結果：コンパイルエラー `[method.write-target]` 4:5
+
+```suz
+range Col: i8 = 0..<24
+fn Col#advance() -> void { if self < 23 { self = self + 1 } else { self = 0 } }
+fn main() -> u8 {
+    (3 as Col)#advance()
+    return 0
+}
+```
+
+### method-049 値域制限型のメソッドで@needsのメソッド要求を満たす
+- 主根拠：`[generic.needs-shape]`
+- 補助根拠：`[method.target-type]`
+- 結果：正常終了
+
+```suz
+range Col: i8 = 0..<24
+fn Col.next() -> Col { return ifexpr self < 23 { self + 1 } else { 0 } }
+@needs T: .next() -> T
+fn twice[T](x: T) -> T { return x.next().next() }
+fn main() -> u8 {
+    fix c: Col = 22
+    if twice(c) != 0 { return 1 }
+    return 0
+}
+```
+
+### method-050 契約付きの値域制限型のメソッドで@needsを満たさない
+- 主根拠：`[contract.needs]`
+- 結果：コンパイルエラー `[contract.needs]` 8:13
+
+```suz
+range Col: i8 = 0..<24
+@expects(self < 23)
+fn Col.safe() -> Col { return self + 1 }
+@needs T: .safe() -> T
+fn g[T](x: T) -> T { return x.safe() }
+fn main() -> u8 {
+    fix c: Col = 4
+    fix n = g(c)
     return 0
 }
 ```

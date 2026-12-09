@@ -215,6 +215,23 @@ fn range_methods_follow_receiver_lookup_operator_and_contract_rules() {
             "",
             "method.write-target",
         ),
+        // SoA配列の要素とそのフィールドは受け手にしない。
+        (
+            "struct Cell { hits: i32, col: Col }\nfn Cell#hit() -> void { self#hits += 1 }",
+            "arena { fix cells: soa #[Cell] = new soa #[Cell { hits: 0, col: 1 }; 2]\ncells.[1]#hit() }",
+            "method.write-target",
+        ),
+        (
+            "struct Cell { hits: i32, col: Col }",
+            "arena { fix cells: soa #[Cell] = new soa #[Cell { hits: 0, col: 1 }; 2]\ncells.[1].col#advance() }",
+            "method.write-target",
+        ),
+        // 配列の要素をたどる途中の#は、フィールドの場合と同じく拒否する。
+        (
+            "",
+            "arena { fix s: #[Col] = new #[1 as Col, 2]\ns#[0]#advance() }",
+            "method.call",
+        ),
     ] {
         let source = format!("{prelude}{declaration}\nfn main() -> u8 {{ {body}\nreturn 0 }}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
@@ -234,12 +251,26 @@ fn range_methods_follow_receiver_lookup_operator_and_contract_rules() {
             "fn Col#wrap() -> void { self = self + 1 or 0 }",
             "var c: Col = 23\nc#wrap()",
         ),
+        // mutポインタの要素では、受け手は参照先である。読み取り専用の配列でもよい。
         (
-            "struct Cell { hits: i32, col: Col }\nfn Cell#hit() -> void { self#hits += 1 }",
-            "arena { fix cells: soa #[Cell] = new soa #[Cell { hits: 0, col: 1 }; 2]\ncells.[1]#hit()\ncells.[1].col#advance() }",
+            "struct Cell { v: i32 }\nfn Cell#inc() -> void { self#v += 1 }\nfn bump(ro: .[mut Cell]) -> void { if len ro > 0 { ro.[0]#inc() } }",
+            "arena { fix a = new Cell { v: 1 }\nfix ps: #[mut Cell] = new #[a]\nps.[0]#inc()\nbump(ps) }",
         ),
     ] {
         let source = format!("{prelude}{declaration}\nfn main() -> u8 {{ {body}\nreturn 0 }}");
         suz::compile(source.as_bytes()).unwrap_or_else(|e| panic!("{declaration}\n{body}: {e}"));
     }
+}
+
+#[test]
+fn readonly_array_element_receivers_point_at_the_array_binding() {
+    let source = b"range Col: i8 = 0..<24\nfn Col#advance() -> void { self = 0 }\nfn main() -> u8 {\n    arena {\n        fix slots: .[Col] = new .[1 as Col, 2]\n        slots.[0]#advance()\n    }\n    return 0\n}";
+    let error = suz::compile(source).unwrap_err();
+    assert_eq!(error.rule(), "method.write-target", "{error}");
+    let note = error.related[0].to_string();
+    assert!(
+        note.contains("the array is declared here as fix with type .[Col]"),
+        "{note}"
+    );
+    assert_eq!((error.related[0].line, error.related[0].column), (5, 13));
 }

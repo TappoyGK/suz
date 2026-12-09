@@ -181,6 +181,43 @@ pub(super) fn receiver(
     error
 }
 
+/// 配列の要素を受け手にできない場合に、配列の束縛と型を示す。
+pub(super) fn element_receiver(
+    mut error: Diagnostic,
+    array: &Expression,
+    ty: Type,
+    help: &str,
+    scope: &Scope,
+) -> Diagnostic {
+    let binding = super::methods::path(array).and_then(|(name, _)| scope.locals.get(name));
+    let (location, description) = match binding {
+        Some(binding) if super::methods::path(array).is_some_and(|(_, f)| f.is_empty()) => (
+            binding.location,
+            format!(
+                "the array is declared here as {} with type {}",
+                if binding.parameter {
+                    "a parameter"
+                } else if binding.mutable {
+                    "var"
+                } else {
+                    "fix"
+                },
+                scope.type_name(ty)
+            ),
+        ),
+        _ => (
+            array.location,
+            format!("the array expression has type {}", scope.type_name(ty)),
+        ),
+    };
+    error.related.push(location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!("method.write-target", "{description}"),
+    ));
+    crate::diagnostics::advise(&mut error, help);
+    error
+}
+
 pub(super) fn call(
     mut error: Diagnostic,
     errors: &[crate::ast::ErrorVariant],
