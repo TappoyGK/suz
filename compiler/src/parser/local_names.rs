@@ -307,23 +307,28 @@ impl<'ast> Visitor<'ast> for Names<'_, 'ast> {
                     ast::ForTarget::Type { .. } => {}
                 }
                 self.scoped(|this| {
-                    if let Some((name, location)) = &for_statement.index {
+                    // `_`は名前を束縛しないため、宣言として数えない。
+                    if let Some((name, location)) = &for_statement.index
+                        && name != "_"
+                    {
                         this.declare(name, *location, false, Some("decl.shadowing"));
                     }
                     let duplicate = for_statement
                         .index
                         .as_ref()
                         .is_some_and(|(name, _)| *name == for_statement.name);
-                    this.declare(
-                        &for_statement.name,
-                        for_statement.location,
-                        false,
-                        Some(if duplicate {
-                            "decl.duplicate"
-                        } else {
-                            "decl.shadowing"
-                        }),
-                    );
+                    if for_statement.name != "_" {
+                        this.declare(
+                            &for_statement.name,
+                            for_statement.location,
+                            false,
+                            Some(if duplicate {
+                                "decl.duplicate"
+                            } else {
+                                "decl.shadowing"
+                            }),
+                        );
+                    }
                     this.body(&for_statement.body, None)
                 })
             }

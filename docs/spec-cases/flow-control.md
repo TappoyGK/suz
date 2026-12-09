@@ -1246,6 +1246,94 @@ fn main() -> u8 {
 }
 ```
 
+### flow-223 使わないループ変数を_と書く
+- 主根拠：`[for.variable]`
+- 補助根拠：`[src.ident]`・`[array.iteration]`・`[for.type-name]`
+- 結果：正常終了 25
+
+`_`は名前を束縛しないため、入れ子のループでも重複しない。文字列はUnicodeスカラー値の数（2回）だけ反復する。`rev i, _`は末尾から反復し、`continue`も名前を書いた場合と同じに動く。
+
+```suz
+range Col: i8 = 0..<4
+fn main() -> u8 {
+    fix a = .[1, 2]
+    var n = 0
+    for _ in Col { n += 1 }
+    for _, x in a { n += x }
+    for _ in 0..<3 { for _ in 0..<4 { n += 1 } }
+    for _ in "あA" { n += 1 }
+    for i, _ in a { n += a.[i] }
+    rev i, _ in a {
+        if i == 0 { continue }
+        n += i as u8
+    }
+    return n as| u8
+}
+```
+
+### flow-224 _で残る添字の型と、反復対象の評価を保つ
+- 主根拠：`[for.variable]`
+- 補助根拠：`[array.enum-iteration]`・`[array.iteration]`
+- 結果：正常終了
+
+`for i, _ in a`の`i`は、列挙型・値域制限型の次元ではその型の値になる。3×0の配列は3回反復し、空の配列・空の範囲でも対象式は1回評価する。
+
+```suz
+enum Wave: u8 { Sine, Saw, Square }
+range Lane: i8 = -2..=1
+fn target(count: #[u8]) -> .[i32] {
+    count#[0] += 1
+    return .[]
+}
+fn main() -> u8 {
+    fix gains: #[i32; Wave] = new #[Wave.Sine: 1, Wave.Saw: 2, Wave.Square: 3]
+    var last = Wave.Sine
+    for w, _ in gains { last = w }
+    if last != Wave.Square { return 1 }
+    fix lanes: #[i32; Lane] = new #[0; Lane]
+    var low: i8 = 0
+    for l, _ in lanes { if (l as i8) < low { low = l as i8 } }
+    if low != -2 { return 2 }
+    fix grid = new #[0; 3, 0]
+    var rows: u8 = 0
+    for _ in grid { rows += 1 }
+    if rows != 3 { return 3 }
+    fix calls: #[u8] = new #[0]
+    for _ in target(calls) { return 4 }
+    for _ in 0..<0 { return 5 }
+    if calls.[0] != 1 { return 6 }
+    return 0
+}
+```
+
+### flow-225 ループ変数の_を値として使わない
+- 主根拠：`[src.ident]`
+- 補助根拠：`[for.variable]`
+- 結果：コンパイルエラー `[src.ident]` 3:27
+
+```suz
+fn main() -> u8 {
+    var n = 0
+    for _ in 0..<3 { n += _ }
+    return n
+}
+```
+
+### flow-226 2変数形式の両方を_にしない
+- 主根拠：`[array.iteration]`
+- 補助根拠：`[for.variable]`
+- 結果：コンパイルエラー `[array.iteration]` 3:12
+
+1変数形式と同じ反復になるため、進行方向を保って`rev _ in a`と書く。
+
+```suz
+fn main() -> u8 {
+    fix a = .[1, 2]
+    rev _, _ in a { }
+    return 0
+}
+```
+
 ### flow-058 ループの外にcontinueを書く
 - 主根拠：`[loop.jump-context]`
 - 結果：コンパイルエラー `[loop.jump-context]` 2:5

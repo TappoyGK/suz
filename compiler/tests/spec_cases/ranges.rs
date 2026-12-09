@@ -558,3 +558,64 @@ fn main() -> u8 {
         assert_eq!((error.line, error.column), (line, column), "{id}: {error}");
     }
 }
+
+#[test]
+fn wildcard_loop_variables_keep_loop_rules() {
+    for (source, rule, line, column) in [
+        // 両方を`_`にすると1変数形式と同じ反復になる。
+        (
+            "fn main() -> u8 {\n    fix a = .[1]\n    for _, _ in a { }\n    return 0\n}",
+            "array.iteration",
+            3,
+            12,
+        ),
+        // 範囲・文字列・型名への2変数形式は、`_`でも拒否する。
+        (
+            "fn main() -> u8 {\n    for _, x in 0..<3 { }\n    return 0\n}",
+            "for.pair-target",
+            2,
+            17,
+        ),
+        (
+            "fn main() -> u8 {\n    for i, _ in \"ab\" { }\n    return 0\n}",
+            "for.pair-target",
+            2,
+            17,
+        ),
+        (
+            "enum Wave: u8 { Sine, Saw }\nfn main() -> u8 {\n    for _, w in Wave { }\n    return 0\n}",
+            "for.pair-target",
+            3,
+            17,
+        ),
+        // `var`の境界参照の禁止は、名前を書かなくても変わらない。
+        (
+            "fn main() -> u8 {\n    var end = 3\n    for _ in 0..<end { end = 0 }\n    return 0\n}",
+            "for.bound-reference",
+            3,
+            18,
+        ),
+        // 本体のクロージャも`_`をキャプチャーできない。
+        (
+            "fn main() -> u8 {\n    for _ in 0..<3 { fix f = fn [_]() -> u8 { return 0 } }\n    return 0\n}",
+            "closure.capture-list",
+            2,
+            34,
+        ),
+        // 本体で`_`に代入できない。
+        (
+            "fn main() -> u8 {\n    for _ in 0..<3 { _ = 1 }\n    return 0\n}",
+            "src.ident",
+            2,
+            22,
+        ),
+    ] {
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), rule, "{source}: {error}");
+        assert_eq!(
+            (error.line, error.column),
+            (line, column),
+            "{source}: {error}"
+        );
+    }
+}
