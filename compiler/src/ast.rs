@@ -286,6 +286,12 @@ pub(crate) enum Statement {
 
     Trusted(Vec<Statement>),
     Objection(Vec<Statement>),
+    /// `defer { ... }`・`errdefer { ... }`。`error` は `errdefer` を表す。
+    Defer {
+        error: bool,
+        location: Location,
+        body: Vec<Statement>,
+    },
     Log {
         level: LogLevel,
         body: Expression,

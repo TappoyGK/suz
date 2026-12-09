@@ -192,6 +192,11 @@ pub(crate) enum CheckedStatement {
     },
     Block(Vec<CheckedStatement>),
     Objection(Vec<CheckedStatement>),
+    /// 出口で実行する後始末。生成Cでは各出口へ展開する。
+    Defer {
+        error: bool,
+        body: Vec<CheckedStatement>,
+    },
     Binding {
         location: Location,
         mutable: bool,

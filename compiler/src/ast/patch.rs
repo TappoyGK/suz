@@ -61,7 +61,8 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
             Statement::Arena { body, .. }
             | Statement::Block(body)
             | Statement::Trusted(body)
-            | Statement::Objection(body) => {
+            | Statement::Objection(body)
+            | Statement::Defer { body, .. } => {
                 patch_statements(body, ranges);
             }
             Statement::Let {

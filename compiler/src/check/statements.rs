@@ -97,6 +97,7 @@ pub(super) fn check_statements(
         output: Vec::new(),
     };
     let saved_loop = context.bindings.loop_depth;
+    let cleanups = context.bindings.cleanups.len();
     context.bindings.loop_depth = loop_depth;
     let result = if context.bindings.invalid_constants.is_empty()
         && context.bindings.invalid_ranges.is_empty()
@@ -108,6 +109,11 @@ pub(super) fn check_statements(
         recovery::check(input, &mut context)
     };
     context.bindings.loop_depth = saved_loop;
+    if result.is_ok() {
+        // ブロックの終わりへ到達した場合は、このブロックのdeferを実行した後の状態にする。
+        super::cleanup::forget_writes(context.bindings, cleanups, false);
+    }
+    context.bindings.cleanups.truncate(cleanups);
     result?;
     Ok(context.output)
 }
@@ -153,7 +159,17 @@ fn check_statement_inner(
             super::arena::statement(statement, context)?
         }
         Statement::ArrayBulkWrite(bulk) => super::arrays::bulk::check(bulk, context)?,
+        Statement::Defer { .. } => super::cleanup::statement(statement, context)?,
         Statement::Recover(value) => {
+            if context.bindings.recovery.is_none() && context.bindings.in_cleanup {
+                return Err(value.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "defer.escape",
+                        "recover cannot leave a defer or errdefer body"
+                    ),
+                ));
+            }
             let Some(ty) = context.bindings.recovery.filter(|ty| *ty != Type::Void) else {
                 return Err(value.location.error(
                     ErrorKind::InvalidSource,
@@ -164,6 +180,7 @@ fn check_statement_inner(
                 ));
             };
             let value = super::expression::coerced(value, Some(ty), context.bindings)?;
+            super::cleanup::forget_writes(context.bindings, 0, false);
             context.output.push(CheckedStatement::Recover(value));
         }
         Statement::Ignore(ignore) => {
@@ -372,6 +389,20 @@ fn check_statement_inner(
             });
         }
         Statement::Break(location) | Statement::Continue(location) => {
+            if context.loop_depth == 0 && context.bindings.in_cleanup {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "defer.escape",
+                        "{} cannot leave a defer or errdefer body",
+                        if matches!(statement, Statement::Break(_)) {
+                            "break"
+                        } else {
+                            "continue"
+                        }
+                    ),
+                ));
+            }
             if context.loop_depth == 0 {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
@@ -381,6 +412,7 @@ fn check_statement_inner(
                     ),
                 ));
             }
+            super::cleanup::forget_writes(context.bindings, 0, false);
             if matches!(statement, Statement::Break(_))
                 && let Some(Some(top)) = context
                     .bindings

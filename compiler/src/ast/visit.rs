@@ -243,7 +243,8 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         Statement::Arena { body, .. }
         | Statement::Block(body)
         | Statement::Trusted(body)
-        | Statement::Objection(body) => visitor.scope(body, None)?,
+        | Statement::Objection(body)
+        | Statement::Defer { body, .. } => visitor.scope(body, None)?,
         Statement::Loop {
             condition, body, ..
         } => {

@@ -202,7 +202,9 @@ pub(super) fn emit(function: &CheckedFunction, context: &mut ExpressionContext) 
     } else {
         String::new()
     };
+    let saved_cleanups = super::cleanups::enter_function(&function.statements, context);
     statements::emit_block(&mut body, &function.statements, 1, &mut 0, context);
+    super::cleanups::leave_function(saved_cleanups, context);
     let mut c = format!("{} {{\n", declaration(function, context));
     for (id, &ty) in function.parameters.iter().enumerate() {
         // Suzでは未使用の引数を認めるため、Cコンパイラの警告を抑える。

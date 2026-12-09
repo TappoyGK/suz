@@ -257,6 +257,31 @@ impl Parser<'_, '_> {
                 let (body, _) = self.block()?;
                 Ok(Statement::Objection(body))
             }
+            Kind::Keyword(keyword @ ("defer" | "errdefer")) => {
+                let location = self.location();
+                if keyword == "errdefer" && self.in_value {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "defer.errdefer",
+                            "errdefer is forbidden inside value expressions"
+                        ),
+                    ));
+                }
+                self.cursor += 1;
+                if self.token().kind != Kind::Symbol("{") {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("defer.decl", "{keyword} requires a block"),
+                    ));
+                }
+                let (body, _) = self.block()?;
+                Ok(Statement::Defer {
+                    error: keyword == "errdefer",
+                    location,
+                    body,
+                })
+            }
             Kind::Keyword("arena") => {
                 let location = self.location();
                 self.cursor += 1;

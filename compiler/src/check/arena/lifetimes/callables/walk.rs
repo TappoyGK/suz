@@ -697,7 +697,8 @@ impl Walk<'_> {
                 }
                 CheckedStatement::Arena { body, .. }
                 | CheckedStatement::Block(body)
-                | CheckedStatement::Objection(body) => self.statements(body),
+                | CheckedStatement::Objection(body)
+                | CheckedStatement::Defer { body, .. } => self.statements(body),
                 CheckedStatement::If {
                     branches,
                     otherwise,

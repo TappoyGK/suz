@@ -344,7 +344,8 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
             Statement::Arena { body, .. }
             | Statement::Block(body)
             | Statement::Trusted(body)
-            | Statement::Objection(body) => validate_statements(body, in_value)?,
+            | Statement::Objection(body)
+            | Statement::Defer { body, .. } => validate_statements(body, in_value)?,
             _ => {}
         }
     }

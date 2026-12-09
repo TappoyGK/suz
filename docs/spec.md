@@ -195,6 +195,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 
 ```text
 fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
+defer errdefer
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len log panic fail ignore recover allow expr with
 true false nan inf
@@ -2311,7 +2312,7 @@ fn main() -> u8 {
 
 **[contract.expects]** `@expects` は、すべての呼び出し位置で静的に証明できなければコンパイルエラーとする。呼び出しの証明は、すべての実引数の評価に伴う条件の無効化を反映したうえで、保持済みの実引数値について判定する。契約式に書いた寸法名は、その寸法名を最初に束縛する仮引数（[array.dimension-equality]）の実引数の対応する次元の長さとして判定する。契約用の暗黙の実行時検査は生成しない。関数本体の入口では、`@expects` の条件が成立しているものとして記憶する（[facts.conditions]）。
 
-**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。
+**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。後始末（[defer.decl]）を登録した関数では、`return` 位置で実行する後始末を反映した状態で証明し、`return` は保持した戻り値を指す（[defer.proof]）。
 
 **[contract.ensures-propagate]** 直接呼び出しが成功したとき、束縛の有無によらず、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[facts.model]・[facts.conditions]）。`#` メソッド（[method.self-write]）では、`self` に依存する条件も、呼び出しによる受け手の条件の無効化の後に、呼び出し後の受け手について引き継ぐ。引き継いだ条件の記憶・無効化と項として扱える範囲は [facts.model]・[facts.conditions]・[facts.dimensions] に従う。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件は持ち越さない。`or 代替値` は [facts.join] に従い成功側と代替値側を合流し、結果全体に成功側だけの条件を与えない。
 
@@ -2335,6 +2336,33 @@ fn main() -> u8 {
 | 内部の計算量 | 実行時の処理なし（コンパイル時に静的に検証し、契約用の実行時検査コードを生成しない） |
 | 外部処理 | なし |
 | 利用者の制御 | 動的な値に対しては呼び出し前または `return` 前に明示的な `if` ガードを書くことで検査位置を制御できる |
+
+### 8.11 defer と errdefer
+
+**[defer.decl]** `defer { ... }`・`errdefer { ... }` は、書いたブロックを抜けるときに本体を実行する後始末を登録する文である。ブロックの形だけを書け、キーワードの後に `{` がなければコンパイルエラーとし、主位置はキーワードの次の字句とする。本体の名前は書いた位置の字句スコープで解決し、後続の宣言は参照できない。本体の式は登録時に評価せず、出口で評価する。値や実引数を登録時に保存しないため、閉じる対象を変えないためには `fix` で束縛する。値ブロック（[block.value]）にも `defer` を書け、その値ブロックの出口で実行する。末尾の `allow` には [allow.contains-block] を適用する。
+
+**[defer.order]** ブロックを抜けるときは、そのブロックで出口より前に登録した後始末のうち、退出の理由に対応するもの（[defer.exit]）を、登録の逆順に実行する。出口より後に書いた後始末は実行しない。入れ子のブロックを抜ける場合は、内側のブロックから順に実行する。ループ本体に登録した後始末は、各反復の末尾到達・`continue`・`break` で反復ごとに実行し、関数の終了まで溜めない。Suzには `goto` がないため、各出口で実行する後始末の列は、書いた位置だけで静的に決まる。
+
+**[defer.exit]** `defer` は、末尾到達・`return`・`or return`・`fail`・`or fail`・`break`・`continue`・`recover` による退出で実行する。`errdefer` は、関数を `fail` で抜ける場合（`fail 式`・`or fail`・`or error` の腕の `fail` を含む）だけ実行する。成功の退出と、`or return`・`recover` による回復の退出では実行しない。失敗した呼び出しをその場の `or`・`or error`・`or ignore` で処理して続行しても実行しない。抜け終えた内側のブロックの `errdefer` は、その後に外側で `fail` しても実行しない。`panic`（`or panic` と実行時の検査によるパニックを含む）では後始末を実行せずに終了する。後始末の実行中にパニックした場合も、残りの後始末を実行しない。
+
+**[defer.exit-value]** `return 式`・`fail 式`・`recover 式`・値ブロックの末尾の式は、先に値を評価して保持し、その後に抜けるブロックの後始末を実行する。保持するのは値そのもので、ポインタ・配列参照・参照を含む構造体の参照先を複製しない。参照先の内容は後始末で変わりうる。
+
+**[defer.errdefer]** `errdefer` は、エラー指定を持つ関数・クロージャ（[err.fn-return]）の本体にだけ書ける。失敗しない関数、値ブロック（[block.value]）、`defer`・`errdefer` の本体の中に書くとコンパイルエラーとし、主位置は `errdefer` とする。
+
+**[defer.escape]** 後始末の本体から本体の外へ抜ける制御移動はコンパイルエラーとし、主位置はその制御移動とする。対象は `return`・`fail`・`or return`・`or fail`、本体の外のループへの `break`・`continue`、本体の外の `or error` の腕を終える `recover` である。本体の中で開いたループへの `break`・`continue`、本体の中の `or error` の腕を終える `recover`、本体の中で完結する `or`・`or ignore`、本体の中の `defer`、クロージャ自身の `return` は書ける。値ブロックの中の本体には、さらに [expr.jump-prohibited] を適用する。本体の `trusted`・`allow` の範囲は、書いた位置の字句スコープに従う。
+
+**[defer.arena]** `arena` の中に登録した後始末は、その作業領域の回収より前に実行する。複数の作業領域を抜ける場合は、内側の後始末、内側の回収、外側の後始末の順とする。後始末は作業領域の回収の処理ではなく、ブロックの出口に置いた明示的な文である（[arena.soundness-premise]）。本体の確保・保存・返却には、書いた位置で [arena.store]・[arena.summary]・[arena.loop-allocation] を適用する。保持した戻り値でも参照先の寿命は延びず、抜ける作業領域の実体を返すことは引き続き [arena.store] で拒否する。Cの外部関数での登録と解除の責任分担は [ffi.keep] に従う。
+
+**[defer.proof]** 範囲保証（[array.bounds-proof]）・契約の証明（[contract.proof]）・算術と変換の範囲の判定では、後始末の本体を出口での実行として扱う（[facts.model]）。本体の検査には、登録した位置で成り立っていた条件のうち、`var` の局所変数と共有参照先に関するものを使わない。出口までの通常の文・先に実行する別の後始末・退出値の式・関数呼び出しで書き換わりうるためである。`fix` の束縛・仮引数・寸法名の条件と、本体の中で確かめた条件は使える。ブロックの末尾到達の後では、そのブロックで実行した後始末が書き換えうる変数と共有参照先の条件を忘れる。`break`・`continue`・`recover` の後では、その時点で登録済みのすべての後始末について同じく忘れる。`@ensures`（[contract.ensures]）は、`return` で実行する後始末を反映した状態で証明する。`return` は保持した戻り値を指し、後始末が書き換えうる参照の仮引数の参照先と共有参照先の条件は使わない。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1つの出口で実行する後始末の制御。各本体の評価は含めない |
+| 内部の計算量 | O(k)。kはその出口で実行する後始末と回収する作業領域の数。動的な登録領域・実行時の到達フラグ・追加の動的確保を使わない |
+| 外部処理 | なし |
+| 利用者の制御 | 後始末の数と書く位置で指定できる |
 
 ## 9. 作業領域とポインタ
 
@@ -2570,7 +2598,7 @@ fn main() -> u8 {
 
 **[arena.soundness-premise]** 寿命の検査は、次の前提に依る。
 
-- 作業領域の回収で、利用者のコードを動かさない（[arena.resources]）。デストラクタや終了処理を入れない。
+- 作業領域の回収で、利用者のコードを動かさない（[arena.resources]）。デストラクタや終了処理を入れない。`defer`・`errdefer` はブロックの出口に置く明示的な文で、作業領域の回収より前に実行し、回収の処理には含めない（[defer.arena]）。
 - 書き換えられる大域の保存先がない（トップレベルの`var`を持たない）。トップレベルの`fix`の初期値は、定数式か [const.initializer] の整数リテラルで、作業領域への参照と書き換えられる保存先を持たない。定数配列は静的なデータで、書き換えられない。
 - 寿命やnil許容性・権限の変位を認めない。ポインタと配列参照の暗黙の変換は最外側だけとする（[arena.ptr-conversion]・[array.readonly-conversion]）。型引数を持つ構造体も、型引数は不変（変位なし）とする。
 - 配列の境界検査はポインタの計算と読み書きより前に行う。配列要素への保存と返却も寿命の検査へ含める。
@@ -3417,7 +3445,7 @@ count = (count + 1) or return 1
 
 **[allow.block]** `allow [規則名: 理由] { ... }` は、ブロック内の文で出る、その規則の警告を抑える文である。ブロックは [block.statement] と同じくスコープを作る。
 
-**[allow.contains-block]** ブロックを含む文に末尾の `allow` を書くとコンパイルエラーである。対象は `if`・`while`・`loop`・`for`・`rev`・`match`・ブロック文と、式のどこかに `ifexpr`・`matchexpr`・`expr` を含む文である。式内の位置や丸括弧の有無は問わない。それらの文は [allow.block] で囲む。構造体リテラルの `{ }` はブロックではない。
+**[allow.contains-block]** ブロックを含む文に末尾の `allow` を書くとコンパイルエラーである。対象は `if`・`while`・`loop`・`for`・`rev`・`match`・`defer`・`errdefer`・ブロック文と、式のどこかに `ifexpr`・`matchexpr`・`expr` を含む文である。式内の位置や丸括弧の有無は問わない。それらの文は [allow.block] で囲む。構造体リテラルの `{ }` はブロックではない。
 
 **[allow.scope]** `allow` は、対象の文・ブロック内に字句上現れる箇所だけに効く。呼び出した関数の本体の警告は抑えない。
 
@@ -3605,7 +3633,8 @@ Statement        ::= ( VariableDeclaration | Assignment | TextAppend | ReturnSta
                    | WhileStatement | LoopStatement | ForStatement | RevStatement
                    | IfStatement | MatchStatement | Block | AllowStatement | PanicStatement | FailStatement
                    | RecoverStatement | IgnoreStatement | "trusted" Block | "arena" Block | LetStatement
-                   | "objection" OBJECTION_REASON Block
+                   | "objection" OBJECTION_REASON Block | DeferStatement
+DeferStatement   ::= ( "defer" | "errdefer" ) Block
 
 VariableDeclaration ::= ( "fix" | "var" ) IDENT TypeAnnotation?
                         "=" Expression
