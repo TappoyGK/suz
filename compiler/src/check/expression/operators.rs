@@ -61,13 +61,13 @@ pub(super) fn check(
             if bindings.has_operator_methods
                 && super::super::operator_methods::is_call(call, bindings)
             {
-                return Err(expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "operator.arith-boundary",
-                        "operator method calls cannot have an or handler"
-                    ),
-                ));
+                return super::super::operator_methods::handled_call(
+                    expr,
+                    call,
+                    fallback.as_ref().unwrap(),
+                    expected,
+                    bindings,
+                );
             }
             let mut checked = if super::super::exact::is_operator(operand)
                 && super::super::exact::integer(operand, bindings)

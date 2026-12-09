@@ -195,6 +195,33 @@ pub(in crate::check) fn operation(
         {
             return method(inner, scope, fallback.as_ref()).map(Some);
         }
+        // 失敗する演算子の要求に対するorは、その要求の呼び出しの失敗処理とする。
+        let required = match &inner.kind {
+            ExpressionKind::Binary {
+                operator,
+                left,
+                right,
+            } if crate::check::operator_methods::supported(*operator) => target(left, scope)
+                .and_then(|p| {
+                    find(
+                        p,
+                        operator.symbol(),
+                        std::slice::from_ref(right.as_ref()),
+                        scope,
+                    )
+                })
+                .map(|need| (need, left.as_ref(), std::slice::from_ref(right.as_ref()))),
+            _ => crate::check::operator_methods::unary(inner).and_then(|(op, operand)| {
+                target(operand, scope)
+                    .and_then(|p| find(p, op, &[], scope))
+                    .map(|need| (need, operand, &[] as &[Expression]))
+            }),
+        };
+        if let Some((need, receiver, arguments)) = required
+            && !need.errors.is_empty()
+        {
+            return invoke(need, receiver, arguments, inner, scope, fallback.as_ref()).map(Some);
+        }
         if symbolic_arithmetic(inner, scope) {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
@@ -509,6 +536,7 @@ pub(super) fn satisfy(
         .map_err(|_| error())?;
         let actual = resolved.concrete();
         if actual.resolve(signature.result) != result
+            || signature.errors != need.errors
             || signature.parameters[1..]
                 .iter()
                 .map(|t| actual.resolve(*t))
@@ -527,6 +555,10 @@ pub(super) fn satisfy(
             ));
         }
         return Ok(());
+    }
+    // 組み込みの演算は宣言されたエラーを返さないため、エラー指定のある要求を満たさない。
+    if !need.errors.is_empty() {
+        return Err(error());
     }
     let checked = expression::coerced(&expr, Some(result), &context).map_err(|cause| {
         let mut error = error();

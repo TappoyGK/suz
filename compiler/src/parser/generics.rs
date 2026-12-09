@@ -370,7 +370,10 @@ impl Parser<'_, '_> {
             } else {
                 result != Type::Void
             };
-            if !valid_arity || (!valid_result && result != Type::Unresolved) || !errors.is_empty() {
+            // 失敗する戻り値型は、演算子メソッドの定義と同じく比較・等値・not・lenには書けない。
+            let valid_errors = errors.is_empty()
+                || !matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "not" | "len");
+            if !valid_arity || (!valid_result && result != Type::Unresolved) || !valid_errors {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("generic.needs", "invalid operator requirement signature"),
