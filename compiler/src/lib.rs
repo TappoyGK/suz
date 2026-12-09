@@ -306,11 +306,12 @@ pub fn compile_in(
     base: Option<&std::path::Path>,
 ) -> Result<Compilation, Diagnostic> {
     let (checked, warnings) = analyze_in(bytes, options, base)?;
+    embed::assign_names(&checked.embeds);
     let embedded_files = checked
         .embeds
         .iter()
         .map(|file| EmbeddedFile {
-            path: file.name.clone(),
+            path: file.name().to_owned(),
             source: file.source.clone(),
             file: file.clone(),
         })

@@ -182,7 +182,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             ref constant,
         } => {
             if let Some(text) = constant {
-                return super::text::constant(text, context);
+                return super::text::shared_constant(text, context);
             }
             context.uses_text = true;
             let id = context.temporaries.len();
@@ -238,7 +238,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             ref constant,
         } => match constant {
             Some(text) if expr.ty == crate::ast::Type::Text => super::text::static_view(text),
-            Some(text) => super::text::constant(text, context),
+            Some(text) => super::text::shared_constant(text, context),
             None => super::text::template(parts, location, context),
         },
         Value::With {

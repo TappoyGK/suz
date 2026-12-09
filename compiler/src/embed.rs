@@ -37,8 +37,10 @@ pub(crate) struct File {
     /// シンボリックリンクを解決する前の、読み取ったファイルのパス。
     pub source: PathBuf,
     pub contents: Contents,
-    /// 出力ディレクトリから見たデータファイルのパス（[runtime.embed]）。
-    pub name: String,
+    /// 出力ディレクトリから見たデータファイルのパス（[runtime.embed]）。出力を作るときだけ決める。
+    name: std::cell::OnceCell<String>,
+    /// `symbol` への変換・テンプレートで共有する内容。最初に使うときに1回だけ作る。
+    shared: std::cell::OnceCell<Rc<str>>,
 }
 
 impl File {
@@ -55,6 +57,19 @@ impl File {
             Contents::Text { text, .. } => Some(text),
             Contents::Bytes(_) => None,
         }
+    }
+
+    /// データファイルのパス。[`assign_names`] で決めた後に使う。
+    pub(crate) fn name(&self) -> &str {
+        self.name
+            .get()
+            .expect("data file names are assigned before output")
+    }
+
+    /// 内容がUTF-8として正しい場合の、共有できる `text`。
+    pub(crate) fn shared_text(&self) -> Option<Rc<str>> {
+        let text = self.text()?;
+        Some(self.shared.get_or_init(|| text.into()).clone())
     }
 
     /// 内容がUTF-8として正しい場合の文字数。
@@ -95,6 +110,26 @@ fn failure(location: Location, rule: &'static str, message: String) -> Diagnosti
             text: message,
         },
     )
+}
+
+/// 出力を作るときに、データファイルの名前を1回だけ決める。ハッシュと長さが同じで内容の違う
+/// ファイルは、後に読んだほうへ通し番号を付けて区別する（[runtime.embed]）。
+pub(crate) fn assign_names(files: &[Rc<File>]) {
+    let mut names: BTreeMap<String, &Rc<File>> = BTreeMap::new();
+    for file in files {
+        if file.name.get().is_some() {
+            continue;
+        }
+        let mut name = data_name(file.bytes());
+        if names
+            .get(&name)
+            .is_some_and(|other| other.bytes() != file.bytes())
+        {
+            name = format!("{}-{}.bin", name.trim_end_matches(".bin"), file.id);
+        }
+        names.entry(name.clone()).or_insert(file);
+        let _ = file.name.set(name);
+    }
 }
 
 /// 1回のコンパイルで読んだディレクトリの項目名。同じディレクトリを走査し直さない。
@@ -140,7 +175,6 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
     let mut embeds = Embeds::default();
     let mut identities: BTreeMap<(u64, u64), Rc<File>> = BTreeMap::new();
     let mut directories = Directories::new();
-    let mut names: BTreeMap<String, Rc<File>> = BTreeMap::new();
     for item in uses {
         if let Some(file) = embeds.paths.get(&item.path) {
             check_text(item, file)?;
@@ -184,14 +218,6 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
                 .map_err(file_error)?
                 .ok_or_else(too_large)?;
             let id = embeds.files.len();
-            let mut name = data_name(&bytes);
-            // ハッシュと長さが同じで内容の違うファイルは、番号を付けて区別する。
-            if names
-                .get(&name)
-                .is_some_and(|other| other.bytes() != bytes.as_slice())
-            {
-                name = format!("{}-{id}.bin", name.trim_end_matches(".bin"));
-            }
             let contents = match String::from_utf8(bytes) {
                 Ok(text) => {
                     let chars = text.chars().count() as u64;
@@ -203,9 +229,9 @@ pub(crate) fn resolve(uses: &[Use], root: Option<&Path>, limit: u64) -> Result<E
                 id,
                 source: target.clone(),
                 contents,
-                name: name.clone(),
+                name: std::cell::OnceCell::new(),
+                shared: std::cell::OnceCell::new(),
             });
-            names.entry(name).or_insert_with(|| file.clone());
             embeds.files.push(file.clone());
             identities.insert(identity, file.clone());
             file

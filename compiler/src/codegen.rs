@@ -56,7 +56,7 @@ struct ExpressionContext {
     log_ignore: bool,
     arena_report: Option<crate::ArenaReportOptions>,
     function_result: Option<crate::ast::Type>,
-    text_literals: std::collections::BTreeMap<String, usize>,
+    text_literals: std::collections::BTreeMap<crate::check::ir::SharedText, usize>,
     uses_text: bool,
     structs: Vec<crate::ast::StructDeclaration>,
     external_ids: std::ops::Range<usize>,
@@ -121,6 +121,7 @@ pub(crate) fn generate(
     log_ignore: bool,
     arena_report: Option<crate::ArenaReportOptions>,
 ) -> String {
+    crate::embed::assign_names(&program.embeds);
     let mut c = String::from(
         r#"#include <limits.h>
 #include <stdint.h>
@@ -166,7 +167,7 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
     // 独立した宣言・式が必要とするsymbol定数は維持する。
     // ログだけが使う定数と表示用の名前は、生成対象の文でだけ登録する。
     for value in &program.constant_texts {
-        text::constant(value, &mut context);
+        text::shared_constant(value, &mut context);
     }
     // 未使用のC固有整数型の定数も、宣言の初期値の範囲を生成Cで検査する。
     for constant in &program.c_integer_constants {

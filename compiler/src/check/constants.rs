@@ -164,8 +164,25 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
             Value::Text { .. } | Value::Embed { .. } => expr.value.clone(),
             Value::Template {
                 constant: Some(text),
+                parts,
                 ..
-            } => Value::Text { text: text.clone() },
+            } => {
+                // 埋め込みだけのテンプレートは、内容を複製せず埋め込みの値として評価する。
+                let mut values = parts.iter().filter(
+                    |part| !matches!(part, crate::ast::TemplatePart::Text(text) if text.is_empty()),
+                );
+                if let (Some(crate::ast::TemplatePart::Value(value)), None) =
+                    (values.next(), values.next())
+                    && let Some(evaluated) = evaluate(value).ok().flatten()
+                    && let Value::Embed { text: true, .. } = evaluated.value
+                {
+                    evaluated.value
+                } else {
+                    Value::Text {
+                        text: text.to_string(),
+                    }
+                }
+            }
             _ => return None,
         },
         Type::Struct(_) => {
