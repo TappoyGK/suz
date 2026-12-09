@@ -283,7 +283,7 @@ pub(super) fn argument(
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     let Type::Function(id) = required else {
-        return expression::coerced(expr, Some(required), scope);
+        return expression::call_argument(expr, required, scope);
     };
     if let ExpressionKind::Closure(closure) = &expr.kind {
         return super::closures::check(closure, id, scope);

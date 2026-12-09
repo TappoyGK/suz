@@ -149,6 +149,40 @@ pub(super) fn template(
     })
 }
 
+/// textを要求する直接の実引数では、実行時テンプレートだけを組み立てる。
+/// 検査済みの断片を再利用し、埋め込みの検査・副作用の記録を重複させない。
+pub(super) fn argument(
+    parts: &[TemplatePart<Expression>],
+    location: Location,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let value = template(parts, location, false, true, scope)?;
+    if matches!(
+        &value.value,
+        Value::Template {
+            constant: Some(_),
+            ..
+        }
+    ) {
+        return Ok(value);
+    }
+    if scope.arena_depth == 0 {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!("text.buffer", "textbuf requires a current arena"),
+        ));
+    }
+    Ok(CheckedExpression {
+        proof: 0,
+        ty: Type::Text,
+        value: Value::TextBuffer {
+            capacity: None,
+            value: Box::new(value),
+            location,
+        },
+    })
+}
+
 // 直接のテンプレートだけは、実行時の埋め込みを現在の作業領域へ構築できる。
 // 既存のtextはその参照範囲をコピーする。容量の評価順はIRにも残す。
 pub(super) fn buffer(
