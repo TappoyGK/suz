@@ -774,3 +774,199 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### generic-027 表示可能性を要求した型引数を埋め込む
+- 主根拠：`[generic.needs-shape]`
+- 補助根拠：`[symbol.interpolation]`・`[symbol.value-format]`・`[generic.operations]`
+- 結果：正常終了
+
+`@needs T: ${}` を持つ型引数の値は、そのまま埋め込めるほか、`Box[T]`や`Box[Box[T]]`のフィールドとしても埋め込める。同じ要求を持つ別の汎用関数へ渡せる。最上位の`T = text`は引用符を付けず、フィールドの中では入れ子の表示にする。
+
+```suz
+struct Box[T] { value: T }
+@needs T: ${}
+fn show[T](x: T) -> void {
+    fix b = Box[T] { value: x }
+    fix bb = Box[Box[T]] { value: b }
+    log info "${x} ${b} ${bb}"
+}
+@needs T: ${}
+fn pass[T](x: T) -> void { show(x) }
+fn main() -> u8 {
+    show[text]("hi")
+    pass[i32](7)
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info generic-027.suz:6: hi Box[text] { value: "hi" } Box[Box[text]] { value: Box[text] { value: "hi" } }
+info generic-027.suz:6: 7 Box[i32] { value: 7 } Box[Box[i32]] { value: Box[i32] { value: 7 } }
+```
+
+### generic-028 要求一覧で表示可能性を要求し配列を埋め込む
+- 主根拠：`[generic.needs-shape]`
+- 補助根拠：`[generic.needs-group]`・`[symbol.interpolation]`
+- 結果：正常終了
+
+要求一覧にも`T: ${}`を書ける。`.[T]`・`nil`許容の`#[T]?`も埋め込める。
+
+```suz
+needs Show[T] {
+    T: ${}
+}
+@needs Show[T]
+fn show[T](xs: .[T], ys: #[T]?) -> void { log info "${xs} ${ys}" }
+fn main() -> u8 {
+    arena {
+        fix xs: .[text] = new .["p", "q"]
+        fix ys: #[text]? = nil
+        show(xs, ys)
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info generic-028.suz:5: .["p", "q"] nil
+```
+
+### generic-029 表示可能性の要求なしに型引数を埋め込まない
+- 主根拠：`[generic.operations]`
+- 補助根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[generic.operations]` 2:21
+
+呼び出していない関数でも、定義の時点で検査する。
+
+```suz
+fn show[T](x: T) -> void {
+    log info "x = ${x}"
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-030 表示可能性の要求があっても循環する構造体は埋め込めない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[generic.needs-shape]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 3:46
+
+構造体の宣言そのものは有効で、埋め込みだけを拒否する。
+
+```suz
+struct Node[T] { value: T, kids: #[Node[T]]? }
+@needs T: ${}
+fn show[T](n: Node[T]) -> void { log info "${n}" }
+fn main() -> u8 {
+    fix n = Node[i32] { value: 1, kids: nil }
+    return 0
+}
+```
+
+### generic-031 表示できないフィールドを持つ汎用構造体は埋め込めない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[generic.needs-shape]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 4:46
+
+```suz
+fnshape Act() -> void
+struct Task[T] { value: T, run: static fn Act }
+@needs T: ${}
+fn show[T](t: Task[T]) -> void { log info "${t}" }
+fn main() -> u8 { return 0 }
+```
+
+### generic-032 表示可能性の要求はlenを認めない
+- 主根拠：`[generic.operations]`
+- 結果：コンパイルエラー `[generic.operations]` 2:36
+
+```suz
+@needs T: ${}
+fn size[T](x: T) -> len_t { return len x }
+fn main() -> u8 { return 0 }
+```
+
+### generic-033 表示できない型で表示可能性の要求を具体化しない
+- 主根拠：`[generic.needs-check]`
+- 補助根拠：`[generic.needs-shape]`・`[symbol.interpolation]`
+- 結果：コンパイルエラー `[generic.needs-check]` 7:5
+
+```suz
+fnshape Act() -> void
+struct Hook { run: static fn Act }
+@needs T: ${}
+fn show[T](x: T) -> void { log info "${x}" }
+fn nop() -> void {}
+fn main() -> u8 {
+    show(Hook { run: fn nop })
+    return 0
+}
+```
+
+### generic-034 呼び出さない関数値の作成でも表示可能性を検査する
+- 主根拠：`[generic.needs-check]`
+- 補助根拠：`[generic.function-value]`
+- 結果：コンパイルエラー `[generic.needs-check]` 5:13
+
+本体で埋め込みを使わない要求も検査する。
+
+```suz
+fnshape Act() -> void
+@needs T: ${}
+fn keep[T](x: T) -> void {}
+fn main() -> u8 {
+    fix f = fn keep[static fn Act]
+    return 0
+}
+```
+
+### generic-035 表示可能性を要求する構造体を表示できない型で具体化しない
+- 主根拠：`[generic.needs-check]`
+- 補助根拠：`[generic.needs-owner]`
+- 結果：コンパイルエラー `[generic.needs-check]` 6:13
+
+```suz
+fnshape Act() -> void
+@needs T: ${}
+struct Shown[T] { value: T }
+fn nop() -> void {}
+fn main() -> u8 {
+    fix s = Shown[static fn Act] { value: fn nop }
+    return 0
+}
+```
+
+### generic-036 メソッド固有の表示可能性の要求はそのメソッドの呼び出しで検査する
+- 主根拠：`[generic.needs-owner]`
+- 補助根拠：`[generic.needs-check]`
+- 結果：コンパイルエラー `[generic.needs-check]` 10:7
+
+`get`だけを使う間は、`show`の要求を検査しない。
+
+```suz
+fnshape Act() -> void
+struct Holder[T] { value: T }
+@needs T: ${}
+fn Holder[T].show() -> void { log info "${self.value}" }
+fn Holder[T].get() -> T { return self.value }
+fn nop() -> void {}
+fn main() -> u8 {
+    fix h = Holder[static fn Act] { value: fn nop }
+    fix f = h.get()
+    h.show()
+    return 0
+}
+```
+
+### generic-037 表示可能性の要求に結果型を書かない
+- 主根拠：`[generic.needs-shape]`
+- 結果：コンパイルエラー `[generic.needs]` 1:15
+
+```suz
+@needs T: ${} -> text
+fn show[T](x: T) -> void { log info "${x}" }
+fn main() -> u8 { return 0 }
+```

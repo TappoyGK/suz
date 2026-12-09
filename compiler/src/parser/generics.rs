@@ -295,6 +295,28 @@ impl Parser<'_, '_> {
         }
         self.cursor += 1;
         self.expect(FixedToken::Symbol(":"))?;
+        // `${}` は表示可能性の要求で、引数・結果型・エラー指定を書かない。
+        if self.token().kind == Kind::Symbol("${}") {
+            self.cursor += 1;
+            if self.cursor != end {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "generic.needs",
+                        "a display requirement takes no parameters, result type or error specification"
+                    ),
+                ));
+            }
+            return Ok(parameter.map(|parameter| Need {
+                definition: location,
+                parameter,
+                operation: RequiredOperation::Display,
+                parameters: Vec::new(),
+                result: Type::Void,
+                errors: Vec::new(),
+                location,
+            }));
+        }
         let operation = match self.token().kind {
             Kind::Symbol("." | "#") => {
                 let mutable = self.token().kind == Kind::Symbol("#");

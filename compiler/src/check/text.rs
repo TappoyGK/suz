@@ -29,7 +29,6 @@ pub(super) fn parts(
                         Type::StaticFunction(_)
                             | Type::Function(_)
                             | Type::Void
-                            | Type::Parameter(_)
                             | Type::Pointer { .. }
                             | Type::CPointer
                             | Type::CInteger(_)
@@ -43,7 +42,10 @@ pub(super) fn parts(
                         ));
                     }
                     // 配列・構造体は、要素・フィールドまで表示できる型だけを埋め込める。
-                    if matches!(result.ty, Type::Struct(_) | Type::ArrayRef { .. }) {
+                    if matches!(
+                        result.ty,
+                        Type::Struct(_) | Type::ArrayRef { .. } | Type::Parameter(_)
+                    ) {
                         super::display::check(result.ty, value.location, bindings)?;
                     }
                     TemplatePart::Value(result)
