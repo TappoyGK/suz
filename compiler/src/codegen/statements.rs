@@ -213,7 +213,7 @@ fn emit_statement(
                 return;
             }
             for text in constant_texts {
-                super::text::constant(text, context);
+                super::text::shared_constant(text, context);
             }
             let id = *next_assignment;
             *next_assignment += 1;

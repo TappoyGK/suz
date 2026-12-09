@@ -420,13 +420,13 @@ fn integer_constant(
     let checked = expression::expression(expected, None, context.bindings)?;
     if !checked.ty.is_integer() {
         return Err(const_error(
-            expected.location,
+            expected.start_location(),
             "a value in a binary pattern must be an integer constant or an ASCII string",
         ));
     }
     super::constants::constant_integer(&checked)?.ok_or_else(|| {
         const_error(
-            expected.location,
+            expected.start_location(),
             "a value in a binary pattern must be a constant expression",
         )
     })
@@ -448,7 +448,7 @@ fn expect_integer(
         } => (count * 8, *signed),
         _ => {
             return Err(const_error(
-                expected.location,
+                expected.start_location(),
                 "only integer formats can match a constant",
             ));
         }
@@ -460,7 +460,7 @@ fn expect_integer(
     };
     if value < lo || value > hi {
         return Err(const_error(
-            expected.location,
+            expected.start_location(),
             &format!("the constant {value} does not fit in {width} bits"),
         ));
     }
@@ -499,13 +499,13 @@ fn constant_bytes(
         for part in parts {
             let TemplatePart::Text(text) = part else {
                 return Err(const_error(
-                    expected.location,
+                    expected.start_location(),
                     "a string in a binary pattern cannot have interpolations",
                 ));
             };
             if !text.is_ascii() {
                 return Err(const_error(
-                    expected.location,
+                    expected.start_location(),
                     "a string in a binary pattern must be ASCII",
                 ));
             }
@@ -519,7 +519,7 @@ fn constant_bytes(
     let value = integer_constant(expected, context)?;
     if !(0..=255).contains(&value) {
         return Err(const_error(
-            expected.location,
+            expected.start_location(),
             &format!("the byte {value} is not in 0 to 255; add a format such as u16be"),
         ));
     }

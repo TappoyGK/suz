@@ -15,7 +15,7 @@ pub(super) fn declarations(c: &mut String, files: &[Rc<File>]) {
         writeln!(
             c,
             "[[maybe_unused]] static unsigned char const suz_embed_{id}[] = {{\n#embed \"{}\" suffix(,)\n0 }};",
-            file.name
+            file.name()
         )
         .unwrap();
         writeln!(
@@ -40,8 +40,8 @@ pub(super) fn expression(
         let chars = file.chars().expect("embedded text is valid UTF-8");
         if ty != Type::Text {
             // symbolへの変換は、内容を記号表へ登録する。
-            let text = file.text().expect("embedded text is valid UTF-8");
-            return super::text::constant(text, context);
+            let text = file.shared_text().expect("embedded text is valid UTF-8");
+            return super::text::shared_constant(&crate::check::ir::SharedText(text), context);
         }
         context.uses_text = true;
         return format!(

@@ -43,7 +43,7 @@ pub(crate) struct CheckedProgram {
     /// 定数として決まる比較の位置と結果。
     pub comparison_warnings: Vec<(Location, bool)>,
     /// 実行開始時に登録する文字列定数。
-    pub constant_texts: std::collections::BTreeSet<String>,
+    pub constant_texts: std::collections::BTreeSet<SharedText>,
     /// C固有整数型のトップレベルfixの初期値（整数リテラル）。
     pub c_integer_constants: Vec<CheckedExpression>,
     /// 生成Cへ `#embed` で読み込むファイル。
@@ -156,7 +156,7 @@ pub(crate) enum CheckedStatement {
         level: crate::ast::LogLevel,
         parts: Vec<crate::ast::TemplatePart<CheckedExpression>>,
         location: Location,
-        constant_texts: std::collections::BTreeSet<String>,
+        constant_texts: std::collections::BTreeSet<SharedText>,
     },
     Expression(CheckedExpression),
     Match {
@@ -424,6 +424,51 @@ pub(crate) enum BinaryRead {
     Slice(Box<CheckedExpression>),
     Rest,
 }
+/// 定数の `text`・`symbol` の内容。複製せずに共有し、同じ実体どうしは内容をたどらずに等しいとする。
+#[derive(Clone, Debug)]
+pub(crate) struct SharedText(pub std::rc::Rc<str>);
+
+impl SharedText {
+    fn order(&self, other: &Self) -> std::cmp::Ordering {
+        if std::rc::Rc::ptr_eq(&self.0, &other.0) {
+            return std::cmp::Ordering::Equal;
+        }
+        self.0.cmp(&other.0)
+    }
+}
+impl PartialEq for SharedText {
+    fn eq(&self, other: &Self) -> bool {
+        self.order(other).is_eq()
+    }
+}
+impl Eq for SharedText {}
+impl PartialOrd for SharedText {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for SharedText {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order(other)
+    }
+}
+impl std::ops::Deref for SharedText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl From<String> for SharedText {
+    fn from(text: String) -> Self {
+        Self(text.into())
+    }
+}
+impl From<&str> for SharedText {
+    fn from(text: &str) -> Self {
+        Self(text.into())
+    }
+}
+
 /// 呼び出しの失敗処理。脱出するものはC生成前に文へ持ち上げる。
 #[derive(Clone)]
 pub(crate) enum CallHandler {
@@ -599,7 +644,7 @@ pub(crate) enum Value {
     Exact(Box<super::exact::Exact>),
     TextView(Box<CheckedExpression>),
     Intern {
-        constant: Option<String>,
+        constant: Option<SharedText>,
         operand: Box<CheckedExpression>,
         location: Location,
     },
@@ -625,7 +670,7 @@ pub(crate) enum Value {
     Template {
         parts: Vec<crate::ast::TemplatePart<CheckedExpression>>,
         location: Location,
-        constant: Option<String>,
+        constant: Option<SharedText>,
     },
     Struct {
         fields: Vec<(usize, CheckedExpression)>,
@@ -905,9 +950,27 @@ impl Value {
     pub fn constant_text(&self) -> Option<std::borrow::Cow<'_, str>> {
         match self {
             Self::Text { text } => Some(std::borrow::Cow::Borrowed(text)),
+            Self::Template {
+                constant: Some(text),
+                ..
+            } => Some(std::borrow::Cow::Borrowed(text)),
             Self::Embed {
                 file, text: true, ..
             } => file.text().map(std::borrow::Cow::Borrowed),
+            _ => None,
+        }
+    }
+    /// 定数の `text`・`symbol` の内容を、共有できる形で返す。埋め込みはファイルごとに1回だけ複製する。
+    pub fn shared_text(&self) -> Option<SharedText> {
+        match self {
+            Self::Text { text } => Some(SharedText::from(text.as_str())),
+            Self::Template {
+                constant: Some(text),
+                ..
+            } => Some(text.clone()),
+            Self::Embed {
+                file, text: true, ..
+            } => file.shared_text().map(SharedText),
             _ => None,
         }
     }
