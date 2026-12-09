@@ -1401,3 +1401,31 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### flow-259 逆順の反復でもループ変数を_と書ける
+- 主根拠：`[for.variable]`
+- 補助根拠：`[array.iteration]`・`[for.type-name]`・`[char.for]`
+- 結果：正常終了 12
+
+`rev _, v in a` は末尾から順に値を読む。`rev _ in a`・`rev _ in "あAい"`・`rev _ in Col` は、名前を書いた場合と同じ回数（3回・3回・4回）だけ反復し、対象式は1回だけ評価する。
+
+```suz
+range Col: i8 = 0..<4
+fn pick(count: #[u8]) -> .[i32] {
+    count#[0] += 1
+    return .[4, 5]
+}
+fn main() -> u8 {
+    fix a = .[1, 2, 3]
+    var n = 0
+    rev _, v in a { n = n * 10 + v }
+    var c = 0
+    rev _ in a { c += 1 }
+    rev _ in "あAい" { c += 1 }
+    rev _ in Col { c += 1 }
+    fix count = new #[0 as u8; 1]
+    rev _ in pick(count) { c += 1 }
+    if n != 321 || count.[0] != 1 { return 1 }
+    return c as| u8
+}
+```
