@@ -858,3 +858,130 @@ fn main() -> u8 {
 ```text
 info text-087.suz:3: v=.[1]
 ```
+
+### text-088 panicに構造体と配列を埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[panic.stmt]`・`[symbol.value-format]`
+- 結果：正常終了 101
+
+```suz
+struct Pt { x: i32 }
+fn main() -> u8 {
+    fix p = Pt { x: 4 }
+    fix a: .[i32] = .[1, 2]
+    panic "p=${p} a=${a}"
+}
+```
+
+**標準エラー：**
+
+```text
+panic text-088.suz:5:5: p=Pt { x: 4 } a=.[1, 2]
+```
+
+### text-089 or panicに構造体と配列を埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[err.or-panic]`・`[symbol.value-format]`
+- 結果：正常終了 101
+
+```suz
+struct Pt { x: i32 }
+error Fault { Bad }
+fn risky() -> i32 or Fault { fail Fault.Bad }
+fn main() -> u8 {
+    fix p = Pt { x: 5 }
+    fix a: .[i32] = .[1, 2]
+    fix v = risky() or panic "p=${p} a=${a}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+panic text-089.suz:7:24: p=Pt { x: 5 } a=.[1, 2]
+```
+
+### text-090 入れ子のtextのNULと制御文字をエスケープする
+- 主根拠：`[symbol.value-format]`
+- 結果：正常終了
+
+```suz
+struct Note { body: text }
+fn main() -> u8 {
+    fix n = Note { body: "a\0b\u{1}" }
+    log info "${n}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-090.suz:4: Note { body: "a\0b\u{1}" }
+```
+
+### text-091 関数値のフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 6:17
+
+関連診断は表示できないフィールドの宣言を示す。
+
+```suz
+fnshape Act() -> void
+struct Hook { run: static fn Act }
+fn idle() -> void {}
+fn main() -> u8 {
+    fix hook = Hook { run: fn idle }
+    log info "${hook}"
+    return 0
+}
+```
+
+### text-092 C固有型のフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[ffi.c-integer]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 4:17
+
+```suz
+struct Holder { n: _int }
+fn main() -> u8 {
+    fix h = Holder { n: 1 }
+    log info "${h}"
+    return 0
+}
+```
+
+### text-093 *const voidのフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 2:42
+
+値を作らなくても、埋め込みの式の型で拒否する。
+
+```suz
+struct Holder { p: *const void }
+fn show(h: Holder) -> void { log info "${h}" }
+fn main() -> u8 { return 0 }
+```
+
+### text-094 トップレベルの定数配列をtextbufに埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[text.buffer]`・`[symbol.value-format]`
+- 結果：正常終了
+
+v0.3.11 の array-022 では拒否していた入力である。
+
+```suz
+fix VALUES: .[i32] = .[1, 2]
+fn main() -> u8 {
+    fix message = textbuf "v=${VALUES}"
+    log info "${message}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-094.suz:4: v=.[1, 2]
+```

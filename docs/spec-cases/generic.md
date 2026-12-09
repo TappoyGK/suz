@@ -970,3 +970,16 @@ fn main() -> u8 {
 fn show[T](x: T) -> void { log info "${x}" }
 fn main() -> u8 { return 0 }
 ```
+
+### generic-038 要求のない型引数をフィールドに含む構造体を埋め込まない
+- 主根拠：`[generic.operations]`
+- 補助根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[generic.operations]` 2:45
+
+`Box[T]` の値の表示には `T` の表示が要る。関連診断は、表示できないフィールドと型引数の宣言を示す。
+
+```suz
+struct Box[T] { value: T }
+fn show[T](b: Box[T]) -> void { log info "${b}" }
+fn main() -> u8 { return 0 }
+```
