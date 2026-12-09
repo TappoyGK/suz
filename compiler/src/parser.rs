@@ -14,6 +14,8 @@ mod diagnostic_help;
 mod enums;
 mod errors;
 mod expressions;
+#[cfg(test)]
+pub(crate) use expressions::decimal_digits;
 mod ffi;
 mod function_types;
 mod functions;

@@ -441,7 +441,7 @@ impl Parser<'_, '_> {
             Kind::Integer(text) => {
                 self.cursor += 1;
                 ExpressionKind::Integer {
-                    digits: text.replace('_', ""),
+                    digits: decimal_digits(text),
                     negative: false,
                 }
             }
@@ -661,7 +661,7 @@ impl Parser<'_, '_> {
                 self.check_height(1, self.limit_location.unwrap_or(self.location()))?;
                 let kind = match self.token().kind {
                     Kind::Integer(text) => ExpressionKind::Integer {
-                        digits: text.replace('_', ""),
+                        digits: decimal_digits(text),
                         negative: true,
                     },
                     Kind::Float(text) | Kind::Keyword(text @ ("nan" | "inf")) => {
@@ -1027,4 +1027,48 @@ impl Parser<'_, '_> {
         };
         self.primary_node(kind, location)
     }
+}
+
+/// 整数の綴りを10進の数字列にする。基数は綴りだけを変え、以後の規則は同じ値の10進表記と同じに扱う。
+pub(crate) fn decimal_digits(text: &str) -> String {
+    let radix = match text.as_bytes() {
+        [b'0', b'b', ..] => 2,
+        [b'0', b'o', ..] => 8,
+        [b'0', b'x', ..] => 16,
+        _ => return text.replace('_', ""),
+    };
+    let digits: Vec<u32> = text[2..]
+        .chars()
+        .filter(|c| *c != '_')
+        .map(|c| c.to_digit(radix).expect("validated by the lexer"))
+        .skip_while(|d| *d == 0)
+        .collect();
+    // どの型の範囲も超える大きさでは、値を求めず同じく範囲外になる数字列を返す。
+    // 2048ビットを超える値は、f64の最大値も超える。
+    let bits = digits.len() as u64 * u64::from(radix.trailing_zeros());
+    if bits > 2048 + 4 {
+        return format!("1{}", "0".repeat(700));
+    }
+    // 10の9乗を基数とする桁の列へ、上位の数字から積み上げる。
+    let mut limbs: Vec<u64> = Vec::new();
+    for digit in digits {
+        let mut carry = u64::from(digit);
+        for limb in &mut limbs {
+            let value = *limb * u64::from(radix) + carry;
+            *limb = value % 1_000_000_000;
+            carry = value / 1_000_000_000;
+        }
+        while carry > 0 {
+            limbs.push(carry % 1_000_000_000);
+            carry /= 1_000_000_000;
+        }
+    }
+    let Some((last, rest)) = limbs.split_last() else {
+        return "0".into();
+    };
+    let mut result = last.to_string();
+    for limb in rest.iter().rev() {
+        result.push_str(&format!("{limb:09}"));
+    }
+    result
 }

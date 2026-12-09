@@ -695,3 +695,364 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### lex-048 2進・8進・16進の整数リテラルを10進と同じ値で扱う
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[lit.type]`
+- 結果：正常終了
+
+基数は綴りだけを変える。先頭のゼロと区切りを書け、16進の数字は大文字と小文字のどちらでもよい。16進の `e` は数字であり、`0x1e2` は482である。
+
+```suz
+fix MASK: u32 = 0b1111_0000
+fix MODE: u32 = 0o755
+fix POLY: u32 = 0xEDB8_8320
+
+fn main() -> u8 {
+    if MASK != 240 || MODE != 493 || POLY != 3_988_292_384 {
+        return 1
+    }
+    if 0x00FF != 255 || 0xff != 0xFF || 0b0000_0001 != 1 || 0o00 != 0 {
+        return 2
+    }
+    if 0x1e2 != 482 {
+        return 3
+    }
+    return 0
+}
+```
+
+### lex-049 演算子と範囲演算子の前で数値を分ける
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[for.range]`
+- 結果：正常終了 140
+
+演算子の記号は識別子を構成しないため、数値の直後に続いてもトークンを分ける。`0x0..<0x10` は2つの整数と範囲演算子である。
+
+```suz
+fn main() -> u8 {
+    var sum = 0x10-1
+    sum += 0b1<<2
+    for i in 0x0..<0x10 {
+        sum += i
+    }
+    for i in 0x0..=0x1 {
+        sum += i
+    }
+    return sum as u8 or 0
+}
+```
+
+### lex-050 型の境界を2進・8進・16進でも10進と同じに判定する
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[lit.negative]`・`[lit.integer-as-float]`
+- 結果：正常終了
+
+単項の `-` を付けた16進のリテラルは、符号を含めた値で判定する。ビット列として再解釈しない。
+
+```suz
+fn main() -> u8 {
+    fix small: i8 = -0x80
+    fix top: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    fix bottom: i64 = -0x8000_0000_0000_0000
+    fix exact: f32 = 0x100_0000
+    log info "${small} ${top} ${bottom} ${exact}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info lex-050.suz:6: -128 18446744073709551615 -9223372036854775808 16777216.0
+```
+
+### lex-051 16進の値を型の範囲で判定する
+- 主根拠：`[lit.range]`
+- 補助根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.range]` 2:21
+
+`0x80` は128であり、`i8` の範囲外である。
+
+```suz
+fn main() -> u8 {
+    fix value: i8 = 0x80
+    return 0
+}
+```
+
+### lex-052 64ビットを超える16進の値を型の範囲で判定する
+- 主根拠：`[lit.range]`
+- 補助根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.range]` 2:22
+
+`0x1_0000_0000_0000_0000` は2の64乗であり、`u64` の範囲外である。
+
+```suz
+fn main() -> u8 {
+    fix value: u64 = 0x1_0000_0000_0000_0000
+    return 0
+}
+```
+
+### lex-053 f32で正確に表せない16進の整数を拒否する
+- 主根拠：`[lit.integer-as-float]`
+- 補助根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer-as-float]` 2:22
+
+`0x100_0001` は16777217であり、`f32` で正確に表せない。
+
+```suz
+fn main() -> u8 {
+    fix value: f32 = 0x100_0001
+    return 0
+}
+```
+
+### lex-054 接頭辞だけの整数を拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+接頭辞の後には1桁以上の数字が必要である。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0x
+    return 0
+}
+```
+
+### lex-055 大文字の接頭辞を拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+接頭辞は小文字に限る。`0X1F` は数値の直後に識別子文字が続く綴りとして拒否する。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0X1F
+    return 0
+}
+```
+
+### lex-056 基数にない数字を拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+2進の数字は `0` と `1` だけである。`0b10` と `2` には分けない。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0b102
+    return 0
+}
+```
+
+### lex-057 16進の数字でない文字を拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+`g` は16進の数字ではない。数値の直後の識別子文字としてトークンを分けない。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0x1g
+    return 0
+}
+```
+
+### lex-058 16進の指数表記を拒否する
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[lit.float]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+16進の浮動小数点表記はない。`p` は16進の数字ではない。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0x1p2
+    return 0
+}
+```
+
+### lex-059 16進の小数を拒否する
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[lit.float]`
+- 結果：コンパイルエラー `[lit.integer]` 2:22
+
+2進・8進・16進のリテラルは小数点を持てない。
+
+```suz
+fn main() -> u8 {
+    fix value: f64 = 0x1.0
+    return 0
+}
+```
+
+### lex-060 2進の小数を拒否する
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[lit.float]`
+- 結果：コンパイルエラー `[lit.integer]` 2:22
+
+2進のリテラルも小数点を持てない。
+
+```suz
+fn main() -> u8 {
+    fix value: f64 = 0b1.0
+    return 0
+}
+```
+
+### lex-061 10進の整数の直後の英字を拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+数値の直後に識別子文字が続く場合は、数値と名前に分けない。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 1a
+    return 0
+}
+```
+
+### lex-062 接頭辞の直後の区切りを拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+区切りの `_` は数字の間にだけ置ける。接頭辞の直後には置けない。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0x_1
+    return 0
+}
+```
+
+### lex-063 16進の区切りの連続を拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+数字の間に置ける `_` は1つだけである。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0x1__2
+    return 0
+}
+```
+
+### lex-064 8進の末尾の区切りを拒否する
+- 主根拠：`[lit.integer]`
+- 結果：コンパイルエラー `[lit.integer]` 2:21
+
+数字の列の末尾には `_` を置けない。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0o7_
+    return 0
+}
+```
+
+### lex-065 負の16進の誤りは数値の先頭を指す
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[lit.negative]`
+- 結果：コンパイルエラー `[lit.integer]` 2:22
+
+主診断位置は、単項の `-` ではなく数値の先頭の `0` とする。
+
+```suz
+fn main() -> u8 {
+    fix value: i8 = -0x_1
+    return 0
+}
+```
+
+### lex-066 浮動小数点数の大文字の指数を拒否する
+- 主根拠：`[lit.float]`
+- 結果：コンパイルエラー `[lit.float]` 2:22
+
+指数は小文字の `e` で書く。`E3` を名前として分けない。
+
+```suz
+fn main() -> u8 {
+    fix value: f64 = 1.0E3
+    return 0
+}
+```
+
+### lex-067 浮動小数点数の直後の名前を拒否する
+- 主根拠：`[lit.float]`
+- 結果：コンパイルエラー `[lit.float]` 2:22
+
+浮動小数点リテラルの直後の識別子文字は、[lit.float] の誤りである。
+
+```suz
+fn main() -> u8 {
+    fix value: f64 = 1.0foo
+    return 0
+}
+```
+
+### lex-068 16進の数値の後のフィールド参照を分ける
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[struct.access]`
+- 結果：コンパイルエラー `[struct.access]` 2:25
+
+`.` の後が数字でなければ、10進と同じく数値・`.`・名前に分ける。整数にはフィールドがないため、フィールド参照の規則で拒否する。
+
+```suz
+fn main() -> u8 {
+    fix value: u8 = 0x1.foo
+    return 0
+}
+```
+
+### lex-069 文字列からの数値への変換は10進だけを読む
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[symbol.cast-format]`・`[symbol.cast-wrap]`
+- 結果：正常終了
+
+`as`・`as%`・`as|` と構造体への変換は、接頭辞の付いた数値を受け付けない。表示は値の10進表記である。
+
+```suz
+struct Pair {
+    a: u8,
+    b: u8,
+}
+
+fn main() -> u8 {
+    fix plain = "0x10" as u8 or 1
+    fix wrapped = "0b1" as% u8 or 2
+    fix saturated = "0o7" as| u8 or 3
+    fix pair = "{a: 0x1, b: 2}" as Pair or Pair { a: 4, b: 4 }
+    log info "${plain} ${wrapped} ${saturated} ${pair.a} ${0xFF}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info lex-069.suz:11: 1 2 3 4 255
+```
+
+### lex-070 matchのパターンと配列の長さに16進を書く
+- 主根拠：`[lit.integer]`
+- 補助根拠：`[match.pattern]`
+- 結果：正常終了 4
+
+パターンと配列の長さでも、同じ値の10進表記と同じに扱う。
+
+```suz
+fn main() -> u8 {
+    fix table = .[0; 0x4]
+    fix code: u8 = 0x2A
+    match code {
+        0x29 => { return 1 }
+        0x2A => { return len table as u8 or 0 }
+        _ => { return 3 }
+    }
+}
+```
