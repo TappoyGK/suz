@@ -131,8 +131,8 @@ static void grow(suz_text_location location) {
     pool.capacity = capacity;
 }
 
-static suz_text intern(const char *bytes, uint64_t length, bool constant,
-                       suz_text_location location) {
+static suz_text intern_unlocked(const char *bytes, uint64_t length, bool constant,
+                                suz_text_location location) {
     allocation_size(length, location);
     uint64_t scalars;
     uint32_t hash = hash_bytes(bytes, length, &scalars, location);
@@ -165,7 +165,7 @@ static atomic_flag intern_lock = ATOMIC_FLAG_INIT;
 suz_text suz_text_intern(const char *bytes, uint64_t length, bool constant,
                          suz_text_location location) {
     while (atomic_flag_test_and_set_explicit(&intern_lock, memory_order_acquire)) {}
-    suz_text result = intern(bytes, length, constant, location);
+    suz_text result = intern_unlocked(bytes, length, constant, location);
     atomic_flag_clear_explicit(&intern_lock, memory_order_release);
     return result;
 }

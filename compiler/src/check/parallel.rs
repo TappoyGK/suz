@@ -17,6 +17,9 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// 外の束縛の名前と、本体で最初に現れた位置。
+type Names = BTreeMap<String, Location>;
+
 pub(super) fn statement(
     location: Location,
     spawns: &[Spawn],
@@ -205,9 +208,7 @@ fn reaches_writable(ty: Type, scope: &Scope, seen: &mut BTreeSet<usize>) -> bool
 }
 
 /// 外の束縛の書き込みは、ほかの子が読みも書きもしないものに限る（[parallel.write]）。
-fn conflicts(
-    accesses: &[(BTreeMap<String, Location>, BTreeMap<String, Location>)],
-) -> Result<(), Diagnostic> {
+fn conflicts(accesses: &[(Names, Names)]) -> Result<(), Diagnostic> {
     let mut failures = super::failures::Failures::default();
     for (later, (reads, writes)) in accesses.iter().enumerate() {
         for (earlier_reads, earlier_writes) in &accesses[..later] {
