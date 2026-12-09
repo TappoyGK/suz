@@ -95,9 +95,9 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
                 patch_expr(body, ranges);
             }
             Statement::Expression(expr)
-            | Statement::Return(expr)
-            | Statement::Fail(expr)
-            | Statement::Recover(expr) => patch_expr(expr, ranges),
+            | Statement::Return(expr, _)
+            | Statement::Fail(expr, _)
+            | Statement::Recover(expr, _) => patch_expr(expr, ranges),
             Statement::Match { target, arms, .. } => {
                 patch_expr(target, ranges);
                 for arm in arms {

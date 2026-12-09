@@ -132,8 +132,8 @@ fn escapes(body: &[Statement]) -> Result<(), Diagnostic> {
     impl<'ast> Visitor<'ast> for Escapes {
         fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
             match statement {
-                Statement::Return(value) => return Err(escape(value.location, "return")),
-                Statement::Fail(value) => return Err(escape(value.location, "fail")),
+                Statement::Return(_, keyword) => return Err(escape(*keyword, "return")),
+                Statement::Fail(_, keyword) => return Err(escape(*keyword, "fail")),
                 // 入れ子の後始末の本体は、その文の検査で調べる。
                 Statement::Defer { .. } => return Ok(()),
                 _ => {}

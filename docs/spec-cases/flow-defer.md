@@ -383,9 +383,9 @@ fn main() -> u8 {
 
 ### flow-243 後始末の本体のreturnを拒否する
 - 主根拠：`[defer.escape]`
-- 結果：コンパイルエラー `[defer.escape]` 3:16
+- 結果：コンパイルエラー `[defer.escape]` 3:9
 
-後始末の本体から関数を抜けることはできない。主位置は `return` の値とする。
+後始末の本体から関数を抜けることはできない。主位置は `return` のキーワードとする。
 
 ```suz
 fn finish() -> i32 {
@@ -452,7 +452,7 @@ fn main() -> u8 {
 ### flow-246 後始末の本体から外側の腕を終えるrecoverを拒否する
 - 主根拠：`[defer.escape]`
 - 補助根拠：`[err.recover]`
-- 結果：コンパイルエラー `[defer.escape]` 13:25
+- 結果：コンパイルエラー `[defer.escape]` 13:17
 
 本体の外の `or error` の腕を、本体の中の `recover` で終えることはできない。
 

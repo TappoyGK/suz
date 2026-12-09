@@ -143,6 +143,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `src.ident`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`・`src.or-line`・`decl.top-level`・`decl.location`・`contract.decl` | 構文。名前として使えるトークンの要求と、成立した名前の綴りの要求を区別する。 |
 | 宣言・型・式・文・注釈の各規則 | 必要な構文要素の欠落、余分な要素、区切り、行の配置、文法で禁止する組み合わせは構文。この条件は、同じ規則が意味の条件も定める場合に優先する。 |
 | `fn.return` | 関数の外のreturnは構文。戻り値の型の要求は本体。 |
+| `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
@@ -2312,7 +2313,7 @@ fn main() -> u8 {
 
 **[contract.expects]** `@expects` は、すべての呼び出し位置で静的に証明できなければコンパイルエラーとする。呼び出しの証明は、すべての実引数の評価に伴う条件の無効化を反映したうえで、保持済みの実引数値について判定する。契約式に書いた寸法名は、その寸法名を最初に束縛する仮引数（[array.dimension-equality]）の実引数の対応する次元の長さとして判定する。契約用の暗黙の実行時検査は生成しない。関数本体の入口では、`@expects` の条件が成立しているものとして記憶する（[facts.conditions]）。
 
-**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。後始末（[defer.decl]）を登録した関数では、`return` 位置で実行する後始末を反映した状態で証明し、`return` は保持した戻り値を指す（[defer.proof]）。
+**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。後始末（[defer.decl]）を登録した関数では、`return` 位置・成功型 `void` の関数の末尾到達・`or return` で実行する後始末を反映した状態で証明し、`return` は保持した戻り値を指す（[defer.proof]）。
 
 **[contract.ensures-propagate]** 直接呼び出しが成功したとき、束縛の有無によらず、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[facts.model]・[facts.conditions]）。`#` メソッド（[method.self-write]）では、`self` に依存する条件も、呼び出しによる受け手の条件の無効化の後に、呼び出し後の受け手について引き継ぐ。引き継いだ条件の記憶・無効化と項として扱える範囲は [facts.model]・[facts.conditions]・[facts.dimensions] に従う。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件は持ち越さない。`or 代替値` は [facts.join] に従い成功側と代替値側を合流し、結果全体に成功側だけの条件を与えない。
 
@@ -2353,7 +2354,7 @@ fn main() -> u8 {
 
 **[defer.arena]** `arena` の中に登録した後始末は、その作業領域の回収より前に実行する。複数の作業領域を抜ける場合は、内側の後始末、内側の回収、外側の後始末の順とする。後始末は作業領域の回収の処理ではなく、ブロックの出口に置いた明示的な文である（[arena.soundness-premise]）。本体の確保・保存・返却には、書いた位置で [arena.store]・[arena.summary]・[arena.loop-allocation] を適用する。保持した戻り値でも参照先の寿命は延びず、抜ける作業領域の実体を返すことは引き続き [arena.store] で拒否する。Cの外部関数での登録と解除の責任分担は [ffi.keep] に従う。
 
-**[defer.proof]** 範囲保証（[array.bounds-proof]）・契約の証明（[contract.proof]）・算術と変換の範囲の判定では、後始末の本体を出口での実行として扱う（[facts.model]）。本体の検査には、登録した位置で成り立っていた条件のうち、`var` の局所変数と共有参照先に関するものを使わない。出口までの通常の文・先に実行する別の後始末・退出値の式・関数呼び出しで書き換わりうるためである。`fix` の束縛・仮引数・寸法名の条件と、本体の中で確かめた条件は使える。ブロックの末尾到達の後では、そのブロックで実行した後始末が書き換えうる変数と共有参照先の条件を忘れる。`break`・`continue`・`recover` の後では、その時点で登録済みのすべての後始末について同じく忘れる。`@ensures`（[contract.ensures]）は、`return` で実行する後始末を反映した状態で証明する。`return` は保持した戻り値を指し、後始末が書き換えうる参照の仮引数の参照先と共有参照先の条件は使わない。
+**[defer.proof]** 範囲保証（[array.bounds-proof]）・契約の証明（[contract.proof]）・算術と変換の範囲の判定では、後始末の本体を出口での実行として扱う（[facts.model]）。本体の検査には、登録した位置で成り立っていた条件のうち、`var` の局所変数と共有参照先に関するものを使わない。出口までの通常の文・先に実行する別の後始末・退出値の式・関数呼び出しで書き換わりうるためである。`fix` の束縛・仮引数・寸法名の条件と、本体の中で確かめた条件は使える。ブロックの末尾到達の後では、そのブロックで実行した後始末が書き換えうる変数と共有参照先の条件を忘れる。`break`・`continue`・`recover` の後では、その時点で登録済みのすべての後始末について同じく忘れる。`@ensures`（[contract.ensures]）は、`return`・成功型 `void` の関数の末尾到達・`or return` で実行する後始末を反映した状態で証明する。`return` は保持した戻り値を指し、後始末が書き換えうる参照の仮引数の参照先と共有参照先の条件は使わない。
 
 **処理量の上限を定める。**
 

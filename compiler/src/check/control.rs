@@ -292,9 +292,9 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                     visit(value, true, in_value)?;
                 }
             }
-            Statement::Return(value) | Statement::Fail(value) | Statement::Recover(value) => {
-                visit(value, false, in_value)?
-            }
+            Statement::Return(value, _)
+            | Statement::Fail(value, _)
+            | Statement::Recover(value, _) => visit(value, false, in_value)?,
             Statement::Loop {
                 condition, body, ..
             } => {
@@ -627,9 +627,9 @@ pub(super) fn stops(statements: &[Statement]) -> bool {
         } => stops(body) && stops(otherwise),
         Statement::Match { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
         Statement::MatchType { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
-        Statement::Return(_)
-        | Statement::Fail(_)
-        | Statement::Recover(_)
+        Statement::Return(_, _)
+        | Statement::Fail(_, _)
+        | Statement::Recover(_, _)
         | Statement::Break(_)
         | Statement::Continue(_)
         | Statement::Log {
@@ -668,8 +668,8 @@ pub(super) fn check_return_shape(function: &crate::ast::Function) -> Result<(), 
         fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
             self.0 |= matches!(
                 statement,
-                Statement::Return(_)
-                    | Statement::Fail(_)
+                Statement::Return(_, _)
+                    | Statement::Fail(_, _)
                     | Statement::Log {
                         level: crate::ast::LogLevel::Panic,
                         ..
@@ -726,8 +726,8 @@ pub(super) fn error_arms_escape(arms: &[crate::ast::MatchArm<crate::ast::ErrorAr
         fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
             self.0 |= matches!(
                 statement,
-                Statement::Return(_)
-                    | Statement::Fail(_)
+                Statement::Return(_, _)
+                    | Statement::Fail(_, _)
                     | Statement::Break(_)
                     | Statement::Continue(_)
             );
