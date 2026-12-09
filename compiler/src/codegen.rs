@@ -111,8 +111,6 @@ impl ExpressionContext {
     }
 }
 
-pub(crate) use embed::path as embed_path;
-
 pub(crate) fn generate(
     program: &CheckedProgram,
     source_name: &str,

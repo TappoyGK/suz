@@ -853,9 +853,7 @@ impl Value {
             Self::Text { text } => Some(std::borrow::Cow::Borrowed(text)),
             Self::Embed {
                 file, text: true, ..
-            } => std::str::from_utf8(&file.bytes)
-                .ok()
-                .map(std::borrow::Cow::Borrowed),
+            } => file.text().map(std::borrow::Cow::Borrowed),
             _ => None,
         }
     }

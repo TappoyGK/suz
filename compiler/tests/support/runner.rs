@@ -213,7 +213,7 @@ pub fn compile(
             .create_new(true)
             .open(&target)
         {
-            Ok(mut file) => std::io::Write::write_all(&mut file, &embedded.bytes)
+            Ok(mut file) => std::io::Write::write_all(&mut file, embedded.bytes())
                 .map_err(|e| format!("could not write embedded data: {e}"))?,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("could not create embedded data: {e}")),

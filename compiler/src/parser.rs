@@ -258,10 +258,13 @@ fn parse_program(
 ) -> Result<Program, Diagnostic> {
     let need_groups = need_groups::collect(tokens, failures.clone())?;
     let (enums, enum_names) = enums::collect(tokens, failures.clone())?;
-    let (ranges, range_names) = ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
+    let (ranges, range_names, range_embeds) =
+        ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
     let mut fnshapes = function_types::headers(tokens, failures.clone())?;
     let fnshape_names = function_types::name_index(&fnshapes);
     let applications = crate::ast::generics::Applications::default();
+    // 値域の上下限は先に解析するため、そこに書いた埋め込みを引き継ぐ。
+    applications.borrow_mut().embeds = range_embeds;
     for (id, declaration) in fnshapes.iter_mut().enumerate() {
         if declaration.type_parameters.is_empty() {
             declaration.plain_application = Some(applications.borrow_mut().intern(

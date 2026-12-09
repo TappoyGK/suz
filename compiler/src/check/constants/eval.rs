@@ -243,7 +243,7 @@ pub(super) fn constant_integer_raw(expr: &CheckedExpression) -> Option<i128> {
             Value::Text { text } => Some(text.chars().count() as i128),
             Value::Embed {
                 text: true, file, ..
-            } => file.chars.map(i128::from),
+            } => file.chars().map(i128::from),
             Value::Embed { start, end, .. } => Some(i128::from(end - start)),
             Value::Array { lengths, .. } => constant_integer_raw(&lengths[0]),
             _ => None,
@@ -789,7 +789,7 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
                 proof: 0,
                 ty: expr.ty,
                 value: Value::Integer {
-                    value: i128::from(file.bytes[(*start + index as u64) as usize]),
+                    value: i128::from(file.bytes()[(*start + index as u64) as usize]),
                     minus: None,
                 },
             }));
@@ -855,7 +855,7 @@ fn embed_view(
             proof: 0,
             ty,
             value: Value::Integer {
-                value: i128::from(file.bytes[(*from + first as u64) as usize]),
+                value: i128::from(file.bytes()[(*from + first as u64) as usize]),
                 minus: None,
             },
         }));
