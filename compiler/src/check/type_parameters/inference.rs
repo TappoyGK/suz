@@ -42,14 +42,48 @@ pub(super) fn resolve(
     location: Location,
     defer_checks: bool,
 ) -> Result<Inferred, Diagnostic> {
+    resolve_after(signature, arguments, scope, location, defer_checks, &[])
+}
+
+/// 先頭の型引数を`receiver`で固定し、残りを実引数から決める。メソッド固有の型引数では、
+/// 受け手の型引数を受け手の型から固定し、受け手の実引数は推論に使わない。
+pub(super) fn resolve_after(
+    signature: &Signature,
+    arguments: &[Expression],
+    scope: &Scope,
+    location: Location,
+    defer_checks: bool,
+    receiver: &[Type],
+) -> Result<Inferred, Diagnostic> {
     let mut candidates: Vec<_> = signature
         .type_parameter_names
         .as_deref()
         .map_or(&[][..], Vec::as_slice)
         .iter()
-        .map(|name| (name.as_str(), None))
+        .enumerate()
+        .map(|(index, name)| {
+            (
+                name.as_str(),
+                receiver.get(index).map(|&ty| Candidate {
+                    ty,
+                    location,
+                    template_only: false,
+                }),
+            )
+        })
         .collect();
-    let known: Vec<_> = arguments.iter().map(|arg| known_type(arg, scope)).collect();
+    let skip = usize::from(!receiver.is_empty());
+    let known: Vec<_> = arguments
+        .iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            if index < skip {
+                None
+            } else {
+                known_type(arg, scope)
+            }
+        })
+        .collect();
     for ((argument, parameter), actual) in arguments.iter().zip(&signature.parameters).zip(&known) {
         if let Some(actual) = actual {
             constrain(
@@ -69,9 +103,14 @@ pub(super) fn resolve(
         .map(|(_, candidate)| candidate.is_some())
         .collect();
     if fixed.iter().any(|fixed| !fixed) {
-        for ((argument, parameter), known) in arguments.iter().zip(&signature.parameters).zip(known)
+        for (index, ((argument, parameter), known)) in arguments
+            .iter()
+            .zip(&signature.parameters)
+            .zip(known)
+            .enumerate()
         {
-            if known.is_none()
+            if index >= skip
+                && known.is_none()
                 && let Some(actual) = defaulted(argument, scope)
             {
                 constrain(

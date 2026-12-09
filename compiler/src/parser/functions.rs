@@ -501,6 +501,7 @@ impl Parser<'_, '_> {
         } else {
             Vec::new()
         };
+        let mut method_parameters = Vec::new();
         let (mut name, method) = if matches!(self.token().kind, Kind::Symbol("." | "#")) {
             let mutable = self.token().kind == Kind::Symbol("#");
             let owner = self
@@ -621,6 +622,22 @@ impl Parser<'_, '_> {
             }
             let name = format!("{owner_name}.{method_name}");
             self.cursor += 1;
+            // [generic.receiver-parameters] 読み取り・書き換えメソッドは、受け手の型引数の後に
+            // メソッド固有の型引数を宣言できる。演算子メソッドは呼び出し位置で型引数を書けない。
+            if self.token().kind == Kind::Symbol("[") {
+                let own_location = self.location();
+                let own = self.generic_parameters()?;
+                if operator.is_some() {
+                    self.failures.record(own_location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.receiver-parameters",
+                            "operator methods cannot declare their own type parameters"
+                        ),
+                    ));
+                }
+                method_parameters = own;
+            }
             (
                 name,
                 Some(Method {
@@ -661,6 +678,30 @@ impl Parser<'_, '_> {
                     ),
                 ));
             }
+            for parameter in &method_parameters {
+                if let Some(previous) = self
+                    .type_parameters
+                    .iter()
+                    .find(|p| p.name == parameter.name)
+                {
+                    let mut error = parameter.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.receiver-parameters",
+                            "method type parameter {} conflicts with a receiver type parameter",
+                            parameter.name
+                        ),
+                    );
+                    error.related.push(previous.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.receiver-parameters",
+                            "receiver type parameter declared here"
+                        ),
+                    ));
+                    self.failures.record(error);
+                }
+            }
             if let Type::Struct(id) = receiver.owner {
                 inherited = self.structs[id].needs.clone();
                 if !declared.is_empty() {
@@ -669,6 +710,8 @@ impl Parser<'_, '_> {
                 }
             }
         }
+        // メソッド固有の型引数は、受け手の型引数の後ろの添字を使う。
+        self.type_parameters.extend(method_parameters);
         let mut needs = self.declaration_needs()?;
         let contracts = self.declaration_contracts()?;
         // 継承がなければ、解析済みの要求を再び確保・重複除去しない。

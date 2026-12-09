@@ -970,3 +970,112 @@ fn main() -> u8 {
 fn show[T](x: T) -> void { log info "${x}" }
 fn main() -> u8 { return 0 }
 ```
+
+### generic-038 メソッド固有の型引数を呼び出しごとに決める
+- 主根拠：`[generic.receiver-parameters]`
+- 補助根拠：`[generic.inference]`・`[method.call]`
+- 結果：正常終了
+
+受け手の型引数は受け手の型から決まり、メソッド固有の型引数は呼び出しごとに実引数から決めるか明示する。同じ受け手への呼び出しでも、前の呼び出しの型に固定しない。
+
+```suz
+struct Query { count: i32 }
+fn Query#val[T](v: T) -> void { self#count += 1 }
+struct Box[U] { value: U, hits: i32 }
+fn Box[U]#put[T](v: T) -> U {
+    self#hits += 1
+    return self.value
+}
+fn Box[U].pair[T](v: T) -> T { return v }
+fn main() -> u8 {
+    var q = Query { count: 0 }
+    q#val(1)
+    q#val("x")
+    q#val[bool](true)
+    var b = Box[text] { value: "a", hits: 0 }
+    fix got: text = b#put(2.5)
+    fix p: bool = b.pair[bool](true)
+    if q.count != 3 || b.hits != 1 || got != "a" || not p { return 1 }
+    return 0
+}
+```
+
+### generic-039 メソッド固有の型引数に受け手の型引数の名前を使わない
+- 主根拠：`[generic.receiver-parameters]`
+- 結果：コンパイルエラー `[generic.receiver-parameters]` 2:16
+
+```suz
+struct Box[T] { value: T }
+fn Box[T].pair[T](v: T) -> T { return v }
+fn main() -> u8 { return 0 }
+```
+
+### generic-040 演算子メソッドはメソッド固有の型引数を持てない
+- 主根拠：`[generic.receiver-parameters]`
+- 補助根拠：`[operator.method]`
+- 結果：コンパイルエラー `[generic.receiver-parameters]` 2:8
+
+```suz
+struct Pt { x: i32 }
+fn Pt.+[T](d: T) -> Pt { return self }
+fn main() -> u8 { return 0 }
+```
+
+### generic-041 明示する型引数はメソッド固有の型引数の個数に合わせる
+- 主根拠：`[generic.receiver-parameters]`
+- 補助根拠：`[generic.type-arguments]`
+- 結果：コンパイルエラー `[generic.type-arguments]` 5:15
+
+受け手の型引数は明示しない。
+
+```suz
+struct Box[U] { value: U }
+fn Box[U].pair[T](v: T) -> T { return v }
+fn main() -> u8 {
+    fix b = Box[i32] { value: 1 }
+    fix p = b.pair[i32, bool](true)
+    return 0
+}
+```
+
+### generic-042 メソッド固有の型引数の要求はその呼び出しで検査する
+- 主根拠：`[generic.needs-owner]`
+- 補助根拠：`[generic.receiver-parameters]`・`[generic.needs-check]`
+- 結果：コンパイルエラー `[generic.needs-check]` 9:7
+
+```suz
+fnshape Act() -> void
+struct Query { count: i32 }
+@needs T: ${}
+fn Query#val[T](v: T) -> void { log info "${v}" }
+fn nop() -> void {}
+fn main() -> u8 {
+    var q = Query { count: 0 }
+    q#val(1)
+    q#val(fn nop)
+    return 0
+}
+```
+
+### generic-043 型引数の名前は大文字1文字と数字にする
+- 主根拠：`[name.type-parameter]`
+- 結果：コンパイルエラー `[name.type-parameter]` 1:9
+
+小文字を含む名前は型の名前（[name.type]）と区別できないため、型引数には使えない。`T`・`K`・`T2`のように書く。
+
+```suz
+fn keep[Item](x: Item) -> Item { return x }
+fn main() -> u8 { return 0 }
+```
+
+### generic-044 型引数の名前に数字を続ける
+- 主根拠：`[name.type-parameter]`
+- 結果：正常終了
+
+```suz
+fn second[T1, T2](a: T1, b: T2) -> T2 { return b }
+fn main() -> u8 {
+    if second(1, true) { return 0 }
+    return 1
+}
+```

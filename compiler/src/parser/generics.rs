@@ -422,6 +422,37 @@ impl Parser<'_, '_> {
 pub(super) fn function_names(
     tokens: &[crate::lexer::Token<'_>],
 ) -> std::collections::BTreeSet<String> {
+    let mut names = plain_function_names(tokens);
+    names.extend(method_names(tokens));
+    names
+}
+
+/// メソッド固有の型引数を持つメソッドの名前を、`.名前`・`#名前` の形で集める。
+/// 宣言の `fn` から仮引数の `(` までに、`.`・`#`、名前、`[` が並ぶものを選ぶ。
+fn method_names(tokens: &[crate::lexer::Token<'_>]) -> Vec<String> {
+    let mut names = Vec::new();
+    for (start, token) in tokens.iter().enumerate() {
+        if token.kind != Kind::Keyword("fn") {
+            continue;
+        }
+        let header = tokens[start + 1..]
+            .iter()
+            .take_while(|t| t.kind != Kind::Symbol("(") && t.kind != Kind::Symbol("{"));
+        let header: Vec<_> = header.collect();
+        for part in header.windows(3) {
+            if let [separator, name, open] = part
+                && let Kind::Symbol(symbol @ ("." | "#")) = separator.kind
+                && let Kind::Ident(name) = name.kind
+                && open.kind == Kind::Symbol("[")
+            {
+                names.push(format!("{symbol}{name}"));
+            }
+        }
+    }
+    names
+}
+
+fn plain_function_names(tokens: &[crate::lexer::Token<'_>]) -> std::collections::BTreeSet<String> {
     tokens
         .windows(3)
         .filter_map(|part| {

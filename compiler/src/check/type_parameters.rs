@@ -34,8 +34,9 @@ pub(super) fn call(
     scope: &Scope,
     handler: Option<&FailureHandler>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let receiver_arguments;
-    let explicit = if signature.method.is_some() {
+    // メソッドでは、受け手の型引数を受け手の型から固定する。明示する型引数と推論する型引数は、
+    // その後ろのメソッド固有の型引数だけである。
+    let receiver_arguments = if signature.method.is_some() {
         let receiver = arguments
             .first()
             .and_then(|a| super::expression::operand_type(a, scope))
@@ -45,31 +46,42 @@ pub(super) fn call(
                     crate::diagnostic!("method.call", "cannot determine receiver type"),
                 )
             })?;
-        receiver_arguments = scope.method_arguments(receiver);
-        receiver_arguments.as_slice()
+        scope.method_arguments(receiver)
     } else {
-        explicit
+        Vec::new()
     };
-    if (signature.method.is_some() || !explicit.is_empty())
-        && explicit.len() != signature.type_parameters
-    {
+    let own = signature.type_parameters - receiver_arguments.len();
+    if !explicit.is_empty() && explicit.len() != own {
         return Err(expr.location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "generic.type-arguments",
                 "expected {} explicit type arguments, found {}",
-                signature.type_parameters,
+                own,
                 explicit.len()
             ),
         ));
     }
     let mut template_only = Vec::new();
-    let types: Vec<_> = if signature.method.is_some() {
-        explicit.to_vec()
+    let types: Vec<_> = if signature.method.is_some() && own == 0 {
+        receiver_arguments
     } else if explicit.is_empty() {
-        let inferred = inference::resolve(signature, arguments, scope, expr.location, true)?;
+        let inferred = inference::resolve_after(
+            signature,
+            arguments,
+            scope,
+            expr.location,
+            true,
+            &receiver_arguments,
+        )?;
         template_only = inferred.template_only;
         inferred.types
+    } else if signature.method.is_some() {
+        let mut types = receiver_arguments;
+        for ty in explicit {
+            types.push(scope.resolve_type_at(*ty, expr.location)?);
+        }
+        types
     } else {
         explicit
             .iter()
@@ -301,6 +313,16 @@ pub(super) fn method_signature(
     let mut resolved = signature.clone();
     if signature.type_parameters == 0 {
         return Ok(resolved);
+    }
+    // メソッド固有の型引数は受け手から決まらないため、要求の署名と照合できない。
+    if signature.type_parameters > arguments.len() {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "generic.needs-check",
+                "methods with their own type parameters cannot satisfy @needs requirements"
+            ),
+        ));
     }
     check_requirements(signature, &arguments, scope, location)?;
     resolved.parameters = signature

@@ -296,20 +296,20 @@ fn generic_struct_recursion_checks_concrete_transitions() {
 fn generic_struct_recursion_reports_declared_parameter_names() {
     for (source, expected) in [
         (
-            "struct Grow[Item] { next: mut? Grow[mut Item] }",
-            "[Item] to [mut Item]",
+            "struct Grow[T] { next: mut? Grow[mut T] }",
+            "[T] to [mut T]",
         ),
         (
-            "struct Grow[Item] { next: mut? Grow[mut Item] }\nfn unused[Other, Value](v: Grow[Value]) -> void {}",
-            "[Value] to [mut Value]",
+            "struct Grow[T] { next: mut? Grow[mut T] }\nfn unused[U, V](v: Grow[V]) -> void {}",
+            "[V] to [mut V]",
         ),
         (
-            "struct Box[T] { value: T }\nstruct Wrap[Item] { next: mut? Wrap[Box[Item]] }",
-            "[Item] to [Box[Item]]",
+            "struct Box[T] { value: T }\nstruct Wrap[T] { next: mut? Wrap[Box[T]] }",
+            "[T] to [Box[T]]",
         ),
         (
-            "struct First[Item] { next: mut? Second[Item] }\nstruct Second[Other] { next: mut? First[mut Other] }",
-            "[Item] to [mut Item]",
+            "struct First[T] { next: mut? Second[T] }\nstruct Second[U] { next: mut? First[mut U] }",
+            "[T] to [mut T]",
         ),
     ] {
         let source = format!("{source}\nfn main() -> u8 {{ return 0 }}");

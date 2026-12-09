@@ -375,7 +375,7 @@ fn main() -> u8 {
 
 **[name.type]** 型引数の名前を除き、構造体・列挙型・エラー型・`fnshape`・名前付きの要求一覧の名前はASCIIの大文字で始まり、英字と数字だけからなる。小文字を1文字以上含み、大文字を連続させない。例は `Vec2`、`IoError` である。`IOError`、`T`、`Load_Error` は認めない。違反には、規則に適合する名前の例を [tool.diagnostic-help](tool.md) の意図次第の推測として示す。
 
-**[name.type-parameter]** 型引数の名前はASCIIの大文字で始まり、英字と数字だけからなる。大文字を連続させない。小文字は必須ではなく、`T`・`T2`・`Item`を認める。`TT`・`t`・`T_Item`は認めない。
+**[name.type-parameter]** 型引数の名前は、ASCIIの大文字1文字と、それに続く0文字以上のASCII数字からなる。`T`・`E`・`K`・`T2`を認める。`Item`・`TT`・`t`・`T_Item`は認めない。小文字を必ず含む [name.type] の名前とは、綴りで区別できる。
 
 **[name.variant]** 列挙子の名前はASCIIの大文字で始まり、英字と数字だけからなる。例は `Ready`、`A`、`F1`、`ESC` である。
 
@@ -3070,7 +3070,7 @@ symbol・textから具体化済みの構造体へ変換する場合も、入力�
 
 **[generic.invariance]** 型引数は不変である。`Box[mut T]`・`Box[mut? T]`・`Box[ref T]`・`Box[#[T]]`・`Box[.[T]]`はいずれも別の型であり、相互に暗黙変換しない。ポインタや配列参照の最外側の権限（`mut`→`ref`、`#[T]`→`.[T]`）およびnil許容性の変換を、構造体の型引数の内側には適用しない。
 
-**[generic.receiver-parameters]** `fn Box[T].get(...)`のTは、構造体宣言の型引数を個数・名前・順序も含めてそのまま使う。メソッド固有の型引数は追加できない。読み取り・書き換え・演算子メソッドに適用する。
+**[generic.receiver-parameters]** `fn Box[T].get(...)`のTは、構造体宣言の型引数を個数・名前・順序も含めてそのまま使う。読み取り・書き換え・演算子メソッドに適用する。読み取り・書き換えメソッドは、メソッド名の直後にメソッド固有の型引数を宣言できる（`fn Query#val[T](v: T)`・`fn Box[U]#put[T](v: T)`）。メソッド固有の型引数の名前が受け手の型引数と同じ場合はコンパイルエラーとし、主診断位置はメソッド固有の型引数とする。演算子メソッドは呼び出し位置で型引数を書けないため、メソッド固有の型引数を宣言できない。呼び出しでは、受け手の型引数を受け手の型から決め、メソッド固有の型引数だけを`obj#put[i32](x)`のように明示するか、[generic.inference] で実引数から決める。明示する型引数の個数は、メソッド固有の型引数の個数と一致しなければならない。呼び出しごとに独立に具体化するため、同じ受け手への呼び出しでも、型引数を前の呼び出しの型に固定しない。メソッド固有の型引数への`@needs`は、[generic.needs-owner] のメソッドの追加要求として、そのメソッドの具体化時に検査する。メソッド固有の型引数を持つメソッドは、`@needs`のメソッド要求（[generic.needs-check]）を満たさない。
 
 **[generic.needs-owner]** 構造体に付けた要求は、その構造体の具体化時に検査し、すべてのメソッドへ引き継ぐ。メソッドの追加要求は、そのメソッドの具体化時だけに検査する。構造体側の要求を削除・上書きできない。要求の名前解決は、それぞれを宣言した位置で行う。
 
@@ -3525,7 +3525,7 @@ TopLevelBinding  ::= "fix" IDENT TypeAnnotation? "=" ConstExpression AllowClause
 TypeAnnotation   ::= ":" Type
 
 FunctionDeclaration ::= "fn" IDENT TypeParameters? "(" Parameters? ")" "->" ReturnType Block
-                      | "fn" MethodReceiver IDENT "(" Parameters? ")" "->" ReturnType Block
+                      | "fn" MethodReceiver IDENT TypeParameters? "(" Parameters? ")" "->" ReturnType Block
                       | "fn" IDENT TypeParameters? "." OperatorMethod "(" Parameters? ")" "->" ReturnType Block
 OperatorMethod  ::= "+" | "-" | "*" | "/" | "%" | "%%" | "+%" | "-%" | "*%" | "+|" | "-|" | "*|"
                   | "&" | "|" | "^" | "<<" | ">>" | ">>>" | "<<%" | ">>%" | ">>>%" | "<<|"
@@ -3661,7 +3661,7 @@ Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
 Cast             ::= Unary ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
 CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
 Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | Postfix
-Postfix          ::= Primary ( "." IDENT | "#" IDENT "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
+Postfix          ::= Primary ( "." IDENT ( TypeArguments "(" Arguments? ")" )? | "#" IDENT TypeArguments? "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
                              | "with" "{" NL* Initializers "}" )*
 ArrayInitializer ::= "[" ( BulkInitAxes? "=>" Expression | Expression ";" ArrayLengths | EnumArrayItems | ArrayItems? ) "]"

@@ -860,7 +860,8 @@ pub(super) fn call(
         scope.require_type_ranges(ty)?;
     }
     let explicit = match &expr.kind {
-        ExpressionKind::Call { type_arguments, .. } => type_arguments.as_slice(),
+        ExpressionKind::Call { type_arguments, .. }
+        | ExpressionKind::MethodCall { type_arguments, .. } => type_arguments.as_slice(),
         _ => &[],
     };
     if signature.type_parameters != 0 || !explicit.is_empty() {

@@ -692,6 +692,8 @@ pub(crate) enum ExpressionKind {
         target: Box<Expression>,
         name: String,
         mutable: bool,
+        /// メソッド固有の型引数の明示。受け手の型引数は含まない。
+        type_arguments: Vec<Type>,
         arguments: Vec<Expression>,
     },
     /// メソッド呼び出しを通常の呼び出しへ渡す際の受け手。ソースからは直接作らない。

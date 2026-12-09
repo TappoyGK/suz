@@ -62,14 +62,11 @@ pub(super) fn check(shape: Shape, name: &str, location: Location) -> Result<(), 
             "name.type",
             "type names must start with an uppercase letter, contain only letters and digits, include a lowercase letter, and have no adjacent uppercase letters",
         ),
+        // 型の名前（小文字を必ず含む）と綴りで区別できるよう、大文字1文字と数字だけにする。
         Shape::TypeParameter => (
-            first.is_ascii_uppercase()
-                && bytes.iter().all(u8::is_ascii_alphanumeric)
-                && !bytes
-                    .windows(2)
-                    .any(|pair| pair.iter().all(u8::is_ascii_uppercase)),
+            first.is_ascii_uppercase() && bytes[1..].iter().all(u8::is_ascii_digit),
             "name.type-parameter",
-            "type parameter names must start with an uppercase letter, contain only letters and digits, and have no adjacent uppercase letters",
+            "type parameter names must be one uppercase letter optionally followed by digits",
         ),
         Shape::Variant => (
             first.is_ascii_uppercase() && bytes.iter().all(u8::is_ascii_alphanumeric),

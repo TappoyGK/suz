@@ -676,14 +676,20 @@ impl Parser<'_, '_> {
             self.token().kind,
             Kind::Symbol("." | "(") | Kind::Keyword("with")
         ) || (self.token().kind == Kind::Symbol("#")
-            && self
-                .tokens
-                .get(self.cursor + 1)
-                .is_some_and(|t| matches!(t.kind, Kind::Ident(_)))
-            && self
-                .tokens
-                .get(self.cursor + 2)
-                .is_some_and(|t| t.kind == Kind::Symbol("(")))
+            && self.tokens.get(self.cursor + 1).is_some_and(|name| {
+                let Kind::Ident(name) = name.kind else {
+                    return false;
+                };
+                // `#名前(` と、メソッド固有の型引数を明示する `#名前[型](`。
+                self.tokens
+                    .get(self.cursor + 2)
+                    .is_some_and(|t| t.kind == Kind::Symbol("("))
+                    || (self
+                        .tokens
+                        .get(self.cursor + 2)
+                        .is_some_and(|t| t.kind == Kind::Symbol("["))
+                        && self.generic_functions.contains(&format!("#{name}")))
+            }))
         {
             if self.token().kind == Kind::Symbol("(") {
                 let location = self.location();
@@ -805,6 +811,30 @@ impl Parser<'_, '_> {
                 ));
             };
             self.cursor += 1;
+            // メソッド固有の型引数を明示する `obj#put[i32](x)`。
+            let type_arguments = if self.token().kind == Kind::Symbol("[")
+                && self
+                    .explicit_type_arguments(&format!("{}{name}", if mutable { "#" } else { "." }))
+            {
+                let type_arguments = self.delimited_list(
+                    "[",
+                    "]",
+                    super::diagnostic_help::Start::Type,
+                    Self::type_argument,
+                )?;
+                if type_arguments.is_empty() && self.failures.syntax.borrow().is_none() {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.type-arguments",
+                            "type arguments cannot be empty"
+                        ),
+                    ));
+                }
+                type_arguments
+            } else {
+                Vec::new()
+            };
             if self.token().kind == Kind::Symbol("(") {
                 let arguments = self.list(
                     super::diagnostic_help::Start::Expression,
@@ -815,6 +845,7 @@ impl Parser<'_, '_> {
                         target: Box::new(result),
                         name: name.into(),
                         mutable,
+                        type_arguments,
                         arguments,
                     },
                     location,

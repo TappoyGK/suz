@@ -543,11 +543,13 @@ impl AxisInitLowerer<'_, '_> {
                 target,
                 name,
                 mutable,
+                type_arguments,
                 arguments,
             } => ExpressionKind::MethodCall {
                 target: Box::new(self.rewrite_expr(target, must_eval)?),
                 name: name.clone(),
                 mutable: *mutable,
+                type_arguments: type_arguments.clone(),
                 arguments: arguments
                     .iter()
                     .map(|a| self.rewrite_expr(a, must_eval))
