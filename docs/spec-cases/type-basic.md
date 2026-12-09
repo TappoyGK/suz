@@ -363,14 +363,44 @@ struct Second { first: First }
 fn main() -> u8 { return 0 }
 ```
 
-### type-024 enumの基底型を省略する
+### type-074 enumのコロンだけを残さない
 - 主根拠：`[enum.base]`
-- 結果：コンパイルエラー `[enum.base]` 1:11
+- 結果：コンパイルエラー `[enum.base]` 1:12
+
+基底型を省略するときは、`: 基底型`全体を省く。
+
+```suz
+enum Wave: { Sine, Saw }
+
+fn main() -> u8 { return 0 }
+```
+
+### type-075 enumの基底型を省略する
+- 主根拠：`[enum.base]`
+- 補助根拠：`[array.enum-index]`・`[match.exhaustive]`
+- 結果：正常終了
+
+基底型を省略した列挙型は、`: u8`を明示した列挙型と同じに扱う。配列の添字・型名反復・網羅的な`match`・`as`に使える。
 
 ```suz
 enum Wave { Sine, Saw }
 
-fn main() -> u8 { return 0 }
+fn main() -> u8 {
+    arena {
+        fix gains: #[i32; Wave] = new #[0; Wave]
+        for w in Wave {
+            gains#[w] = (w as i32) + 1
+        }
+        if gains.[Wave.Saw] != 2 { return 1 }
+    }
+    fix code = matchexpr Wave.Saw {
+        Wave.Sine => 10
+        Wave.Saw => 20
+    }
+    fix raw: u8 = Wave.Saw as u8
+    if code != 20 || raw != 1 { return 2 }
+    return 0
+}
 ```
 
 ### type-025 enumの基底型に浮動小数点型を指定する

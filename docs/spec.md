@@ -572,7 +572,7 @@ fix RIGHT = ORIGIN with { x: 1 }
 
 ### 5.4 列挙型
 
-**[enum.base]** 列挙型は `enum Wave: u8 { Sine, Saw }` のように書き、基底型には`i8`・`i16`・`i32`・`i64`・`u8`・`u16`・`u32`・`u64`のいずれかを必ず指定する。`len_t`・C固有型・値域制限型は基底型にできない。基底型の指定に関する主診断位置は、指定した型名とする。
+**[enum.base]** 列挙型は `enum Wave: u8 { Sine, Saw }` のように書き、基底型には`i8`・`i16`・`i32`・`i64`・`u8`・`u16`・`u32`・`u64`のいずれかを指定する。`enum Wave { Sine, Saw }` のように`: 基底型`全体を省略した場合は`u8`とし、`: u8`を明示した列挙型と同じに扱う。列挙子の数によって基底型を選ばないため、257個以上の列挙子を持つ列挙型は [enum.variant] により基底型の明示を要する。コロンだけを残す`enum Wave: { ... }`は認めない。`len_t`・C固有型・値域制限型は基底型にできない。基底型の指定に関する主診断位置は、指定した型名とし、コロンだけを残した場合はコロンの直後の字句とする。
 
 **[enum.nonempty]** 列挙型には、列挙子が 1 つ以上必要である。列挙子がない列挙型の宣言はコンパイルエラーである。
 
@@ -2958,7 +2958,7 @@ fn convert(value: u16) -> int {
 
 ### 12.2 型引数を持つ宣言
 
-**[generic.parameters]** 関数・構造体・fnshapeの名前の直後に `[T, U]` のように1個以上の型引数を宣言できる。名前には [name.type-parameter] を適用し、同じ宣言内の重複を認めない。型引数はその宣言の中で型として使え、実行時の値にはならない。列挙型・エラー型・extern宣言には型引数を付けられない。
+**[generic.parameters]** 関数・構造体・fnshapeの名前の直後に `[T, U]` のように1個以上の型引数を宣言できる。名前には [name.type-parameter] を適用し、同じ宣言内の重複を認めない。型引数はその宣言の中で型として使え、実行時の値にはならない。列挙型・エラー型・extern宣言には型引数を付けられない。列挙型・エラー型・extern構造体に型引数を書いた場合の主診断位置は、型引数の開き角括弧とする。extern関数の名前の後の`[`は構文エラー（[syntax.grammar]）とする。
 
 **[generic.type-arguments]** 型引数には、その位置で使用できる値の型を渡す。void、未具体化のint・float、型引数を渡していない汎用宣言名は渡せない。汎用宣言の内部では、スコープ内の型引数を `Box[T]` や `identity[T](value)` のように別の宣言へ渡せる。具体化時に、それらを具体型へ置き換える。型引数の個数は宣言と一致しなければならない。型引数の既定値・部分指定・値の引数・型を作る関数の引数は設けない。 型注釈・構造体型の型引数リストの個数が一致しない場合は、リストの直後（省略した場合は型名の直後）のトークンを主位置とする。関数の呼び出しでの型引数個数は呼び出し先の式、関数値を作る式での型引数個数はそのfnを指す。
 
@@ -3526,7 +3526,7 @@ StructDeclaration ::= "struct" IDENT TypeParameters? "{" NL* Fields "}"
 Fields           ::= Field ( "," NL* Field )* ","? NL*
 Field            ::= IDENT ":" Type
 
-EnumDeclaration  ::= "enum" IDENT ":" IntegerType
+EnumDeclaration  ::= "enum" IDENT ( ":" IntegerType )?
                      "{" NL* Variants "}"
 RangeDeclaration ::= "range" IDENT ":" IntegerType "=" ConstExpression ( "..=" | "..<" ) ConstExpression
 ErrorDeclaration ::= "error" IDENT "{" NL* Variants "}"
