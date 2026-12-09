@@ -399,6 +399,85 @@ fn main() -> u8 {
 }
 ```
 
+### method-041 書き込み可能な配列の要素に更新メソッドを呼ぶ
+- 主根拠：`[method.write-target]`
+- 補助根拠：`[array.write]`・`[method.eval-order]`
+- 結果：正常終了
+
+書き込み可能な配列の要素とそのフィールドは、`.`でたどって`#`メソッドの受け手にできる。受け手の要素を確定してから実引数を評価する。
+
+```suz
+range Col: i8 = 0..<24
+struct Cell { hits: i32, col: Col }
+fn Cell#hit() -> void { self#hits += 1 }
+fn Col#advance() -> void {
+    if self < 23 { self = self + 1 } else { self = 0 }
+}
+fn Col#add(n: i8) -> void { self = self + n or 0 }
+fn main() -> u8 {
+    arena {
+        fix slots: #[Col] = new #[1 as Col, 23]
+        slots.[0]#advance()
+        slots.[1]#advance()
+        if slots.[0] != 2 || slots.[1] != 0 { return 1 }
+        fix cells: #[Cell] = new #[Cell { hits: 0, col: 22 }; 2]
+        cells.[1]#hit()
+        cells.[1].col#advance()
+        if cells.[1].hits != 1 || cells.[1].col != 23 || cells.[0].hits != 0 { return 2 }
+        fix grid: #[Col; _, _] = new #[3 as Col; 2, 2]
+        grid.[1].[0]#advance()
+        if grid.[1].[0] != 4 || grid.[0].[0] != 3 { return 3 }
+        var i: len_t = 0
+        slots.[i]#add(expr { i = 1
+            5 })
+        if slots.[0] != 7 || slots.[1] != 0 { return 4 }
+        fix packed: soa #[Cell] = new soa #[Cell { hits: 0, col: 22 }; 2]
+        packed.[0]#hit()
+        packed.[0].col#advance()
+        if packed.[0].hits != 1 || packed.[0].col != 23 || packed.[1].hits != 0 { return 5 }
+    }
+    return 0
+}
+```
+
+### method-042 範囲外の要素を受け手にすると、実引数の評価前にパニックする
+- 主根拠：`[method.write-target]`
+- 補助根拠：`[array.write]`
+- 結果：パニック `[rt.array-bounds]` 7:49
+
+```suz
+range Col: i8 = 0..<24
+fn Col#add(n: i8) -> void { self = self + n or 0 }
+fn arg() -> i8 {
+    log info "argument"
+    return 1
+}
+fn bump(slots: #[Col], i: len_t) -> void { slots.[i]#add(arg()) }
+fn main() -> u8 {
+    arena {
+        fix slots: #[Col] = new #[1 as Col, 2]
+        bump(slots, 2)
+    }
+    return 0
+}
+```
+
+### method-043 読み取り専用の配列の要素に更新メソッドを呼べない
+- 主根拠：`[method.write-target]`
+- 結果：コンパイルエラー `[method.write-target]` 6:14
+
+```suz
+range Col: i8 = 0..<24
+fn Col#advance() -> void { if self < 23 { self = self + 1 } else { self = 0 } }
+fn main() -> u8 {
+    arena {
+        fix slots: .[Col] = new .[1 as Col, 2]
+        slots.[0]#advance()
+    }
+    return 0
+}
+```
+
 ### method-016 更新メソッドの呼び出しはvarの更新に数える
 - 主根拠：`[method.write-effects]`
 - 結果：正常終了

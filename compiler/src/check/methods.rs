@@ -202,6 +202,9 @@ pub(super) fn receiver(
     mutable: bool,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
+    if mutable && let Some(array) = element_array(target) {
+        return element_receiver(target, array, scope);
+    }
     let mut value = expression::expression(target, None, scope)?;
     let receiver_type = value.ty;
     if value.ty.pointee().is_some() {
@@ -257,6 +260,55 @@ pub(super) fn receiver(
         value: Value::Receiver {
             target: Box::new(value),
             mutable,
+        },
+    })
+}
+
+/// 配列要素（またはそのフィールド）を受け手にする式の、要素を持つ配列の式。
+fn element_array(expr: &Expression) -> Option<&Expression> {
+    match &expr.kind {
+        ExpressionKind::Group(inner) | ExpressionKind::Field { target: inner, .. } => {
+            element_array(inner)
+        }
+        ExpressionKind::Slice {
+            target,
+            fallback: None,
+            ..
+        } => Some(target),
+        _ => None,
+    }
+}
+
+/// `#`メソッドの受け手にした配列要素は、代入先の要素と同じく住所として確定する。
+/// 添字は書き込みと同じく実行時に検査し、読み取り専用の配列の要素は受け手にしない。
+fn element_receiver(
+    target: &Expression,
+    array: &Expression,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    if let Some(ty) = expression::operand_type(array, scope)
+        && ty.is_readonly_array()
+    {
+        return Err(super::diagnostic_help::receiver(
+            target.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "method.write-target",
+                    "cannot call a # method on an element of a readonly array"
+                ),
+            ),
+            target,
+            ty,
+            scope,
+        ));
+    }
+    let value = super::arrays::write_target(target, scope)?;
+    Ok(CheckedExpression {
+        proof: 0,
+        ty: value.ty,
+        value: Value::Receiver {
+            target: Box::new(value),
+            mutable: true,
         },
     })
 }

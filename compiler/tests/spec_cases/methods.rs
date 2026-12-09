@@ -205,6 +205,16 @@ fn range_methods_follow_receiver_lookup_operator_and_contract_rules() {
             "arena { fix a = new .[0 as i32; 10]\nvar c: Col = 5\nif c < 10 { c#advance()\nfix x = a.[c] } }",
             "array.access-handler",
         ),
+        (
+            "",
+            "arena { fix s: #[Col] = new #[1 as Col, 2]\ns#[0] = expr { s.[0]#advance()\n3 } }",
+            "assign.rhs-write",
+        ),
+        (
+            "fn bad(s: .[Col]) -> void { s.[0]#advance() }",
+            "",
+            "method.write-target",
+        ),
     ] {
         let source = format!("{prelude}{declaration}\nfn main() -> u8 {{ {body}\nreturn 0 }}");
         let error = suz::compile(source.as_bytes()).unwrap_err();
@@ -223,6 +233,10 @@ fn range_methods_follow_receiver_lookup_operator_and_contract_rules() {
         (
             "fn Col#wrap() -> void { self = self + 1 or 0 }",
             "var c: Col = 23\nc#wrap()",
+        ),
+        (
+            "struct Cell { hits: i32, col: Col }\nfn Cell#hit() -> void { self#hits += 1 }",
+            "arena { fix cells: soa #[Cell] = new soa #[Cell { hits: 0, col: 1 }; 2]\ncells.[1]#hit()\ncells.[1].col#advance() }",
         ),
     ] {
         let source = format!("{prelude}{declaration}\nfn main() -> u8 {{ {body}\nreturn 0 }}");
