@@ -566,6 +566,25 @@ impl Resolver<'_> {
             .annotation
             .map(|ty| scope.resolve_type_at(ty, declaration.location))
             .transpose()?;
+        // C固有整数型の注釈を付けたfixは、整数リテラルだけを初期値にする。
+        // 範囲は生成Cのコンパイル時に検査し、Suzの定数式には含めない。
+        if let Some(ty @ crate::ast::Type::CInteger(_)) = annotation {
+            let Some(value) = super::ffi::literal(&declaration.initializer, ty)? else {
+                return Err(declaration.initializer.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "const.initializer",
+                        "a top-level fix of a C integer type requires an integer literal initializer"
+                    ),
+                ));
+            };
+            self.bindings
+                .outputs
+                .c_integer_constants
+                .borrow_mut()
+                .push(value.clone());
+            return Ok(value);
+        }
         let checked = expression(&declaration.initializer, annotation, &scope)?;
         if super::ffi::uses_c_environment(&checked) {
             return Err(declaration.initializer.location.error(

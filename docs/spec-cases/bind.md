@@ -34,6 +34,46 @@ fn main() -> u8 {
 }
 ```
 
+### bind-035 C固有整数型のトップレベルfixを整数リテラルで宣言する
+- 主根拠：`[const.initializer]`
+- 補助根拠：`[ffi.literal-range]`・`[const.decl]`
+- 結果：正常終了
+
+C固有整数型の型注釈を付けた`fix`は、整数リテラルを初期値にできる。名前はその型の不変な値として、Cの関数に変換なしで渡せる。関数の中では、同じ値を束縛・変換できる。
+
+```suz
+extern "stdlib.h" { fn abs(value: _int) -> _int }
+fix STEP: _int = -7
+fix FLAG: _int = (-1)
+fix COUNT: _uint = 25_000
+fn main() -> u8 {
+    trusted { if abs(STEP) != 7 || abs(FLAG) != 1 { return 1 } }
+    fix copy: _uint = COUNT
+    fix narrow: i32 = copy as| i32
+    if narrow != 25000 || STEP == FLAG { return 2 }
+    return 0
+}
+```
+
+### bind-036 C固有整数型のトップレベルfixに算術式を書かない
+- 主根拠：`[const.initializer]`
+- 結果：コンパイルエラー `[const.initializer]` 1:24
+
+```suz
+fix MICROS: _uint = 25 * 1000
+fn main() -> u8 { return 0 }
+```
+
+### bind-037 C固有整数型のトップレベルfixに別の定数名を書かない
+- 主根拠：`[const.initializer]`
+- 結果：コンパイルエラー `[const.initializer]` 2:20
+
+```suz
+fix FRAME: _uint = 25_000
+fix ALIAS: _uint = FRAME
+fn main() -> u8 { return 0 }
+```
+
 ### bind-003 構造体の定数とフィールド参照を定数式に使う
 - 主根拠：`[const.expression]`
 - 補助根拠：`[const.cast-check]`
@@ -68,6 +108,19 @@ fix RESULT = true || ready()
 fn main() -> u8 {
     return ifexpr RESULT { 0 } else { 1 }
 }
+```
+
+### bind-038 C固有整数型の定数は定数式に含めない
+- 主根拠：`[const.expression]`
+- 補助根拠：`[ffi.literal-range]`
+- 結果：コンパイルエラー `[const.expression]` 2:24
+
+関数の中では`FRAME as| i32`と書けるが、トップレベルの定数の初期値には使えない。
+
+```suz
+fix FRAME: _uint = 25_000
+fix SHORT: i32 = FRAME as| i32
+fn main() -> u8 { return 0 }
 ```
 
 ### bind-006 定数式の成功時は代替値を評価しない

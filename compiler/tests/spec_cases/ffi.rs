@@ -270,6 +270,9 @@ fn ffi_literals_check_the_target_c_range_at_c_compile_time() {
         "fn main() -> u8 { fix x: _uint = -1\nreturn 0 }",
         "fn main() -> u8 { fix x: _uint = -(1)\nreturn 0 }",
         "fn unused() -> _uint { return -1 }\nfn main() -> u8 { return 0 }",
+        // 使われないC固有整数型のトップレベルfixも、宣言の初期値を検査する。
+        "fix BAD: _uint = -1\nfn main() -> u8 { return 0 }",
+        "fix WIDE: _char = (256)\nfn main() -> u8 { return 0 }",
         "fn main() -> u8 { if false { fix x: _size_t = 18446744073709551616 }\nreturn 0 }",
         "extern \"stdlib.h\" { fn abs(value: _int) -> _int }\nfn main() -> u8 { trusted { if abs(-7) > 18446744073709551615 { return 1 } }\nreturn 0 }",
     ] {
@@ -539,4 +542,36 @@ fn c_integer_range_casts_keep_handler_and_wrapping_restrictions() {
         let error = suz::check_source(source.as_bytes(), suz::ArithmeticMode::Default).unwrap_err();
         assert_eq!(error.rule(), rule, "{expression}: {error}");
     }
+}
+
+#[test]
+fn c_integer_top_level_fix_is_not_a_suz_constant_expression() {
+    for (source, rule) in [
+        ("fix A: _uint = 25 as _uint", "const.initializer"),
+        ("fix A: _uint = abs_value()", "const.expression"),
+        (
+            "fix A: _size_t = 3\nfix T: .[i32] = .[0; A]",
+            "array.layout",
+        ),
+        (
+            "fix A: _int = 3\nrange Limit: i8 = 0..<A",
+            "const.expression",
+        ),
+        (
+            "fix A: _int = 3\nfn f(v: _int) -> u8 { match v {\nA => { return 1 }\n_ => { return 0 } } }",
+            "const.expression",
+        ),
+        (
+            "fix A: _int = 3\nfn f(v: _int) -> u8 { match v {\n0..=A => { return 1 }\n_ => { return 0 } } }",
+            "const.expression",
+        ),
+    ] {
+        let source = format!(
+            "fn abs_value() -> u32 {{ return 1 }}\n{source}\nfn main() -> u8 {{ return 0 }}"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), rule, "{source}: {error}");
+    }
+    // 型注釈を省いた定数は、従来どおりSuzの定数式である。
+    suz::compile(b"fix N = 25000\nfix M = N * 2\nfn main() -> u8 { return 0 }").unwrap();
 }
