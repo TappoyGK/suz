@@ -126,7 +126,10 @@ pub(super) fn template(
     let constant = constant_parts(&parts, bindings);
     if constant
         .as_ref()
-        .is_some_and(|text| text.chars().count() > i32::MAX as usize)
+        // 文字数はバイト数以下なので、バイト数が上限以下なら数えない。
+        .is_some_and(|text| {
+            text.len() > i32::MAX as usize && text.chars().count() > i32::MAX as usize
+        })
     {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -235,17 +238,28 @@ fn content(value: &Expression, scope: &Scope) -> Result<CheckedExpression, Diagn
 pub(super) fn constant_parts(
     parts: &[TemplatePart<CheckedExpression>],
     bindings: &Scope,
-) -> Option<String> {
-    parts
+) -> Option<super::ir::SharedText> {
+    // 埋め込みだけのテンプレートは、内容を複製せずに共有する。
+    let mut values = parts
         .iter()
-        .map(|part| match part {
-            TemplatePart::Text(text) => Some(text.clone()),
+        .filter(|part| !matches!(part, TemplatePart::Text(text) if text.is_empty()));
+    if let (Some(TemplatePart::Value(value)), None) = (values.next(), values.next()) {
+        let evaluated = constants::evaluate(value).ok()??;
+        if let Some(text) = evaluated.value.shared_text() {
+            return Some(text);
+        }
+    }
+    let mut result = String::new();
+    for part in parts {
+        match part {
+            TemplatePart::Text(text) => result.push_str(text),
             TemplatePart::Value(value) => {
                 let evaluated = constants::evaluate(value).ok()??;
                 if let Some(text) = evaluated.value.constant_text() {
-                    return Some(text.into_owned());
+                    result.push_str(&text);
+                    continue;
                 }
-                Some(match evaluated.value {
+                result.push_str(&match evaluated.value {
                     Value::Bool(value) => value.to_string(),
                     Value::Integer { value, .. } => match evaluated.ty {
                         Type::Char => char::from_u32(value as u32).unwrap().to_string(),
@@ -255,10 +269,11 @@ pub(super) fn constant_parts(
                     Value::Exact(ref e) => super::exact::evaluate(e)?.ok()?.to_string(),
                     Value::Float(bits) => float_format(bits, evaluated.ty),
                     _ => return None,
-                })
+                });
             }
-        })
-        .collect::<Option<String>>()
+        }
+    }
+    Some(result.into())
 }
 
 // 生成プログラムと同じ同梱Ryuフォーマッターを使う。
@@ -291,12 +306,8 @@ pub(super) fn register_constants(value: &CheckedExpression, scope: &Scope) {
     match &value.value {
         Value::TextView(inner) => register_constants(inner, scope),
         Value::Text { .. } | Value::Embed { .. } if value.ty == Type::Symbol => {
-            if let Some(text) = value.value.constant_text() {
-                scope
-                    .outputs
-                    .constant_texts
-                    .borrow_mut()
-                    .insert(text.into_owned());
+            if let Some(text) = value.value.shared_text() {
+                scope.outputs.constant_texts.borrow_mut().insert(text);
             }
         }
         Value::Intern {
