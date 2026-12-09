@@ -325,6 +325,23 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                 validate_statements(body, in_value)?;
                 validate_statements(otherwise, in_value)?;
             }
+            // バイナリ分解も、既存の`let`と同じく対象・要素の式・本体・elseをたどる。
+            Statement::BinaryLet(binary) => {
+                visit(&binary.value, false, in_value)?;
+                for element in &binary.elements {
+                    let crate::ast::BinaryElement::Field { target, format, .. } = element else {
+                        continue;
+                    };
+                    if let crate::ast::BinaryTarget::Value(value) = target {
+                        visit(value, false, in_value)?;
+                    }
+                    if let Some(length) = format.as_ref().and_then(|f| f.length.as_ref()) {
+                        visit(length, false, in_value)?;
+                    }
+                }
+                validate_statements(&binary.body, in_value)?;
+                validate_statements(&binary.otherwise, in_value)?;
+            }
             Statement::Store { target, value, .. } => {
                 visit(target, false, in_value)?;
                 visit(value, true, in_value)?;
