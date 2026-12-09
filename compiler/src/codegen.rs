@@ -9,6 +9,7 @@ mod blocks;
 mod casts;
 mod characters;
 mod closures;
+mod display;
 mod errors;
 mod exact;
 mod expressions;
@@ -63,6 +64,8 @@ struct ExpressionContext {
     struct_parsers: BTreeSet<usize>,
     enums: Vec<crate::ast::EnumDeclaration>,
     enum_logs: BTreeSet<usize>,
+    /// 生成済みの表示関数の名前。空文字列は共通部分の生成済みを表す。
+    displays: BTreeSet<String>,
     functions: String,
     next_block: usize,
     next_recovery: usize,

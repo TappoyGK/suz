@@ -80,6 +80,10 @@ pub(super) fn template(
                         context.float_types.insert(ty);
                         writeln!(body, "    {{\n        char digits[32];\n        size_t length = suz_format_{}({name}, digits);\n        suz_text_buffer_append(&buffer, digits, length, location);\n    }}", ty.name()).unwrap();
                     }
+                    Type::Struct(_) | Type::ArrayRef { .. } => {
+                        let call = super::display::top(value.ty, &name, "suz_display_to_buffer", "&display", context);
+                        writeln!(body, "    {{ suz_display_buffer_state display = {{ &buffer, location }}; {call}; }}").unwrap();
+                    }
                     _ => unreachable!("interpolation types are checked"),
                 }
             }
@@ -190,6 +194,8 @@ fn compose(
     };
     let mut body = String::new();
     let mut fragments = Vec::new();
+    // 配列・構造体の表示は作業バッファへ書き、組み立ての後に解放する。
+    let mut displays = Vec::new();
     for (index, part) in parts.iter().enumerate() {
         let value = match part {
             TemplatePart::Text(text) => {
@@ -218,6 +224,25 @@ fn compose(
                 format!(
                     "(suz_text_view){{suz_enum_{}_names[{name}], suz_enum_{}_lengths[{name}], suz_enum_{}_lengths[{name}], NULL}}",
                     ty.id, ty.id, ty.id
+                )
+            }
+            Type::Struct(_) | Type::ArrayRef { .. } => {
+                let call = super::display::top(
+                    value.ty,
+                    &name,
+                    "suz_display_to_buffer",
+                    &format!("&display_state_{index}"),
+                    context,
+                );
+                writeln!(
+                    body,
+                    "    suz_text_buffer display_{index} = {{0}};\n    suz_display_buffer_state display_state_{index} = {{ &display_{index}, {} }};\n    {call};",
+                    position(location, context)
+                )
+                .unwrap();
+                displays.push(index);
+                format!(
+                    "(suz_text_view){{display_{index}.bytes, display_{index}.length, suz_display_scalars(display_{index}.bytes, display_{index}.length), NULL}}"
                 )
             }
             ty => {
@@ -260,8 +285,12 @@ fn compose(
     } else {
         "suz_textbuf_build(capacity"
     };
+    let dispose: String = displays
+        .iter()
+        .map(|index| format!("    suz_text_buffer_dispose(&display_{index});\n"))
+        .collect();
     let helper = format!(
-        "static inline suz_text_view suz_textbuf_{id}({}) {{\n{body}    const suz_text_view parts[] = {{{}}};\n    return {build}, parts, {count}, {});\n}}\n\n",
+        "static inline suz_text_view suz_textbuf_{id}({}) {{\n{body}    const suz_text_view parts[] = {{{}}};\n    const suz_text_view result = {build}, parts, {count}, {});\n{dispose}    return result;\n}}\n\n",
         parameters.join(", "),
         fragments.join(", "),
         position(location, context)

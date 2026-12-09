@@ -56,9 +56,10 @@ info log-014.suz:2: a`b`c "q"
 
 ### log-003 ログに構造体を埋め込む
 - 主根拠：`[symbol.interpolation]`
-- 結果：コンパイルエラー `[symbol.interpolation]` 4:17
+- 補助根拠：`[symbol.value-format]`
+- 結果：正常終了
 
-構造体は埋め込める型に含まれない。
+すべてのフィールドが表示可能型の構造体は、型名とフィールドを表示する。
 
 ```suz
 struct Point { x: i32 }
@@ -67,6 +68,12 @@ fn main() -> u8 {
     log info "${p}"
     return 0
 }
+```
+
+**標準エラー：**
+
+```text
+info log-003.suz:4: Point { x: 1 }
 ```
 
 ### log-004 voidの戻り値は表示できない

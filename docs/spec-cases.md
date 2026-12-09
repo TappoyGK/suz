@@ -121,7 +121,7 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | [字句](spec-cases/lex.md) | `lex` | 第3章・付録A | 44 |
 | [プログラムの構造](spec-cases/prog.md) | `prog` | 第4章 | 19 |
 | [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 70 |
-| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 70 |
+| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 76 |
 | [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[添字の型（列挙型・値域制限型）の配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 147 |
 | [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 34 |
 | [式（算術・変換・キャスト）](spec-cases/expr-arith.md)・[演算子・比較連鎖・値ブロック・制御](spec-cases/expr-ops.md) | `expr` | 第7・9章 | 84 |
@@ -134,7 +134,7 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | [実行時の検査](spec-cases/runtime.md) | `runtime` | 第13章 | 19 |
 | [ログ](spec-cases/log.md) | `log` | 第7・8・13・14章 | 31 |
 | [警告と診断設定](spec-cases/diag.md)・[主診断位置・選択順](spec-cases/diag-order.md)・[段階優先](spec-cases/diag-stages.md) | `diag` | 第2章・第15章 | 92 |
-| 合計 | | | 971 |
+| 合計 | | | 977 |
 
 件数はID接頭辞ごとに数える。flow-090・flow-091はメソッドのファイルに、flow接頭辞の匿名汎用22例は汎用のファイルに掲載する。
 
@@ -142,11 +142,11 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 
 | 結果 | 件数 | 設定分 |
 |---|---:|---:|
-| 受理 | 401 | 401 |
+| 受理 | 407 | 407 |
 | コンパイルエラー | 529 | 529 |
 | 実行時パニック | 28 | 28 |
 | 診断設定の比較 | 13 | 39 |
-| 合計 | 971 | 997 |
+| 合計 | 977 | 1003 |
 
 期待結果が複数の設定を持つ例は「診断設定の比較」に1例として数える。設定が1つの例は、その結果で分類する。設定分には、その分類の各例に記載された設定（`- 結果` の行）の数の合計を記載する。バイト列を指定する例も同じように数える。
 

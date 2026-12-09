@@ -30,8 +30,6 @@ pub(super) fn parts(
                             | Type::Function(_)
                             | Type::Void
                             | Type::Parameter(_)
-                            | Type::Struct(_)
-                            | Type::ArrayRef { .. }
                             | Type::Pointer { .. }
                             | Type::CPointer
                             | Type::CInteger(_)
@@ -43,6 +41,10 @@ pub(super) fn parts(
                                 "this type cannot be interpolated"
                             ),
                         ));
+                    }
+                    // 配列・構造体は、要素・フィールドまで表示できる型だけを埋め込める。
+                    if matches!(result.ty, Type::Struct(_) | Type::ArrayRef { .. }) {
+                        super::display::check(result.ty, value.location, bindings)?;
                     }
                     TemplatePart::Value(result)
                 }
