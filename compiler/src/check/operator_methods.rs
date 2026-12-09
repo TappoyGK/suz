@@ -3,7 +3,7 @@
 use super::{expression, functions, ir::CheckedExpression, scope::Scope};
 use crate::{
     Diagnostic, ErrorKind,
-    ast::{Expression, ExpressionKind, Type},
+    ast::{Expression, ExpressionKind, FailureHandler, Type},
 };
 
 pub(super) fn owner(expr: &Expression, scope: &Scope) -> Option<Type> {
@@ -286,7 +286,14 @@ pub(super) fn unary_call(
             ),
         ));
     }
-    invoke(expr, &name, std::slice::from_ref(operand), expected, scope)
+    invoke(
+        expr,
+        &name,
+        std::slice::from_ref(operand),
+        expected,
+        scope,
+        None,
+    )
 }
 
 pub(super) fn call(
@@ -298,7 +305,60 @@ pub(super) fn call(
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
     let name = resolve(op, left, right, scope, expr.location)?;
-    invoke(expr, name, &[left.clone(), right.clone()], expected, scope)
+    invoke(
+        expr,
+        name,
+        &[left.clone(), right.clone()],
+        expected,
+        scope,
+        None,
+    )
+}
+
+/// 演算子メソッドの呼び出しに付けたorを検査する。失敗しない定義へのorは、
+/// 整数算術との境界（`[operator.arith-boundary]`）として従来どおり拒否する。
+pub(super) fn handled_call(
+    expr: &Expression,
+    call: &Expression,
+    handler: &FailureHandler,
+    expected: Option<Type>,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let (name, arguments) = match &call.kind {
+        ExpressionKind::Binary {
+            operator,
+            left,
+            right,
+        } => (
+            resolve(operator.symbol(), left, right, scope, call.location)?.to_owned(),
+            vec![left.as_ref().clone(), right.as_ref().clone()],
+        ),
+        _ => {
+            let (op, operand) = unary(call).expect("operator method call");
+            let Some(name) =
+                unary_name(op, operand, scope).filter(|name| scope.functions.contains_key(name))
+            else {
+                return Err(call.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.unary",
+                        "no unary operator {op} defined for this type"
+                    ),
+                ));
+            };
+            (name, vec![operand.clone()])
+        }
+    };
+    if scope.functions[&name].errors.is_empty() {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "operator.arith-boundary",
+                "operator method calls cannot have an or handler"
+            ),
+        ));
+    }
+    invoke(call, &name, &arguments, expected, scope, Some(handler))
 }
 
 fn invoke(
@@ -307,6 +367,7 @@ fn invoke(
     arguments: &[Expression],
     expected: Option<Type>,
     scope: &Scope,
+    handler: Option<&FailureHandler>,
 ) -> Result<CheckedExpression, Diagnostic> {
     if scope.constant_initializer {
         return Err(expr.location.error(
@@ -319,7 +380,7 @@ fn invoke(
     }
     scope.type_hints.borrow_mut().clear();
     scope.float_hints.borrow_mut().clear();
-    let result = functions::call(expr, name, arguments, expected, scope, None);
+    let result = functions::call(expr, name, arguments, expected, scope, handler);
     scope.type_hints.borrow_mut().clear();
     scope.float_hints.borrow_mut().clear();
     result
@@ -343,6 +404,17 @@ pub(super) fn compound(
     {
         let name = resolve(operator.symbol(), left, right, scope, expr.location)?;
         let signature = &scope.functions[name];
+        // 右辺のorを演算子呼び出しの失敗処理へ付け替えないよう、失敗する定義の複合代入は認めない。
+        if !signature.errors.is_empty() {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "operator.compound",
+                    "operator {}= cannot use an operator method that can fail; assign the result of an expression with or instead",
+                    operator.symbol()
+                ),
+            ));
+        }
         let result = scope.substitute(
             signature.result,
             &scope.method_arguments(target),

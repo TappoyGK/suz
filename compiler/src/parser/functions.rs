@@ -773,11 +773,27 @@ impl Parser<'_, '_> {
             );
         }
         let errors = self.error_spec()?;
-        if method.is_some_and(|m| m.operator.is_some()) && !errors.is_empty() {
-            self.failures.record(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("operator.method", "operator methods cannot return errors"),
-            ));
+        // 失敗する戻り値型は、結果の型を固定した比較・not・lenには認めない。
+        if let Some(op) = method.and_then(|m| m.operator)
+            && !errors.is_empty()
+        {
+            match op {
+                "<" | "<=" | ">" | ">=" => self.failures.record(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.method",
+                        "comparison operator methods cannot return errors"
+                    ),
+                )),
+                "not" | "len" => self.failures.record(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.unary",
+                        "unary operator {op} cannot return errors"
+                    ),
+                )),
+                _ => {}
+            }
         }
         if name == "main" && !errors.is_empty() {
             self.failures.record(location.error(

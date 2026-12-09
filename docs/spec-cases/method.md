@@ -864,6 +864,157 @@ fn main() -> u8 {
 }
 ```
 
+### method-051 失敗する演算子メソッドの呼び出しにorを付ける
+- 主根拠：`[operator.fallible]`
+- 補助根拠：`[operator.method]`・`[operator.unary]`・`[err.or-fallback]`・`[err.or-error]`
+- 結果：正常終了
+
+二項・単項の演算子メソッドは`-> 型 or エラー型`を持てる。代替値や値を返す`or error`の腕で回復した場合は、その値で外側の評価を続ける。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    log info "plus ${d}"
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+fn Pt.-(d: i32) -> Pt { return Pt { x: self.x - d } }
+fn Pt.-() -> Pt or Off {
+    if self.x == 0 { fail Off.Out }
+    return Pt { x: -self.x }
+}
+fn later() -> i32 {
+    log info "later"
+    return 1
+}
+fn main() -> u8 {
+    fix p = Pt { x: 5 }
+    fix q = (p + 9 or Pt { x: 7 }) - later()
+    if q.x != 6 { return 1 }
+    fix r = p + 2 or error {
+        Off.Out => Pt { x: 0 }
+    }
+    if r.x != 7 { return 2 }
+    fix n = -(Pt { x: 0 }) or Pt { x: 3 }
+    if n.x != 3 { return 3 }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info method-044.suz:4: plus 9
+info method-044.suz:14: later
+info method-044.suz:4: plus 2
+```
+
+### method-052 外側のorは内側の失敗する演算子を扱わない
+- 主根拠：`[operator.fallible]`
+- 補助根拠：`[err.must-handle]`・`[expr.or-binding]`
+- 結果：コンパイルエラー `[err.must-handle]` 9:15
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+fn main() -> u8 {
+    fix p = Pt { x: 1 }
+    fix q = p + 1 + 2 or p
+    return 0
+}
+```
+
+### method-053 脱出する失敗処理では後続を評価しない
+- 主根拠：`[operator.fallible]`
+- 補助根拠：`[err.or-return]`
+- 結果：正常終了 2
+
+途中で脱出する場合は束縛を分ける。`or return`で抜けると、後続の束縛の式は評価しない。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+fn later() -> i32 {
+    log info "later"
+    return 1
+}
+fn step(p: Pt) -> u8 {
+    fix first = p + 9 or return 2
+    fix second = first + later() or return 3
+    return 0
+}
+fn main() -> u8 {
+    return step(Pt { x: 5 })
+}
+```
+
+### method-054 演算子のオペランドの中でor returnを使わない
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[operator.fallible]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 8:23
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+fn step(p: Pt) -> u8 {
+    fix q = (p + 1 or return 1) + 2 or p
+    return 0
+}
+fn main() -> u8 {
+    return step(Pt { x: 1 })
+}
+```
+
+### method-055 整数を返す演算子メソッドのエラーと外側の算術の失敗を分ける
+- 主根拠：`[operator.arith-boundary]`
+- 補助根拠：`[operator.fallible]`・`[expr.arithmetic-handler]`
+- 結果：正常終了
+
+内側の`or`は演算子メソッドのエラーを、外側の`or`は整数の格納の失敗を扱う。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.*(k: i32) -> i32 or Off {
+    if k == 0 { fail Off.Out }
+    return self.x * k
+}
+fn main() -> u8 {
+    fix p = Pt { x: 5 }
+    fix a: u8 = (p * 0 or 255) + 1 or 7
+    fix b: u8 = (p * 2 or 255) + 1 or 7
+    if a != 7 || b != 11 { return 1 }
+    return 0
+}
+```
+
+### method-056 比較の演算子メソッドは失敗する戻り値型を持てない
+- 主根拠：`[operator.method]`
+- 結果：コンパイルエラー `[operator.method]` 3:4
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.<(other: Pt) -> bool or Off { return self.x < other.x }
+fn main() -> u8 {
+
+    return 0
+}
+```
+
 ### method-033 演算子メソッドで複合代入する
 - 主根拠：`[operator.compound]`
 - 補助根拠：`[operator.method]`、`[operator.unary]`
@@ -897,6 +1048,27 @@ fn Vec2.*(other: Vec2) -> f32 { return 1.0 }
 fn main() -> u8 {
     var p = Vec2 { x: 1.0, y: 2.0 }
     p *= p
+    return 0
+}
+```
+
+### method-057 失敗する演算子メソッドで複合代入しない
+- 主根拠：`[operator.compound]`
+- 補助根拠：`[operator.fallible]`
+- 結果：コンパイルエラー `[operator.compound]` 9:7
+
+右辺の`or`との区別を保つため、`p = p + 3 or Pt { x: 0 }`と書く。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+fn main() -> u8 {
+    var p = Pt { x: 1 }
+    p += 3
     return 0
 }
 ```

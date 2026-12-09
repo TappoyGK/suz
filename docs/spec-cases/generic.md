@@ -579,6 +579,30 @@ fn main() -> u8 {
 }
 ```
 
+### generic-025 失敗する演算子の要求にorを付けて呼ぶ
+- 主根拠：`[generic.needs-shape]`
+- 補助根拠：`[operator.fallible]`・`[generic.needs-check]`
+- 結果：正常終了
+
+要求にエラー指定を書くと、汎用関数の中でその演算子の呼び出しに`or`を付けられる。エラー指定まで一致する演算子メソッドが要求を満たす。
+
+```suz
+error Off { Out }
+struct Pt { x: i32 }
+fn Pt.+(d: i32) -> Pt or Off {
+    if self.x + d > 10 { fail Off.Out }
+    return Pt { x: self.x + d }
+}
+@needs T: +(i32) -> T or Off
+fn step[T](value: T, fallback: T) -> T { return value + 1 or fallback }
+fn main() -> u8 {
+    fix a = step(Pt { x: 1 }, Pt { x: 0 })
+    fix b = step(Pt { x: 10 }, Pt { x: 0 })
+    if a.x != 2 || b.x != 0 { return 1 }
+    return 0
+}
+```
+
 ### generic-013 要求と宣言の間を空行で離さない
 - 主根拠：`[generic.needs-adjacent]`
 - 結果：コンパイルエラー `[generic.needs]` 2:1

@@ -92,7 +92,7 @@ fn operator_methods_reject_invalid_definitions_and_calls() {
             "operator.method",
         ),
         (
-            "fn Num.+(n: Num) -> Num or Err { return n }",
+            "fn Num.<(n: Num) -> bool or Err { return true }",
             "",
             "operator.method",
         ),
@@ -894,4 +894,75 @@ fn main() -> u8 {
     );
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}
+
+#[test]
+fn fallible_operator_methods_follow_call_failure_rules() {
+    let prelude = "error Off { Out }\nstruct Pt { x: i32 }\nfn Pt.+(d: i32) -> Pt or Off { return Pt { x: self.x + d } }\nfn Pt.-(d: i32) -> Pt { return Pt { x: self.x - d } }\nfn Pt.~() -> Pt or Off { return self }\nfn Pt.*(k: i32) -> i32 or Off { return self.x * k }\nstruct Qt { x: i32 }\nfn Qt.+(d: i32) -> Qt { return Qt { x: self.x + d } }\n";
+    for (declaration, body, rule) in [
+        ("", "fix q = p + 3", "err.must-handle"),
+        ("", "fix q = ~p", "err.must-handle"),
+        ("", "fix m: u8 = p * 0 + 1 or 0", "err.must-handle"),
+        ("", "p + 3 or ignore [unused]", "err.or-ignore"),
+        ("", "fix q = p - 3 or p", "operator.arith-boundary"),
+        (
+            "",
+            "var v = p\nv += 3 or Pt { x: 0 }\nv = p",
+            "operator.compound",
+        ),
+        (
+            "fn f(p: Pt) -> Pt or Off { return (p + 1 or fail) - 2 }",
+            "",
+            "expr.or-return-position",
+        ),
+        (
+            "fn Pt.not() -> bool or Off { return true }",
+            "",
+            "operator.unary",
+        ),
+        (
+            "fn Pt.len() -> len_t or Off { return 0 }",
+            "",
+            "operator.unary",
+        ),
+        (
+            "@needs T: <(T) -> bool or Off\nfn g[T](v: T) -> void {}",
+            "",
+            "generic.needs",
+        ),
+        (
+            "@needs T: +(i32) -> T or Off\nfn g[T](v: T) -> T { return v + 1 }",
+            "",
+            "err.must-handle",
+        ),
+        (
+            "@needs T: +(i32) -> T or Off\nfn g[T](v: T) -> T { return v + 1 or v }",
+            "fix q = g(Qt { x: 1 })",
+            "generic.needs-check",
+        ),
+        (
+            "@needs T: +(i32) -> T or Off\nfn g[T](v: T) -> T { return v + 1 or v }",
+            "fix q = g(3 as i32)",
+            "generic.needs-check",
+        ),
+        (
+            "@needs T: +(i32) -> T\nfn g[T](v: T) -> T { return v + 1 }",
+            "fix q = g(p)",
+            "generic.needs-check",
+        ),
+    ] {
+        let source = format!(
+            "{prelude}{declaration}\nfn main() -> u8 {{ fix p = Pt {{ x: 1 }}\n{body}\nreturn 0 }}"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), rule, "{declaration}\n{body}: {error}");
+    }
+    // 失敗する単項演算子と、汎用関数の単項の要求にもorを付けられる。
+    let output = compile_and_run_c23(
+        &format!(
+            "{prelude}@needs T: ~() -> T or Off\nfn flip[T](v: T, f: T) -> T {{ return ~v or f }}\nfn main() -> u8 {{\nfix p = Pt {{ x: 4 }}\nfix a = ~p or Pt {{ x: 0 }}\nfix b = flip(p, Pt {{ x: 0 }})\nfix c = p * 2 or 0\nreturn ifexpr a.x == 4 && b.x == 4 && c == 8 {{ 0 }} else {{ 1 }}\n}}"
+        ),
+        "fallible_unary.suz",
+    );
+    assert!(output.status.success(), "{output:?}");
 }
