@@ -139,12 +139,21 @@ pub(super) fn contents(ty: Type, name: &str) -> (String, String) {
 }
 
 /// インターン表へ登録しない、プログラム終了まで有効な文字列。
-pub(super) fn static_view(text: &str) -> String {
+/// 定数の内容を指すtextの値。内容は生成Cに1回だけ置き、使う箇所はその配列を参照する。
+pub(super) fn static_view(text: &str, context: &mut ExpressionContext) -> String {
+    context.uses_text = true;
+    let next = context.text_views.len();
+    let (id, chars) = match context.text_views.get(text) {
+        Some(&entry) => entry,
+        None => {
+            let entry = (next, text.chars().count());
+            context.text_views.insert(text.into(), entry);
+            entry
+        }
+    };
     format!(
-        "(suz_text_view){{{}, UINT64_C({}), UINT64_C({}), NULL}}",
-        c_string(text),
-        text.len(),
-        text.chars().count()
+        "(suz_text_view){{suz_text_bytes_{id}, UINT64_C({}), UINT64_C({chars}), NULL}}",
+        text.len()
     )
 }
 
@@ -214,7 +223,7 @@ fn compose(
         let value = match part {
             TemplatePart::Text(text) => {
                 if !text.is_empty() {
-                    fragments.push(static_view(text));
+                    fragments.push(static_view(text, context));
                 }
                 continue;
             }
@@ -292,7 +301,7 @@ fn compose(
     // Cには長さ0の配列がないため、空テンプレートにはダミーを置く。
     // countは0のままにし、構築時にはこの要素を走査しない。
     if fragments.is_empty() {
-        fragments.push(static_view(""));
+        fragments.push(static_view("", context));
     }
     let build = if left.is_some() {
         "suz_textbuf_append(left"
