@@ -674,3 +674,92 @@ fn main() -> u8 {
     return len leak() as u8 or 0
 }
 ```
+
+### binary-031 対象の式の `or return` を拒否する
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[binary.decl]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 8:37
+
+```suz
+error Err { Bad }
+fix D: .[u8] = .[1, 2, 3]
+fn get(ok: bool) -> .[u8] or Err {
+    if ok { return D }
+    fail Err.Bad
+}
+fn main() -> u8 {
+    let [a: u8, ..] = get(false) or return 4 {
+        return a
+    }
+    return 0
+}
+```
+
+### binary-032 値ブロックの中の分解の本体で制御移動を拒否する
+- 主根拠：`[expr.jump-prohibited]`
+- 補助根拠：`[binary.decl]`
+- 結果：コンパイルエラー `[expr.jump-prohibited]` 11:28
+
+```suz
+error Err { Bad }
+fix D: .[u8] = .[1, 2, 3]
+fn get(ok: bool) -> .[u8] or Err {
+    if ok { return D }
+    fail Err.Bad
+}
+fn main() -> u8 {
+    fix x: u8 = expr {
+        var y: u8 = 0
+        let [a: u8, ..] = D {
+            y = a + 255 or return 9
+        }
+        y
+    }
+    log info "after ${x}"
+    return x
+}
+```
+
+### binary-033 分解の本体の式の一部分の `or fail` を拒否する
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[binary.decl]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 9:40
+
+```suz
+error Err { Bad }
+fix D: .[u8] = .[1, 2, 3]
+fn get(ok: bool) -> .[u8] or Err {
+    if ok { return D }
+    fail Err.Bad
+}
+fn g() -> u8 or Err {
+    let [a: u8, ..] = D {
+        fix x: u8 = 1 + (get(false) or fail).[0] or 0
+        return x + a
+    }
+    return 0
+}
+fn main() -> u8 { return g() or 7 }
+```
+
+### binary-034 分解の `else` の式の一部分の `or return` を拒否する
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[binary.decl]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 11:37
+
+```suz
+error Err { Bad }
+fix D: .[u8] = .[1, 2, 3]
+fn get(ok: bool) -> .[u8] or Err {
+    if ok { return D }
+    fail Err.Bad
+}
+fn main() -> u8 {
+    let [a: u8, ..] = D {
+        return 0
+    } else {
+        fix x: u8 = 1 + (a + 200 or return 9)
+        return x
+    }
+}
+```

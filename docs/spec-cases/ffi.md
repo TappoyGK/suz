@@ -449,7 +449,72 @@ fn main() -> u8 {
 }
 ```
 
-### ffi-036 C固有整数型の値とリテラルの比較を契約式に書く
+### ffi-036 関数をまたいで内側の作業領域の配列のバイト列を持ち出せない
+- 主根拠：`[ffi.pointer-type]`
+- 補助根拠：`[arena.summary]`
+- 結果：コンパイルエラー `[arena.store]` 10:13
+
+```suz
+fn bytes_of(a: .[u8]) -> *const void {
+    trusted { return c_bytes a }
+}
+fn main() -> u8 {
+    fix base: .[u8] = .[1]
+    trusted {
+        var outer = c_bytes base
+        arena {
+            fix data = new #[0 as u8; 4]
+            outer = bytes_of(data)
+        }
+    }
+    return 0
+}
+```
+
+### ffi-037 `*void` で渡した配列の要素の条件を範囲の証明に使わない
+- 主根拠：`[ffi.arena-pointer]`
+- 補助根拠：`[array.bounds-proof]`
+- 結果：コンパイルエラー `[array.access-handler]` 9:17
+
+要素の値は範囲の証明の項にしないので、C が書き換えうる位置の条件から添字の範囲を導かない。
+
+```suz
+extern "example.h" {
+    fn poke(p: *void, n: _size_t) -> void
+}
+fix T: .[u8] = .[10, 20, 30, 40]
+fn main() -> u8 {
+    fix buf = new #[0 as u8; 4]
+    if buf.[0] < 4 {
+        trusted { poke(buf, c_byte_len buf) }
+        return T.[buf.[0]]
+    }
+    return 0
+}
+```
+
+### ffi-038 `*T` で渡した配列の別名の要素の条件を範囲の証明に使わない
+- 主根拠：`[ffi.arena-pointer]`
+- 補助根拠：`[array.bounds-proof]`
+- 結果：コンパイルエラー `[array.access-handler]` 10:17
+
+```suz
+extern "example.h" {
+    fn poke(p: *u8, n: _size_t) -> void
+}
+fix T: .[u8] = .[10, 20, 30, 40]
+fn main() -> u8 {
+    fix buf = new #[0 as u8; 4]
+    fix view = buf
+    if buf.[0] < 4 {
+        trusted { poke(buf, len buf) }
+        return T.[view.[0]]
+    }
+    return 0
+}
+```
+
+### ffi-039 C固有整数型の値とリテラルの比較を契約式に書く
 - 主根拠：`[ffi.literal-range]`
 - 補助根拠：`[contract.expr]`
 - 結果：正常終了
@@ -464,7 +529,7 @@ fn main() -> u8 {
 }
 ```
 
-### ffi-037 リテラルとの比較で分かったことを契約の証明に使う
+### ffi-040 リテラルとの比較で分かったことを契約の証明に使う
 - 主根拠：`[ffi.literal-range]`
 - 補助根拠：`[contract.expects]`
 - 結果：正常終了
@@ -479,7 +544,7 @@ fn main() -> u8 {
 }
 ```
 
-### ffi-038 C固有整数型のリテラルを整数として計算しない
+### ffi-041 C固有整数型のリテラルを整数として計算しない
 - 主根拠：`[ffi.literal-range]`
 - 補助根拠：`[contract.expects]`
 - 結果：コンパイルエラー `[contract.expects]` 5:23
@@ -496,7 +561,7 @@ fn main() -> u8 {
 }
 ```
 
-### ffi-039 C固有整数型のトップレベルのfixの名前を契約式に書く
+### ffi-042 C固有整数型のトップレベルのfixの名前を契約式に書く
 - 主根拠：`[const.expression]`
 - 補助根拠：`[ffi.literal-range]`
 - 結果：正常終了
