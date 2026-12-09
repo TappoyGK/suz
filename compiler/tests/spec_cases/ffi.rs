@@ -548,7 +548,7 @@ fn c_integer_range_casts_keep_handler_and_wrapping_restrictions() {
 fn c_integer_top_level_fix_is_not_a_suz_constant_expression() {
     for (source, rule) in [
         ("fix A: _uint = 25 as _uint", "const.initializer"),
-        ("fix A: _uint = abs_value()", "const.expression"),
+        ("fix A: _uint = abs_value()", "const.initializer"),
         (
             "fix A: _size_t = 3\nfix T: .[i32] = .[0; A]",
             "array.layout",

@@ -123,6 +123,19 @@ fix SHORT: i32 = FRAME as| i32
 fn main() -> u8 { return 0 }
 ```
 
+### bind-039 C固有整数型の定数を配列の長さに使わない
+- 主根拠：`[array.layout]`
+- 補助根拠：`[const.expression]`
+- 結果：コンパイルエラー `[array.layout]` 2:22
+
+C固有整数型はSuzの整数型でないため、配列の長さに使えない。関数の中で`A as| i32`のようにSuzの整数型へ変換した値は使える。
+
+```suz
+fix A: _size_t = 3
+fix T: .[i32] = .[0; A]
+fn main() -> u8 { return 0 }
+```
+
 ### bind-006 定数式の成功時は代替値を評価しない
 - 主根拠：`[const.evaluation]`
 - 結果：正常終了 3

@@ -553,22 +553,10 @@ impl Resolver<'_> {
         &mut self,
         declaration: &TopLevelBinding,
     ) -> Result<CheckedExpression, Diagnostic> {
-        // 選択されない分岐も含めて、すべての依存を解決する。
-        // 定数式の文法・型・循環の判定は短絡評価に左右されない。
-        self.resolve_dependencies(&declaration.initializer)?;
-        if let Some(ty) = declaration.annotation {
-            self.resolve_type_ranges(ty, declaration.location)?;
-        }
-        self.resolve_expr_range_dims(&declaration.initializer)?;
-        let mut scope = self.bindings.clone();
-        scope.constant_initializer = true;
-        let annotation = declaration
-            .annotation
-            .map(|ty| scope.resolve_type_at(ty, declaration.location))
-            .transpose()?;
         // C固有整数型の注釈を付けたfixは、整数リテラルだけを初期値にする。
-        // 範囲は生成Cのコンパイル時に検査し、Suzの定数式には含めない。
-        if let Some(ty @ crate::ast::Type::CInteger(_)) = annotation {
+        // 範囲は生成Cのコンパイル時に検査し、Suzの定数式には含めない。初期値の依存を解決する前に
+        // 判定し、関数呼び出しなどの初期値も同じ規則で拒否する。
+        if let Some(ty @ crate::ast::Type::CInteger(_)) = declaration.annotation {
             let Some(value) = super::ffi::literal(&declaration.initializer, ty)? else {
                 return Err(declaration.initializer.location.error(
                     ErrorKind::InvalidSource,
@@ -585,6 +573,19 @@ impl Resolver<'_> {
                 .push(value.clone());
             return Ok(value);
         }
+        // 選択されない分岐も含めて、すべての依存を解決する。
+        // 定数式の文法・型・循環の判定は短絡評価に左右されない。
+        self.resolve_dependencies(&declaration.initializer)?;
+        if let Some(ty) = declaration.annotation {
+            self.resolve_type_ranges(ty, declaration.location)?;
+        }
+        self.resolve_expr_range_dims(&declaration.initializer)?;
+        let mut scope = self.bindings.clone();
+        scope.constant_initializer = true;
+        let annotation = declaration
+            .annotation
+            .map(|ty| scope.resolve_type_at(ty, declaration.location))
+            .transpose()?;
         let checked = expression(&declaration.initializer, annotation, &scope)?;
         if super::ffi::uses_c_environment(&checked) {
             return Err(declaration.initializer.location.error(
