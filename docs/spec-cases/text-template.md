@@ -815,3 +815,46 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### text-086 ログに構造体を埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[symbol.value-format]`
+- 結果：正常終了
+
+すべてのフィールドが表示可能型の構造体は、型名とフィールドを表示する。
+
+```suz
+struct Point { x: i32 }
+fn main() -> u8 {
+    fix p = Point { x: 1 }
+    log info "${p}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-086.suz:4: Point { x: 1 }
+```
+
+### text-087 配列参照をログのテンプレートに埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[array.readonly]`・`[symbol.value-format]`
+- 結果：正常終了
+
+要素型が表示可能型の配列参照は、全要素を表示する。
+
+```suz
+fn main() -> u8 {
+    fix a: .[i32] = .[1]
+    log info "v=${a}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-087.suz:3: v=.[1]
+```

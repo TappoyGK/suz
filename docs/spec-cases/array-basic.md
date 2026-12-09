@@ -433,27 +433,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-021 配列参照をログのテンプレートに埋め込む
-- 主根拠：`[symbol.interpolation]`
-- 補助根拠：`[array.readonly]`・`[symbol.value-format]`
-- 結果：正常終了
-
-要素型が表示可能型の配列参照は、全要素を表示する。
-
-```suz
-fn main() -> u8 {
-    fix a: .[i32] = .[1]
-    log info "v=${a}"
-    return 0
-}
-```
-
-**標準エラー：**
-
-```text
-info array-021.suz:3: v=.[1]
-```
-
 ### array-023 配列参照へのポインタで内側の権限を変換しない
 - 主根拠：`[array.readonly-conversion]`
 - 補助根拠：`[type.expected]`・`[array.type]`
