@@ -695,6 +695,35 @@ fn discarded_loop_variables_are_not_materialized() {
     }
 }
 
+/// 同じ型を複数のフィールドに持つ構造体の入れ子は、型の数に比例する時間で検査・生成する。
+/// 型をたどり直すと 3^40 回の探索になり、終わらない。
+#[test]
+fn nested_struct_types_are_visited_once_per_type() {
+    let mut source = String::from("struct Sa0 { a: i32 }\n");
+    for depth in 1..=40 {
+        let inner = depth - 1;
+        source.push_str(&format!(
+            "struct Sa{depth} {{ a: Sa{inner}, b: Sa{inner}, c: Sa{inner} }}\n"
+        ));
+    }
+    source.push_str(
+        "fn keep(x: Sa40) -> Sa40 {\n    fix y = x\n    fix z = y.a.b\n    return y\n}\nfn main() -> u8 { return 0 }\n",
+    );
+    let (program, _) =
+        crate::analyze(source.as_bytes(), &crate::CompilationOptions::default()).unwrap();
+    let c = generate(
+        &program,
+        "nested.suz",
+        crate::SymbolPoolLimit::default(),
+        crate::ArenaOptions::default(),
+        crate::LogLevel::default(),
+        false,
+        None,
+    );
+    // 16バイトを超える構造体の値仮引数は、読み取り専用ポインタで受け取る。
+    assert!(c.contains("const suz_struct_40 *restrict"), "{c}");
+}
+
 #[path = "tests/array_bounds.rs"]
 mod array_bounds;
 #[path = "tests/struct_params.rs"]
