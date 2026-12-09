@@ -16,9 +16,26 @@ typedef struct {
     suz_text_location location;
 } suz_display_buffer_state;
 
+/* ログへの表示は固定長の領域に溜め、満杯のときと表示の終わりにまとめて書き出す。
+   書き出しは出力のロックの中で行うため、領域を共有できる。 */
+[[maybe_unused]] static char suz_display_log_data[4096];
+[[maybe_unused]] static size_t suz_display_log_used;
+
+[[maybe_unused]] static void suz_display_log_flush(void) {
+    suz_log_text(suz_display_log_data, suz_display_log_used);
+    suz_display_log_used = 0;
+}
+
 [[maybe_unused]] static void suz_display_to_log(void *state, const char *bytes, size_t length) {
     (void)state;
-    suz_log_text(bytes, length);
+    if (length > sizeof(suz_display_log_data) - suz_display_log_used) {
+        suz_display_log_flush();
+        if (length >= sizeof(suz_display_log_data)) {
+            suz_log_text(bytes, length);
+            return;
+        }
+    }
+    for (size_t i = 0; i < length; ++i) suz_display_log_data[suz_display_log_used++] = bytes[i];
 }
 
 [[maybe_unused]] static void suz_display_to_buffer(void *state, const char *bytes, size_t length) {

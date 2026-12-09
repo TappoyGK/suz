@@ -436,3 +436,28 @@ fn values_that_cannot_be_displayed_are_rejected_at_the_interpolation() {
     )
     .unwrap();
 }
+
+#[test]
+fn display_check_visits_each_nested_type_once() {
+    // 同じ型のフィールドを3つずつ40段重ねる。型ごとに一度だけたどれば、すぐに終わる。
+    let mut source = String::from("struct Sa0 { a: i32 }\n");
+    for depth in 1..=40 {
+        let previous = depth - 1;
+        source.push_str(&format!(
+            "struct Sa{depth} {{ a: Sa{previous}, b: Sa{previous}, c: Sa{previous} }}\n"
+        ));
+    }
+    source.push_str(
+        "fn show(x: Sa40) -> void { log debug \"${x}\" }\nfn main() -> u8 { return 0 }\n",
+    );
+    // C生成は対象にしない。検査だけを実行する。
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("deep.suz");
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}

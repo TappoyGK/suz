@@ -11,7 +11,8 @@ use crate::{
 /// 埋め込める値の型か。配列・構造体は要素・フィールドが表示でき、型の依存に循環がない場合に限る。
 pub(super) fn check(ty: Type, location: Location, scope: &Scope) -> Result<(), Diagnostic> {
     let mut path = Vec::new();
-    match visit(ty, &mut path, scope) {
+    let mut shown = std::collections::BTreeSet::new();
+    match visit(ty, &mut path, &mut shown, scope) {
         Ok(()) => Ok(()),
         Err(cause) => {
             let mut error = location.error(
@@ -61,8 +62,14 @@ fn key(ty: Type) -> Type {
     }
 }
 
-fn visit(ty: Type, path: &mut Vec<Type>, scope: &Scope) -> Result<(), Cause> {
-    if leaf(ty) {
+/// `shown` には表示できると確かめ終えた型を覚え、同じ型を2回たどらない。
+fn visit(
+    ty: Type,
+    path: &mut Vec<Type>,
+    shown: &mut std::collections::BTreeSet<Type>,
+    scope: &Scope,
+) -> Result<(), Cause> {
+    if leaf(ty) || shown.contains(&key(ty)) {
         return Ok(());
     }
     if path.contains(&key(ty)) {
@@ -77,7 +84,7 @@ fn visit(ty: Type, path: &mut Vec<Type>, scope: &Scope) -> Result<(), Cause> {
             path.push(key(ty));
             let mut result = Ok(());
             for field in &declaration.fields {
-                result = visit(field.ty, path, scope).map_err(|cause| match cause {
+                result = visit(field.ty, path, shown, scope).map_err(|cause| match cause {
                     Cause::Field(..) => cause,
                     Cause::Cycle | Cause::Type => {
                         let reason = if matches!(cause, Cause::Cycle) {
@@ -101,13 +108,19 @@ fn visit(ty: Type, path: &mut Vec<Type>, scope: &Scope) -> Result<(), Cause> {
                 }
             }
             path.pop();
+            if result.is_ok() {
+                shown.insert(key(ty));
+            }
             result
         }
         Type::ArrayRef { id, .. } => {
             let element = scope.structs.arrays.borrow().get(id).element;
             path.push(key(ty));
-            let result = visit(element, path, scope);
+            let result = visit(element, path, shown, scope);
             path.pop();
+            if result.is_ok() {
+                shown.insert(key(ty));
+            }
             result
         }
         _ => Err(Cause::Type),
