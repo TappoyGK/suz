@@ -634,6 +634,57 @@ fn main() -> u8 {
     );
 }
 
+/// `_` と書いたループ変数の位置では、要素の読み出しと値のローカル変数を作らない（[for.variable]）。
+#[test]
+fn discarded_loop_variables_are_not_materialized() {
+    let generate_c = |source: &str| {
+        let (program, _) =
+            crate::analyze(source.as_bytes(), &crate::CompilationOptions::default()).unwrap();
+        generate(
+            &program,
+            "loops.suz",
+            crate::SymbolPoolLimit::default(),
+            crate::ArenaOptions::default(),
+            crate::LogLevel::default(),
+            false,
+            None,
+        )
+    };
+    let wrap = |loop_text: &str| {
+        format!(
+            "fn count(a: .[i64], s: text) -> i64 {{\n    var n: i64 = 0\n    {loop_text}\n    return n\n}}\nfn main() -> u8 {{\n    fix a: .[i64] = .[1, 2, 3]\n    return count(a, \"ab\") as u8 or 0\n}}\n"
+        )
+    };
+    // 要素を読み出さない。添字のローカル変数は残す。
+    for loop_text in [
+        "for i, _ in a { n += i as| i64 }",
+        "rev i, _ in a { n += i as| i64 }",
+        "for _ in a { n += 1 }",
+    ] {
+        let c = generate_c(&wrap(loop_text));
+        assert!(!c.contains("[suz_pos_"), "{loop_text}:\n{c}");
+    }
+    // 添字のローカル変数を作らない。要素は読む。
+    for loop_text in ["for _, v in a { n += v }", "rev _, v in a { n += v }"] {
+        let c = generate_c(&wrap(loop_text));
+        assert!(!c.contains("(int32_t)(suz_pos_"), "{loop_text}:\n{c}");
+        assert!(c.contains("[suz_pos_"), "{loop_text}:\n{c}");
+    }
+    // 範囲と文字列では、ループ変数のローカル変数を作らない。文字列は復号して進む。
+    for loop_text in ["for _ in 0..<3 { n += 1 }", "rev _ in 0..=2 { n += 1 }"] {
+        let c = generate_c(&wrap(loop_text));
+        assert!(!c.contains("= suz_cursor_"), "{loop_text}:\n{c}");
+    }
+    for loop_text in ["for _ in s { n += 1 }", "rev _ in s { n += 1 }"] {
+        let c = generate_c(&wrap(loop_text));
+        assert!(!c.contains("= suz_scalar_"), "{loop_text}:\n{c}");
+        assert!(
+            c.contains("suz_char_decode(suz_bytes_"),
+            "{loop_text}:\n{c}"
+        );
+    }
+}
+
 #[path = "tests/array_bounds.rs"]
 mod array_bounds;
 #[path = "tests/struct_params.rs"]

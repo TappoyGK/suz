@@ -10,6 +10,7 @@ use std::fmt::Write;
 pub(super) fn emit_text_loop(
     c: &mut String,
     id: usize,
+    discard_value: bool,
     source: &CheckedExpression,
     reverse: bool,
     body: &[CheckedStatement],
@@ -53,7 +54,9 @@ pub(super) fn emit_text_loop(
     if !reverse {
         writeln!(c, "{indent}        suz_pos_{id} += suz_width_{id};").unwrap();
     }
-    writeln!(c, "{indent}        const uint32_t suz_local_{id} = suz_scalar_{id};\n{indent}        (void)suz_local_{id};").unwrap();
+    if !discard_value {
+        writeln!(c, "{indent}        const uint32_t suz_local_{id} = suz_scalar_{id};\n{indent}        (void)suz_local_{id};").unwrap();
+    }
     emit_block(c, body, depth + 2, next_assignment, context);
     writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
 }

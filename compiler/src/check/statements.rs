@@ -678,6 +678,10 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
 
     // `_`は名前を束縛しないため、重複・隠蔽の対象にせず、本体から参照できる名前も作らない。
     let wildcard = |name: &str| name == "_";
+    let discard_index = index
+        .as_ref()
+        .is_some_and(|(index_name, _)| wildcard(index_name));
+    let discard_value = wildcard(name);
     if let Some((index_name, index_location)) = index
         && !wildcard(index_name)
     {
@@ -835,6 +839,8 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
             index: checked_index,
             id,
             variable_type,
+            discard_index,
+            discard_value,
             target: checked_target,
             reverse: *reverse,
             body,
