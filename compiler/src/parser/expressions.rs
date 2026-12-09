@@ -833,18 +833,37 @@ impl Parser<'_, '_> {
         }
         // #fieldは代入先として文の解析へ残す。ただし後ろにメソッド呼び出しが
         // 続く形は、ポインタ代入ではなく受け手のたどり方の誤りとして診断する。
+        // 配列の要素（`#[...]`・`.[...]`）をたどる途中の#も同じに扱う。
         if self.token().kind == Kind::Symbol("#") {
             let mut cursor = self.cursor;
             while self
                 .tokens
                 .get(cursor)
                 .is_some_and(|t| matches!(t.kind, Kind::Symbol("." | "#")))
-                && self
-                    .tokens
-                    .get(cursor + 1)
-                    .is_some_and(|t| matches!(t.kind, Kind::Ident(_)))
             {
-                cursor += 2;
+                match self.tokens.get(cursor + 1).map(|t| &t.kind) {
+                    Some(Kind::Ident(_)) => cursor += 2,
+                    Some(Kind::Symbol("[")) => {
+                        let mut depth = 0usize;
+                        cursor += 1;
+                        loop {
+                            match self.tokens.get(cursor).map(|t| &t.kind) {
+                                Some(Kind::Symbol("[")) => depth += 1,
+                                Some(Kind::Symbol("]")) => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                Some(Kind::End) | None => break,
+                                _ => {}
+                            }
+                            cursor += 1;
+                        }
+                        cursor += 1;
+                    }
+                    _ => break,
+                }
             }
             if self
                 .tokens

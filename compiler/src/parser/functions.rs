@@ -516,6 +516,11 @@ impl Parser<'_, '_> {
                         .map(|e| Type::Enum(e.ty))
                 })
                 .or_else(|| {
+                    self.range_names
+                        .get(owner_name)
+                        .map(|&id| Type::Range(self.ranges[id].ty))
+                })
+                .or_else(|| {
                     self.failures
                         .invalid_types
                         .borrow()
@@ -527,7 +532,7 @@ impl Parser<'_, '_> {
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "method.target-type",
-                            "methods require a struct or enum declared in this source"
+                            "methods require a struct, enum, or range declared in this source"
                         ),
                     ));
                     Type::Unresolved
@@ -604,6 +609,15 @@ impl Parser<'_, '_> {
             }
             if operator.is_none() {
                 self.check_name(super::names::Shape::Value, method_name, self.location());
+            } else if matches!(owner, Type::Range(_)) && !matches!(method_name, "==" | "!=") {
+                // 値域制限型は組み込みの算術・比較を持つため、演算子の意味を重ねて定義させない。
+                self.failures.record(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.method",
+                        "operator methods require a struct or enum; range types keep their built-in operators"
+                    ),
+                ));
             }
             let name = format!("{owner_name}.{method_name}");
             self.cursor += 1;
