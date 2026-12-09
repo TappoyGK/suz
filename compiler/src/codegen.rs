@@ -57,6 +57,8 @@ struct ExpressionContext {
     arena_report: Option<crate::ArenaReportOptions>,
     function_result: Option<crate::ast::Type>,
     text_literals: std::collections::BTreeMap<crate::check::ir::SharedText, usize>,
+    /// textの値として使う定数の内容と、その配列の番号・文字数。内容ごとに1回だけ生成Cへ置く。
+    text_views: std::collections::BTreeMap<std::rc::Rc<str>, (usize, usize)>,
     /// 構造体のCの大きさと整列。入れ子の型を、現れるたびに計算し直さない。
     struct_layouts: std::cell::RefCell<std::collections::BTreeMap<usize, (usize, usize)>>,
     uses_text: bool,

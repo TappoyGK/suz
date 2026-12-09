@@ -254,3 +254,34 @@ fn build_does_not_overwrite_embedded_sources() {
         assert_eq!(fs::read(directory.0.join(target)).unwrap(), b"\x07");
     }
 }
+
+/// 定数の`text`の内容は、使った回数によらず生成Cに1回だけ置く。
+/// 埋め込みだけのテンプレートは、埋め込みの配列を指す。
+#[test]
+fn constant_text_contents_are_emitted_once() {
+    let directory = TemporaryDirectory::new();
+    let content = "q".repeat(1000);
+    write(&directory.0, "data.txt", content.as_bytes());
+    let mut source = format!(
+        "fix T: text = \"{content}\"\nfix E: text = embed_text \"data.txt\"\n\nfn main() -> u8 {{\n    var s: i64 = 0\n"
+    );
+    for _ in 0..20 {
+        source.push_str("    s = s + len T + len \"<${T}>\" + len \"${E}\" + len \"x${E}\"\n");
+    }
+    source.push_str("    if s == 20 * (1000 + 1002 + 1000 + 1001) { return 0 }\n    return 1\n}\n");
+    write(&directory.0, "main.suz", source.as_bytes());
+    let output = suz(&directory.0, &["emit-c", "main.suz", "-o", "out"]);
+    assert!(output.status.success(), "{output:?}");
+    let c = fs::read_to_string(directory.0.join("out/program.c")).unwrap();
+    for (needle, count) in [
+        (format!("\"{content}\""), 1),
+        (format!("\"<{content}>\""), 1),
+        (format!("\"x{content}\""), 1),
+    ] {
+        assert_eq!(c.matches(&needle).count(), count, "{}", &needle[..12]);
+    }
+    // `"${E}"`は内容の複製を置かない。
+    assert_eq!(c.matches(&content).count(), 3);
+    let output = suz(&directory.0, &["run", "main.suz"]);
+    assert!(output.status.success(), "{output:?}");
+}

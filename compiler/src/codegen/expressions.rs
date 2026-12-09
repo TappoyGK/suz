@@ -222,13 +222,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
         } => super::embed::expression(file, text, start, end, expr.ty, context),
         Value::Text { ref text, .. } => {
             if expr.ty == crate::ast::Type::Text {
-                context.uses_text = true;
-                format!(
-                    "(suz_text_view){{{}, UINT64_C({}), UINT64_C({}), NULL}}",
-                    c_string(text),
-                    text.len(),
-                    text.chars().count()
-                )
+                super::text::static_view(text, context)
             } else {
                 super::text::constant(text, context)
             }
@@ -238,7 +232,16 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             location,
             ref constant,
         } => match constant {
-            Some(text) if expr.ty == crate::ast::Type::Text => super::text::static_view(text),
+            // 埋め込みだけのテンプレートは、埋め込みをそのまま使う場合と同じ配列を指す。
+            Some(_)
+                if expr.ty == crate::ast::Type::Text
+                    && let Some(embed) = only_embed(parts) =>
+            {
+                expression(embed, context)
+            }
+            Some(text) if expr.ty == crate::ast::Type::Text => {
+                super::text::static_view(text, context)
+            }
             Some(text) => super::text::shared_constant(text, context),
             None => super::text::template(parts, location, context),
         },
@@ -676,4 +679,23 @@ pub(super) fn equality(ty: crate::ast::Type, left: &str, right: &str) -> String 
         Type::Struct(id) => format!("suz_equal_{id}({left}, {right})"),
         _ => format!("{left} == {right}"),
     }
+}
+
+/// 空でない断片が`text`の埋め込み1つだけなら、その式を返す。
+fn only_embed(parts: &[crate::ast::TemplatePart<CheckedExpression>]) -> Option<&CheckedExpression> {
+    let mut found = None;
+    for part in parts {
+        match part {
+            crate::ast::TemplatePart::Text(text) if text.is_empty() => {}
+            crate::ast::TemplatePart::Value(value)
+                if found.is_none()
+                    && value.ty == crate::ast::Type::Text
+                    && matches!(value.value, Value::Embed { .. }) =>
+            {
+                found = Some(value);
+            }
+            _ => return None,
+        }
+    }
+    found
 }
