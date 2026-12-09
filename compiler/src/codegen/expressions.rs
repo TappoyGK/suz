@@ -206,6 +206,13 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
                 expression(fallback, context)
             )
         }
+        Value::Embed {
+            ref file,
+            text,
+            start,
+            end,
+            ..
+        } => super::embed::expression(file, text, start, end, expr.ty, context),
         Value::Text { ref text, .. } => {
             if expr.ty == crate::ast::Type::Text {
                 context.uses_text = true;

@@ -195,7 +195,8 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
         | ExpressionKind::Integer { .. }
         | ExpressionKind::Float(_)
         | ExpressionKind::Char(_)
-        | ExpressionKind::Bool(_) => {}
+        | ExpressionKind::Bool(_)
+        | ExpressionKind::Embed { .. } => {}
     }
     Ok(())
 }

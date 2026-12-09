@@ -242,8 +242,10 @@ pub(super) fn constant_parts(
             TemplatePart::Text(text) => Some(text.clone()),
             TemplatePart::Value(value) => {
                 let evaluated = constants::evaluate(value).ok()??;
+                if let Some(text) = evaluated.value.constant_text() {
+                    return Some(text.into_owned());
+                }
                 Some(match evaluated.value {
-                    Value::Text { text, .. } => text,
                     Value::Bool(value) => value.to_string(),
                     Value::Integer { value, .. } => match evaluated.ty {
                         Type::Char => char::from_u32(value as u32).unwrap().to_string(),
@@ -288,12 +290,14 @@ fn float_format(bits: u64, ty: Type) -> String {
 pub(super) fn register_constants(value: &CheckedExpression, scope: &Scope) {
     match &value.value {
         Value::TextView(inner) => register_constants(inner, scope),
-        Value::Text { text, .. } if value.ty == Type::Symbol => {
-            scope
-                .outputs
-                .constant_texts
-                .borrow_mut()
-                .insert(text.clone());
+        Value::Text { .. } | Value::Embed { .. } if value.ty == Type::Symbol => {
+            if let Some(text) = value.value.constant_text() {
+                scope
+                    .outputs
+                    .constant_texts
+                    .borrow_mut()
+                    .insert(text.into_owned());
+            }
         }
         Value::Intern {
             constant: Some(text),

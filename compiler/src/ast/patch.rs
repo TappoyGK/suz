@@ -396,6 +396,7 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
         | ExpressionKind::Float(_)
         | ExpressionKind::Integer { .. }
         | ExpressionKind::Bool(_)
+        | ExpressionKind::Embed { .. }
         | ExpressionKind::Name(_) => {}
     }
 }

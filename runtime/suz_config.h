@@ -19,6 +19,9 @@
 #if !defined(__STDC_VERSION_STDCKDINT_H__) || __STDC_VERSION_STDCKDINT_H__ < 202311L
 #error "C23 checked integer arithmetic required [runtime.c-check]"
 #endif
+#if !defined(__has_embed)
+#error "C23 #embed required [runtime.c-check]"
+#endif
 
 /* フラグの指定履歴ではなく、最終的に危険な設定が残っている場合を拒否する。 */
 #if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ > 0)

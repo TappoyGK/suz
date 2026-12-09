@@ -128,8 +128,9 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 1 | 字句 | `src.encoding`・`src.newline`、識別子・数値・文字・テンプレート・理由を字句として読めない違反。`syntax.grammar`のうち不正な入力文字、`lit.integer`・`lit.float`の字句書式、`char.literal`・`symbol.escape`等の字句の成立条件を含む。 |
 | 2 | 構文 | 必要なトークンや構文要素の欠落、余分なトークン、リストと文の区切り、構文上の配置の違反。`syntax.grammar`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`等、および各宣言・式・文の規則のうち文法の成立条件。 |
 | 3 | 宣言 | 宣言名の綴り・重複・隠蔽、型名の解決、型注釈と宣言の形の制約。`name.*`・`decl.duplicate`・`decl.shadowing`・`type.name`、型注釈の`type.void`、仮引数名の`fn.parameter-scope`、`prog.main`、列挙・構造体・関数型・汎用宣言の名前・型・構成の制約を含む。局所型注釈もこの段階とする。 |
-| 4 | 本体 | 上記の字句・構文・宣言の成立を前提とする値の名前解決、型一致判定、定数評価、演算、範囲証明、契約、制御フローの違反。`decl.local-scope`・`type.expected`・`lit.range`・`const.*`・`contract.*`等の値に関する判定と、下記の寿命以外の式・文の意味の制約を含む。 |
-| 5 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
+| 4 | 埋め込み | 埋め込むファイルの解決・読み取り・内容の検査。`embed.base`・`embed.file`・`embed.limit`・`embed.text`。 |
+| 5 | 本体 | 上記の字句・構文・宣言の成立を前提とする値の名前解決、型一致判定、定数評価、演算、範囲証明、契約、制御フローの違反。`decl.local-scope`・`type.expected`・`lit.range`・`const.*`・`contract.*`等の値に関する判定と、下記の寿命以外の式・文の意味の制約を含む。 |
+| 6 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
 
 同じ規則IDが文法と意味の複数の条件を定める場合は、違反した条件で区別する。たとえば`var.initializer`で等号が欠ける場合は構文、`type.void`で型注釈にvoidを書いた場合は宣言、初期値の型がvoidと判明した場合は本体である。`src.nesting-limit`等の安全上限で解析自体を中断する場合は、その上限の診断を許し、解析不能領域の違反収集を要求しない。
 
@@ -138,6 +139,8 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 規則 | 適用条件と段階 |
 |---|---|
 | `src.encoding`・`src.newline`・`for.range-spacing`・`lit.integer`・`lit.float`・`char.literal`・`symbol.escape`・`symbol.template-line`・`ffi.header` | 字句。数値の表現範囲や型の一致は含めない。 |
+| `embed.path` | 二重引用符の中のパスの綴りの制約は字句。`embed_text`・`embed_bytes` の直後にパスの字句がない場合は構文。 |
+| `embed.base`・`embed.file`・`embed.limit`・`embed.text` | 埋め込み。式を書いた関数を呼び出すか、分岐を実行するかによらない。 |
 | `syntax.grammar` | 入力文字をトークンにできない場合は字句。トークン列が文法を満たさない場合は構文。テンプレートの補間式にも同じ分類を使う。 |
 | `symbol.template`・`symbol.interpolation`・`allow.item`・`allow.reason`・`arena.objection-reason`・`err.or-ignore` | 閉じ記号・エスケープ・理由の文字の制約など、字句を成立させる条件は字句。補間式や失敗処理の文法は構文。型・値・制御の条件は本体。 |
 | `src.ident`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`・`src.or-line`・`decl.top-level`・`decl.location`・`contract.decl` | 構文。名前として使えるトークンの要求と、成立した名前の綴りの要求を区別する。 |
@@ -198,6 +201,7 @@ fix var fn fnshape needs self static struct enum range error extern trusted aren
 defer errdefer
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len log panic fail ignore recover allow expr with
+embed_text embed_bytes
 true false nan inf
 ```
 
@@ -927,7 +931,7 @@ fn clear_optional(grid: #[u8; _, _]?) -> void {
 
 **[const.initializer]** 定数の初期値には、[const.expression] の定数式を使う。ただし、C固有整数型の型注釈を明示した `fix` の初期値には、定数式の代わりに [ffi.literal-range] の整数リテラル（単項の`-`を付けたもの、丸括弧で囲んだもの `(-1)` を含む）だけを使う。別の定数名・算術式・型変換・関数呼び出しは初期値にできない。型注釈を省いた `fix N = 25000` は通常の定数である。定数間の循環参照はコンパイルエラーである。
 
-**[const.expression]** 関数の呼び出しは定数式に含めない。定数名はトップレベルの `fix` の名前を指し、ブロック内の `fix` とすべての `var` の名前は含めない。定数式は、数値・真偽値・文字のリテラル、定数名、列挙子、定数式同士の演算と型変換、定数式から作る構造体リテラル、そのフィールド参照、丸括弧で囲んだ定数式から構成する。型変換と整数演算の `or` による代替値にも定数式を使える。埋め込みのないテンプレート、すべての埋め込みが定数式であるテンプレート、定数式の `symbol` 同士の比較も定数式である。`text` の定数式には [text.const-view] を適用する。左の式と指定したフィールドの初期値がすべて定数式である `with` 式も、定数式である。構成要素にも再帰的に定数式の制限を適用する。C固有整数型の型注釈を付けた `fix` の名前は、宣言した型の不変な値として通常の式で使えるが、定数式には含めない。値域制限型の上下限、他の定数の初期値、`match` のパターンには使えない。配列の長さには、Suzの整数型でないため [array.layout] により使えない。この名前は契約式（[contract.expr]）に書けず、この名前との比較で分かったことは証明に使わない。関数の中で束縛した名前は、ほかの束縛と同じに扱う。
+**[const.expression]** 関数の呼び出しは定数式に含めない。定数名はトップレベルの `fix` の名前を指し、ブロック内の `fix` とすべての `var` の名前は含めない。定数式は、数値・真偽値・文字のリテラル、定数名、列挙子、定数式同士の演算と型変換、定数式から作る構造体リテラル、そのフィールド参照、丸括弧で囲んだ定数式から構成する。型変換と整数演算の `or` による代替値にも定数式を使える。埋め込みのないテンプレート、すべての埋め込みが定数式であるテンプレート、定数式の `symbol` 同士の比較も定数式である。`text` の定数式には [text.const-view] を適用する。左の式と指定したフィールドの初期値がすべて定数式である `with` 式も、定数式である。構成要素にも再帰的に定数式の制限を適用する。C固有整数型の型注釈を付けた `fix` の名前は、宣言した型の不変な値として通常の式で使えるが、定数式には含めない。値域制限型の上下限、他の定数の初期値、`match` のパターンには使えない。配列の長さには、Suzの整数型でないため [array.layout] により使えない。この名前は契約式（[contract.expr]）に書けず、この名前との比較で分かったことは証明に使わない。関数の中で束縛した名前は、ほかの束縛と同じに扱う。ファイルを埋め込む `embed_text`・`embed_bytes` の式も定数式である（[embed.const]）。
 
 `fn 関数名` も [fn.value-const] の定数式である。定数配列、そのlen、および定数の添字・境界による読み出し・部分配列・切り出しも定数式に含める。これらの読み出し・部分配列・切り出しの`or`による代替値にも、定数式を使える。要求される型がnil許容の参照型（[arena.nil]）である位置の`nil`と、定数式の参照に対する最外側の暗黙変換（[arena.ptr-conversion]・[array.readonly-conversion]）も定数式に含める。`new`は定数式ではないため、作業領域の実体を指す非nilのポインタや書き込み可能な配列参照はトップレベルの`fix`には保存できない。
 
@@ -1075,6 +1079,44 @@ p#x = 1.0
 count =
     previous + 1
 ```
+
+### 6.4 ファイルの埋め込み
+
+**[embed.decl]** `embed_text "パス"` と `embed_bytes "パス"` は、コンパイル時に読み取ったファイルの内容を値とする式である。`embed_text`・`embed_bytes` はキーワードであり、関数値として取り出せない。対象を丸括弧で囲まない。トップレベルの `fix` の初期値にも、関数本体の式にも書ける。
+
+```suz
+fix SHADER_SOURCE: text = embed_text "shaders/basic.glsl"
+fix SINE_TABLE = embed_bytes "assets/sine4096.bin"
+```
+
+**[embed.path]** パスは式ではなく、`embed_text`・`embed_bytes` の直後に二重引用符で囲んで書く専用の字句である。[ffi.header] と同じく、ASCIIの英数字・`_`・`-`・`.`・`/` だけを使い、空文字列、絶対パス、空のパス要素、`.`・`..` だけの要素、エスケープ、補間を認めない。パスは、その式を書いたソースファイルのあるディレクトリを基準に解決する。この綴りの制約は、シンボリックリンクの先が基準のディレクトリの中にあることを保証しない。解決と読み取りの詳細は [tool.embed](tool.md) に従う。主診断位置は、二重引用符の中の綴りの違反では開き二重引用符、パスの字句がない場合はキーワードの次のトークンとする。
+
+**[embed.type]** `embed_text` の型は `text`、`embed_bytes` の型は非nilの読み取り専用の `.[u8]` である。
+
+**[embed.text]** `embed_text` はファイルのバイト列をそのまま `text` の内容とする。内容がUTF-8として正しくない場合はコンパイルエラーとし、診断に最初の不正なバイトの位置を示す。BOM・CR・LF・NULを削除・追加・正規化せず、内容の `${名前}` もテンプレートとして解釈しない。結果は記号表へ登録せず、[text.value]・[text.no-pool] に従ってプログラム終了まで有効である。空のファイルは空の `text` とする。
+
+**[embed.bytes]** `embed_bytes` はファイルのバイト列を要素とする定数配列である。UTF-8の検査をしない。[array.constant]・[array.constant-index]・[array.lifetime] を定数配列と同じに適用し、長さはコンパイル時に分かる。空のファイルは、nilでない長さ0の配列とする。
+
+**[embed.const]** `embed_text`・`embed_bytes` の式は定数式である（[const.expression]）。`len`・定数の添字・切り出し・テンプレートの埋め込み・比較・変換は、ほかの定数式と同じ規則で評価する。関数の中に書いても、呼び出しのたびに読み取らない。ファイルの解決と内容の検査は、呼び出さない関数や実行しない分岐に書いた式にも行う。同じファイルを指す式は、1回のコンパイルで同じ内容を使う（[tool.embed]）。
+
+**[embed.limit]** 埋め込めるファイルの大きさは、`len_t` の最大値（2³¹−1バイト）までとする。超える場合はコンパイルエラーである。これより小さい固定の上限は設けない。
+
+**[embed.file]** パスの各要素がディレクトリの項目名とバイト単位で一致しない場合、ファイルが存在しない場合、読み取れない場合、最終的な対象が通常のファイルでない場合はコンパイルエラーである。
+
+**[embed.base]** ソースファイルのディレクトリが与えられないコンパイルの入口（[tool.embed]）で埋め込みを書いた場合は、コンパイルエラーである。プロセスの作業ディレクトリを基準にしない。
+
+`embed.base`・`embed.file`・`embed.limit`・`embed.text` の主診断位置は、その埋め込みのキーワードとする。違反した埋め込みが複数ある場合は、[diagnostic.selection] に従って位置が先のものを選ぶ。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 実行時に埋め込みの値を得る処理 |
+| 内部の計算量 | O(1)。内容をコピーしない |
+| 外部処理 | なし。動的確保をしない |
+| 利用者の制御 | なし |
+
+コンパイル時のファイルの読み取りとUTF-8の検査は、ファイルのバイト数に比例する。実行時の処理量には含めない。
 
 ## 7. 式
 
@@ -3543,7 +3585,7 @@ CharOther  ::= 一般カテゴリ Z・Cc・Cf および [char.literal] の「文
 
 `..<` と `..=` の隣接条件は、改行や空白を読み飛ばす前のソース位置で検査する。`elif` と `else` の位置も、直前の `}` と同じ物理行かどうかで検査する。
 
-`extern` の直後の二重引用符は [ffi.header] の `HEADER` として読み、それ以外の二重引用符がテンプレートを開く。テンプレートは、二重引用符から本文の走査に入り、[symbol.escape] に従ってエスケープを読む。`${` で通常の式のトークン化に切り替え、対応する `}` で本文に戻る。埋め込み式の中の構造体やブロックの `{ }` は、入れ子として数える。各埋め込みの内容は `Expression` に一致しなければならない。本文のエスケープされていない二重引用符でテンプレートを閉じる。全体には [symbol.template-line] の 1 行の制約を適用する。
+`extern` の直後の二重引用符は [ffi.header] の `HEADER`、`embed_text`・`embed_bytes` の直後の二重引用符は [embed.path] の `PATH` として読み、それ以外の二重引用符がテンプレートを開く。テンプレートは、二重引用符から本文の走査に入り、[symbol.escape] に従ってエスケープを読む。`${` で通常の式のトークン化に切り替え、対応する `}` で本文に戻る。埋め込み式の中の構造体やブロックの `{ }` は、入れ子として数える。各埋め込みの内容は `Expression` に一致しなければならない。本文のエスケープされていない二重引用符でテンプレートを閉じる。全体には [symbol.template-line] の 1 行の制約を適用する。
 
 テンプレート・文字リテラル・コメント・理由の外で、この付録のどのトークンにも当たらない文字（`'`・`` ` `` など）は [syntax.grammar] のコンパイルエラーである。
 
@@ -3616,7 +3658,7 @@ IntegerType      ::= "i8" | "i16" | "i32" | "i64"
 
 `Needs`と`ContractClause`の改行には [generic.needs-adjacent] の物理行の制約を適用する。`ContractClause`の`Expression`の中では、`Primary`として予約語`"return"`も書ける（`or`の直後の`"return"`は脱出ハンドラとして読む）。参照できる位置は [contract.return] に従い、`ContractClause`以外の式の位置には値としての`"return"`を書けない。演算子の要求にはエラー指定を付けられない。`MethodReceiver`の型引数には [generic.receiver-parameters] を適用する。
 
-`HEADER`は [ffi.header] のヘッダー名、`CNAME`は [ffi.name] のC側の名前である。
+`HEADER`は [ffi.header] のヘッダー名、`PATH`は [embed.path] の埋め込むファイルのパス、`CNAME`は [ffi.name] のC側の名前である。
 
 `TopLevelBinding` には [const.decl] を適用し、初期値は定数式に限る。
 
@@ -3717,10 +3759,11 @@ ArrayItems       ::= ArrayItem ( "," ArrayItem )* ","?
 ArrayItem        ::= Expression | "[" ( EnumArrayItems | ArrayItems ) "]"
 Index            ::= Expression | Expression? ":" Expression? | Expression ( "," Expression )+
 IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" Expression )
-Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer
+Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer | Embed
                    | "(" Expression ")" | IfExpression | MatchExpression | BlockExpression
 ArrayReduction   ::= ( "sum" | "min" | "max" | "all" | "any" ) "[" BulkInitAxes? "=>" Expression "]" IndexHandler?
 Literal          ::= INTEGER | FLOAT | CHAR | "true" | "false" | "nan" | "inf" | "nil"
+Embed            ::= ( "embed_text" | "embed_bytes" ) PATH
 
 FunctionCall     ::= IDENT TypeArguments? "(" Arguments? ")"
 Arguments        ::= Argument ( "," Argument )* ","?

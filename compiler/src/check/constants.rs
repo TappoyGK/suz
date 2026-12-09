@@ -92,6 +92,7 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
         },
         Type::ArrayRef { mutable: false, .. } => match &expr.value {
             Value::Nil => Value::Nil,
+            Value::Embed { .. } => expr.value.clone(),
             Value::Cast(inner) => {
                 let mut value = evaluate_raw(inner)?;
                 value.ty = expr.ty;
@@ -160,7 +161,7 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
             return None;
         }
         Type::Symbol | Type::Text => match &expr.value {
-            Value::Text { .. } => expr.value.clone(),
+            Value::Text { .. } | Value::Embed { .. } => expr.value.clone(),
             Value::Template {
                 constant: Some(text),
                 ..
@@ -514,10 +515,8 @@ fn text_cast(
     target: Type,
     kind: crate::ast::CastKind,
 ) -> Option<CheckedExpression> {
-    let Value::Text { text, .. } = evaluate_raw(operand)?.value else {
-        return None;
-    };
-    super::text_parse::parse(&text, target, kind)
+    let value = evaluate_raw(operand)?.value;
+    super::text_parse::parse(&value.constant_text()?, target, kind)
 }
 
 fn slice_result(expr: &CheckedExpression) -> Option<CheckedExpression> {
@@ -531,9 +530,8 @@ fn slice_result(expr: &CheckedExpression) -> Option<CheckedExpression> {
     else {
         unreachable!()
     };
-    let Value::Text { text } = evaluate_raw(target)?.value else {
-        return None;
-    };
+    let target = evaluate_raw(target)?.value;
+    let text = target.constant_text()?;
     let positions: Vec<_> = text
         .char_indices()
         .map(|(pos, _)| pos)

@@ -11,6 +11,7 @@ mod characters;
 mod cleanups;
 mod closures;
 mod display;
+mod embed;
 mod errors;
 mod exact;
 mod expressions;
@@ -109,6 +110,8 @@ impl ExpressionContext {
         }
     }
 }
+
+pub(crate) use embed::path as embed_path;
 
 pub(crate) fn generate(
     program: &CheckedProgram,
@@ -214,6 +217,7 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
     for function in &program.functions {
         writeln!(c, "{};", functions::declaration(function, &context)).unwrap();
     }
+    embed::declarations(&mut c, &program.embeds);
     c.push_str(&context.constant_array_data);
     c.push_str(&context.functions);
     for body in bodies {

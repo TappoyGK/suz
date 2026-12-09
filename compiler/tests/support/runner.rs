@@ -148,7 +148,15 @@ pub fn compile(
         Mode::Deny => suz::ArithmeticMode::Deny,
     };
     let compiled = timed(&SUZ_TIME, || {
-        suz::compile_with_source_name(bytes, mode, &source.display().to_string())
+        suz::compile_in(
+            bytes,
+            &source.display().to_string(),
+            &suz::CompilationOptions {
+                arithmetic_mode: mode,
+                ..suz::CompilationOptions::default()
+            },
+            Some(directory),
+        )
     });
     let compilation = match compiled {
         Err(error) => {
@@ -195,6 +203,22 @@ pub fn compile(
         .map_err(|e| format!("could not create generated C: {e}"))?;
     std::io::Write::write_all(&mut file, compilation.c.as_bytes())
         .map_err(|e| format!("could not write generated C: {e}"))?;
+    // 埋め込みのデータは内容で名前が決まる。並列の準備で同じ内容を書く場合は、先に作った方を使う。
+    for embedded in &compilation.embedded_files {
+        let target = directory.join(&embedded.path);
+        std::fs::create_dir_all(target.parent().unwrap())
+            .map_err(|e| format!("could not create embed directory: {e}"))?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut file) => std::io::Write::write_all(&mut file, &embedded.bytes)
+                .map_err(|e| format!("could not write embedded data: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("could not create embedded data: {e}")),
+        }
+    }
     Ok(Some(c_file))
 }
 

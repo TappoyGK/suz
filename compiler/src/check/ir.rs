@@ -46,6 +46,8 @@ pub(crate) struct CheckedProgram {
     pub constant_texts: std::collections::BTreeSet<String>,
     /// C固有整数型のトップレベルfixの初期値（整数リテラル）。
     pub c_integer_constants: Vec<CheckedExpression>,
+    /// 生成Cへ `#embed` で読み込むファイル。
+    pub embeds: Vec<std::rc::Rc<crate::embed::File>>,
     /// 起動時の初期化失敗を報告するmainの位置。
     pub main_location: Location,
     pub structs: Vec<crate::ast::StructDeclaration>,
@@ -570,6 +572,15 @@ pub(crate) enum Value {
     Text {
         text: String,
     },
+    /// 埋め込んだファイルの内容。`text` なら全体の `text`、そうでなければ
+    /// `start..end` のバイトを指す読み取り専用の `.[u8]` である。
+    Embed {
+        file: std::rc::Rc<crate::embed::File>,
+        text: bool,
+        location: Location,
+        start: u64,
+        end: u64,
+    },
     Template {
         parts: Vec<crate::ast::TemplatePart<CheckedExpression>>,
         location: Location,
@@ -824,7 +835,7 @@ macro_rules! constant_children_visitor {
                     return handler(h, visit);
                 }
                 Self::Nil | Self::CIntegerLiteral { .. } | Self::GenericNumericLiteral { .. } | Self::Integer { .. } | Self::Float(_)
-                | Self::Function { .. } | Self::Bool(_) | Self::Text { .. } => {}
+                | Self::Function { .. } | Self::Bool(_) | Self::Text { .. } | Self::Embed { .. } => {}
                 Self::Panic { .. } | Self::HandledCall { .. } | Self::Closure(_) | Self::Local(_) | Self::Void | Self::Invoke { .. } | Self::Call { .. } | Self::Block { .. }
                 | Self::Match { .. } | Self::If { .. } | Self::CastReturn { .. } => return false,
             }
@@ -836,6 +847,18 @@ macro_rules! constant_children_visitor {
 impl Value {
     // 正確な整数式の葉と値ハンドラーも子に含める。returnハンドラーは定数式の文法に含まれない。
     constant_children_visitor!(visit_constant_parts, (), visit, operands);
+    /// 定数の `text`・`symbol` の内容。埋め込んだテキストも含む。
+    pub fn constant_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        match self {
+            Self::Text { text } => Some(std::borrow::Cow::Borrowed(text)),
+            Self::Embed {
+                file, text: true, ..
+            } => std::str::from_utf8(&file.bytes)
+                .ok()
+                .map(std::borrow::Cow::Borrowed),
+            _ => None,
+        }
+    }
     pub fn visit_constant_children(&self, visit: &mut impl FnMut(&CheckedExpression)) -> bool {
         self.visit_constant_parts(visit, &mut |_| {})
     }

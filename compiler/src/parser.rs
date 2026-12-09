@@ -1,6 +1,6 @@
 //! 字句解析済みトークンからASTを作る。宣言を収集し、文・式・型注釈の構文を解析する。
 //!
-//! 利用元: [`crate::analyze`]。
+//! 利用元: [`crate::analyze_in`]。
 //! 主な対象規則: `[const.decl]`、`[decl.location]`、`[decl.top-level]`、`[fn.return]`、`[for.range]`、`[prog.main]`。
 
 mod allows;
@@ -451,6 +451,7 @@ fn parse_program(
         typeofs: applications.borrow().typeofs.clone(),
         externs,
         allows: p.allows,
+        embeds: applications.borrow().embeds.clone(),
         fnshapes,
         function_types,
         structs,

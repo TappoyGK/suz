@@ -97,20 +97,27 @@ pub fn run() -> Result<Outcome> {
                     format!("internal error: {}:{error}", options.input.display()),
                 ),
             };
+            // 埋め込みのパスは、ソースファイルのあるディレクトリを基準にする。
+            let base = options
+                .input
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
             let compilation_options = suz::CompilationOptions { log_level: options.log_level, log_ignore: options.log_ignore, log_arena: options.log_arena, arena_report: options.arena_report, arithmetic_mode: options.mode, symbol_pool_limit: options.symbol_pool_limit, arena: options.arena, log_allow: options.log_allow };
             let (c, warnings) = if options.command == Command::Check {
                 (
                     None,
-                    suz::check_source_with_options(&bytes, &compilation_options).map_err(diagnostic)?,
+                    suz::check_source_in(&bytes, &compilation_options, Some(base)).map_err(diagnostic)?,
                 )
             } else {
-                let compiled = suz::compile_with_options(
+                let compiled = suz::compile_in(
                     &bytes,
                     &options.input.display().to_string(),
                     &compilation_options,
+                    Some(base),
                 )
                 .map_err(diagnostic)?;
-                (Some(compiled.c), compiled.warnings)
+                (Some((compiled.c, compiled.embedded_files)), compiled.warnings)
             };
             // 注記を含む大量の警告を、書式の断片ごとのシステム呼び出しにしない。
             let mut stderr = io::BufWriter::new(io::stderr().lock());
@@ -120,11 +127,12 @@ pub fn run() -> Result<Outcome> {
             }
             stderr.flush().map_err(|e| Failure::tool(2, "tool.messages", e))?;
             drop(stderr);
-            if let Some(c) = c {
+            if let Some((c, files)) = c {
                 if let Some(build) = build {
-                    let executable = build.compile(&options, &c)?;
+                    let executable = build.compile(&options, &c, &files)?;
                     if options.command == Command::Build {
-                        build.publish(&options, &executable, options.output.as_deref().expect("validated output"))?;
+                        let sources: Vec<_> = files.iter().map(|f| f.source.as_path()).collect();
+                        build.publish(&options, &executable, options.output.as_deref().expect("validated output"), &sources)?;
                     } else {
                         let status = signals::execute(&mut std::process::Command::new(executable))
                             .map_err(|e| Failure::tool(2, "tool.run", e))?;
@@ -138,7 +146,7 @@ pub fn run() -> Result<Outcome> {
                     }
                 } else {
                     let destination = options.output.as_deref().expect("validated output");
-                    emit::emit(&c, destination, options.environment.as_deref(), &options.foreign)?;
+                    emit::emit(&c, &files, destination, options.environment.as_deref(), &options.foreign)?;
                 }
             }
             Ok(Outcome::Code(0))

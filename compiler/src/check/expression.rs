@@ -642,6 +642,9 @@ fn checked_form(
         ExpressionKind::CBytes(inner) | ExpressionKind::CByteLen(inner) => {
             super::ffi::bytes(expr, inner, bindings)?
         }
+        ExpressionKind::Embed { text, path } => {
+            super::embed::expression(*text, path, expr.location, bindings)?
+        }
         ExpressionKind::Len(inner) => {
             let operand = expression(inner, None, bindings)?;
             if !operand.ty.is_text()

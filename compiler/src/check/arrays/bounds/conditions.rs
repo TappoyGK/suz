@@ -366,7 +366,9 @@ pub(in crate::check) fn pred_expr_from_checked(expr: &CheckedExpression) -> Opti
         Value::Bool(b) => Some(PredExpr::Bool(*b)),
         Value::Integer { value, .. } => Some(PredExpr::Int(*value)),
         Value::Float(bits) => Some(PredExpr::FloatBits(*bits)),
-        Value::Text { text } => Some(PredExpr::Symbol(text.clone())),
+        Value::Text { .. } | Value::Embed { text: true, .. } => {
+            Some(PredExpr::Symbol(expr.value.constant_text()?.into_owned()))
+        }
         Value::Nil => Some(PredExpr::Nil),
         Value::Local(id) => Some(PredExpr::Local(*id)),
         Value::Field { target, index } => Some(PredExpr::Field(

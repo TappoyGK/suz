@@ -199,6 +199,7 @@ fn validate_checked(
         | Value::Integer { .. }
         | Value::Float(_)
         | Value::Text { .. }
+        | Value::Embed { .. }
         | Value::Nil
         | Value::Local(_)
         | Value::Void => Ok(()),

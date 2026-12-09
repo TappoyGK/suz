@@ -527,6 +527,31 @@ impl Parser<'_, '_> {
                 ExpressionKind::Deref(Box::new(operand))
             }
             Kind::Keyword("textbuf") => return self.text_buffer(),
+            Kind::Keyword(keyword @ ("embed_text" | "embed_bytes")) => {
+                self.cursor += 1;
+                let Kind::Header(path) = self.token().kind else {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "embed.path",
+                            "{keyword} requires a quoted relative path"
+                        ),
+                    ));
+                };
+                self.cursor += 1;
+                self.applications
+                    .borrow_mut()
+                    .embeds
+                    .push(crate::embed::Use {
+                        path: path.into(),
+                        text: keyword == "embed_text",
+                        location,
+                    });
+                ExpressionKind::Embed {
+                    text: keyword == "embed_text",
+                    path: path.into(),
+                }
+            }
             Kind::Keyword("new") => return self.new_expression(location),
             Kind::Symbol("~" | "-%" | "-|")
             | Kind::Keyword("len" | "not" | "c_bytes" | "c_byte_len") => {
