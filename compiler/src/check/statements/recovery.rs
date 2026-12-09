@@ -141,6 +141,7 @@ impl<'ast> Visitor<'ast> for FirstLine {
             | Statement::Break(location)
             | Statement::Continue(location) => Some(*location),
             Statement::For(for_statement) => Some(for_statement.location),
+            Statement::BinaryLet(binary) => Some(binary.location),
             Statement::ArrayBulkWrite(bulk) => Some(bulk.location),
             Statement::Ignore(ignore) => Some(ignore.location),
             _ => None,
