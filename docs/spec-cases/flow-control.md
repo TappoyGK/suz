@@ -1276,7 +1276,7 @@ fn main() -> u8 {
 - 補助根拠：`[array.enum-iteration]`・`[array.iteration]`
 - 結果：正常終了
 
-`for i, _ in a`の`i`は、列挙型・値域制限型の次元ではその型の値になる。3×0の配列は3回反復し、空の配列・空の範囲でも対象式は1回評価する。
+`for i, _ in a`の`i`は、列挙型・値域制限型の次元ではその型の値になる。3×0の配列は3回反復し、空の配列でも対象式は1回、空の範囲でも境界の式は1回評価する。
 
 ```suz
 enum Wave: u8 { Sine, Saw, Square }
@@ -1284,6 +1284,10 @@ range Lane: i8 = -2..=1
 fn target(count: #[u8]) -> .[i32] {
     count#[0] += 1
     return .[]
+}
+fn limit(count: #[u8]) -> i32 {
+    count#[0] += 1
+    return 0
 }
 fn main() -> u8 {
     fix gains: #[i32; Wave] = new #[Wave.Sine: 1, Wave.Saw: 2, Wave.Square: 3]
@@ -1300,8 +1304,9 @@ fn main() -> u8 {
     if rows != 3 { return 3 }
     fix calls: #[u8] = new #[0]
     for _ in target(calls) { return 4 }
-    for _ in 0..<0 { return 5 }
-    if calls.[0] != 1 { return 6 }
+    for _ in 0..<limit(calls) { return 5 }
+    rev _ in 0..<limit(calls) { return 5 }
+    if calls.[0] != 3 { return 6 }
     return 0
 }
 ```
@@ -1341,6 +1346,58 @@ fn main() -> u8 {
 ```suz
 fn main() -> u8 {
     continue
+    return 0
+}
+```
+
+### flow-227 範囲への2変数形式は_でも拒否する
+- 主根拠：`[for.pair-target]`
+- 補助根拠：`[for.variable]`
+- 結果：コンパイルエラー `[for.pair-target]` 2:17
+
+ループ変数を`_`にしても、名前を書いた場合と同じく対象の先頭で拒否する。
+
+```suz
+fn main() -> u8 {
+    for _, _ in 0..<3 { }
+    return 0
+}
+```
+
+### flow-228 文字列への2変数形式は_でも拒否する
+- 主根拠：`[for.pair-target]`
+- 補助根拠：`[for.variable]`
+- 結果：コンパイルエラー `[for.pair-target]` 2:17
+
+```suz
+fn main() -> u8 {
+    for _, c in "ab" { }
+    return 0
+}
+```
+
+### flow-229 型名への2変数形式は_でも拒否する
+- 主根拠：`[for.pair-target]`
+- 補助根拠：`[for.type-name]`
+- 結果：コンパイルエラー `[for.pair-target]` 3:17
+
+```suz
+enum Wave { Sine, Saw }
+fn main() -> u8 {
+    rev _, _ in Wave { }
+    return 0
+}
+```
+
+### flow-230 _のループでもvarの境界を参照しない
+- 主根拠：`[for.bound-reference]`
+- 補助根拠：`[for.variable]`
+- 結果：コンパイルエラー `[for.bound-reference]` 3:18
+
+```suz
+fn main() -> u8 {
+    var k: i32 = 3
+    for _ in 0..<k { k = 0 }
     return 0
 }
 ```
