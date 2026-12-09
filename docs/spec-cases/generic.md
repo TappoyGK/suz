@@ -418,7 +418,7 @@ fn main() -> u8 {
 
 ### generic-002 列挙型に型引数を宣言できない
 - 主根拠：`[generic.parameters]`
-- 結果：コンパイルエラー `[enum.base]` 1:10
+- 結果：コンパイルエラー `[generic.parameters]` 1:10
 
 ```suz
 enum Kind[T]: u8 { A }

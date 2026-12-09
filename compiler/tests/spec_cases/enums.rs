@@ -218,3 +218,15 @@ fn omitted_enum_base_is_u8_and_never_chosen_from_variant_count() {
         assert_eq!(error.rule(), rule, "{source}: {error}");
     }
 }
+
+#[test]
+fn enum_and_error_type_parameters_are_rejected_at_the_bracket() {
+    for source in [
+        "enum Kind[T] { A }\nfn main() -> u8 { return 0 }",
+        "error Bad[T] { A }\nfn main() -> u8 { return 0 }",
+    ] {
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), "generic.parameters", "{source}: {error}");
+        assert_eq!((error.line, error.column), (1, 10), "{source}: {error}");
+    }
+}

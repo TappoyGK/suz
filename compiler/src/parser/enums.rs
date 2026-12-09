@@ -43,6 +43,17 @@ impl Parser<'_, '_> {
         self.check_name(super::names::Shape::Type, name, location);
         let name = name.to_owned();
         self.cursor += 1;
+        // 基底型を省略できるため、名前の直後の`[`は型引数の宣言として診断する。
+        if self.token().kind == Kind::Symbol("[") {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.parameters",
+                    "{} types cannot declare type parameters",
+                    if error { "error" } else { "enum" }
+                ),
+            ));
+        }
         let base = if error {
             IntegerType::U32
         } else if self.token().kind != Kind::Symbol(":") {
