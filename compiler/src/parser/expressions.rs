@@ -294,6 +294,7 @@ impl Parser<'_, '_> {
             let location = self.location();
             self.cursor += 1;
             self.check_height(operand.height + 1, location)?;
+            self.typeof_allowed = true;
             let target = self.parse_type()?;
             let fallback = if self.token().kind == Kind::Keyword("or") {
                 let handler_location = self.location();

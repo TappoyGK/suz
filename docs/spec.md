@@ -426,6 +426,8 @@ fix bits: u8 = ~0     // 255
 
 **[type.literal-default]** 数値リテラルは、要求される型、同じ型を要求する演算の相手、範囲のもう一方の端、分岐などの型情報を使って型を決める。それでも型が決まらない場合、整数リテラルは `i64`、浮動小数点リテラルは `f64` にする。既定型を決めるのは、これらの型情報を適用したあとである。
 
+**[type.typeof]** `typeof(式)` は、式の静的な型を表す型である。式は評価しない。式の中の更新・確保・入出力・呼び出しは実行せず、式の中の汎用呼び出しの具体化も生成しない。式には、名前解決・型検査・可視性・失敗処理（失敗する呼び出しへの`or`など）を、評価する場合と同じく適用する。式には外側から型を要求せず、式自身の規則で型を決める。決まらない数値リテラルには [type.literal-default] の既定型を使い、`typeof(0)` は `i64`、`typeof(0.0)` は `f64` である。`typeof(nil)` のように型が決まらない式は、その式の規則でコンパイルエラーとする。式の型が`void`や呼び出し専用の`fn`型の場合もコンパイルエラーとする。`typeof(式)` は、局所変数（`fix`・`var`）の型注釈、変換（`as`・`as%`・`as|`）の変換先、関数・メソッドの戻り値型に、型の全体として書ける。戻り値型の式では、その宣言の仮引数と`self`を参照できる。束縛は自身の型注釈から参照できない。配列の要素型・ポインタの参照先・型引数・フィールドの型など、それ以外の位置に書くとコンパイルエラーとし、主診断位置は `typeof` とする。戻り値型の `typeof` が、自身の戻り値型を（別の関数の戻り値型の `typeof` を経由する場合も含めて）必要とする場合はコンパイルエラーとし、主診断位置は `typeof` の式とする。
+
 **[type.mixed-literals]** 整数リテラルと浮動小数点リテラルに同じ型が要求される場合、両方を浮動小数点型にする。要求される型が `f32` または `f64` ならその型を使い、決まっていなければ `f64` にする。整数型を要求される場合は、浮動小数点リテラルがその型を持てないためコンパイルエラーである。
 
 ```suz
@@ -3549,7 +3551,7 @@ ErrorSpec        ::= ErrorSpecItem ( "," ErrorSpecItem )*
 ErrorSpecItem    ::= IDENT ( "." IDENT )?
 Variants         ::= IDENT ( "," NL* IDENT )* ","? NL*
 
-Type             ::= ValueType | ArrayType | PointerType
+Type             ::= ValueType | ArrayType | PointerType | "typeof" "(" Expression ")"
 PointerType      ::= ( "ref" | "mut" ) "?"? Type
 ValueType        ::= IntegerType | "len_t" | "f32" | "f64" | "bool" | "char" | "symbol" | "text" | "void"
                    | "int" | "float" | IDENT TypeArguments?

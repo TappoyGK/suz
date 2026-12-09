@@ -109,6 +109,8 @@ pub(crate) struct Program {
     pub arrays: arrays::Types,
     pub need_groups: Vec<generics::NeedGroup>,
     pub applications: Vec<generics::Application>,
+    /// `typeof(式)` の式。`Type::StaticOf` の番号で参照する。
+    pub typeofs: Vec<Expression>,
     pub externs: Vec<ExternFunction>,
     pub fnshapes: Vec<FnShapeDeclaration>,
     pub function_types: Vec<FunctionType>,

@@ -658,3 +658,87 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### type-076 typeofで式の型を評価せずに取り出す
+- 主根拠：`[type.typeof]`
+- 補助根拠：`[type.literal-default]`
+- 結果：正常終了
+
+`typeof(式)` の式は評価しない。`typeof(0)` は `i64`、`typeof(0.0)` は `f64` になる。戻り値型では仮引数と`self`を参照できる。
+
+```suz
+struct Meter { value: i32 }
+fn Meter.get() -> typeof(self.value) { return self.value }
+fn twice(x: i32) -> typeof(x) { return x * 2 }
+fn identity[T](x: T) -> typeof(x) { return x }
+fn bump(count: #[u8]) -> i32 {
+    count#[0] += 1
+    return 5
+}
+fn main() -> u8 {
+    arena {
+        fix calls: #[u8] = new #[0]
+        fix wide: typeof(0) = 1_000_000_000_000
+        fix ratio: typeof(0.0) = 2.5
+        fix c: typeof(bump(calls)) = 3
+        fix d = 300 as typeof(c)
+        fix n: u16 = 4
+        fix e: u16 = identity(n)
+        fix m = Meter { value: 7 }
+        if calls.[0] != 0 || c != 3 || d != 300 || e != 4 { return 1 }
+        if wide != 1_000_000_000_000 || ratio != 2.5 { return 2 }
+        if m.get() != 7 || twice(3) != 6 { return 3 }
+    }
+    return 0
+}
+```
+
+### type-077 typeofの式にも失敗処理を求める
+- 主根拠：`[type.typeof]`
+- 補助根拠：`[err.must-handle]`
+- 結果：コンパイルエラー `[err.must-handle]` 4:19
+
+式を評価しなくても、失敗する呼び出しには`or`が要る。
+
+```suz
+error Bad { No }
+fn risky() -> i32 or Bad { return 1 }
+fn main() -> u8 {
+    fix a: typeof(risky()) = 1
+    return 0
+}
+```
+
+### type-078 typeof(nil)は型を決められない
+- 主根拠：`[type.typeof]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:19
+
+```suz
+fn main() -> u8 {
+    fix a: typeof(nil) = nil
+    return 0
+}
+```
+
+### type-079 typeofを配列の要素型に書かない
+- 主根拠：`[type.typeof]`
+- 結果：コンパイルエラー `[type.typeof]` 3:14
+
+```suz
+fn main() -> u8 {
+    fix a: i32 = 1
+    fix p: .[typeof(a)] = .[a]
+    return 0
+}
+```
+
+### type-080 戻り値型のtypeofは自身の戻り値型に依存しない
+- 主根拠：`[type.typeof]`
+- 結果：コンパイルエラー `[type.typeof]` 1:18
+
+```suz
+fn f() -> typeof(g()) { return 1 }
+fn g() -> typeof(f()) { return 1 }
+fn main() -> u8 { return 0 }
+```

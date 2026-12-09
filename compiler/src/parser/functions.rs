@@ -195,6 +195,7 @@ impl Parser<'_, '_> {
         parameter: bool,
     ) -> Result<(Type, Vec<crate::ast::arrays::Dimension>), Diagnostic> {
         if names && self.token().kind == Kind::Keyword("soa") {
+            self.typeof_allowed = false;
             self.cursor += 1;
             let (ty, dimensions) = self.array_type_dimensions(true, true)?;
             self.reject_error_spec()?;
@@ -207,6 +208,7 @@ impl Parser<'_, '_> {
                 .get(self.cursor + 1)
                 .is_some_and(|t| t.kind == Kind::Symbol("["))
         {
+            self.typeof_allowed = false;
             let (ty, dimensions) = self.array_type_dimensions(true, false)?;
             self.reject_error_spec()?;
             return Ok((ty, dimensions));
@@ -263,6 +265,8 @@ impl Parser<'_, '_> {
 
     // 戻り値に続くエラー指定と、変換に続くorハンドラーは呼び出し側で解析する。
     pub(super) fn type_atom(&mut self) -> Result<Type, Diagnostic> {
+        // 入れ子の型やポインタの参照先には `typeof` を書けない。
+        let typeof_allowed = std::mem::take(&mut self.typeof_allowed);
         let mut layers = Vec::new();
         while matches!(self.token().kind, Kind::Keyword("mut" | "ref")) {
             let readonly = self.token().kind == Kind::Keyword("ref");
@@ -291,6 +295,7 @@ impl Parser<'_, '_> {
         {
             self.array_type(false)?
         } else {
+            self.typeof_allowed = typeof_allowed && layers.is_empty();
             self.type_leaf()?
         };
         if !self.type_parameters.is_empty() && ty.generic() {
@@ -319,6 +324,31 @@ impl Parser<'_, '_> {
     }
 
     fn type_leaf(&mut self) -> Result<Type, Diagnostic> {
+        // `typeof(式)`：式は評価せず、意味検査で式の静的な型に置き換える。
+        if self.token().kind == Kind::Ident("typeof")
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| t.kind == Kind::Symbol("("))
+        {
+            let open = self.location();
+            if !std::mem::take(&mut self.typeof_allowed) {
+                return Err(open.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "type.typeof",
+                        "typeof can only be the whole type of a local binding, a cast or a return type"
+                    ),
+                ));
+            }
+            self.cursor += 2;
+            let expression = self.expression()?;
+            self.expect_close(")", open, super::diagnostic_help::Start::Expression)?;
+            let mut table = self.applications.borrow_mut();
+            table.typeofs.push(expression);
+            return Ok(Type::StaticOf(table.typeofs.len() - 1));
+        }
+        self.typeof_allowed = false;
         if self.token().kind == Kind::Symbol("*") {
             let location = self.location();
             self.cursor += 1;
@@ -765,6 +795,7 @@ impl Parser<'_, '_> {
             return Err(error);
         }
         self.cursor += 1;
+        self.typeof_allowed = true;
         let result = self.parse_type()?;
         if name == "main"
             && (!parameters.is_empty()

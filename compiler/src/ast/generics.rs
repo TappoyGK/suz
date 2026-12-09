@@ -63,6 +63,8 @@ pub(crate) struct Application {
 pub(crate) struct ApplicationTable {
     pub arrays: super::arrays::Types,
     pub entries: Vec<Application>,
+    /// `typeof(式)` の式。`Type::StaticOf` の番号で参照する。
+    pub typeofs: Vec<super::Expression>,
     ids: std::collections::BTreeMap<Application, usize>,
 }
 impl ApplicationTable {

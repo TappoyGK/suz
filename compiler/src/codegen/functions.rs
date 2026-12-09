@@ -21,7 +21,9 @@ fn align_up(offset: usize, align: usize) -> usize {
 fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
     use crate::ast::{CIntegerType, FloatType, IntegerType};
     match ty {
-        Type::Unresolved => unreachable!("unresolved type escaped parsing"),
+        Type::Unresolved | Type::StaticOf(_) => {
+            unreachable!("unresolved type escaped parsing")
+        }
         Type::Bool => (1, 1),
         Type::Char => (4, 4),
         Type::Integer(t) => match t {
