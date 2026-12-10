@@ -28,7 +28,7 @@ fn error(location: Location, message: &'static str) -> Diagnostic {
 }
 
 /// 要素や参照先に使えるC互換の型か。`void` の先は型を持たないので、この型の実体として読む。
-fn c_compatible(ty: Type, scope: &Scope) -> bool {
+pub(super) fn c_compatible(ty: Type, scope: &Scope) -> bool {
     crate::parser::numeric_c_type(ty)
         || matches!(ty, Type::Struct(id) if scope.structs.get(id).external.is_some())
 }

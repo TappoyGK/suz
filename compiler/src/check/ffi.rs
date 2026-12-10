@@ -344,12 +344,15 @@ pub(super) fn c_array(ty: Type, scope: &Scope) -> bool {
 /// 非nil配列を、同じ要素型の型付きポインタ仮引数へ渡せるか（[ffi.arena-pointer]）。
 /// 読み取り専用の配列は`*const T`へだけ渡せる。SoAの配列は連続した要素の列ではない。
 pub(super) fn array_pointer(from: Type, to: Type, scope: &Scope) -> bool {
-    // `*void` へは、利用者データとしてSuzの構造体の書き込み可能な実体も渡せる（[ffi.arena-pointer]）。
+    // `*void` へは、C互換の型とSuzの構造体の、書き込み可能な非nilの1つの実体も渡せる。
+    // `extern` 構造体の `*void` のフィールドと同じ値を受け取る（[ffi.arena-pointer]）。
     if to.pointee() == Some(Type::Void)
         && !to.is_readonly_pointer()
         && from.is_nonnil()
         && !from.is_readonly_pointer()
-        && matches!(from.pointee(), Some(Type::Struct(_)))
+        && from.pointee().is_some_and(|pointee| {
+            matches!(pointee, Type::Struct(_)) || super::c_data::c_compatible(pointee, scope)
+        })
     {
         return true;
     }
@@ -394,7 +397,7 @@ pub(super) fn array_pointer_error(
     } else if from.is_readonly_array() && !to.is_readonly_pointer() {
         "a read-only array can only be passed to a *const T parameter"
     } else if pointee == Type::Void {
-        "*void requires a writable array of a C-compatible element type"
+        "*void requires a writable array or mut reference of a C-compatible type, or a mut reference to a Suz struct"
     } else {
         "the array element type must be the same as the pointer target type"
     };

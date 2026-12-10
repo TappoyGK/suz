@@ -390,7 +390,7 @@ fn main() -> u8 {
 }
 ```
 
-### ffi-032 *voidへ単一の実体を渡せない
+### ffi-032 *voidへ読み取り専用の単一の実体を渡せない
 - 主根拠：`[ffi.arena-pointer]`
 - 結果：コンパイルエラー `[ffi.arena-pointer]` 5:23
 
@@ -398,7 +398,7 @@ fn main() -> u8 {
 extern "example.h" { fn raw(p: *void, n: _size_t) -> void }
 fn main() -> u8 {
     arena {
-        fix p: mut i32 = new 0
+        fix p: ref i32 = new 0
         trusted { raw(p, 4) }
     }
     return 0
@@ -1835,4 +1835,141 @@ fn main() -> u8 { return 0 }
 ```suz
 struct Sa { c_array: i32 }
 fn main() -> u8 { return 0 }
+```
+
+### ffi-150 nil許容の参照とC互換のmut Tをポインタ仮引数へそのまま渡す
+- 主根拠：`[ffi.nil-pointer]`
+- 補助根拠：`[ffi.arena-pointer]`
+- 結果：正常終了
+
+```suz
+extern "time.h" { fn time(t: *_long?) -> _long }
+extern "stdlib.h" { fn arc4random_buf(buffer: *void, length: _size_t) -> void }
+fn main() -> u8 {
+    fix now: mut? _long = nil
+    fix seed: mut _uint = new 0
+    trusted {
+        fix a = time(now)
+        arc4random_buf(seed, 4)
+    }
+    return 0
+}
+```
+
+### ffi-151 nil許容の配列をletで確認せずに渡せない
+- 主根拠：`[ffi.nil-pointer]`
+- 補助根拠：`[ffi.arena-pointer]`
+- 結果：コンパイルエラー `[ffi.arena-pointer]` 4:20
+
+```suz
+extern "x.h" { fn take(p: *const u8?) -> void }
+fn main() -> u8 {
+    fix bytes: .[u8]? = nil
+    trusted { take(bytes) }
+    return 0
+}
+```
+
+### ffi-152 型付きのポインタのフィールドへ同じ型の参照を入れる
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[ffi.struct]`
+- 結果：正常終了
+
+```suz
+extern "sys/uio.h" {
+    struct iovec as IoVec {
+        iov_base: *void?,
+        iov_len: _size_t,
+    }
+}
+extern "sys/socket.h" {
+    struct msghdr as MsgHdr {
+        msg_name: *void?,
+        msg_namelen: _uint,
+        msg_iov: *IoVec?,
+        msg_iovlen: _int,
+        msg_control: *void?,
+        msg_controllen: _uint,
+        msg_flags: _int,
+    }
+}
+fn count(m: MsgHdr) -> _int {
+    return m.msg_iovlen
+}
+fn main() -> u8 {
+    fix bytes = new #[1 as u8, 2 as u8]
+    fix vector = new IoVec { iov_base: bytes, iov_len: 2 }
+    fix message = MsgHdr {
+        msg_name: nil,
+        msg_namelen: 0,
+        msg_iov: vector,
+        msg_iovlen: 1,
+        msg_control: nil,
+        msg_controllen: 0,
+        msg_flags: 0,
+    }
+    if count(message) != 1 { return 1 }
+    return 0
+}
+```
+
+### ffi-153 ポインタのフィールドの先にboolを使えない
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 2:32
+
+```suz
+extern "x.h" {
+    struct flags as Flags { p: *bool }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-154 *const voidからSuzの構造体のmut Tを作れない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 4:19
+
+```suz
+struct Synth { count: i32 }
+interrupt fn f(p: *const void?) -> void {
+    trusted {
+        fix s = p as mut Synth or return
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-155 interrupt fn型のフィールドの値を比較できない
+- 主根拠：`[fn.value-compare]`
+- 補助根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[fn.value-compare]` 8:15
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" { struct hk as Hk { tick: interrupt fn Tick? } }
+interrupt fn tick(n: _int) -> void { }
+interrupt fn tock(n: _int) -> void { }
+fn main() -> u8 {
+    fix a = Hk { tick: fn tick }
+    fix b = Hk { tick: fn tock }
+    if a.tick == b.tick { return 2 }
+    return 0
+}
+```
+
+### ffi-156 interrupt fn型の値をテンプレートに埋め込めない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[fn.value-compare]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 8:19
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" { struct hk as Hk { tick: interrupt fn Tick? } }
+interrupt fn tick(n: _int) -> void { }
+interrupt fn tock(n: _int) -> void { }
+fn main() -> u8 {
+    fix a = Hk { tick: fn tick }
+    fix b = Hk { tick: fn tock }
+    log info "${a.tick}"
+    return 0
+}
 ```
