@@ -2380,3 +2380,101 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### ffi-171 借りた配列をvoidから戻した構造体へ保存する
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 13:9
+
+```suz
+fnshape Fill(*void?, *u8?, _int) -> void
+extern "esc.h" {
+    struct spec as Spec { callback: interrupt fn Fill?, userdata: *void? }
+    fn run(s: *const Spec) -> void
+    fn scribble() -> void
+}
+struct Synth { last: #[f32]?, n: i32 }
+interrupt fn fill(userdata: *void?, stream: *u8?, length: _int) -> void {
+    trusted {
+        fix synth = userdata as mut Synth or return
+        fix bytes = length as i32 or return
+        fix out = c_array(stream, bytes / 4) as #[f32] or return
+        synth#last = out
+        synth#n = len out as i32 or 0
+    }
+}
+fn main() -> u8 {
+    fix synth = new Synth { last: nil, n: 0 }
+    trusted {
+        fix spec = new Spec { callback: fn fill, userdata: synth }
+        run(spec)
+        scribble()
+    }
+    let kept = synth.last {
+        for i, x in kept {
+            log info "${i} ${x}"
+        }
+    } else { return 1 }
+    return synth.n as u8 or 0
+}
+```
+
+### ffi-172 interrupt fnの値を配列の要素にする
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[array.type]`
+- 結果：コンパイルエラー `[array.type]` 6:20
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" { struct hooks as Hooks { tick: interrupt fn Tick?, data: *void?, ro: *const void? } }
+interrupt fn tick(n: _int) -> void { }
+fn main() -> u8 {
+    fix a = Hooks { tick: fn tick, data: nil, ro: nil }
+    fix arr = new #[a.tick, a.tick]
+    return 0
+}
+```
+
+### ffi-173 データポインタを配列の要素にする
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[array.type]`
+- 結果：コンパイルエラー `[array.type]` 6:19
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" { struct hooks as Hooks { tick: interrupt fn Tick?, data: *void?, ro: *const void? } }
+interrupt fn tick(n: _int) -> void { }
+fn main() -> u8 {
+    fix a = Hooks { tick: fn tick, data: nil, ro: nil }
+    fix ps = new #[a.data]
+    return 0
+}
+```
+
+### ffi-174 データポインタのフィールドを持つ構造体を比較する
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 5:10
+
+```suz
+extern "h.h" { struct cv as Cv { p: *const void?, q: *void?, r: *_int?, n: _size_t } }
+fn main() -> u8 {
+    fix a = Cv { p: nil, q: nil, r: nil, n: 0 }
+    fix b = a
+    if a == b { return 1 }
+    return 0
+}
+```
+
+### ffi-175 読み取り専用のvoidポインタから書き込み可能な配列を作る
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:31
+
+```suz
+interrupt fn f(p: *const void?) -> i32 {
+    trusted {
+        fix c = c_array(p, 4) as #[u8] or return 0
+        return 1
+    }
+}
+fn main() -> u8 { return 0 }
+```

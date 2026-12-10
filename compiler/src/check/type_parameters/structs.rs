@@ -33,6 +33,7 @@ pub(in crate::check) struct Structs {
     contains_pointer_cache: RefCell<BTreeMap<usize, bool>>,
     contains_arena_ref_cache: RefCell<BTreeMap<usize, bool>>,
     contains_function_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_c_data_cache: RefCell<BTreeMap<usize, bool>>,
     contains_arena_mutable_cache: RefCell<BTreeMap<usize, bool>>,
     contains_c_type_cache: RefCell<BTreeMap<usize, bool>>,
     contains_atomic_cache: RefCell<BTreeMap<usize, bool>>,
@@ -124,6 +125,12 @@ impl Structs {
                 t,
                 Type::StaticFunction(_) | Type::Function(_) | Type::Interrupt(..)
             )
+        })
+    }
+    /// Cのデータポインタを含むか（[interrupt.pointer]）。
+    pub fn contains_c_data(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_c_data_cache, |t| {
+            matches!(t, Type::CData(_))
         })
     }
     pub fn contains_arena_mutable_or_pointer(&self, ty: Type) -> bool {
@@ -275,6 +282,7 @@ impl Structs {
             self.contains_pointer_cache.borrow_mut().clear();
             self.contains_arena_ref_cache.borrow_mut().clear();
             self.contains_function_cache.borrow_mut().clear();
+            self.contains_c_data_cache.borrow_mut().clear();
             self.contains_arena_mutable_cache.borrow_mut().clear();
             self.contains_c_type_cache.borrow_mut().clear();
             self.contains_atomic_cache.borrow_mut().clear();
@@ -783,7 +791,12 @@ impl Structs {
             let array = self.arrays.borrow().get(id).clone();
             let element =
                 self.resolve_inner(array.element, arguments, location, path, parameters)?;
-            if element == Type::Void || matches!(element, Type::Function(_)) {
+            if element == Type::Void
+                || matches!(
+                    element,
+                    Type::Function(_) | Type::Interrupt(..) | Type::CData(_)
+                )
+            {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array elements require stored value types"),
@@ -809,7 +822,12 @@ impl Structs {
             let array = self.arrays.borrow().get(id).clone();
             let element =
                 self.resolve_inner(array.element, arguments, location, path, parameters)?;
-            if element == Type::Void || matches!(element, Type::Function(_)) {
+            if element == Type::Void
+                || matches!(
+                    element,
+                    Type::Function(_) | Type::Interrupt(..) | Type::CData(_)
+                )
+            {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array elements require stored value types"),
