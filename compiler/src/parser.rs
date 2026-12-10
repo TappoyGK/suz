@@ -367,7 +367,10 @@ fn parse_program(
             ));
         }
         if !p.pending_contracts.is_empty()
-            && !matches!(p.token().kind, Kind::Symbol("@") | Kind::Keyword("fn"))
+            && !matches!(
+                p.token().kind,
+                Kind::Symbol("@") | Kind::Keyword("fn" | "interrupt")
+            )
         {
             return Err(p.error(
                 ErrorKind::InvalidSource,
@@ -427,6 +430,19 @@ fn parse_program(
             Kind::Keyword("fn") => {
                 let function = p.function()?;
                 main |= function.name == "main";
+                functions.push(function);
+            }
+            Kind::Keyword("interrupt") => {
+                let interrupt = p.location();
+                p.cursor += 1;
+                if p.token().kind != Kind::Keyword("fn") {
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("interrupt.decl", "interrupt must be followed by fn"),
+                    ));
+                }
+                let mut function = p.function()?;
+                function.interrupt = Some(interrupt);
                 functions.push(function);
             }
             Kind::Keyword("return") => {

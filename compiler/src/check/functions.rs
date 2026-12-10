@@ -289,6 +289,7 @@ pub(super) fn check(
             .collect(),
     );
     let mut scope = declaration_scope(program, &enum_names, &range_names, &binding_names)?;
+    super::interrupt::declarations(&program.functions)?;
     scope.outputs.embeds = embeds.clone();
     let main_id = scope.functions["main"].id;
     let patched_program;
@@ -477,6 +478,12 @@ pub(super) fn check(
     }
     // 不完全な検査済み本体を寿命解析へ渡さない。本体の違反は寿命より優先する。
     failures.finish()?;
+    super::interrupt::check(
+        &program.functions,
+        &functions,
+        &program.externs,
+        program.functions.len(),
+    )?;
     // 関数型がスカラーだけでも、クロージャはポインタを捕捉できる。
     // 型検査済みの全本体・捕捉・具体化で参照を含む値がなければ、寿命解析自体が不要。
     let arena_warnings = if globals.program_references_used.get() {

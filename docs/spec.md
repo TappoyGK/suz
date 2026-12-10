@@ -150,6 +150,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
 | `parallel.decl`・`parallel.place`・`parallel.escape` | `parallel` の本体の `spawn` 以外の文、`spawn` のない `parallel`、`parallel` の外の `spawn`、値ブロック・`ifexpr`・`matchexpr` の中の `parallel` は構文。後始末の本体の中の `parallel` と、`spawn` から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
+| `interrupt.decl`・`interrupt.safe`・`interrupt.effect` | `interrupt` の後の `fn` の欠落と、`@interrupt_safe` の綴り・行の配置は構文。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
 | `type.void` | 型注釈の格納・仮引数・戻り値の制約は宣言。初期値等の型を求めてから分かる違反は本体。 |
@@ -201,7 +202,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 
 ```text
 fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
-defer errdefer parallel spawn disjoint
+defer errdefer parallel spawn disjoint interrupt
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len log panic fail ignore recover allow expr with
 embed_text embed_bytes
@@ -3028,6 +3029,34 @@ fn main() -> u8 {
 }
 ```
 
+### 10.3 Cから非同期に呼ばれる関数
+
+**[interrupt.decl]** `interrupt fn 名前(仮引数...) -> 型 { ... }` は、OSやCのライブラリからメインの処理とは非同期に呼ばれうる関数（割り込みの文脈）の入口の宣言である。トップレベルの関数にだけ書け、メソッド・型引数を持つ関数・`main` にはできない。本体で処理しきれない失敗を返せないため、エラーの指定（`or エラー型`）を書けない。違反はコンパイルエラーとし、主位置は `interrupt` とする。入口から呼ぶ通常の関数には修飾を要求しない。Suzの通常のコードから `interrupt fn` を名前で呼ぶこともでき、その呼び出しは通常の関数の呼び出しと同じである。
+
+**[interrupt.effect]** `interrupt fn` の宣言ごとに、本体と、そこから呼び出しうるすべての関数・メソッド・演算子メソッド・クロージャの本体（`defer`・`errdefer`、`log`・`panic` の本文と埋め込み式を含む）を検査し、次の操作に到達する場合はコンパイルエラーとする。宣言をCへ渡すかどうか、Suzから呼ぶかどうかによらず検査する。
+
+- 作業領域への確保と確保しうる操作：`new`、`textbuf`、追記 `<-`、書き込み可能な配列の生成（一括生成を含む）、`text` を作る構造体の変換、`arena` ブロック。ループの中かどうか、確保した実体が呼び出し先の中で回収されるかどうか、`allow` の有無によらない。定数配列（`.[...]`）、既存の配列の参照・切り出し、確保を伴わない構造体の値は書ける。
+- `symbol` の生成（`as symbol`、実行時に作るテンプレート）。
+- 出力：`log`（[log.filter] で除外するレベルを含み、最低ログレベルの設定によらない）と、`or ignore` の記録。`panic`・`or panic` はプロセスを終える経路なので書けるが、本文と埋め込み式には上の規則を適用する。
+- 再帰：呼び出しの候補をたどって、同じ関数・クロージャへ戻る呼び出し。
+- `parallel`・`parallel for`。
+- [interrupt.safe] の作用契約のない `extern` 関数の呼び出し。
+
+`fn` 型の値の呼び出し（間接呼び出し）の候補は、呼び出す値と同じ関数型を持つ、プログラムの中で値として取り出したすべての関数（`fn 名前`）と、作ったすべてのクロージャとする。クロージャの本体は、作った場所ではなく、候補として呼び出しうる場所から到達したものとして検査する。主位置は `interrupt fn` の `interrupt` とし、関連診断に違反の操作と、入口からその操作までの呼び出しの位置を順に示す。この検査は許可する操作の検査であり、反復の回数・入力の大きさ・OSのスケジューリングを含む完了時間を証明するものではない。
+
+**[interrupt.safe]** `extern` ブロックの関数宣言の直前の行に `@interrupt_safe` を書くと、その外部関数は、通常の経路で確保・出力・待機をせず、内部の処理量に上限があるという外部実装の契約を持つ。この契約は利用者が保証し、コンパイラは検証しない。外部関数を通してSuzの関数へ再入しうる場合、再入先を含む外部の呼び出し全体がこの契約を満たすことも利用者が保証する。`@interrupt_safe` は `extern` の関数宣言にだけ書け、ほかの名前を `@` の後に書くこと、同じ行に宣言を続けること、関数宣言以外の前に書くことはコンパイルエラーとする。`trusted`（[ffi.trusted]）の要求は変わらない。
+
+**[interrupt.cost]** `interrupt fn` の検査の処理量を次に定める。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | プログラムのすべての `interrupt fn` の [interrupt.effect] の検査 |
+| 内部の計算量 | O(s + e × c)。sは検査済みの全関数・クロージャの本体の大きさ、eは `interrupt fn` の数、cは呼び出しの候補の辺の数 |
+| 外部処理 | なし |
+| 利用者の制御 | `interrupt fn` の数と、入口から呼ぶ関数で指定できる |
+
 ## 11. メソッドと演算子メソッド
 
 ### 11.1 メソッド
@@ -3798,12 +3827,12 @@ CharOther  ::= 一般カテゴリ Z・Cc・Cf および [char.literal] の「文
 ```ebnf
 Program          ::= NL* ( Declaration NL+ )* Declaration? EOF
 Declaration      ::= TopLevelBinding | NeedsDeclaration | EnumDeclaration | RangeDeclaration | ErrorDeclaration | ExternBlock
-                   | ( Needs | ContractClause )* FunctionDeclaration
+                   | ( Needs | ContractClause )* "interrupt"? FunctionDeclaration
                    | Needs* ( StructDeclaration | FnShapeDeclaration )
 ContractClause   ::= "@" ( "expects" | "ensures" ) "(" Expression ")" NL+
 
 ExternBlock      ::= "extern" HEADER "{" NL* ( ExternDeclaration NL+ )* ExternDeclaration? "}"
-ExternDeclaration ::= ExternFunction | ExternStruct
+ExternDeclaration ::= ( "@" "interrupt_safe" NL )? ExternFunction | ExternStruct
 ExternStruct     ::= "struct" CNAME ( "as" IDENT )? "{" NL* Fields "}"
 ExternFunction   ::= "fn" CNAME ( "as" IDENT )? "(" ExternParameters? ")" "->" Type
 ExternParameters ::= ExternParameter ( "," ExternParameter )* ","?

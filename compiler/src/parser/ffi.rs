@@ -95,9 +95,46 @@ impl Parser<'_, '_> {
         self.expect(FixedToken::Symbol("{"))?;
         self.newlines();
         let mut functions = Vec::new();
+        let mut interrupt_safe = None;
         while self.token().kind != Kind::Symbol("}") {
             if self.skip_rejected_declaration() {
                 self.newlines();
+                continue;
+            }
+            // `@interrupt_safe` は直後の extern 関数の作用契約（[interrupt.safe]）。
+            if self.token().kind == Kind::Symbol("@") && interrupt_safe.is_none() {
+                let at = self.location();
+                self.cursor += 1;
+                if self.token().kind != Kind::Ident("interrupt_safe") {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "only @interrupt_safe can precede an extern function"
+                        ),
+                    ));
+                }
+                self.cursor += 1;
+                if !matches!(self.token().kind, Kind::Newline) {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "@interrupt_safe must be on its own line before an extern function"
+                        ),
+                    ));
+                }
+                self.cursor += 1;
+                if self.token().kind != Kind::Keyword("fn") {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "@interrupt_safe must directly precede an extern function"
+                        ),
+                    ));
+                }
+                interrupt_safe = Some(at);
                 continue;
             }
             if self.token().kind == Kind::Keyword("struct") {
@@ -199,6 +236,7 @@ impl Parser<'_, '_> {
                 parameters,
                 result,
                 location,
+                interrupt_safe: interrupt_safe.take(),
             });
             self.newlines();
         }

@@ -899,6 +899,7 @@ impl Parser<'_, '_> {
             needs,
             contracts,
             method,
+            interrupt: None,
             keyword_location,
             name,
             location,

@@ -56,6 +56,7 @@ impl Parser<'_, '_> {
                 needs: Vec::new(),
                 contracts: Vec::new(),
                 method: None,
+                interrupt: None,
                 name: String::new(),
                 keyword_location: location,
                 location,

@@ -593,3 +593,206 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### ffi-044 interrupt fnから確保しない処理と契約付きのextern関数を呼ぶ
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[interrupt.safe]`
+- 結果：正常終了 5
+
+定数配列の読み取り、仮引数の配列の更新、`fn` 型の値の呼び出し、`@interrupt_safe` の外部関数は書ける。Suzから `interrupt fn` を通常の関数として呼べる。
+
+```suz
+extern "math.h" {
+    @interrupt_safe
+    fn floor(x: f64) -> f64
+}
+fnshape Step(i32) -> i32
+fn twice(f: fn Step, n: i32) -> i32 { return f(f(n)) }
+fn add(n: i32) -> i32 { return n + 1 }
+interrupt fn tick(x: f64, buf: #[i32]) -> f64 {
+    fix t = .[1 as i32, 2 as i32]
+    for i, v in buf {
+        buf#[i] = v + t.[0]
+    }
+    fix k = twice(fn add, 1)
+    trusted {
+        return floor(x) + k as f64
+    }
+}
+fn main() -> u8 {
+    fix b = new #[1 as i32, 2 as i32]
+    return tick(2.5, b) as u8 or 0
+}
+```
+
+### ffi-045 interrupt fnの本体でnewする
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 2:1
+
+```suz
+struct Node { v: i32 }
+interrupt fn tick(n: i32) -> i32 {
+    fix p = new Node { v: n }
+    return p.v
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-046 呼び出し先の中で完結するarenaも拒否する
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 7:1
+
+`helper` の `arena` は呼び出し先の中で回収されるが、割り込みの文脈では確保自体を禁止する。
+
+```suz
+fn helper(n: i32) -> i32 {
+    arena {
+        fix t = textbuf "x${n}"
+    }
+    return n
+}
+interrupt fn tick(n: i32) -> i32 {
+    return helper(n)
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-047 interrupt fnからlogを出す
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(n: i32) -> i32 {
+    log info "tick ${n}"
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-048 interrupt fnから再帰する関数を呼ぶ
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 5:1
+
+```suz
+fn fact(n: i32) -> i32 {
+    if n <= 1 { return 1 }
+    return n * fact(n - 1) or 0
+}
+interrupt fn tick(n: i32) -> i32 {
+    return fact(n)
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-049 作用契約のないextern関数を呼ぶ
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.effect]` 4:1
+
+`trusted` だけでは、割り込みの文脈で外部関数を呼べない。
+
+```suz
+extern "math.h" {
+    fn floor(x: f64) -> f64
+}
+interrupt fn tick(x: f64) -> f64 {
+    trusted {
+        return floor(x)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-050 同じ関数型の値として取り出した関数を間接呼び出しの候補にする
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 8:1
+
+`twice` の `f(...)` の候補には、`main` で値として取り出した `noisy` も含まれる。
+
+```suz
+fnshape Step(i32) -> i32
+fn twice(f: fn Step, n: i32) -> i32 { return f(f(n)) }
+fn noisy(n: i32) -> i32 {
+    log info "n=${n}"
+    return n
+}
+fn quiet(n: i32) -> i32 { return n }
+interrupt fn tick(n: i32) -> i32 {
+    return twice(fn quiet, n)
+}
+fn main() -> u8 {
+    return twice(fn noisy, 1) as u8 or 0
+}
+```
+
+### ffi-051 interrupt fnの中でparallelを使う
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(n: i32) -> i32 {
+    var a: i32 = 0
+    parallel {
+        spawn { a = n }
+    }
+    return a
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-052 失敗するinterrupt fn
+- 主根拠：`[interrupt.decl]`
+- 結果：コンパイルエラー `[interrupt.decl]` 2:1
+
+```suz
+error Bad { X }
+interrupt fn tick(n: i32) -> i32 or Bad {
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-053 panicの本文の埋め込み式で確保する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[panic.stmt]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(n: i32) -> i32 {
+    fix z = n
+    if n > 100 {
+        panic "too big ${textbuf "n=${n}"}"
+    }
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-054 interrupt fnからpanicする
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[panic.stmt]`
+- 結果：正常終了
+
+`panic` はプロセスを終える経路なので書ける。
+
+```suz
+interrupt fn tick(n: i32) -> i32 {
+    fix z = n
+    if n > 100 {
+        panic "too big ${n}"
+    }
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-055 @interrupt_safeと関数宣言を同じ行に書く
+- 主根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.safe]` 2:21
+
+```suz
+extern "math.h" {
+    @interrupt_safe fn floor(x: f64) -> f64
+}
+fn main() -> u8 { return 0 }
+```
