@@ -174,7 +174,7 @@ fn function(
             .clone();
         writeln!(
             converted,
-            "    const {ty} suz_iter_{loop_id} = *(const {ty} *)((suz_spawn_env_{id} *)environment)->target;",
+            "    const {ty} suz_iter_{loop_id} = suz_frame->target;",
             ty = iteration.target.c_name()
         )
         .unwrap();
@@ -233,9 +233,26 @@ fn function(
         writeln!(definition, "}} suz_spawn_env_{id};").unwrap();
     }
     if let Some(iteration) = &iteration {
+        // まとまりの入口で取り込みと対象を1回だけ写すフレーム。反復の関数はインライン化され、
+        // フレームはアドレスの漏れない局所変数になるので、取り込みを反復ごとに読み直さない。
+        writeln!(definition, "typedef struct {{").unwrap();
+        for (index, capture) in captures.iter().enumerate() {
+            writeln!(
+                definition,
+                "    {} capture_{index};",
+                capture.outer.c_name()
+            )
+            .unwrap();
+        }
         writeln!(
             definition,
-            "static void suz_pfor_{id}(void *environment, size_t suz_pos_{}, uint64_t *suz_error) {{\n    (void)environment;",
+            "    {} target;\n}} suz_pfor_frame_{id};",
+            iteration.target.c_name()
+        )
+        .unwrap();
+        writeln!(
+            definition,
+            "static inline __attribute__((always_inline)) void suz_pfor_{id}(suz_pfor_frame_{id} *const suz_frame, size_t suz_pos_{}, uint64_t *suz_error) {{",
             iteration.body.id
         )
         .unwrap();
@@ -248,9 +265,14 @@ fn function(
     }
     for (index, capture) in captures.iter().enumerate() {
         let local = capture.id;
+        let source = if iteration.is_some() {
+            format!("&suz_frame->capture_{index}")
+        } else {
+            format!("((suz_spawn_env_{id} *)environment)->capture_{index}")
+        };
         writeln!(
             definition,
-            "    {} *const suz_ref_{local} = ((suz_spawn_env_{id} *)environment)->capture_{index};\n    (void)suz_ref_{local};",
+            "    {} *const suz_ref_{local} = {source};\n    (void)suz_ref_{local};",
             capture.outer.c_name()
         )
         .unwrap();
@@ -270,11 +292,24 @@ fn function(
     definition.push_str(&converted);
     definition.push_str(&body);
     definition.push_str("}\n\n");
-    if iteration.is_some() {
+    if let Some(iteration) = &iteration {
         // チャンクの反復を記述順にすべて実行し、最初に失敗した反復のエラーを記録する。
         writeln!(
             definition,
-            "static void suz_pfor_chunk_{id}(void *environment, uint64_t *suz_error) {{\n    const suz_parallel_range *const suz_range = environment;\n    *suz_error = 0;\n    for (size_t suz_pos = suz_range->start; suz_pos < suz_range->end; ++suz_pos) {{\n        uint64_t suz_iteration_error = 0;\n        suz_pfor_{id}(suz_range->environment, suz_pos, &suz_iteration_error);\n        if (suz_iteration_error != 0 && *suz_error == 0) *suz_error = suz_iteration_error;\n    }}\n}}\n"
+            "static void suz_pfor_chunk_{id}(void *environment, uint64_t *suz_error) {{\n    const suz_parallel_range *const suz_range = environment;\n    const suz_spawn_env_{id} *const suz_environment = suz_range->environment;\n    suz_pfor_frame_{id} suz_frame = {{ {frame} }};\n    *suz_error = 0;\n    for (int32_t suz_pos = (int32_t)suz_range->start; suz_pos < (int32_t)suz_range->end; ++suz_pos) {{\n        uint64_t suz_iteration_error = 0;\n        suz_pfor_{id}(&suz_frame, suz_pos, &suz_iteration_error);\n        if (suz_iteration_error != 0 && *suz_error == 0) *suz_error = suz_iteration_error;\n    }}\n}}\n",
+            frame = captures
+                .iter()
+                .enumerate()
+                .map(|(index, capture)| format!(
+                    "*({} *)suz_environment->capture_{index}",
+                    capture.outer.c_name()
+                ))
+                .chain([format!(
+                    "*(const {} *)suz_environment->target",
+                    iteration.target.c_name()
+                )])
+                .collect::<Vec<_>>()
+                .join(", ")
         )
         .unwrap();
     }
