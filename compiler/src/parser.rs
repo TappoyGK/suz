@@ -396,18 +396,6 @@ fn parse_program(
         }
         match p.token().kind {
             Kind::Symbol("@") => {
-                // `@interrupt_safe` は extern ブロックの関数宣言にだけ書ける（[interrupt.safe]）。
-                if p.tokens.get(p.cursor + 1).map(|t| t.kind) == Some(Kind::Ident("interrupt_safe"))
-                {
-                    p.cursor += 1;
-                    return Err(p.error(
-                        ErrorKind::InvalidSource,
-                        crate::diagnostic!(
-                            "interrupt.safe",
-                            "@interrupt_safe can precede only a function in an extern block"
-                        ),
-                    ));
-                }
                 p.collect_need()?;
                 continue;
             }
