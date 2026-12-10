@@ -179,7 +179,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 汎用仮引数の禁止（`generic.parameters`） | mainの他のシグネチャ違反（`prog.main`） |
 | 返却値の利用期間（`arena.return-lifetime`） | 実体の寿命（`arena.store`）、追記先の所属（`text.append-arena`） |
 | 実体の寿命（`arena.store`） | 追記先の所属（`text.append-arena`） |
-| `spawn` の書き込み（`parallel.write`） | 同じ名前の共有入力の型（`parallel.share`）、読み取り専用にした参照への書き込み（`arena.ptr-operations`） |
+| `spawn` の書き込み（`parallel.write`） | 同じ名前の共有入力の型（`parallel.share`）、読み取り専用にした参照への書き込み（`arena.ptr-operations`）、読み取り専用にした束縛の書き込み可能な型への受け渡し（`type.expected`） |
 
 前提の成立しない判定はこの表で競合させず、[diagnostic.dependent]で除外する。同じ規則IDの違反同士でも、重複と個数超過のように条件が異なればこの表を使う。
 
