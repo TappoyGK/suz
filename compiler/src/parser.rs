@@ -382,6 +382,18 @@ fn parse_program(
         }
         match p.token().kind {
             Kind::Symbol("@") => {
+                // `@interrupt_safe` は extern ブロックの関数宣言にだけ書ける（[interrupt.safe]）。
+                if p.tokens.get(p.cursor + 1).map(|t| t.kind) == Some(Kind::Ident("interrupt_safe"))
+                {
+                    p.cursor += 1;
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "@interrupt_safe can precede only a function in an extern block"
+                        ),
+                    ));
+                }
                 p.collect_need()?;
                 continue;
             }
@@ -436,12 +448,20 @@ fn parse_program(
                 let interrupt = p.location();
                 p.cursor += 1;
                 if p.token().kind != Kind::Keyword("fn") {
-                    return Err(p.error(
+                    return Err(interrupt.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("interrupt.decl", "interrupt must be followed by fn"),
                     ));
                 }
                 let mut function = p.function()?;
+                if function.name == "main" {
+                    // [prog.main] の署名の違反より先に、宣言の段階の [interrupt.decl] で報告する。
+                    p.failures.record(interrupt.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("interrupt.decl", "main cannot be an interrupt fn"),
+                    ));
+                }
+                main |= function.name == "main";
                 function.interrupt = Some(interrupt);
                 functions.push(function);
             }
