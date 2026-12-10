@@ -40,6 +40,7 @@ impl Start {
                                 | "len"
                                 | "not"
                                 | "c_bytes"
+                                | "c_array"
                                 | "c_byte_len"
                                 | "embed_text"
                                 | "embed_bytes"

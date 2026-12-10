@@ -512,7 +512,9 @@ pub(super) fn check(
                         && let Some(value) = super::super::ffi::literal(operand, ty)?
                     {
                         Ok(value)
-                    } else if is_nil_literal(operand) && ty.is_reference() {
+                    } else if is_nil_literal(operand)
+                        && (ty.is_reference() || matches!(ty, Type::CData(_)))
+                    {
                         expression(operand, Some(ty), bindings)
                     } else if operand_type(operand, bindings).is_none()
                         && has_float_source(operand, bindings)
