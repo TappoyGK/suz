@@ -2566,6 +2566,7 @@ fn main() -> u8 {
 
 - [parallel.write]：[parallel.for-owned] で書ける対象の担当の要素への書き込みは、外の束縛が指す実体の書き換えに含めない。
 - [parallel.order]：「すべての `spawn` を記述順に」は、「すべての反復を通常の `for` の反復順（[parallel.for-fail]）に」と読み替える。
+- [parallel.fail]：「記述順で最初の `spawn` のエラー」は、「通常の `for` の反復順で最初に失敗した反復のエラー」と読み替える（[parallel.for-fail]）。
 - [parallel.arena]：子の確保先と専用のブロックの列は、反復ごとではなく、反復を分けたまとまり（[runtime.parallel-for](runtime.md)）ごとに1つとする。確保する反復を含むまとまりは、それぞれ少なくとも1つのブロックを使う。まとまりの数は並列度で変わる。
 
 反復の分け方と並列度によって、受理・拒否、反復の回数、選ばれるエラーは変わらない。作業領域のブロックの数と使用量は並列度で変わり、`--arena-limit` などの容量の上限（[tool.arena-capacity](tool.md)）に達するかどうかも並列度で変わりうる。
