@@ -2478,3 +2478,60 @@ interrupt fn f(p: *const void?) -> i32 {
 }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-176 括弧で囲んだ参照外しからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：正常終了 2
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (.a).n
+    return x as u8 or 9
+}
+```
+
+### ffi-177 文のない値ブロックからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:21
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (expr { .a }).n
+    return x as u8 or 9
+}
+```
+
+### ffi-178 文を持つ値ブロックからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:5
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (expr { fix t = 1
+    .a }).n
+    return x as u8 or 9
+}
+```
+
+### ffi-179 ifexprの値からフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:32
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (ifexpr a.n == 2 { .a } else { .b }).n
+    return x as u8 or 9
+}
+```

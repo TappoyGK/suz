@@ -291,10 +291,21 @@ fn expression_inner(
             ),
         ));
     }
-    // 原子セルの値を置ける位置か。フィールドの読み出しは被演算子の値を複製しないので、被演算子を
-    // 常にこの位置として扱い、読んだフィールドの値の型で判定する。括弧は外側の位置を引き継ぐ。
+    // 原子セルの値を置ける位置か（[atomic.copy]）。フィールドの読み出しの被演算子のうち、
+    // その場所から読む形（名前・参照外し・フィールドの読み出しと、それらを囲む括弧）は
+    // 値を複製しないので、読んだフィールドの値の型で判定する。ほかの形は値を複製する。
     let slot = bindings.atomic_slot.replace(false);
-    if matches!(expr.kind, ExpressionKind::Field { .. })
+    let place = |e: &Expression| {
+        let mut e = e;
+        while let ExpressionKind::Group(inner) = &e.kind {
+            e = inner;
+        }
+        matches!(
+            e.kind,
+            ExpressionKind::Name(_) | ExpressionKind::Deref(_) | ExpressionKind::Field { .. }
+        )
+    };
+    if matches!(&expr.kind, ExpressionKind::Field { target, .. } if place(target))
         || (slot && matches!(expr.kind, ExpressionKind::Group(_)))
     {
         bindings.atomic_slot.set(true);
