@@ -553,6 +553,11 @@ impl Parser<'_, '_> {
                 }
             }
             Kind::Keyword("new") => return self.new_expression(location),
+            Kind::Keyword("atomic") => {
+                self.cursor += 1;
+                let value = self.unary()?;
+                return self.primary_node(ExpressionKind::AtomicInit(Box::new(value)), location);
+            }
             Kind::Keyword("disjoint") => {
                 self.cursor += 1;
                 let open = self.location();

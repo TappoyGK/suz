@@ -291,11 +291,26 @@ fn expression_inner(
             ),
         ));
     }
-    let mut checked = if bindings.invalid_ranges.is_empty() {
+    // 原子セルの値を置ける位置か。フィールドと括弧は、その被演算子も同じ位置として扱う。
+    let slot = bindings.atomic_slot.replace(false);
+    if slot
+        && matches!(
+            expr.kind,
+            ExpressionKind::Field { .. } | ExpressionKind::Group(_)
+        )
+    {
+        bindings.atomic_slot.set(true);
+    }
+    let checked = if bindings.invalid_ranges.is_empty() {
         expression_checked(expr, required, bindings, widen, argument)
     } else {
         expression_with_invalid_ranges(expr, required, bindings, widen, argument)
-    }?;
+    };
+    bindings.atomic_slot.set(false);
+    let mut checked = checked?;
+    if !slot && super::atomic::holds(checked.ty, bindings) {
+        return Err(super::atomic::copy_error(expr.location));
+    }
     finish_expression(&mut checked, expr, bindings);
     Ok(checked)
 }
@@ -707,6 +722,7 @@ fn checked_form(
         ExpressionKind::New(_) | ExpressionKind::Deref(_) | ExpressionKind::Nil => {
             super::arena::expression(expr, required, bindings)?
         }
+        ExpressionKind::AtomicInit(value) => super::atomic::init(expr, value, required, bindings)?,
         ExpressionKind::CBytes(inner) | ExpressionKind::CByteLen(inner) => {
             super::ffi::bytes(expr, inner, bindings)?
         }

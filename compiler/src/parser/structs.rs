@@ -120,7 +120,10 @@ impl Parser<'_, '_> {
             self.interrupt_type_allowed = false;
             ty?
         } else {
-            self.stored_type()?
+            self.atomic_type_allowed = true;
+            let ty = self.stored_type();
+            self.atomic_type_allowed = false;
+            ty?
         };
         if ty == Type::Void {
             self.failures.record(location.error(
@@ -179,6 +182,7 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         typeof_allowed: false,
         interrupt_type_allowed: false,
+        atomic_type_allowed: false,
         c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),

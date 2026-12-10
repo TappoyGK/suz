@@ -43,6 +43,7 @@ fn parser<'a, 's>(
         generic_functions: Default::default(),
         typeof_allowed: false,
         interrupt_type_allowed: false,
+        atomic_type_allowed: false,
         c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),

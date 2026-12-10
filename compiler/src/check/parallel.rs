@@ -152,6 +152,16 @@ fn writable_reference(ty: Type) -> bool {
 
 /// 共有入力の型（[parallel.share]）。最外側の書き換え可能な参照は読み取り専用に落とせる。
 fn share(name: &str, ty: Type, location: Location, scope: &Scope) -> Result<(), Diagnostic> {
+    // 原子セルは並行の子へ持ち込めない（[atomic.parallel]）。
+    if super::atomic::reaches(ty, scope) {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "atomic.parallel",
+                "'{name}' cannot be shared with a spawn or a parallel for because it can reach an atomic cell"
+            ),
+        ));
+    }
     let inner = match ty {
         Type::ArrayRef { id, .. } => scope.structs.arrays.borrow().get(id).element,
         Type::Pointer { .. } => ty.pointee().unwrap_or(Type::Void),
@@ -198,6 +208,7 @@ fn reaches_writable(ty: Type, scope: &Scope, seen: &mut BTreeSet<usize>) -> bool
             fields.into_iter().any(|f| reaches_writable(f, scope, seen))
         }
         Type::Function(_)
+        | Type::Atomic(_)
         | Type::CPointer
         | Type::Parameter(_)
         | Type::Application(_)

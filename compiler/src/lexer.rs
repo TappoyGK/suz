@@ -18,6 +18,8 @@ const KEYWORDS: &[&str] = &[
     "spawn",
     "disjoint",
     "interrupt",
+    "atomic",
+    "knob",
     "objection",
     "new",
     "textbuf",
