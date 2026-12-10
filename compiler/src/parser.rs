@@ -497,6 +497,7 @@ fn parse_program(
     if let Err(error) = crate::check::validate_declarations(&program) {
         failures.record(error);
     }
+    ffi::interrupt_shapes(&program, &failures);
     if !main {
         failures.record(end.error(
             ErrorKind::InvalidSource,

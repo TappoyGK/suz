@@ -268,3 +268,30 @@ pub(crate) fn numeric_type(ty: Type) -> bool {
             )
     )
 }
+
+/// `interrupt fn 名前` の `fnshape` は、Cから呼べる型だけを使い、失敗しない（[interrupt.pass]）。
+/// 宣言の違反として、ほかの宣言の違反と位置で選ぶ。主位置は仮引数の名前とする。
+pub(super) fn interrupt_shapes(program: &crate::ast::Program, failures: &super::ParseFailures) {
+    let scalar = |ty: Type| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);
+    for function in &program.externs {
+        for parameter in &function.parameters {
+            let Type::InterruptShape(application, _) = parameter.ty else {
+                continue;
+            };
+            let declaration = program.applications[application].declaration;
+            let shape = &program.function_types[program.fnshapes[declaration].type_id];
+            if !shape.errors.is_empty()
+                || !shape.parameters.iter().all(|&ty| scalar(ty))
+                || !(shape.result == Type::Void || scalar(shape.result))
+            {
+                failures.record(parameter.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "interrupt.pass",
+                        "interrupt fn types passed to C must use C interface types and cannot fail"
+                    ),
+                ));
+            }
+        }
+    }
+}

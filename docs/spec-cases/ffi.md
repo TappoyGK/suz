@@ -958,3 +958,146 @@ fnshape Exit() -> void
 extern "stdlib.h" { fn atexit(handler: interrupt Exit) -> _int }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-100 interrupt fn型のnil許容の仮引数にfn 名前とnilを渡す
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[arena.nil]`
+- 結果：正常終了
+
+`finish` はCへ渡し、Suzからも名前で呼ぶ。
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit?) -> _int }
+fn reset() -> _int {
+    trusted { return atexit(nil) }
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn finish) }
+    finish()
+    if false { fix z = reset() }
+    return 0
+}
+```
+
+### ffi-101 extern関数の戻り値にinterrupt fn型を書く
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 3:28
+
+```suz
+fnshape Hand(i32) -> i32
+extern "stdlib.h" { fn reg(cb: interrupt fn Hand) -> void }
+extern "x.h" { fn ret() -> interrupt fn Hand }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-102 書けない位置のinterrupt fn型は構文の段階で選ぶ
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[interrupt.pass]` 3:13
+
+2 行目の [name.value] は宣言の段階なので、構文の段階の違反を先に選ぶ。
+
+```suz
+fnshape Exit() -> void
+fn bad_Name() -> void { }
+fn later(h: interrupt fn Exit) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-103 fnshapeの制約の違反とほかの宣言の違反を位置で選ぶ
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:31
+
+```suz
+fnshape Exit(text) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+fn main() -> u8 { return 0 }
+fn other(x: Nope) -> void { }
+```
+
+### ffi-104 型引数を持つfnshapeをinterrupt fn型に書く
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:53
+
+```suz
+fnshape Gen[T](T) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Gen) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-105 型引数を書いたfnshapeをinterrupt fn型に書く
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:53
+
+```suz
+fnshape Gen[T](T) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Gen[i32]) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-106 fnshapeでない名前をinterrupt fn型に書く
+- 主根拠：`[fn.type-mark]`
+- 補助根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[fn.type-mark]` 2:53
+
+```suz
+struct Pt { x: i32 }
+extern "stdlib.h" { fn atexit(handler: interrupt fn Pt) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-107 丸括弧で包んだfn 名前を渡す
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 8:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" {
+    fn atexit(handler: interrupt fn Exit?) -> _int
+    fn abort() -> void
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit((fn finish)) }
+    return 0
+}
+```
+
+### ffi-108 extern関数の値を渡す
+- 主根拠：`[ffi.function-value]`
+- 補助根拠：`[interrupt.pass]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[ffi.function-value]` 8:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" {
+    fn atexit(handler: interrupt fn Exit?) -> _int
+    fn abort() -> void
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn abort) }
+    return 0
+}
+```
+
+### ffi-109 mainの値を渡す
+- 主根拠：`[fn.value-from-name]`
+- 補助根拠：`[interrupt.pass]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[fn.value-from-name]` 8:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" {
+    fn atexit(handler: interrupt fn Exit?) -> _int
+    fn abort() -> void
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn main) }
+    return 0
+}
+```

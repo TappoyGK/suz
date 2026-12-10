@@ -150,7 +150,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
 | `parallel.decl`・`parallel.place`・`parallel.escape` | `parallel` の本体の `spawn` 以外の文、`spawn` のない `parallel`、`parallel` の外の `spawn`、値ブロック・`ifexpr`・`matchexpr` の中の `parallel` は構文。後始末の本体の中の `parallel` と、`spawn` から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
-| `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。 |
+| `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約と、型引数を持つ `fnshape` の名前は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
 | `type.void` | 型注釈の格納・仮引数・戻り値の制約は宣言。初期値等の型を求めてから分かる違反は本体。 |
@@ -177,6 +177,8 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 名前の重複（トップレベル・仮引数・フィールド・列挙子） | 同じ宣言のvoid型禁止、列挙子の個数超過 |
 | 値による循環（`struct.recursion`） | 同じ構造体の必須初期化の循環（`arena.recursive-struct`） |
 | 汎用仮引数の禁止（`generic.parameters`） | mainの他のシグネチャ違反（`prog.main`） |
+| 外部関数の値（`ffi.function-value`）、mainの値（`fn.value-from-name`） | `interrupt fn` 型へ渡す値（`interrupt.pass`） |
+| `interrupt fn` 型へ渡す値（`interrupt.pass`） | クロージャの位置（`closure.place`） |
 | 返却値の利用期間（`arena.return-lifetime`） | 実体の寿命（`arena.store`）、追記先の所属（`text.append-arena`） |
 | 実体の寿命（`arena.store`） | 追記先の所属（`text.append-arena`） |
 | `spawn` の書き込み（`parallel.write`） | 同じ名前の共有入力の型（`parallel.share`）、読み取り専用にした参照への書き込み（`arena.ptr-operations`）、読み取り専用にした束縛の書き込み可能な型への受け渡し（`type.expected`） |
@@ -2637,7 +2639,7 @@ fn main() -> u8 {
 
 代入先を1回評価してから右辺を評価し、右辺がポインタ変数を変更しても確定済みの参照先へ書き込む。複合代入では右辺より先に更新前の値を読む。`#`は書き換えの許可を追加しない。fixのポインタ変数への再代入禁止、参照先への更新、非nilの要求、寿命と借用の制約には [arena.ptr-decl]・[arena.ptr-type]・[arena.store]・[ffi.borrow] を適用する。配列への参照の添字は [array.index]・[array.write] に従う。それ以外のポインタの添字、ポインタの算術・比較・型変換・文字列への埋め込みは認めない。ポインタを含む構造体の比較・文字列変換も認めない。
 
-**[arena.nil]** `nil`は実体を指さない値である。`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`（多次元・添字の型（列挙型・値域制限型）を含む）を「nil許容の参照型」と呼ぶ。`nil`は要求されるnil許容の参照型が分かる位置だけに書ける。[arena.ptr-join]で他の分岐から決まる型も、この要求型に含む。`var p: mut? Node = nil`は有効で、`var p: mut Node = nil`は型違反、`var p = nil`は型が決まらないためエラーとする。nilは参照先の領域や寿命を持たない。
+**[arena.nil]** `nil`は実体を指さない値である。`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`（多次元・添字の型（列挙型・値域制限型）を含む）を「nil許容の参照型」と呼ぶ。`nil`は要求されるnil許容の参照型が分かる位置と、`extern` 関数の `interrupt fn 名前?` の仮引数（[interrupt.pass]）だけに書ける。[arena.ptr-join]で他の分岐から決まる型も、この要求型に含む。`var p: mut? Node = nil`は有効で、`var p: mut Node = nil`は型違反、`var p = nil`は型が決まらないためエラーとする。nilは参照先の領域や寿命を持たない。
 
 **[arena.let]** `let 名前 = 式 { 文 ... } else { 文 ... }`は`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`の式を1回評価し、非nilなら取得した参照を非nil型の不変の名前へ束縛する（`mut? T`なら`mut T`、`ref? T`なら`ref T`、`#[T]?`なら`#[T]`、`.[T]?`なら`.[T]`、`soa #[T]?`なら`soa #[T]`、`soa .[T]?`なら`soa .[T]`）。束縛は本体内だけで有効で、else側からは使えない。nilならelse側を実行する。elseは省略できる。非nilの参照の式も受け付け、その場合は常に本体を実行する。束縛したポインタは元の変数やフィールドの変更後も取得時の参照を保持する。書き込み可能な参照であれば参照先の更新は許す。名前には通常の命名規則とシャドーイング禁止を適用する。
 
@@ -3045,13 +3047,21 @@ fn main() -> u8 {
 
 `fn` 型の値の呼び出し（間接呼び出し）の候補は、呼び出す値と同じ関数型を持つ、プログラムの中で値として取り出したすべての関数（`fn 名前`）と、作ったすべてのクロージャとする。クロージャの本体は、作った場所ではなく、候補として呼び出しうる場所から到達したものとして検査する。主位置は `interrupt fn` の `interrupt` とし、関連診断に違反の操作と、入口からその操作までの呼び出しの位置を順に示す。この検査は許可する操作の検査であり、反復の回数・入力の大きさ・OSのスケジューリングを含む完了時間を証明するものではない。
 
-**[interrupt.pass]** `extern` 関数の仮引数の型に `interrupt fn 名前`（`名前` は型引数のない `fnshape`）を書くと、その仮引数はCの関数ポインタになる。`interrupt fn 名前?` と書くと `nil` も渡せ、`nil` はCのヌルポインタになる。`fnshape` の仮引数と戻り値には [ffi.type] の引数・戻り値に使える型のうちポインタ以外の型だけを使え、エラーの指定は書けない。その仮引数へ渡せる値は、`fn 名前` で取り出した `interrupt fn` のうち、仮引数と戻り値の型が `fnshape` と一致するもの、または nil 許容の場合の `nil` だけである。通常の関数・クロージャ・関数型の束縛は渡せない。`interrupt fn` 型は `extern` 関数の仮引数にだけ書け、戻り値・Suzの関数の仮引数・局所変数・構造体のフィールドには書けない。違反はコンパイルエラーとし、主位置は、書けない位置に書いた型では `interrupt`、`interrupt` の後に `fn` がない型ではその位置の字句、`fnshape` の制約の違反では仮引数の名前、値の違反では渡した式とする。
+**[interrupt.pass]** `extern` 関数の仮引数の型に `interrupt fn 名前`（`名前` は型引数のない `fnshape`）を書くと、その仮引数はCの関数ポインタになる。`interrupt fn 名前?` と書くと `nil` も渡せ、`nil` はCのヌルポインタになる。`fnshape` の仮引数と戻り値には [ffi.type] の引数・戻り値に使える型を使い、エラーの指定は書けない。その仮引数へ渡せる値は、`fn 名前` で取り出した `interrupt fn` のうち、仮引数と戻り値の型が `fnshape` と一致するもの、または nil 許容の場合の `nil` だけである。通常の関数・クロージャ・関数型の束縛と、丸括弧で包んだ `(fn 名前)` は渡せない。`interrupt fn` 型は、`extern` 関数の戻り値・Suzの関数の仮引数と戻り値・局所変数・Suzの構造体のフィールド・配列の要素・`fnshape` の仮引数と戻り値には書けない。付録Aの文法は `interrupt fn` 型を `ExternParameter` にだけ置くが、ほかの型の位置に書いた `interrupt` は [syntax.grammar] ではなくこの規則の違反とする。違反はコンパイルエラーとし、主位置は次のとおりとする。
 
-Cから関数ポインタを通して呼ばれると、呼び出し元の浮動小数点環境（丸めの方向・例外フラグ・トラップ）を保存し、最近接・偶数丸めで例外をトラップしない既定の環境（[runtime.float-environment](runtime.md)）に設定してから本体を実行し、戻る前に保存した環境へ戻す。Suzから `interrupt fn` を名前で呼ぶ場合は、この保存と復元を行わない。関数ポインタをCがいつまで保持してもよく、プログラムの終了まで有効である。
+- 書けない位置に書いた型：`interrupt`。
+- `interrupt` の後に `fn` がない型：その位置の字句。
+- 型引数を持つ `fnshape` の名前（型引数を書くかどうかによらない）：その名前。
+- `fnshape` の制約の違反：仮引数の名前。
+- 値の違反：渡した式。
+
+`名前` が宣言されていない名前や `fnshape` でない名前の場合は、[fn.type-mark] とする。渡した式が `extern` 関数の `fn 名前`（[ffi.function-value]）、`fn main`（[fn.value-from-name]）の場合はそれらの規則とし、クロージャ（[closure.place] にも当たる）の場合はこの規則とする（[diagnostic.priority]）。
+
+Cから関数ポインタを通して呼ばれると、呼び出し元の浮動小数点環境（丸めの方向・例外フラグ・トラップ）を保存し、最近接・偶数丸めで例外をトラップしない既定の環境（[runtime.float-environment](runtime.md)）に設定してから本体を実行し、戻る前に保存した環境へ戻す。Suzから `interrupt fn` を名前で呼ぶ場合は、この保存と復元を行わない。関数ポインタをCがいつまで保持してもよく、プログラムの終了まで有効である。Cから呼ばれた本体でパニックが起きた場合も、[rt.panic] と同じく位置と理由を標準エラー出力に書き、終了コード 101 でプロセスを終える。呼び出し元のCへは戻らない。
 
 **[interrupt.safe]** `extern` ブロックの関数宣言の直前の行に `@interrupt_safe` を書くと、その外部関数は、通常の経路で確保・出力・待機をせず、内部の処理量に上限があるという外部実装の契約を持つ。この契約は利用者が保証し、コンパイラは検証しない。外部関数を通してSuzの関数へ再入しうる場合、再入先を含む外部の呼び出し全体がこの契約を満たすことも利用者が保証する。`@interrupt_safe` は `extern` の関数宣言にだけ書け、ほかの名前を `@` の後に書くこと、同じ行に宣言を続けること、関数宣言以外の前に書くことはコンパイルエラーとする。`trusted`（[ffi.trusted]）の要求は変わらない。
 
-**[interrupt.cost]** `interrupt fn` の検査の処理量を次に定める。
+**[interrupt.cost]** `interrupt fn` の検査の処理量と、Cから呼ばれたときに入口が本体の実行に加える処理量を次に定める。
 
 **処理量の上限を定める。**
 
@@ -3062,12 +3072,12 @@ Cから関数ポインタを通して呼ばれると、呼び出し元の浮動�
 | 外部処理 | なし |
 | 利用者の制御 | `interrupt fn` の数と、入口から呼ぶ関数で指定できる |
 
-**実行の処理量の上限を定める。**
+**処理量の上限を定めない。**
 
 | 項目 | 規定 |
 |---|---|
-| 対象・条件 | Cが [interrupt.pass] の関数ポインタを通して `interrupt fn` を呼ぶ1回の呼び出し |
-| 内部の計算量 | O(1)。本体の実行に、浮動小数点環境の保存・設定・復元を加える |
+| 対象・条件 | Cが [interrupt.pass] の関数ポインタを通して `interrupt fn` を呼ぶ1回の呼び出しで、入口が本体の実行に加える処理（本体の処理量は含めない） |
+| 内部の計算量 | O(1)。浮動小数点環境の保存・設定・復元を行う |
 | 外部処理 | Cの標準ライブラリの浮動小数点環境の取得と設定を、1回の呼び出しにつき3回行う。その処理量はCの実装による |
 | 利用者の制御 | Cから呼ぶ回数で指定できる |
 

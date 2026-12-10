@@ -374,7 +374,8 @@ impl Parser<'_, '_> {
 
         let interrupt = self.token().kind == Kind::Keyword("interrupt");
         if interrupt && !std::mem::take(&mut self.interrupt_type_allowed) {
-            self.failures.record(self.error(
+            // 書けない位置の `interrupt fn` 型は構文の違反とする（[interrupt.pass]）。
+            self.failures.record_syntax(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
                     "interrupt.pass",
@@ -422,8 +423,31 @@ impl Parser<'_, '_> {
                     ),
                 ));
             }
-            self.cursor += 1;
             let count = decl.type_parameters.len();
+            if interrupt && count > 0 {
+                // Cへ渡す関数ポインタの形は、型引数のない `fnshape` に限る（[interrupt.pass]）。
+                self.failures.record(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "interrupt.pass",
+                        "interrupt fn types require a fnshape without type parameters"
+                    ),
+                ));
+                self.cursor += 1;
+                if self.token().kind == Kind::Symbol("[") {
+                    self.delimited_list(
+                        "[",
+                        "]",
+                        super::diagnostic_help::Start::Type,
+                        Self::type_argument,
+                    )?;
+                }
+                if self.token().kind == Kind::Symbol("?") {
+                    self.cursor += 1;
+                }
+                return Ok(Type::Unresolved);
+            }
+            self.cursor += 1;
             let plain_application = decl.plain_application;
             let arguments = if self.token().kind == Kind::Symbol("[") {
                 if count == 0 {
