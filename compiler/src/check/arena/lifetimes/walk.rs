@@ -392,6 +392,7 @@ impl Analysis {
             }
             Value::ArrayDimensionGuard { left, right, .. }
             | Value::Binary { left, right, .. }
+            | Value::Disjoint { left, right }
             | Value::Logical { left, right, .. } => {
                 self.expr(left, region, arena);
                 self.expr(right, region, arena);

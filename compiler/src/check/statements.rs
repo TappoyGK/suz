@@ -964,6 +964,7 @@ fn check_binding(
     if !*mutable {
         super::value_facts::shapes::bind(id, &[], &initializer, *location, context.bindings);
     }
+    super::disjoint::record(id, *mutable, &initializer, context.bindings);
     super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);

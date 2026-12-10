@@ -163,6 +163,7 @@ pub(super) fn dependencies(
         | ExpressionKind::WrapNegate(inner)
         | ExpressionKind::SaturatingNegate(inner) => dependencies(inner, names)?,
         ExpressionKind::TextAppend { left, right }
+        | ExpressionKind::Disjoint(left, right)
         | ExpressionKind::Binary { left, right, .. }
         | ExpressionKind::Logical { left, right, .. } => {
             dependencies(left, names)?;
@@ -412,6 +413,7 @@ impl Resolver<'_> {
             | ExpressionKind::CBytes(inner)
             | ExpressionKind::CByteLen(inner) => self.resolve_expr_range_dims(inner)?,
             ExpressionKind::Binary { left, right, .. }
+            | ExpressionKind::Disjoint(left, right)
             | ExpressionKind::Logical { left, right, .. }
             | ExpressionKind::TextAppend { left, right } => {
                 self.resolve_expr_range_dims(left)?;

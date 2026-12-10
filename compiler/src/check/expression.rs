@@ -707,6 +707,32 @@ fn checked_form(
                 value: Value::Len(Box::new(operand)),
             }
         }
+        ExpressionKind::Disjoint(left, right) => {
+            let mut operands = Vec::with_capacity(2);
+            for operand in [left, right] {
+                let checked = expression(operand, None, bindings)?;
+                if checked.ty.is_nilable() || checked.ty.array_id().is_none() {
+                    return Err(operand.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "array.disjoint",
+                            "disjoint requires non-nil array operands"
+                        ),
+                    ));
+                }
+                operands.push(checked);
+            }
+            let right = operands.pop().expect("2つのオペランド");
+            let left = operands.pop().expect("2つのオペランド");
+            CheckedExpression {
+                proof: 0,
+                ty: Type::Bool,
+                value: Value::Disjoint {
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+            }
+        }
         ExpressionKind::ArithmeticHandler { .. }
         | ExpressionKind::BitNot(_)
         | ExpressionKind::WrapNegate(_)

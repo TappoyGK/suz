@@ -750,6 +750,10 @@ impl AxisLowerer<'_, '_> {
             ExpressionKind::Len(inner) => {
                 ExpressionKind::Len(Box::new(self.rewrite_expr(inner, must_eval)?))
             }
+            ExpressionKind::Disjoint(left, right) => ExpressionKind::Disjoint(
+                Box::new(self.rewrite_expr(left, must_eval)?),
+                Box::new(self.rewrite_expr(right, must_eval)?),
+            ),
             ExpressionKind::Negate(inner) => {
                 ExpressionKind::Negate(Box::new(self.rewrite_expr(inner, must_eval)?))
             }

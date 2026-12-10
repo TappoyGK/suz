@@ -400,6 +400,7 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
         }
         ExpressionKind::Binary { left, right, .. }
         | ExpressionKind::Logical { left, right, .. }
+        | ExpressionKind::Disjoint(left, right)
         | ExpressionKind::TextAppend { left, right } => {
             patch_expr(left, ranges);
             patch_expr(right, ranges);

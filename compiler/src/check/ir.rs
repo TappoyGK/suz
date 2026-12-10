@@ -749,6 +749,11 @@ pub(crate) enum Value {
         fallback: Box<CheckedExpression>,
     },
     Len(Box<CheckedExpression>),
+    /// `disjoint(a, b)`（[array.disjoint]）。左から右へ1回ずつ評価する。
+    Disjoint {
+        left: Box<CheckedExpression>,
+        right: Box<CheckedExpression>,
+    },
     Negate(Box<CheckedExpression>),
     Float(u64),
     If {
@@ -825,7 +830,7 @@ macro_rules! constant_children_visitor {
                     visit(operand);
                     visit(fallback);
                 }
-                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } => {
+                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } => {
                     visit(left);
                     visit(right);
                 }

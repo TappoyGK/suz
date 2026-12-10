@@ -894,6 +894,8 @@ pub(crate) enum ExpressionKind {
         path: String,
     },
     Len(Box<Expression>),
+    /// `disjoint(a, b)`。2つの配列のビューの格納範囲が重ならないか（[array.disjoint]）。
+    Disjoint(Box<Expression>, Box<Expression>),
     Negate(Box<Expression>),
     Float(String),
     If {

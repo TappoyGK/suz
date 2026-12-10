@@ -17,6 +17,16 @@ typedef struct {
     size_t line;
     size_t column;
 } suz_exact;
+/* disjoint(a, b) の格納範囲の比較（[array.disjoint]）。空の範囲と端点の接触は重ならない。 */
+static inline bool suz_disjoint_range(const void *a, size_t a_bytes, const void *b, size_t b_bytes) {
+    if (a_bytes == 0 || b_bytes == 0) {
+        return true;
+    }
+    const uintptr_t x = (uintptr_t)a;
+    const uintptr_t y = (uintptr_t)b;
+    return x + a_bytes <= y || y + b_bytes <= x;
+}
+
 static inline suz_exact suz_exact_make(bool negative, unsigned _BitInt(128) magnitude) {
     return (suz_exact){magnitude, negative && magnitude != 0, false, 0, 0};
 }

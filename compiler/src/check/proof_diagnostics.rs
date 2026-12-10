@@ -106,6 +106,7 @@ fn predicate_using(p: &PredExpr, scope: &Scope, names: Option<&Names<'_>>) -> Op
         P::And(l, r) => format!("({}) && ({})", show(l)?, show(r)?),
         P::Or(l, r) => format!("({}) || ({})", show(l)?, show(r)?),
         P::Cast(p, ty) => format!("({} as {})", show(p)?, scope.type_name(*ty)),
+        P::Disjoint(l, r) => format!("disjoint({}, {})", show(l)?, show(r)?),
     })
 }
 pub(super) fn checked(v: &CheckedExpression, scope: &Scope) -> Option<String> {
@@ -295,6 +296,7 @@ pub(super) fn expression(e: &Expression, scope: &Scope) -> String {
             show(target),
             indices.iter().map(show).collect::<Vec<_>>().join(", ")
         ),
+        E::Disjoint(left, right) => format!("disjoint({}, {})", show(left), show(right)),
         E::Template(parts) => format!(
             "{:?}",
             parts

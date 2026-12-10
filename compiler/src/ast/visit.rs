@@ -181,6 +181,7 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
         | ExpressionKind::WrapNegate(inner)
         | ExpressionKind::SaturatingNegate(inner) => visitor.expression(inner)?,
         ExpressionKind::TextAppend { left, right }
+        | ExpressionKind::Disjoint(left, right)
         | ExpressionKind::Binary { left, right, .. }
         | ExpressionKind::Logical { left, right, .. } => {
             visitor.expression(left)?;

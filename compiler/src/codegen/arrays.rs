@@ -817,3 +817,66 @@ fn element_type(element: Type, reference: Type) -> String {
         element.c_name()
     }
 }
+
+/// `disjoint(a, b)`（[array.disjoint]）。オペランドを左から右へ1回ずつ評価し、
+/// 通常配列は全次元の連続した格納範囲、SoA は葉列ごとの格納範囲を比べる。
+pub(super) fn disjoint(
+    left: &CheckedExpression,
+    right: &CheckedExpression,
+    context: &mut ExpressionContext,
+) -> String {
+    let left_value = expression(left, context);
+    let left_temp = temporary(left.ty, context);
+    let right_value = expression(right, context);
+    let right_temp = temporary(right.ty, context);
+    let left_ranges = storage_ranges(&left_temp, left.ty, context);
+    let right_ranges = storage_ranges(&right_temp, right.ty, context);
+    let mut pairs = Vec::new();
+    for (lb, ln) in &left_ranges {
+        for (rb, rn) in &right_ranges {
+            pairs.push(format!("suz_disjoint_range({lb}, {ln}, {rb}, {rn})"));
+        }
+    }
+    let test = if pairs.is_empty() {
+        "true".to_string()
+    } else {
+        pairs.join(" && ")
+    };
+    format!("({left_temp} = {left_value}, {right_temp} = {right_value}, ({test}))")
+}
+
+/// 配列のビューが表す格納範囲（先頭とバイト数）の一覧。
+fn storage_ranges(value: &str, ty: Type, context: &ExpressionContext) -> Vec<(String, String)> {
+    let id = ty.array_id().expect("disjoint のオペランドは配列");
+    let array = context.arrays.get(id);
+    let count = (0..array.dims.len())
+        .map(|axis| match array.dims[axis] {
+            Some(dim) => format!("(size_t){}", dim.count_i128()),
+            None => format!(
+                "(size_t)({value}).lengths[{}]",
+                array.runtime_dim_index(axis).expect("実行時の寸法")
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join(" * ");
+    if array.soa {
+        let Type::Struct(struct_id) = array.element else {
+            unreachable!("SoA の要素は構造体")
+        };
+        super::soa::leaves(struct_id, context)
+            .iter()
+            .enumerate()
+            .map(|(column, leaf)| {
+                (
+                    format!("(const void *)({value}).cols[{column}]"),
+                    format!("({count}) * sizeof({})", leaf.ty.c_name()),
+                )
+            })
+            .collect()
+    } else {
+        vec![(
+            format!("(const void *)({value}).data"),
+            format!("({count}) * sizeof({})", array.element.c_name()),
+        )]
+    }
+}
