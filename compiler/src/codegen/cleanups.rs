@@ -205,15 +205,20 @@ pub(super) fn failing(
     depth: usize,
     context: &mut ExpressionContext,
 ) -> String {
+    // `parallel for` の反復では、関数から戻らずにその反復を終える。
+    let exit = context.iteration_exit.as_ref().map_or_else(
+        || format!("return {returned};"),
+        |label| format!("goto {label};"),
+    );
     if !pending(context, 0, true) {
-        return format!("*suz_error = {error}; return {returned};");
+        return format!("*suz_error = {error}; {exit}");
     }
     let name = format!("suz_exit_{}", context.next_cleanup);
     context.next_cleanup += 1;
     let indent = "    ".repeat(depth + 1);
     let mut c = format!("{{\n{indent}const uint64_t {name} = {error};\n");
     emit(&mut c, depth + 1, 0, true, context);
-    writeln!(c, "{indent}*suz_error = {name}; return {returned};").unwrap();
+    writeln!(c, "{indent}*suz_error = {name}; {exit}").unwrap();
     c.push_str(&"    ".repeat(depth));
     c.push('}');
     c
