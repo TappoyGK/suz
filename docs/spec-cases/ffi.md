@@ -2302,3 +2302,81 @@ interrupt fn f(p: *i32?) -> i32 {
 }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-166 入れ子の構造体のtextのフィールドへ変換する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[symbol.cast-struct-result]`
+- 結果：コンパイルエラー `[interrupt.effect]` 3:1
+
+```suz
+struct Inner { name: text }
+struct Outer { inner: Inner, n: i32 }
+interrupt fn tick(s: text) -> i32 {
+    fix o = s as Outer or return 0
+    return o.n + (len o.inner.name)
+}
+fn main() -> u8 {
+    return tick("Outer { inner: Inner { name: \"abc\" }, n: 4 }") as u8 or 9
+}
+```
+
+### ffi-167 入れ子の構造体のsymbolのフィールドへ変換する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[symbol.cast-struct-result]`
+- 結果：コンパイルエラー `[interrupt.effect]` 3:1
+
+```suz
+struct Inner { name: symbol }
+struct Outer { inner: Inner, n: i32 }
+interrupt fn tick(s: text) -> i32 {
+    fix o = s as Outer or return 0
+    return o.n
+}
+fn main() -> u8 {
+    return tick("Outer { inner: Inner { name: \"abc\" }, n: 4 }") as u8 or 9
+}
+```
+
+### ffi-168 構造体の前にinterrupt_safeを書く
+- 主根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.safe]` 1:2
+
+```suz
+@interrupt_safe
+struct Pair { x: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-169 fnshapeの前にinterrupt_safeを書く
+- 主根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.safe]` 1:2
+
+```suz
+@interrupt_safe
+fnshape Step(i32) -> i32
+fn main() -> u8 { return 0 }
+```
+
+### ffi-170 間接呼び出しの候補は宣言の順にたどる
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 11:1
+
+```suz
+fnshape Step(i32) -> i32
+fn b(x: i32) -> i32 {
+    log info "b"
+    return x
+}
+fn a(x: i32) -> i32 {
+    fix p = new #[x]
+    return p.[0]
+}
+fn run(f: fn Step) -> i32 { return f(1) }
+interrupt fn tick(n: _int) -> void {
+    fix r = run(fn a)
+}
+fn main() -> u8 {
+    fix q = run(fn b)
+    return 0
+}
+```
