@@ -50,6 +50,10 @@ struct Graph<'a> {
     /// シグネチャ id ごとの、値として取り出した関数とクロージャ。
     candidates: BTreeMap<Option<usize>, BTreeSet<Node>>,
     closures: usize,
+    /// クロージャを書いた位置。番号は集めた順なので、候補はこの位置の順にたどる。
+    closure_locations: Vec<Location>,
+    /// 構造体への変換の作用。変換のたびに入れ子をたどり直さない。
+    cast_effects: std::cell::RefCell<BTreeMap<usize, Option<Effect>>>,
     externs: &'a [ast::ExternFunction],
     external_base: usize,
     structs: &'a Structs,
@@ -78,6 +82,21 @@ impl Collector<'_, '_> {
 
 /// 変換の結果が確保または `symbol` の生成を伴うか。text を作る変換は確保、
 /// symbol のフィールドを持つ構造体への変換は `symbol` の生成とする（[symbol.cast-struct-result]）。
+impl Graph<'_> {
+    /// 変換先の型の作用。構造体ごとに一度だけ入れ子をたどり、結果を覚える。
+    fn cast_effect(&self, ty: Type) -> Option<Effect> {
+        let Type::Struct(id) = ty else {
+            return cast_effect(ty, self.structs);
+        };
+        if let Some(effect) = self.cast_effects.borrow().get(&id) {
+            return *effect;
+        }
+        let effect = cast_effect(ty, self.structs);
+        self.cast_effects.borrow_mut().insert(id, effect);
+        effect
+    }
+}
+
 fn cast_effect(ty: Type, structs: &Structs) -> Option<Effect> {
     match ty {
         // 入れ子の構造体のフィールドもたどる（[symbol.cast-struct-result]）。`text` があれば確保、
@@ -125,7 +144,7 @@ impl Visit for Collector<'_, '_> {
                 ..
             } => self.effect(Effect::Symbol, *location),
             Value::CheckedCast { location, .. } => {
-                if let Some(effect) = cast_effect(expr.ty, self.graph.structs) {
+                if let Some(effect) = self.graph.cast_effect(expr.ty) {
                     self.effect(effect, *location)
                 }
             }
@@ -179,6 +198,7 @@ impl Visit for Collector<'_, '_> {
                 // クロージャの本体は、作った場所ではなく呼び出した場所から到達する。
                 let node = Node::Closure(self.graph.closures);
                 self.graph.closures += 1;
+                self.graph.closure_locations.push(closure.location);
                 self.graph
                     .candidates
                     .entry(signature(expr.ty))
@@ -210,7 +230,7 @@ impl Visit for Collector<'_, '_> {
             CheckedStatement::Log { location, .. } => self.effect(Effect::Output, *location),
             CheckedStatement::Ignore(ignore) => self.effect(Effect::Output, ignore.location),
             CheckedStatement::CastReturn { location, ty, .. } => {
-                if let Some(effect) = cast_effect(*ty, self.graph.structs) {
+                if let Some(effect) = self.graph.cast_effect(*ty) {
                     self.effect(effect, *location)
                 }
             }
@@ -276,6 +296,8 @@ pub(super) fn check(
         bodies: BTreeMap::new(),
         candidates: BTreeMap::new(),
         closures: 0,
+        closure_locations: Vec::new(),
+        cast_effects: Default::default(),
         externs,
         external_base,
         structs,
@@ -384,12 +406,20 @@ impl Search<'_, '_> {
             let location = &location;
             let targets: Vec<Node> = match call {
                 Call::Direct(target) => vec![target],
-                Call::Indirect(signature) => self
-                    .graph
-                    .candidates
-                    .get(&signature)
-                    .map(|nodes| nodes.iter().copied().collect())
-                    .unwrap_or_default(),
+                Call::Indirect(signature) => {
+                    // 関数は宣言の順、クロージャは書いた位置の順にたどる（[interrupt.effect]）。
+                    let mut nodes: Vec<Node> = self
+                        .graph
+                        .candidates
+                        .get(&signature)
+                        .map(|nodes| nodes.iter().copied().collect())
+                        .unwrap_or_default();
+                    nodes.sort_by_key(|node| match node {
+                        Node::Function(id) => (0, *id, None),
+                        Node::Closure(index) => (1, 0, Some(self.graph.closure_locations[*index])),
+                    });
+                    nodes
+                }
             };
             for target in targets {
                 if !self.graph.bodies.contains_key(&target) {
