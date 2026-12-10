@@ -2276,3 +2276,29 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### ffi-164 ?のないデータポインタもnilと比較できない
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 2:10
+
+```suz
+interrupt fn f(q: *i32) -> i32 {
+    if q == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-165 c_arrayの実引数の数を間違える
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:17
+
+```suz
+interrupt fn f(p: *i32?) -> i32 {
+    trusted {
+        fix c = c_array(p) as #[i32] or return 0
+        return 1
+    }
+}
+fn main() -> u8 { return 0 }
+```
