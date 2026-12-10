@@ -2291,3 +2291,55 @@ fn main() -> u8 {
     return run(fn gen[i32], 1) as u8 or 0
 }
 ```
+
+### ffi-201 戻した構造体のフィールドへ仮引数の参照を保存できない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 5:9
+
+```suz
+struct Synth { count: i32, other: mut? Synth }
+interrupt fn link(p: *void?, d: mut Synth) -> void {
+    trusted {
+        fix s = p as mut Synth or return
+        s#other = d
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-202 戻した構造体のフィールドから読んだ参照は呼び出しの外へ返せない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 6:18
+
+```suz
+struct Inner { v: i32 }
+struct Synth { count: i32, inner: mut Inner }
+interrupt fn get(b: *void?) -> mut Inner {
+    trusted {
+        fix s = b as mut Synth or panic "x"
+        return s.inner
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-203 戻した構造体のフィールドの参照は同じ構造体へ保存し、読み書きできる
+- 主根拠：`[interrupt.convert]`
+- 結果：正常終了
+
+```suz
+struct Synth { count: i32, other: mut? Synth }
+fn bump(x: mut Synth) -> void { x#count = x.count + 1 }
+interrupt fn touch(b: *void?) -> void {
+    trusted {
+        fix s = b as mut Synth or return
+        let o = s.other { o#count = 9 }
+        s#other = s.other
+        bump(s)
+        let o = s.other { bump(o) }
+    }
+}
+fn main() -> u8 { return 0 }
+```

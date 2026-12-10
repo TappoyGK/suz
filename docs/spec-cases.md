@@ -131,7 +131,7 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | [バイナリ分解](spec-cases/binary.md) | `binary` | 第8章 | 34 |
 | [構造化並行](spec-cases/parallel.md) | `parallel` | 第8章 | 74 |
 | [作業領域とポインタ](spec-cases/arena.md) | `arena` | 第5・9・11章 | 26 |
-| [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 151 |
+| [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 154 |
 | [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 59 |
 | [汎用](spec-cases/generic.md) | `generic` | 第7・12章 | 71 |
 | [実行時の検査](spec-cases/runtime.md) | `runtime` | 第13章 | 19 |
