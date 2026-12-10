@@ -521,6 +521,8 @@ pub(crate) enum CallHandler {
 /// functionの仮引数列の末尾にキャプチャーを並べ、本体で使うローカル番号を割り当てる。
 #[derive(Clone)]
 pub(crate) struct CheckedClosure {
+    /// クロージャを書いた位置。間接呼び出しの候補をたどる順に使う（[interrupt.effect]）。
+    pub location: crate::ast::Location,
     pub function: CheckedFunction,
     pub captures: Vec<CheckedCapture>,
 }

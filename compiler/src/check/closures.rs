@@ -122,7 +122,11 @@ pub(super) fn check(
     Ok(CheckedExpression {
         proof: 0,
         ty: Type::Function(shape),
-        value: Value::Closure(Box::new(CheckedClosure { function, captures })),
+        value: Value::Closure(Box::new(CheckedClosure {
+            location: closure.function.location,
+            function,
+            captures,
+        })),
     })
 }
 
