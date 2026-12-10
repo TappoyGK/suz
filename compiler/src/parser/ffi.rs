@@ -48,7 +48,10 @@ impl Parser<'_, '_> {
                 Type::Unresolved
             }
         } else {
-            let ty = self.function_parameter_type()?;
+            self.interrupt_type_allowed = true;
+            let ty = self.function_parameter_type();
+            self.interrupt_type_allowed = false;
+            let ty = ty?;
             if ty.pointee().is_some() {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
@@ -202,10 +205,12 @@ impl Parser<'_, '_> {
             self.expect(FixedToken::Symbol("->"))?;
             let result = self.parse_type()?;
             let supported = |ty| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);
-            if !parameters
-                .iter()
-                .all(|p| p.ty == Type::CPointer || p.ty.pointee().is_some() || supported(p.ty))
-                || !(result == Type::Void || supported(result))
+            if !parameters.iter().all(|p| {
+                p.ty == Type::CPointer
+                    || p.ty.pointee().is_some()
+                    || matches!(p.ty, Type::InterruptShape(..))
+                    || supported(p.ty)
+            }) || !(result == Type::Void || supported(result))
             {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,

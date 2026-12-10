@@ -42,7 +42,11 @@ fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
             CIntegerType::Int | CIntegerType::Uint => (4, 4),
             CIntegerType::Long | CIntegerType::Ulong | CIntegerType::Size => (8, 8),
         },
-        Type::Pointer { .. } | Type::CPointer | Type::Symbol | Type::StaticFunction(_) => (8, 8),
+        Type::Pointer { .. }
+        | Type::CPointer
+        | Type::Symbol
+        | Type::StaticFunction(_)
+        | Type::Interrupt(..) => (8, 8),
         Type::Function(_) => (16, 8),
         Type::Text => (32, 8),
         Type::ArrayRef { id, .. } => {
@@ -85,6 +89,7 @@ fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
         | Type::Parameter(_)
         | Type::Application(_)
         | Type::StaticShape(_)
+        | Type::InterruptShape(..)
         | Type::Shape(_)
         | Type::GenericInt
         | Type::GenericFloat

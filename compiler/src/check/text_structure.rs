@@ -143,6 +143,8 @@ impl Schema {
             | Type::CInteger(_)
             | Type::StaticFunction(_)
             | Type::Function(_)
+            | Type::Interrupt(..)
+            | Type::InterruptShape(..)
             | Type::Application(_)
             | Type::StaticShape(_)
             | Type::Shape(_)

@@ -69,6 +69,9 @@ pub(super) fn declarations(c: &mut String, program: &CheckedProgram) {
 
 /// C側のconstとSuz側のポインタ束縛を区別する。構造体はヘッダーのタグで照合する。
 fn parameter_type(parameter: &crate::ast::ExternParameter, program: &CheckedProgram) -> String {
+    if let Type::Interrupt(id, _) = parameter.ty {
+        return interrupt_type(&program.function_types[id]);
+    }
     let Some(target) = parameter.ty.pointee() else {
         return parameter.ty.c_name();
     };
@@ -86,6 +89,62 @@ fn parameter_type(parameter: &crate::ast::ExternParameter, program: &CheckedProg
     };
     let qualifier = if parameter.read_only { "const " } else { "" };
     format!("{qualifier}{target} *")
+}
+
+/// Cへ渡す関数ポインタの型。関数型の型宣言より前に出力するため、その場で綴る。
+pub(super) fn interrupt_type(ty: &crate::ast::FunctionType) -> String {
+    let parameters = if ty.parameters.is_empty() {
+        "void".into()
+    } else {
+        ty.parameters
+            .iter()
+            .map(|ty| ty.c_name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!("__typeof__({} (*)({parameters}))", ty.result.c_name())
+}
+
+/// Cから呼ばれる入口。呼び出し元の浮動小数点環境を保存し、Suzの既定の環境で本体を
+/// 実行してから戻す（[interrupt.pass]）。
+pub(super) fn interrupt_wrappers(c: &mut String, program: &CheckedProgram) {
+    if program.interrupts.is_empty() {
+        return;
+    }
+    c.push_str("#include <fenv.h>\n");
+    for &id in &program.interrupts {
+        let function = program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .expect("checked interrupt fn");
+        let parameters = function
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| format!("{} a{i}", ty.c_name()))
+            .collect::<Vec<_>>();
+        let names = (0..function.parameters.len())
+            .map(|i| format!("a{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let parameters = if parameters.is_empty() {
+            "void".into()
+        } else {
+            parameters.join(", ")
+        };
+        let result = function.result.c_name();
+        let (store, returned) = if function.result == Type::Void {
+            (String::new(), String::new())
+        } else {
+            (format!("{result} r = "), "\n    return r;".into())
+        };
+        writeln!(
+            c,
+            "static __attribute__((unused)) {result} suz_interrupt_{id}({parameters}) {{\n    #pragma STDC FENV_ACCESS ON\n    fenv_t environment;\n    fegetenv(&environment);\n    fesetenv(FE_DFL_ENV);\n    {store}suz_fn_{id}({names});\n    fesetenv(&environment);{returned}\n}}"
+        )
+        .unwrap();
+    }
 }
 
 /// 実体にはヘッダーの型を使い、Suzが宣言した通常のC配置との一致を検査する。

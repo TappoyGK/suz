@@ -20,6 +20,8 @@ pub(super) struct Signature {
     pub contracts: Vec<crate::ast::Contract>,
     pub method: Option<crate::ast::Method>,
     pub external: bool,
+    /// `interrupt fn` で宣言した関数。Cへ渡す関数ポインタにできる（[interrupt.pass]）。
+    pub interrupt: bool,
     pub id: usize,
     pub parameters: Vec<Type>,
     pub result: Type,
@@ -463,6 +465,7 @@ impl Scope {
                 | Type::ArrayRef { .. }
                 | Type::StaticShape(_)
                 | Type::Shape(_)
+                | Type::InterruptShape(..)
                 | Type::StaticFunction(_)
                 | Type::Function(_)
         ) {

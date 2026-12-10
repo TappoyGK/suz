@@ -223,6 +223,8 @@ pub(crate) enum Type {
     StaticOf(usize),    // 構文中の `typeof(式)`。意味検査で式の型へ置き換える。
     StaticShape(usize), // 構文中の保存可能なfnshapeへの型適用。
     Shape(usize),       // 構文中の呼び出し専用fnshapeへの型適用。
+    /// 構文中の `interrupt fn Shape`（`?` 付きならnil許容）。番号はfnshapeへの型適用。
+    InterruptShape(usize, bool),
     GenericInt,
     GenericFloat,
     Numeric([Option<ScalarType>; NUMERIC_COMBINATIONS]), // intとfloatの内部の型関数。
@@ -230,6 +232,8 @@ pub(crate) enum Type {
     Struct(usize),
     StaticFunction(usize), // 保存・返却できるトップレベルの関数値。
     Function(usize),       // 呼び出しと転送だけができる仮引数。
+    /// Cへ渡す `interrupt fn` の関数ポインタ（[interrupt.pass]）。番号は関数値の型、真ならnil許容。
+    Interrupt(usize, bool),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -257,6 +261,7 @@ pub(crate) enum PointerLeaf {
     StaticOf(usize),
     StaticShape(usize),
     Shape(usize),
+    InterruptShape(usize, bool),
     GenericInt,
     GenericFloat,
     Numeric([Option<ScalarType>; NUMERIC_COMBINATIONS]),
@@ -264,6 +269,7 @@ pub(crate) enum PointerLeaf {
     Struct(usize),
     StaticFunction(usize),
     Function(usize),
+    Interrupt(usize, bool),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -331,6 +337,8 @@ impl Type {
             Self::Struct(v) => PointerLeaf::Struct(v),
             Self::StaticFunction(v) => PointerLeaf::StaticFunction(v),
             Self::Function(v) => PointerLeaf::Function(v),
+            Self::InterruptShape(v, n) => PointerLeaf::InterruptShape(v, n),
+            Self::Interrupt(v, n) => PointerLeaf::Interrupt(v, n),
             Self::Enum(v) => PointerLeaf::Enum(v),
             Self::Range(v) => PointerLeaf::Range(v),
             Self::Void => PointerLeaf::Void,
@@ -450,6 +458,8 @@ impl Type {
             PointerLeaf::Struct(v) => Self::Struct(v),
             PointerLeaf::StaticFunction(v) => Self::StaticFunction(v),
             PointerLeaf::Function(v) => Self::Function(v),
+            PointerLeaf::InterruptShape(v, n) => Self::InterruptShape(v, n),
+            PointerLeaf::Interrupt(v, n) => Self::Interrupt(v, n),
             PointerLeaf::Enum(v) => Self::Enum(v),
             PointerLeaf::Range(v) => Self::Range(v),
             PointerLeaf::Void => Self::Void,
@@ -607,6 +617,7 @@ impl Type {
             Self::Range(_) => "range",
             Self::Struct(_) => "struct",
             Self::StaticFunction(_) | Self::Function(_) => "function",
+            Self::InterruptShape(..) | Self::Interrupt(..) => "interrupt fn",
         }
     }
     pub fn c_name(self) -> String {
@@ -636,6 +647,10 @@ impl Type {
             Self::Struct(id) => format!("suz_struct_{id}"),
             Self::StaticFunction(id) => format!("suz_fntype_{id}"),
             Self::Function(id) => format!("suz_callback_{id}"),
+            Self::Interrupt(id, _) => format!("suz_fntype_{id}"),
+            Self::InterruptShape(..) => {
+                unreachable!("interrupt fn types are resolved before code generation")
+            }
             Self::Integer(ty) => ty.c_name().into(),
             Self::Float(ty) => ty.c_name().into(),
             Self::Char => "uint32_t".into(),

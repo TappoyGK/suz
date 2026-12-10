@@ -277,6 +277,20 @@ fn expression_inner(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
+    // Cへ渡す関数ポインタには、interrupt fnの名前と、nil許容ならnilだけを書ける（[interrupt.pass]）。
+    if let Some(Type::Interrupt(_, nilable)) = required
+        && !matches!(expr.kind, ExpressionKind::FunctionValue { .. })
+        && !(nilable && matches!(expr.kind, ExpressionKind::Nil))
+    {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn parameters accept only fn followed by an interrupt fn name{}",
+                if nilable { ", or nil" } else { "" }
+            ),
+        ));
+    }
     let mut checked = if bindings.invalid_ranges.is_empty() {
         expression_checked(expr, required, bindings, widen, argument)
     } else {

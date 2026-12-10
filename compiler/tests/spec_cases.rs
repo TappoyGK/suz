@@ -80,6 +80,8 @@ mod ffi;
 mod ffi_arrays;
 #[path = "spec_cases/ffi_bytes.rs"]
 mod ffi_bytes;
+#[path = "spec_cases/ffi_interrupt.rs"]
+mod ffi_interrupt;
 #[path = "spec_cases/ffi_link.rs"]
 mod ffi_link;
 #[path = "spec_cases/ffi_pointers.rs"]

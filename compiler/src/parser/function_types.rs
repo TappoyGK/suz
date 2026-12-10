@@ -42,6 +42,7 @@ fn parser<'a, 's>(
         in_ensures: false,
         generic_functions: Default::default(),
         typeof_allowed: false,
+        interrupt_type_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
         tokens,

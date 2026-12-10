@@ -35,6 +35,11 @@ pub(super) fn signatures(
                 crate::diagnostic!("decl.duplicate", "duplicate top-level name"),
             ));
         }
+        let parameters = function
+            .parameters
+            .iter()
+            .map(|p| interrupt_parameter(p.ty, p.location, structs))
+            .collect::<Result<Vec<_>, _>>()?;
         signatures.insert(
             function.name.clone(),
             Rc::new(Signature {
@@ -46,8 +51,9 @@ pub(super) fn signatures(
                 contracts: Vec::new(),
                 method: None,
                 external: true,
+                interrupt: false,
                 id: program.functions.len() + index,
-                parameters: function.parameters.iter().map(|p| p.ty).collect(),
+                parameters,
                 result: function.result,
                 errors: Vec::new(),
             }),
@@ -69,6 +75,42 @@ pub(super) fn signatures(
         }
     }
     Ok(())
+}
+
+/// `interrupt fn Shape` の仮引数を関数ポインタの型にする。Cから呼ぶ入口の仮引数と戻り値は、
+/// extern関数と同じC ABIの型に限る（[interrupt.pass]）。
+fn interrupt_parameter(
+    ty: Type,
+    location: Location,
+    structs: &super::type_parameters::structs::Structs,
+) -> Result<Type, Diagnostic> {
+    if !matches!(ty, Type::InterruptShape(..)) {
+        return Ok(ty);
+    }
+    let Some(resolved @ Type::Interrupt(id, _)) = structs.plain_shape(ty) else {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn types require a fnshape without type parameters"
+            ),
+        ));
+    };
+    let shape = structs.shapes.types.borrow()[id].clone();
+    let scalar = |ty: Type| crate::parser::ffi::numeric_type(ty) || ty == Type::Bool;
+    if !shape.errors.is_empty()
+        || !shape.parameters.iter().all(|&ty| scalar(ty))
+        || !(shape.result == Type::Void || scalar(shape.result))
+    {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn types passed to C must use C interface types and cannot fail"
+            ),
+        ));
+    }
+    Ok(resolved)
 }
 
 use super::{

@@ -60,6 +60,9 @@ pub(super) fn value(
             ),
         ));
     }
+    if let Some(Type::Interrupt(id, nilable)) = expected {
+        return interrupt_value(expr, name, signature, id, nilable, scope);
+    }
     if signature.type_parameters != 0 || !explicit.is_empty() {
         return super::type_parameters::function_value(expr, signature, explicit, expected, scope);
     }
@@ -190,6 +193,48 @@ pub(super) fn value(
         ty,
         value: Value::Function {
             id,
+            location: expr.location,
+        },
+    })
+}
+
+/// Cへ渡す関数ポインタは、同じ署名の `interrupt fn` からだけ作る（[interrupt.pass]）。
+fn interrupt_value(
+    expr: &Expression,
+    name: &str,
+    signature: &super::scope::Signature,
+    id: usize,
+    nilable: bool,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    if !signature.interrupt {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "'{name}' is not an interrupt fn; only interrupt fn can be passed as an interrupt fn type"
+            ),
+        ));
+    }
+    let types = scope.function_types.borrow();
+    let required = &types[id];
+    if signature.parameters != required.parameters
+        || signature.result != required.result
+        || signature.errors != required.errors
+    {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn '{name}' does not match the required interrupt fn type"
+            ),
+        ));
+    }
+    Ok(CheckedExpression {
+        proof: 0,
+        ty: Type::Interrupt(id, nilable),
+        value: Value::Function {
+            id: signature.id,
             location: expr.location,
         },
     })

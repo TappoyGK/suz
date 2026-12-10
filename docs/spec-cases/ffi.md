@@ -796,3 +796,165 @@ extern "math.h" {
 }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-056 Cへinterrupt fnを関数ポインタとして渡す
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[ffi.trusted]`
+- 結果：正常終了
+
+`atexit` は `void (*)(void)` を受け取る。終了時にCから呼ばれる。
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+interrupt fn finish() -> void {
+    fix done = 1
+}
+fn main() -> u8 {
+    trusted { if atexit(fn finish) != 0 { return 1 } }
+    return 0
+}
+```
+
+### ffi-057 通常の関数をinterrupt fn型へ渡せない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 5:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn finish) }
+    return 0
+}
+```
+
+### ffi-058 署名の違うinterrupt fnを渡せない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 5:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+interrupt fn finish(code: i32) -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn finish) }
+    return 0
+}
+```
+
+### ffi-059 interrupt fn型のfnshapeにtextを使えない
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[ffi.type]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:31
+
+主位置は仮引数の名前である。
+
+```suz
+fnshape Report(text) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Report) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-060 interrupt fn型のfnshapeは失敗を返せない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 3:31
+
+```suz
+error Stop { Now }
+fnshape Exit() -> void or Stop
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-061 nil許容でないinterrupt fn型にnilを渡せない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 4:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+fn main() -> u8 {
+    trusted { fix r = atexit(nil) }
+    return 0
+}
+```
+
+### ffi-062 interrupt fn型にクロージャを渡せない
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[closure.place]`
+- 結果：コンパイルエラー `[interrupt.pass]` 4:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn [] () -> void { }) }
+    return 0
+}
+```
+
+### ffi-063 interrupt fn型に関数型の束縛を渡せない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 6:30
+
+`fn 名前` で直接取り出した値だけを渡せる。
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    fix f: static fn Exit = fn finish
+    trusted { fix r = atexit(f) }
+    return 0
+}
+```
+
+### ffi-064 Suzの関数の仮引数にinterrupt fn型を書けない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:19
+
+```suz
+fnshape Exit() -> void
+fn later(handler: interrupt fn Exit) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-065 構造体のフィールドにinterrupt fn型を書けない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:22
+
+```suz
+fnshape Exit() -> void
+struct Hooks { exit: interrupt fn Exit? }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-066 Cへ渡すinterrupt fnの確保を拒否する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.effect]` 3:1
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+interrupt fn finish() -> void {
+    fix name = textbuf "done"
+}
+fn main() -> u8 {
+    trusted { fix r = atexit(fn finish) }
+    return 0
+}
+```
+
+### ffi-067 interrupt fn型のfnを省略できない
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:50
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt Exit) -> _int }
+fn main() -> u8 { return 0 }
+```

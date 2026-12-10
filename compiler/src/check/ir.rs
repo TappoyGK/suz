@@ -32,6 +32,8 @@ pub(crate) struct CheckedProgram {
     pub arrays: crate::ast::arrays::Types,
     pub external_base: usize,
     pub externs: Vec<crate::ast::ExternFunction>,
+    /// `interrupt fn` の関数番号。Cから呼ぶ入口のラッパーを作る（[interrupt.pass]）。
+    pub interrupts: Vec<usize>,
     pub function_types: Vec<crate::ast::FunctionType>,
     /// 整数除算を含む浮動小数点演算の警告候補。
     pub division_warnings: Vec<Location>,

@@ -372,9 +372,29 @@ impl Parser<'_, '_> {
             return Ok(Type::CPointer);
         }
 
-        let persistent = self.token().kind == Kind::Keyword("static");
+        let interrupt = self.token().kind == Kind::Keyword("interrupt");
+        if interrupt && !std::mem::take(&mut self.interrupt_type_allowed) {
+            self.failures.record(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pass",
+                    "interrupt fn types are only allowed on extern function parameters"
+                ),
+            ));
+        }
+        self.interrupt_type_allowed = false;
+        let persistent = interrupt || self.token().kind == Kind::Keyword("static");
         if persistent {
             self.cursor += 1;
+            if interrupt && self.token().kind != Kind::Keyword("fn") {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "interrupt.pass",
+                        "interrupt must be followed by fn and a declared fnshape name"
+                    ),
+                ));
+            }
             if self.token().kind != Kind::Keyword("fn") {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -440,6 +460,13 @@ impl Parser<'_, '_> {
                 return Ok(Type::Unresolved);
             }
             let application = plain_application.unwrap_or_else(|| self.apply_type(id, arguments));
+            if interrupt {
+                let nilable = self.token().kind == Kind::Symbol("?");
+                if nilable {
+                    self.cursor += 1;
+                }
+                return Ok(Type::InterruptShape(application, nilable));
+            }
             return Ok(if persistent {
                 Type::StaticShape(application)
             } else {

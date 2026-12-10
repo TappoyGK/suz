@@ -121,6 +121,14 @@ pub(super) fn expression(
 ) -> Result<CheckedExpression, Diagnostic> {
     match &expr.kind {
         ExpressionKind::Nil => {
+            // Cへ渡す関数ポインタのnil許容型は、参照ではないが nil を渡せる（[interrupt.pass]）。
+            if let Some(ty @ Type::Interrupt(_, true)) = expected {
+                return Ok(CheckedExpression {
+                    proof: 0,
+                    ty,
+                    value: Value::Nil,
+                });
+            }
             let Some(ty) = expected.filter(|ty| ty.is_reference()) else {
                 return Err(expr.location.error(
                     ErrorKind::InvalidSource,

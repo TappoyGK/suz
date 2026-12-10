@@ -16,7 +16,7 @@ mod errors;
 mod expressions;
 #[cfg(test)]
 pub(crate) use expressions::decimal_digits;
-mod ffi;
+pub(crate) mod ffi;
 pub(crate) use ffi::numeric_type as numeric_c_type;
 mod function_types;
 mod functions;
@@ -109,6 +109,8 @@ struct Parser<'a, 's> {
     generic_functions: std::rc::Rc<std::collections::BTreeSet<String>>,
     /// 次に読む型の全体に `typeof(式)` を書けるか。局所変数の型注釈・変換先・戻り値型だけで立てる。
     typeof_allowed: bool,
+    /// 次に読む型に `interrupt fn Shape` を書けるか。extern関数の仮引数だけで立てる（[interrupt.pass]）。
+    interrupt_type_allowed: bool,
     /// `match type` のパターンを読んでいる間は真。スコープにない型引数名を新しい束縛として登録する。
     type_pattern: bool,
     allows: Vec<crate::warnings::AllowScope>,
@@ -319,6 +321,7 @@ fn parse_program(
         in_ensures: false,
         generic_functions: std::rc::Rc::new(generics::function_names(tokens)),
         typeof_allowed: false,
+        interrupt_type_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
         enums: &enums,

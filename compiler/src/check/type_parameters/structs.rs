@@ -317,6 +317,12 @@ impl Structs {
         let (id, persistent) = match ty {
             Type::StaticShape(id) => (id, true),
             Type::Shape(id) => (id, false),
+            Type::InterruptShape(id, nilable) => {
+                return match self.plain_shape(Type::StaticShape(id))? {
+                    Type::StaticFunction(id) => Some(Type::Interrupt(id, nilable)),
+                    _ => None,
+                };
+            }
             _ => return None,
         };
         let declaration = self.applications[id].declaration;
@@ -594,7 +600,8 @@ impl Structs {
             | Type::ArrayRef { .. }
             | Type::Application(_)
             | Type::StaticShape(_)
-            | Type::Shape(_) => {}
+            | Type::Shape(_)
+            | Type::InterruptShape(..) => {}
             Type::Parameter(_) | Type::Struct(_) | Type::StaticFunction(_) | Type::Function(_) => {
                 // 既に解決した型へ置き換える型引数がなければ、展開表に触れない。
                 if arguments.is_empty() {
@@ -684,6 +691,21 @@ impl Structs {
                 .pointer()
                 .with_readonly(ty.is_readonly_pointer())
                 .with_nilable(ty.is_nilable()));
+        }
+        if let Type::InterruptShape(id, nilable) = ty {
+            return match self.resolve_shape(
+                Type::StaticShape(id),
+                arguments,
+                location,
+                path,
+                parameters,
+            )? {
+                Type::StaticFunction(id) => Ok(Type::Interrupt(id, nilable)),
+                _ => Ok(Type::Unresolved),
+            };
+        }
+        if let Type::Interrupt(..) = ty {
+            return Ok(ty);
         }
         if matches!(
             ty,
