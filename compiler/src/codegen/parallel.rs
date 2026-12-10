@@ -292,7 +292,7 @@ fn function(
     definition.push_str(&converted);
     definition.push_str(&body);
     definition.push_str("}\n\n");
-    if iteration.is_some() {
+    if let Some(iteration) = &iteration {
         // チャンクの反復を記述順にすべて実行し、最初に失敗した反復のエラーを記録する。
         writeln!(
             definition,
@@ -306,7 +306,7 @@ fn function(
                 ))
                 .chain([format!(
                     "*(const {} *)suz_environment->target",
-                    iteration.as_ref().unwrap().target.c_name()
+                    iteration.target.c_name()
                 )])
                 .collect::<Vec<_>>()
                 .join(", ")
