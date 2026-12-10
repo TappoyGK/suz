@@ -52,6 +52,8 @@ struct Graph<'a> {
     closures: usize,
     /// クロージャを書いた位置。番号は集めた順なので、候補はこの位置の順にたどる。
     closure_locations: Vec<Location>,
+    /// 関数の宣言の位置。具体化した関数は、型引数を持つ宣言の位置。候補をこの順にたどる。
+    function_locations: BTreeMap<usize, Location>,
     /// 構造体への変換の作用。変換のたびに入れ子をたどり直さない。
     cast_effects: std::cell::RefCell<BTreeMap<usize, Option<Effect>>>,
     externs: &'a [ast::ExternFunction],
@@ -297,6 +299,17 @@ pub(super) fn check(
         candidates: BTreeMap::new(),
         closures: 0,
         closure_locations: Vec::new(),
+        function_locations: functions
+            .iter()
+            .filter(|f| f.location.line != 0)
+            .map(|f| (f.id, f.location))
+            .chain(
+                externs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, e)| (external_base + index, e.location)),
+            )
+            .collect(),
         cast_effects: Default::default(),
         externs,
         external_base,
@@ -415,8 +428,10 @@ impl Search<'_, '_> {
                         .map(|nodes| nodes.iter().copied().collect())
                         .unwrap_or_default();
                     nodes.sort_by_key(|node| match node {
-                        Node::Function(id) => (0, *id, None),
-                        Node::Closure(index) => (1, 0, Some(self.graph.closure_locations[*index])),
+                        Node::Function(id) => {
+                            (0, self.graph.function_locations.get(id).copied(), *id)
+                        }
+                        Node::Closure(index) => (1, Some(self.graph.closure_locations[*index]), 0),
                     });
                     nodes
                 }

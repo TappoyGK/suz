@@ -927,6 +927,7 @@ pub(super) fn check_with_captures(
     Ok((
         CheckedFunction {
             name: function.name.clone(),
+            location: function.location,
             lifetime,
             mutable_receiver: function.method.is_some_and(|m| m.mutable),
             id,
