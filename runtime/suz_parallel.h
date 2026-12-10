@@ -26,9 +26,12 @@ struct suz_parallel_task {
     bool done;
 };
 
-void suz_parallel_init(uint64_t degree, bool prestart);
+/* ワーカーを起動できない場合は、与えた位置で [rt.parallel-start] のパニックとする。 */
+void suz_parallel_init(uint64_t degree, bool prestart, const char *source, uint32_t line,
+                       uint32_t column);
 /* 子をすべて実行し、完了を待つ。呼び出し元のスレッドも記述順に子を取って実行する。 */
-void suz_parallel_execute(suz_parallel_task *tasks, size_t count);
+void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *source, uint32_t line,
+                          uint32_t column);
 
 static void suz_parallel_invoke(suz_parallel_task *task) {
     suz_arena_cursor saved = suz_arena_position;
@@ -52,7 +55,8 @@ static void suz_parallel_invoke(suz_parallel_task *task) {
 }
 
 /* 記述順で最初の0でないエラーを返す。0ならすべての子が成功した（[runtime.parallel-fail]）。 */
-static inline uint64_t suz_parallel(suz_parallel_task *tasks, size_t count) {
+static inline uint64_t suz_parallel(suz_parallel_task *tasks, size_t count, const char *source,
+                                    uint32_t line, uint32_t column) {
     /* 親の回収済みのブロックを子へ渡す。 */
     suz_arena_chunk **parent = suz_arena_chain ? suz_arena_chain : &suz_arena.first;
     suz_arena_chunk **unused = suz_arena_position.current ? &suz_arena_position.current->next : parent;
@@ -68,7 +72,7 @@ static inline uint64_t suz_parallel(suz_parallel_task *tasks, size_t count) {
         tasks[i].queued = false;
         tasks[i].done = false;
     }
-    suz_parallel_execute(tasks, count);
+    suz_parallel_execute(tasks, count, source, line, column);
     /* 子の列を記述順に親の現在のブロックの直後へつなぎ、確保位置を最後の子へ進める。 */
     uint64_t error = 0;
     for (size_t i = 0; i < count; ++i) {

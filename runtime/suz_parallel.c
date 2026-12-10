@@ -12,6 +12,8 @@ static suz_parallel_task *head;
 static suz_parallel_task *tail;
 static size_t degree = 1;
 static bool started;
+/* 完了を待って眠っているスレッドの数。0なら完了の通知を省く。 */
+static size_t waiting;
 
 /* 子の本体は通常のC関数として再帰や外部関数を呼ぶため、主スレッドに近い大きさのスタックを使う。 */
 #define STACK_SIZE ((size_t)8 * 1024 * 1024)
@@ -34,7 +36,7 @@ static void execute(suz_parallel_task *task) {
     task->invoke(task);
     pthread_mutex_lock(&mutex);
     task->done = true;
-    pthread_cond_broadcast(&finished);
+    if (waiting > 0) pthread_cond_broadcast(&finished);
 }
 
 static void *worker(void *unused) {
@@ -47,23 +49,26 @@ static void *worker(void *unused) {
     return NULL;
 }
 
-static void start(void) {
+static void start(const char *source, uint32_t line, uint32_t column) {
     if (started) return;
     started = true;
+    /* ワーカーより前に立て、ワーカーの作成で後続のスレッドへ見えるようにする。 */
+    atomic_store_explicit(&suz_threaded, true, memory_order_relaxed);
     pthread_attr_t attributes;
-    if (pthread_attr_init(&attributes) != 0) suz_panic("<runtime>", 0, 0, "cannot start parallel workers [runtime.parallel]");
+    if (pthread_attr_init(&attributes) != 0) suz_panic(source, line, column, "cannot start parallel workers [rt.parallel-start]");
     pthread_attr_setstacksize(&attributes, STACK_SIZE);
     pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
     for (size_t i = 1; i < degree; ++i) {
         pthread_t thread;
         if (pthread_create(&thread, &attributes, worker, NULL) != 0) {
-            suz_panic("<runtime>", 0, 0, "cannot start parallel workers [runtime.parallel]");
+            suz_panic(source, line, column, "cannot start parallel workers [rt.parallel-start]");
         }
     }
     pthread_attr_destroy(&attributes);
 }
 
-void suz_parallel_init(uint64_t requested, bool prestart) {
+void suz_parallel_init(uint64_t requested, bool prestart, const char *source, uint32_t line,
+                       uint32_t column) {
     if (requested == 0) {
         long online = sysconf(_SC_NPROCESSORS_ONLN);
         requested = online > 0 ? (uint64_t)online : 1;
@@ -71,15 +76,16 @@ void suz_parallel_init(uint64_t requested, bool prestart) {
     degree = (size_t)requested;
     if (prestart && degree > 1) {
         pthread_mutex_lock(&mutex);
-        start();
+        start(source, line, column);
         pthread_mutex_unlock(&mutex);
     }
 }
 
-void suz_parallel_execute(suz_parallel_task *tasks, size_t count) {
+void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *source, uint32_t line,
+                          uint32_t column) {
     pthread_mutex_lock(&mutex);
     if (degree > 1 && count > 1) {
-        start();
+        start(source, line, column);
         for (size_t i = 1; i < count; ++i) {
             tasks[i].previous = tail;
             tasks[i].next = NULL;
@@ -88,13 +94,18 @@ void suz_parallel_execute(suz_parallel_task *tasks, size_t count) {
             tail = &tasks[i];
             tasks[i].queued = true;
         }
-        pthread_cond_broadcast(&work);
+        /* 積んだ子の数より多くのワーカーを起こさない。 */
+        for (size_t i = 1; i < count && i < degree; ++i) pthread_cond_signal(&work);
     }
     /* 自分の子のうち、まだ誰も取っていないものを記述順に実行する。 */
     for (size_t i = 0; i < count; ++i) execute(&tasks[i]);
     /* ほかのスレッドが実行中の子だけを待つ。 */
     for (size_t i = 0; i < count; ++i) {
-        while (!tasks[i].done) pthread_cond_wait(&finished, &mutex);
+        while (!tasks[i].done) {
+            ++waiting;
+            pthread_cond_wait(&finished, &mutex);
+            --waiting;
+        }
     }
     pthread_mutex_unlock(&mutex);
 }

@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
+atomic_bool suz_threaded;
+
 _Static_assert(CHAR_BIT == 8, "Suz requires 8-bit bytes");
 _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
 

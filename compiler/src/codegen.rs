@@ -297,9 +297,12 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
     if context.uses_parallel {
         writeln!(
             text_init,
-            "    suz_parallel_init(UINT64_C({}), {});",
+            "    suz_parallel_init(UINT64_C({}), {}, {}, {}, {});",
             parallel.degree.map_or(0, |n| n.get()),
-            parallel.prestart
+            parallel.prestart,
+            expressions::c_string(source_name),
+            program.main_location.line,
+            program.main_location.column
         )
         .unwrap();
     }

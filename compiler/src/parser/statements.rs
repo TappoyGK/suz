@@ -522,7 +522,10 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("parallel.decl", "spawn requires a block"),
                 ));
             }
+            let spawn_start = self.location();
             let (body, _) = self.block()?;
+            // 子の末尾の allow も、ブロックを含む文と同じく拒否する（[parallel.decl]）。
+            self.allow_clause(spawn_start, true)?;
             spawns.push(crate::ast::Spawn { body });
             match self.token().kind {
                 Kind::Newline | Kind::BlankLine => self.newlines(),

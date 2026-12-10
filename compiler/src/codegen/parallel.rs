@@ -11,7 +11,7 @@ use std::fmt::Write;
 
 pub(super) fn emit(
     c: &mut String,
-    _location: Location,
+    location: Location,
     spawns: &[CheckedSpawn],
     depth: usize,
     context: &mut ExpressionContext,
@@ -62,8 +62,11 @@ pub(super) fn emit(
     .unwrap();
     writeln!(
         c,
-        "{indent}    const uint64_t suz_parallel_error_{group} = suz_parallel(suz_parallel_tasks_{group}, {});",
-        spawns.len()
+        "{indent}    const uint64_t suz_parallel_error_{group} = suz_parallel(suz_parallel_tasks_{group}, {}, {}, {}, {});",
+        spawns.len(),
+        super::expressions::c_string(&context.source_name),
+        location.line,
+        location.column
     )
     .unwrap();
     if context.fallible {

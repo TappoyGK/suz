@@ -230,6 +230,8 @@ reserved=128 blocks=1 expansions=0
 
 `peak`は、同じ実行の経路で追加確保なしに実体を置くために必要な最小の初期容量を表す。実際のブロック境界で残る未使用部分とブロックの管理情報は含まない。`reserved`は確保したブロックのデータ容量の合計の最大値、`blocks`は確保したブロック数、`expansions`は起動時の初期確保の後に追加したブロック数とする。初期容量0の場合、最初の実体のためのブロック確保もexpansionsに含む。回収したブロックの再利用ではblocks・expansionsを増やさない。
 
+**[tool.arena-parallel]** `spawn`（[parallel.decl](spec.md)）の子の中の確保は、`peak` と各行の使用量に含めない。子の中で開いた作業領域は、`tree`・`tree-bytes`・`csv` の行にしない。`reserved`・`blocks`・`expansions` には、子が確保したブロックを含める。子の確保は子専用のブロックに置く（[tool.parallel-arena]）ため、`parallel` を含むプログラムでは、`peak` を初期容量に指定しても追加確保なしで実行できるとは限らない。
+
 **[tool.arena-report-output]** 計測結果は標準エラーへ出力し、各行の末尾にLFを付ける。ソース位置や通常ログの接頭辞は付けない。1回の計測結果の途中に別のログ出力を挟まない。
 
 `summary`形式は `arena peak=N reserved=N blocks=N expansions=N` の1行とする。値はバイト数または個数の10進整数である。

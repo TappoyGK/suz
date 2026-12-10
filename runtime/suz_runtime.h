@@ -5,6 +5,8 @@
 #include "suz_env.h"
 #include "suz_char.h"
 
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -136,5 +138,19 @@ size_t suz_format_f64(double value, char output[32]);
 void suz_log_f32(float value);
 void suz_log_f64(double value);
 void suz_log_end(void);
+
+/* parallelのワーカーを起動した後はtrue（[runtime.parallel-shared]）。falseの間は、
+   共有の表（記号のプールなど）をロックなしで更新する。ワーカーの起動より前に主スレッドが立てる。 */
+extern atomic_bool suz_threaded;
+/* 共有の表の排他。待つ間は値の読み取りとsched_yieldで待ち、空のループで回り続けない。 */
+static inline void suz_lock_acquire(atomic_bool *lock) {
+    for (;;) {
+        if (!atomic_exchange_explicit(lock, true, memory_order_acquire)) return;
+        while (atomic_load_explicit(lock, memory_order_relaxed)) sched_yield();
+    }
+}
+static inline void suz_lock_release(atomic_bool *lock) {
+    atomic_store_explicit(lock, false, memory_order_release);
+}
 
 #endif
