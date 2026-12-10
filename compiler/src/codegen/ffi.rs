@@ -24,7 +24,7 @@ pub(super) fn declarations(c: &mut String, program: &CheckedProgram) {
     }
     for (id, declaration) in program.structs.iter().enumerate() {
         if let Some(external) = &declaration.external {
-            struct_checks(c, id, declaration, external, &program.function_types);
+            struct_checks(c, id, declaration, external, program);
         }
     }
     for (index, f) in program.externs.iter().enumerate() {
@@ -166,12 +166,25 @@ fn struct_checks(
     id: usize,
     declaration: &crate::ast::StructDeclaration,
     external: &crate::ast::ExternStruct,
-    function_types: &[crate::ast::FunctionType],
+    program: &crate::check::ir::CheckedProgram,
 ) {
     let tag = &external.c_name;
-    // 関数ポインタのフィールドは、宣言より前に出力するので型名ではなく型の式で書く。
+    // 関数ポインタと、extern構造体を指すデータポインタのフィールドは、宣言より前に出力するので
+    // 型名ではなくヘッダーの型の式で書く。
     let c_type = |ty: Type| match ty {
-        Type::Interrupt(id, _) => interrupt_type(&function_types[id]),
+        Type::Interrupt(id, _) => interrupt_type(&program.function_types[id]),
+        Type::CData(leaf) => match leaf.target {
+            crate::ast::CDataTarget::Struct(target) => format!(
+                "typeof({}struct {} *)",
+                if leaf.readonly { "const " } else { "" },
+                program.structs[target]
+                    .external
+                    .as_ref()
+                    .expect("data pointers target extern structs")
+                    .c_name
+            ),
+            _ => ty.c_name(),
+        },
         ty => ty.c_name(),
     };
     writeln!(

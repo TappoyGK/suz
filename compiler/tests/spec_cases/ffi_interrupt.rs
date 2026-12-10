@@ -1,5 +1,5 @@
 //! Cへ渡す `interrupt fn` の関数ポインタ。nil許容の受け渡し、Cからの呼び出しと、
-//! 呼び出し元の浮動小数点環境の保存・復元、Cから呼ばれた本体のパニック、Cから受け取った
+//! 呼び出し元の浮動小数点環境の保存・復元（同時・入れ子の呼び出しを含む）、Cから呼ばれた本体のパニック、Cから受け取った
 //! データポインタの参照・配列への変換。
 //! 主な対象規則: `[interrupt.pass]`、`[interrupt.convert]`、`[runtime.interrupt]`、
 //! `[runtime.interrupt-convert]`、`[runtime.ffi-types]`。
@@ -245,6 +245,123 @@ fn main() -> u8 {
     }
     if synth.count != 3 { return 2 }
     if synth.phase != 6.0 { return 3 }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    for optimization in ["-O0", "-O2"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+            .current_dir(&directory.0)
+            .args(["run", optimization, "main.suz", "--include-dir", "."])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{optimization}: {output:?}");
+    }
+}
+
+/// Cの2つのスレッドが、別の丸めと別の利用者データで同時に呼んでも、本体は呼び出しごとに既定の
+/// 浮動小数点環境で計算し、戻った後はそれぞれの呼び出し元の丸めに戻る。本体から `@interrupt_safe`
+/// のC関数を通して、別の利用者データで同じ関数を入れ子に呼んでも、内側の呼び出しの後に
+/// 入れ子の呼び出し元の丸めへ戻る（[runtime.interrupt]）。
+#[test]
+fn concurrent_and_nested_calls_restore_float_environment_per_call() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("env.h"),
+        r#"#include <fenv.h>
+#include <pthread.h>
+#include <stdint.h>
+#pragma STDC FENV_ACCESS ON
+typedef double (*suz_ratio_fn)(void *, double, double);
+static suz_ratio_fn ratio;
+static inline void register_ratio(suz_ratio_fn f) { ratio = f; }
+struct worker { void *userdata; int mode; int32_t ok; };
+/* 各スレッドが別の丸めで、別の利用者データを渡して同時に呼ぶ。 */
+static void *worker_main(void *argument) {
+    struct worker *w = argument;
+    volatile double one = 1.0, three = 3.0;
+    double nearest;
+    fesetround(FE_TONEAREST);
+    nearest = one / three;
+    fesetround(w->mode);
+    w->ok = 1;
+    for (int32_t i = 0; i < 20000; ++i) {
+        double r = ratio(w->userdata, one, three);
+        if (r != nearest || fegetround() != w->mode) w->ok = 0;
+    }
+    fesetround(FE_TONEAREST);
+    return 0;
+}
+static inline int32_t run_concurrently(void *a, void *b) {
+    struct worker wa = { a, FE_UPWARD, 0 }, wb = { b, FE_DOWNWARD, 0 };
+    pthread_t ta, tb;
+    pthread_create(&ta, 0, worker_main, &wa);
+    pthread_create(&tb, 0, worker_main, &wb);
+    pthread_join(ta, 0);
+    pthread_join(tb, 0);
+    return wa.ok + wb.ok * 2;
+}
+/* 本体から呼ばれ、切り下げの丸めで、別の利用者データを渡して同じ関数を入れ子に呼ぶ。 */
+static inline int32_t nest(void *userdata) {
+    volatile double one = 1.0, three = 3.0;
+    fesetround(FE_TONEAREST);
+    double nearest = one / three;
+    fesetround(FE_DOWNWARD);
+    double r = ratio(userdata, one, three);
+    int restored = fegetround() == FE_DOWNWARD;
+    fesetround(FE_TONEAREST);
+    return (r == nearest) * 2 + restored;
+}
+static inline double call_upward(void *userdata) {
+    fesetround(FE_UPWARD);
+    volatile double one = 1.0, three = 3.0;
+    double r = ratio(userdata, one, three);
+    int restored = fegetround() == FE_UPWARD;
+    fesetround(FE_TONEAREST);
+    return restored ? r : -1.0;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"fnshape Ratio(*void?, f64, f64) -> f64
+extern "env.h" {
+    fn register_ratio(f: interrupt fn Ratio) -> void
+    fn run_concurrently(a: *void, b: *void) -> i32
+    @interrupt_safe
+    fn nest(userdata: *void) -> i32
+    fn call_upward(userdata: *void) -> f64
+}
+struct Counter {
+    calls: i32,
+    child: mut? Counter,
+    nested: i32,
+}
+interrupt fn ratio(userdata: *void?, a: f64, b: f64) -> f64 {
+    trusted {
+        fix counter = userdata as mut Counter or return -1.0
+        counter#calls = counter.calls +% 1
+        fix result = a / b
+        let child = counter.child {
+            counter#nested = nest(child)
+        }
+        return result
+    }
+}
+fn main() -> u8 {
+    fix first = new Counter { calls: 0, child: nil, nested: 0 }
+    fix second = new Counter { calls: 0, child: nil, nested: 0 }
+    fix inner = new Counter { calls: 0, child: nil, nested: 0 }
+    fix outer = new Counter { calls: 0, child: inner, nested: 0 }
+    trusted {
+        register_ratio(fn ratio)
+        if run_concurrently(first, second) != 3 { return 1 }
+        if call_upward(outer) != 1.0 / 3.0 { return 2 }
+    }
+    if first.calls != 20000 || second.calls != 20000 { return 3 }
+    if outer.nested != 3 || outer.calls != 1 || inner.calls != 1 { return 4 }
     return 0
 }
 "#,

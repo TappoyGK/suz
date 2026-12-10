@@ -118,7 +118,10 @@ impl Structs {
     }
     pub fn contains_function(&self, ty: Type) -> bool {
         self.type_contains(ty, &self.contains_function_cache, |t| {
-            matches!(t, Type::StaticFunction(_) | Type::Function(_))
+            matches!(
+                t,
+                Type::StaticFunction(_) | Type::Function(_) | Type::Interrupt(..)
+            )
         })
     }
     pub fn contains_arena_mutable_or_pointer(&self, ty: Type) -> bool {

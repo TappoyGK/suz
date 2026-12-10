@@ -32,6 +32,8 @@ pub(super) fn parts(
                             | Type::Pointer { .. }
                             | Type::CPointer
                             | Type::CInteger(_)
+                            | Type::Interrupt(..)
+                            | Type::CData(_)
                     ) {
                         return Err(value.location.error(
                             ErrorKind::InvalidSource,
