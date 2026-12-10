@@ -275,7 +275,7 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
             }
             visitor.scope(body, None)?;
         }
-        Statement::For(for_stmt) => {
+        Statement::For(for_stmt) | Statement::ParallelFor { body: for_stmt, .. } => {
             match &for_stmt.target {
                 crate::ast::ForTarget::Range { start, end, .. } => {
                     visitor.expression(start)?;

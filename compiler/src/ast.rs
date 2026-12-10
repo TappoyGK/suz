@@ -348,6 +348,11 @@ pub(crate) enum Statement {
         location: Location,
         spawns: Vec<Spawn>,
     },
+    /// `parallel for x in a { ... }`・`parallel for i, x in a { ... }`（[parallel.for]）。
+    ParallelFor {
+        location: Location,
+        body: Box<ForStatement>,
+    },
     Log {
         level: LogLevel,
         body: Expression,

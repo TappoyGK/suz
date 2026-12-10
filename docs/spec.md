@@ -201,7 +201,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 
 ```text
 fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
-defer errdefer parallel spawn
+defer errdefer parallel spawn disjoint
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len log panic fail ignore recover allow expr with
 embed_text embed_bytes
@@ -2003,6 +2003,28 @@ fix narrow: u8 = a + b or 0 // 格納に失敗し、代替値0を使う
 
 配列要素を通した保存・返却を [arena.summary] に含める。同じ配列実体の各要素に入る参照先候補は合わせて追い、添字の相関や上書きで候補を除かない。部分配列・切り出しからの更新も元の実体の候補へ反映する。関数から返す参照を含む値には [arena.return-origin]・[arena.return-lifetime] を適用する。関数内で開いて退出する作業領域の配列は返せない。反復中の確保には [arena.loop-allocation] を適用する。
 
+**[array.disjoint]** `disjoint(a, b)` は、2つの配列が表す格納範囲に交わりがないかを `bool` で返す組み込みの式である。引数はちょうど2つとし、それぞれ非nilの配列（通常の配列・`soa` の配列・SoAの列・部分配列・切り出し。読み取り専用か書き込み可能かは問わない）でなければならない。要素型と次元数は異なってよい。nil許容の配列や配列でない値を書くとコンパイルエラーとし、主位置はその引数とする。格納範囲は、通常の配列では全次元の要素を並べた連続した範囲、`soa` の配列では葉の列ごとの範囲とする。空の範囲と、端が接するだけの範囲は交わらないとみなす。このため、格納範囲が空の `a` では `disjoint(a, a)` も `true` になる。要素に保存した参照はたどらない。通常の式では、引数を左から右へ1回ずつ評価してから判定する。判定は失敗せず、要素の内容を読まない。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 評価済みの2つの配列の判定。引数の評価は含めない |
+| 内部の計算量 | O(W × R)。W・Rはそれぞれの格納範囲の数（通常の配列では1、`soa` の配列では葉の列の数）。動的確保をしない |
+| 外部処理 | なし |
+| 利用者の制御 | 比べる配列の形で指定できる |
+
+**[array.disjoint-proof]** `parallel for`（[parallel.for-disjoint]）と契約（[contract.proof]）では、次のどれかが成り立つ場合に、2つの配列の非重複をコンパイル時に証明できたとする。判定は対称であり、`disjoint(a, b)` が分かれば `disjoint(b, a)` も分かる。
+
+- 葉の要素型の集合が交わらない。通常の配列の要素型は変えられず、異なる型の間で格納を共有するのはSoAの列だけである（[array.type]）。
+- 一方が定数配列（`.[...]`・`embed_bytes`）またはその部分で、他方が書き込み可能な配列である。
+- それぞれが別々の `new` の式で初期化した `fix` の名前に由来する。`var`、関数の戻り値、仮引数は由来を持たない。`fix b = a` は `a` と同じ由来とする。
+- 同じ由来の同じ `soa` の配列の、交わらない葉の列である。
+- 同じ由来の配列の行の範囲で、一方の終わりが他方の始まり以下であることを [array.bounds-proof] の固定規則で証明できる切り出し・部分配列である（切り出しの切り出しは対象外）。
+- 2つの配列、またはそれらを部分配列・切り出し・列として取り出した元の配列の組について、`@expects(disjoint(x, y))`、`if disjoint(x, y)` の真の枝、`if not disjoint(x, y) { return ... }` の後など、[facts.model] で記憶した条件がある。
+
+推移律は使わない。`@ensures(disjoint(...))` から呼び出し側へ伝える規則と、関数の戻り値を新しい確保とみなす規則はない。配列を束縛した名前（`fix input = game.src` など）についての条件は、要素の書き換えでは忘れない。構造体のフィールドや配列の要素を読み直す式についての条件は、[facts.model] の規則でその保存場所を書き換えうる操作の後に忘れる。
+
 受理・拒否・パニックの例は[仕様例集の配列分野](spec-cases.md#目次と件数)を参照すること。
 
 ## 8. 関数と制御
@@ -2427,7 +2449,7 @@ fn main() -> u8 {
 
 **[contract.decl]** 関数・メソッドの直前に `@expects(条件式)`（事前条件）および `@ensures(条件式)`（事後条件）を 1 行 1 条件で複数並べられる。`@needs` と混在でき、行の隣接規則（コメント行の許可・空行の禁止）は [generic.needs-adjacent] に従う。`expects` と `ensures` の字句の扱いは [src.longest-match] に従い、`@` の直後でのみ契約の語として解釈する。`main`・構造体・`fnshape`・`extern` には付けられない。
 
-**[contract.expr]** 契約式は `bool` 型とし、副作用がなく失敗しない組み込み操作に限定する。リテラル、定数、仮引数・`self`・その関数（メソッドを含む）の仮引数が束縛する寸法名（[array.dimension-bind]）・`@ensures` 内の `return`（[contract.return]）、フィールド読み取り、組み込み配列の `len`、組み込みの比較・比較連鎖・論理演算（`&&`・`||`・`not`）、正確な整数算術（除算・剰余は除数が静的に非零と保証される場合に限る）、失敗しない `or` なしの `as`、範囲が静的に保証される配列添字を許可する。通常の関数・メソッド・演算子メソッド呼び出し、浮動小数点算術、代入、`new`、`log`、失敗しうる演算（未保証の除算・添字、`or` 付き `as`、nil 参照解除等）はコンパイルエラーとする。 条件全体が静的証明の対象として成立しない違反は、契約を始める@を主位置とする。禁止した呼び出しや演算子など部分式だけで定まる違反は、その部分式の先頭または演算子を指す。
+**[contract.expr]** 契約式は `bool` 型とし、副作用がなく失敗しない組み込み操作に限定する。リテラル、定数、仮引数・`self`・その関数（メソッドを含む）の仮引数が束縛する寸法名（[array.dimension-bind]）・`@ensures` 内の `return`（[contract.return]）、フィールド読み取り、組み込み配列の `len`、`disjoint`（[array.disjoint]）、組み込みの比較・比較連鎖・論理演算（`&&`・`||`・`not`）、正確な整数算術（除算・剰余は除数が静的に非零と保証される場合に限る）、失敗しない `or` なしの `as`、範囲が静的に保証される配列添字を許可する。通常の関数・メソッド・演算子メソッド呼び出し、浮動小数点算術、代入、`new`、`log`、失敗しうる演算（未保証の除算・添字、`or` 付き `as`、nil 参照解除等）はコンパイルエラーとする。 条件全体が静的証明の対象として成立しない違反は、契約を始める@を主位置とする。禁止した呼び出しや演算子など部分式だけで定まる違反は、その部分式の先頭または演算子を指す。
 
 **[contract.return]** `@ensures` 内では予約語 `return` で戻り値を参照できる。`@expects` 内、および `void` を返す関数の `@ensures` では `return` を参照できない。
 
@@ -2512,6 +2534,48 @@ fn main() -> u8 {
 **[parallel.order]** 資源不足と `panic` がなく、外部の実行順に依存する操作がない場合、`parallel` の完了後のSuzの値と選ばれるエラーは、すべての `spawn` を記述順に最後まで実行した場合と同じである。`parallel` の開始前の親の書き込みはすべての子から見え、各子の書き込みと引き継いだ実体は、完了後の親の文と外側の後始末から見える。`log` は各レコードを混ぜずに出力するが、子の間の出力順は定めない。`trusted` のC呼び出し（通常の関数を通したものを含む）のスレッド安全性、スレッドへの依存、保持済みの親の参照との競合は、呼び出し側の契約とする（[ffi.keep] の `keep` だけでは並行のアクセスは安全にならない）。子同士がCの待ち合わせなどで必ず同時に動くことを前提とするプログラムの進行は保証しない。証明（[array.bounds-proof]・[contract.proof]）では、各子の本体を `parallel` の開始時の条件から検査し、ほかの子の本体で分かった条件を使わない。完了後は、子が書き込みうる外の `var` と共有参照先の条件を忘れる。
 
 **[parallel.cost]** 検査の時間は `spawn` の本体の大きさと共有入力の数に比例する。実行時には、子の数 `k` に比例する管理処理と、引き継ぐ実体を移す処理（ブロック数に比例し、内容はコピーしない）を行う。同期の待ち時間、子の実行、Cの外部処理は内部計算量とは分けて扱い、並行処理全体に一定時間での完了を保証しない。ワーカー数に比例するスタックと管理領域を使う。
+
+### 8.13 配列の並行反復
+
+**[parallel.for]** `parallel for x in a { ... }`・`parallel for i, x in a { ... }` は、配列 `a` の最初の次元の各位置について本体を並行に実行し、すべての反復の完了を待ってから次の文へ進む文である。対象は配列（1次元・列挙型の添字・多次元・部分配列・切り出し・`soa` の配列）に限り、範囲・型の範囲・textを対象にするとコンパイルエラーとする。対象の式はループの前に1回だけ評価する。反復の束縛は通常の `for` と同じであり（[array.iteration]・[array.enum-iteration]）、1次元では `x` は反復の開始時の要素の値、多次元では `x` はその反復が担当する行である。反復数は最初の次元の長さとする。最初の次元の長さが0なら本体を実行しない。寸法が `3 × 0` の配列では、空の行を渡す反復を3回実行する。本体の検査には、`spawn` の本体と同じく [parallel.place]・[parallel.share]・[parallel.arena]・[parallel.order] を適用する。反復は、各反復を1つの `spawn` とみなす。反復の分け方と並列度によって、受理・拒否、反復の回数、選ばれるエラーは変わらない。
+
+**[parallel.for-owned]** 本体の中では、対象の名前（`a` が局所の名前の場合）は、反復の添字そのものを添字にした `a#[i]`・`a.[i]`（`a.[i]#field` などのフィールドへの書き込みを含む）と、`len a` にだけ書ける。`a#[i + 1]` などほかの添字、関数への受け渡し、代入、クロージャのキャプチャーはコンパイルエラーとし、主位置はその名前とする。添字のない形（`parallel for x in a`）では、本体に対象の名前を書けない。多次元の `x` は担当する行なので、行の中の読み書き・切り出し・関数への受け渡しができる。
+
+**[parallel.for-element]** 対象の配列の最も内側の要素型は、構造体のフィールドまでたどって書き換え可能な参照と `static` でない `fn` 型に到達しない型（[parallel.share]）でなければならない。違反はコンパイルエラーとし、主位置は対象の式とする。
+
+**[parallel.for-write]** 本体は、外で宣言した `var` に代入できない。外の束縛が指す実体の書き換えは [parallel.write] で拒否する。違反はコンパイルエラーとし、主位置は最初の代入とする。
+
+**[parallel.for-input]** 本体が読む外の配列は、非nilの配列を束縛した名前でなければならない。配列を含む構造体や、参照の先から配列に届く外の名前を本体で読むとコンパイルエラーとし、主位置は本体の中で最初にその名前を書いた位置とする。配列はループの前に `fix` の名前へ取り出す。
+
+**[parallel.for-disjoint]** 対象が書き込み可能な配列の場合、本体が読む外の配列のそれぞれについて、対象との非重複を [array.disjoint-proof] でコンパイル時に証明できなければならない。証明できない場合はコンパイルエラーとし、主位置は本体の中で最初にその名前を書いた位置とする。実行時の検査や、逐次の実行への切り替えは行わない。条件の証明には、ループの直前に成り立つ条件を使う。
+
+**[parallel.for-escape]** `continue` は、その反復だけを成功として終え、反復の `defer` を実行する。`break`、`return`・`or return`、本体の外のループへの `continue`、本体の外の `or error` の腕を終える `recover` はコンパイルエラーとし、主位置はその制御移動とする。本体の中で開いたループへの `break`・`continue` は書ける。
+
+**[parallel.for-fail]** 反復の `fail`・`or fail` は、その反復だけを終える。取り消しの仕組みはなく、ほかの反復は最後まで実行する。すべての反復の完了・後始末・確保先の引き継ぎを終えた後、失敗した反復があれば、通常の `for` の反復順（長さの次元では添字の小さい順、列挙型の添字では宣言順）で最初に失敗した反復のエラーで、`parallel` を書いた位置から `fail` する。成功した反復の `errdefer` は、ほかの反復の失敗では実行しない。書き込んだ要素は巻き戻さない。
+
+**[parallel.for-cost]** 検査と実行の処理量を次に定める。
+
+`parallel for` の検査：
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1つの `parallel for` のコンパイル時の検査。本体の通常の検査は含めない |
+| 内部の計算量 | O(s + v × p)。sは本体の大きさ、vは本体が読む外の配列の数、pは1組の非重複の証明の処理量 |
+| 外部処理 | なし |
+| 利用者の制御 | 本体が読む外の配列の数で指定できる |
+
+`parallel for` の実行：
+
+**処理量の上限を定めない。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1回の `parallel for` の実行の管理処理。各反復の本体の実行は含めない |
+| 内部の計算量 | O(n + c + b)。nは反復数、cは反復を分けたまとまりの数（並列度に比例し、反復数以下）、bは引き継ぐブロックの数 |
+| 外部処理 | [parallel.cost] の実行と同じ |
+| 利用者の制御 | 並列度は [tool.parallel] で指定できる。反復数が0なら管理処理とワーカーの起動を行わない |
 
 ## 9. 作業領域とポインタ
 
@@ -3792,7 +3856,7 @@ Statement        ::= ( VariableDeclaration | Assignment | TextAppend | ReturnSta
                    | BinaryLetStatement
                    | "objection" OBJECTION_REASON Block | DeferStatement | ParallelStatement
 DeferStatement   ::= ( "defer" | "errdefer" ) Block
-ParallelStatement ::= "parallel" "{" NL* ( SpawnStatement NL+ )* SpawnStatement? "}"
+ParallelStatement ::= "parallel" "{" NL* ( SpawnStatement NL+ )* SpawnStatement? "}" | "parallel" ForStatement
 SpawnStatement   ::= "spawn" Block
 
 VariableDeclaration ::= ( "fix" | "var" ) IDENT TypeAnnotation?
@@ -3865,7 +3929,7 @@ Sum              ::= Product ( ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) Product
 Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
 Cast             ::= Unary ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
 CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
-Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | Postfix
+Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | "disjoint" "(" Expression "," Expression ")" | Postfix
 Postfix          ::= Primary ( "." IDENT ( TypeArguments "(" Arguments? ")" )? | "#" IDENT TypeArguments? "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
                              | "with" "{" NL* Initializers "}" )*

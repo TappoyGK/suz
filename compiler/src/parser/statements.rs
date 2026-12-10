@@ -497,6 +497,12 @@ impl Parser<'_, '_> {
             ));
         }
         self.cursor += 1;
+        if self.token().kind == Kind::Keyword("for") {
+            let Statement::For(body) = self.for_statement()? else {
+                unreachable!("for 文")
+            };
+            return Ok(Statement::ParallelFor { location, body });
+        }
         let open = self.location();
         self.expect(FixedToken::Symbol("{"))?;
         self.newlines();

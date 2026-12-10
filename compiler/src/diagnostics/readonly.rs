@@ -201,7 +201,7 @@ fn block<'a>(
                 Statement::MatchType { arms, .. } => arms
                     .iter()
                     .find_map(|arm| block(&arm.body, names, at, arrays)),
-                Statement::For(loop_) => {
+                Statement::For(loop_) | Statement::ParallelFor { body: loop_, .. } => {
                     let source = match &loop_.target {
                         crate::ast::ForTarget::Expression(value) => {
                             origin(value, names).and_then(|mut source| {

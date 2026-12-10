@@ -76,6 +76,14 @@ void suz_parallel_init(uint64_t requested, bool prestart) {
     }
 }
 
+size_t suz_parallel_chunks(size_t count) {
+    /* 並列度は suz_parallel_init で決まり、その後は変わらない。 */
+    size_t chunks = degree > 1 ? degree * 4 : 1;
+    if (chunks > 1024) chunks = 1024;
+    if (chunks > count) chunks = count;
+    return chunks == 0 ? 1 : chunks;
+}
+
 void suz_parallel_execute(suz_parallel_task *tasks, size_t count) {
     pthread_mutex_lock(&mutex);
     if (degree > 1 && count > 1) {

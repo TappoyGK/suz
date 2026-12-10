@@ -164,6 +164,10 @@ fn check_statement_inner(
         Statement::Parallel { location, spawns } => {
             super::parallel::statement(*location, spawns, context)?
         }
+        Statement::ParallelFor { location, body } => {
+            context.bindings.program_loops_used.set(true);
+            super::parallel::for_statement(*location, body, context)?
+        }
         Statement::Recover(value, keyword) => {
             if context.bindings.recovery.is_none()
                 && context.bindings.in_spawn
@@ -404,6 +408,18 @@ fn check_statement_inner(
             });
         }
         Statement::Break(location) | Statement::Continue(location) => {
+            if matches!(statement, Statement::Break(_))
+                && context.bindings.parallel_for_depth == Some(context.loop_depth)
+                && !context.bindings.in_cleanup
+            {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "parallel.for-escape",
+                        "break cannot leave a parallel for; use continue to finish one iteration"
+                    ),
+                ));
+            }
             if context.loop_depth == 0 && context.bindings.in_spawn && !context.bindings.in_cleanup
             {
                 return Err(location.error(

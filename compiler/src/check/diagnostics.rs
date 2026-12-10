@@ -279,7 +279,8 @@ fn collect_statements(statements: &[CheckedStatement], locations: &mut Vec<Locat
                     collect_statements(body, locations);
                 }
             }
-            CheckedStatement::For(for_stmt) => {
+            CheckedStatement::For(for_stmt)
+            | CheckedStatement::ParallelFor { body: for_stmt, .. } => {
                 let crate::check::ir::CheckedFor { target, body, .. } = for_stmt.as_ref();
                 match target {
                     super::ir::CheckedForTarget::Range { start, end, .. } => {

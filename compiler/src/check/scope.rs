@@ -167,6 +167,8 @@ pub(super) struct Scope {
     pub in_cleanup: bool,
     // spawnの本体の検査中。本体の外へ抜ける制御移動を [parallel.escape] として拒否する。
     pub in_spawn: bool,
+    /// `parallel for` の本体の直下のループの深さ（[parallel.for-escape]）。
+    pub parallel_for_depth: Option<usize>,
     /// `fix` の配列の束縛の由来（[array.disjoint-proof]）。
     pub origins: Rc<std::cell::RefCell<BTreeMap<usize, super::disjoint::Origin>>>,
     pub function_types: Rc<std::cell::RefCell<Vec<crate::ast::FunctionType>>>,
@@ -232,6 +234,7 @@ impl Scope {
             cleanups: Vec::new(),
             in_cleanup: false,
             in_spawn: false,
+            parallel_for_depth: None,
             origins: self.origins.clone(),
             function_types: self.function_types.clone(),
             mode: self.mode,
@@ -637,6 +640,7 @@ impl Default for Scope {
             cleanups: Vec::new(),
             in_cleanup: false,
             in_spawn: false,
+            parallel_for_depth: None,
             origins: Default::default(),
             function_types: structs.shapes.types.clone(),
             mode: Default::default(),

@@ -224,6 +224,14 @@ pub(crate) enum CheckedStatement {
         location: Location,
         spawns: Vec<CheckedSpawn>,
     },
+    /// `parallel for`（[parallel.for]）。対象は開始時に一度だけ評価し、反復を並行に実行する。
+    /// 失敗した反復があれば、通常の `for` の反復順で最初のエラーで失敗する。
+    ParallelFor {
+        location: Location,
+        body: Box<CheckedFor>,
+        /// 本体が使う、`parallel for` より外の局所変数（番号の昇順）。
+        captures: Vec<SpawnCapture>,
+    },
     Binding {
         location: Location,
         mutable: bool,

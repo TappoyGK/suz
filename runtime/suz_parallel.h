@@ -27,6 +27,14 @@ struct suz_parallel_task {
 };
 
 void suz_parallel_init(uint64_t degree, bool prestart);
+/* parallel for の1つのチャンク（[runtime.parallel-for]）。反復の位置 [start, end) を記述順に実行する。 */
+typedef struct {
+    void *environment;
+    size_t start;
+    size_t end;
+} suz_parallel_range;
+/* 反復数 count を分けるチャンクの数（1以上 count 以下）。 */
+size_t suz_parallel_chunks(size_t count);
 /* 子をすべて実行し、完了を待つ。呼び出し元のスレッドも記述順に子を取って実行する。 */
 void suz_parallel_execute(suz_parallel_task *tasks, size_t count);
 

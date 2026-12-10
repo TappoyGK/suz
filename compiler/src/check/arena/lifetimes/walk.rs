@@ -789,7 +789,8 @@ impl Analysis {
                 } => {
                     self.loop_body(body, condition.as_ref(), region, arena, *location);
                 }
-                CheckedStatement::For(for_stmt) => {
+                CheckedStatement::For(for_stmt)
+                | CheckedStatement::ParallelFor { body: for_stmt, .. } => {
                     let crate::check::ir::CheckedFor {
                         index,
                         id,

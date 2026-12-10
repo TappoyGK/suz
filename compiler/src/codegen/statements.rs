@@ -75,6 +75,13 @@ fn emit_statement(
         CheckedStatement::Parallel { location, spawns } => {
             super::parallel::emit(c, *location, spawns, depth, context);
         }
+        CheckedStatement::ParallelFor {
+            location,
+            body,
+            captures,
+        } => {
+            super::parallel::emit_for(c, *location, body, captures, depth, context);
+        }
         CheckedStatement::Defer { body, error, .. } => {
             context.cleanups.push(Cleanup::Defer {
                 body: body.clone(),

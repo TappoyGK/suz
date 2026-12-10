@@ -134,7 +134,7 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
                     patch_statements(&mut arm.body, ranges);
                 }
             }
-            Statement::For(for_stmt) => {
+            Statement::For(for_stmt) | Statement::ParallelFor { body: for_stmt, .. } => {
                 match &mut for_stmt.target {
                     ForTarget::Range { start, end, .. } => {
                         patch_expr(start, ranges);
