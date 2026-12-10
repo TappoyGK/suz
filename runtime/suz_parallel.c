@@ -14,6 +14,8 @@ static size_t degree = 1;
 static bool started;
 /* 完了を待って眠っているスレッドの数。0なら完了の通知を省く。 */
 static size_t waiting;
+/* 仕事を待って眠っているワーカーの数。 */
+static size_t idle;
 
 /* 子の本体は通常のC関数として再帰や外部関数を呼ぶため、主スレッドに近い大きさのスタックを使う。 */
 #define STACK_SIZE ((size_t)8 * 1024 * 1024)
@@ -43,7 +45,11 @@ static void *worker(void *unused) {
     (void)unused;
     pthread_mutex_lock(&mutex);
     for (;;) {
-        while (head == NULL) pthread_cond_wait(&work, &mutex);
+        while (head == NULL) {
+            ++idle;
+            pthread_cond_wait(&work, &mutex);
+            --idle;
+        }
         execute(head);
     }
     return NULL;
@@ -102,8 +108,13 @@ void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *so
             tail = &tasks[i];
             tasks[i].queued = true;
         }
-        /* 積んだ子の数より多くのワーカーを起こさない。 */
-        for (size_t i = 1; i < count && i < degree; ++i) pthread_cond_signal(&work);
+        /* 積んだ子の数と眠っているワーカーの数の小さい方だけ起こす。全員を起こすなら1回で済ませる。 */
+        size_t wake = count - 1 < degree - 1 ? count - 1 : degree - 1;
+        if (wake >= idle) {
+            if (idle > 0) pthread_cond_broadcast(&work);
+        } else {
+            for (size_t i = 0; i < wake; ++i) pthread_cond_signal(&work);
+        }
     }
     /* 自分の子のうち、まだ誰も取っていないものを記述順に実行する。 */
     for (size_t i = 0; i < count; ++i) execute(&tasks[i]);
