@@ -17,8 +17,8 @@
 - 定数の`text`の内容を、使うたびに生成Cへ書き出さず、内容ごとに1回だけ置くようにした。（[#382](https://github.com/TappoyGK/suz/issues/382)・[#391](https://github.com/TappoyGK/suz/pull/391)）
 - 構造化並行の`parallel { spawn { ... } }`を追加した。子は外の束縛を読み取り専用で共有し、自分だけが使う外の`var`に結果を書く。データ競合は型と書き込み先の検査でコンパイル時に拒否する。（[#137](https://github.com/TappoyGK/suz/issues/137)・[#395](https://github.com/TappoyGK/suz/pull/395)）
 - 配列を要素・行ごとに分けて並行に更新する`parallel for`と、2つの配列の格納範囲が重ならないかを調べる`disjoint(a, b)`を追加した。（[#250](https://github.com/TappoyGK/suz/issues/250)・[#396](https://github.com/TappoyGK/suz/pull/396)）
-- Cから非同期に呼ばれる`interrupt fn`を追加した。入口から到達する確保・出力・再帰などを静的に拒否し、Cへ関数ポインタとして渡せるようにした。入口では浮動小数点環境を保存・復元する。Cから受け取るデータポインタを`or`で参照と配列に変換でき、`extern`構造体のポインタのフィールドとnil許容のポインタ仮引数を使えるようにした。（[#173](https://github.com/TappoyGK/suz/issues/173)・[#398](https://github.com/TappoyGK/suz/pull/398)・[#400](https://github.com/TappoyGK/suz/pull/400)・[#401](https://github.com/TappoyGK/suz/pull/401)・[#404](https://github.com/TappoyGK/suz/pull/404)）
-- 待たずに値を受け渡す原子セル`atomic T`と、1つの書き手から1つの読み手へ最新の複合値をそろった形で受け渡すつまみ`knob T`を追加した。どちらも`interrupt fn`から使え、ロックを使わずに読み書きする。（[#251](https://github.com/TappoyGK/suz/issues/251)・[#405](https://github.com/TappoyGK/suz/pull/405)・[#409](https://github.com/TappoyGK/suz/pull/409)）
+- Cから非同期に呼ばれる`interrupt fn`を追加した。入口から到達する確保・出力・再帰などを静的に拒否し、Cへ関数ポインタとして渡せるようにした。入口では浮動小数点環境を保存・復元する。Cから受け取るデータポインタを`or`で参照と配列に変換でき、`extern`構造体のポインタのフィールドとnil許容のポインタ仮引数を使えるようにした。（[#173](https://github.com/TappoyGK/suz/issues/173)・[#398](https://github.com/TappoyGK/suz/pull/398)）
+- 待たずに値を受け渡す原子セル`atomic T`と、1つの書き手から1つの読み手へ最新の複合値をそろった形で受け渡すつまみ`knob T`を追加した。どちらも`interrupt fn`から使え、ロックを使わずに読み書きする。（[#251](https://github.com/TappoyGK/suz/issues/251)・[#409](https://github.com/TappoyGK/suz/pull/409)）
 
 ## v0.3.12
 
