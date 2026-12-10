@@ -958,3 +958,166 @@ fnshape Exit() -> void
 extern "stdlib.h" { fn atexit(handler: interrupt Exit) -> _int }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-068 Cのデータポインタを参照と配列に変換する
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[interrupt.pointer]`
+- 結果：正常終了
+
+`*void` は任意のC互換の型に、`*const u8` は読み取り専用の配列に変換できる。
+
+```suz
+extern "time.h" { struct timespec as Timespec { tv_sec: _long, tv_nsec: _long } }
+fnshape Mix(*void?, *const u8?, *f32?, _int) -> void
+interrupt fn mix(userdata: *void?, input: *const u8?, output: *f32?, frames: _int) -> void {
+    trusted {
+        fix result = userdata as mut Timespec or return
+        fix bytes = c_array(input, frames) as .[f32] or return
+        fix out = c_array(output, frames) as #[f32] or return
+        for i, x in bytes {
+            out#[i] = x * 0.5
+        }
+        result#tv_sec = result.tv_nsec
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-069 trustedの外でCのデータポインタを変換できない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[ffi.trusted]`
+- 結果：コンパイルエラー `[ffi.trusted]` 3:41
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    fix data = c_array(samples, length) as #[i16] or return
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-070 Cのデータポインタの変換にはorが要る
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:51
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    trusted { fix data = c_array(samples, length) as #[i16] }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-071 *constのポインタから書き込み可能な配列を作れない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:49
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    trusted { fix data = c_array(input, length) as #[u8] or return }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-072 型付きポインタは同じ要素型にだけ変換できる
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:51
+
+`*i16` から `#[f32]` は作れない。任意の型にできるのは `*u8` と `*void` だけである。
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    trusted { fix data = c_array(samples, length) as #[f32] or return }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-073 c_arrayを変換の被演算子以外に書けない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:16
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    fix pair = c_array(samples, length)
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-074 *constのポインタからmut参照を作れない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:33
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    trusted { fix value = input as mut u8 or return }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-075 Cのデータポインタをas%で変換できない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:51
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    trusted { fix data = c_array(samples, length) as% #[i16] }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-076 c_arrayから多次元配列を作れない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:51
+
+```suz
+fnshape Fill(*const u8?, *i16?, _int) -> void
+interrupt fn fill(input: *const u8?, samples: *i16?, length: _int) -> void {
+    trusted { fix data = c_array(samples, length) as #[i16; _, _] or return }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-077 c_arrayにSuzの配列を渡せない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 3:31
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1; 4]
+    trusted { fix b = c_array(a, 4) as #[i32] or return 1 }
+    return 0
+}
+```
+
+### ffi-078 c_arrayを関数名にできない
+- 主根拠：`[interrupt.convert]`
+- 結果：コンパイルエラー `[interrupt.convert]` 1:4
+
+```suz
+fn c_array(n: i32) -> i32 { return n }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-079 データポインタの先にtextを使えない
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 1:16
+
+```suz
+fnshape Report(*text?) -> void
+fn main() -> u8 { return 0 }
+```
+
+### ffi-080 通常の関数の仮引数にデータポインタを書けない
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:16
+
+```suz
+fn read(data: *u8?) -> void { }
+fn main() -> u8 { return 0 }
+```

@@ -154,6 +154,7 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
         | Type::Application(_)
         | Type::StaticShape(_)
         | Type::InterruptShape(..)
+        | Type::CData(_)
         | Type::Shape(_)
         | Type::Parameter(_)
         | Type::GenericInt

@@ -184,11 +184,13 @@ fn typed_c_pointers_are_limited_to_supported_extern_parameters() {
         "struct Local { p: *const i32 }",
         "fn take(p: *const i32) -> void {}",
         "fn get() -> *const i32 {}",
-        "fnshape Take(*const i32) -> void",
     ] {
         let source = format!("{declaration}\nfn main() -> u8 {{ return 0 }}");
         assert!(suz::compile(source.as_bytes()).is_err(), "{source}");
     }
+    // Cから受け取るデータポインタは、fnshapeの仮引数に書ける（[interrupt.pointer]）。
+    let source = "fnshape Take(*const i32) -> void\nfn main() -> u8 { return 0 }";
+    assert!(suz::compile(source.as_bytes()).is_ok(), "{source}");
 }
 
 #[test]

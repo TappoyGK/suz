@@ -234,6 +234,9 @@ pub(crate) enum Type {
     Function(usize),       // 呼び出しと転送だけができる仮引数。
     /// Cへ渡す `interrupt fn` の関数ポインタ（[interrupt.pass]）。番号は関数値の型、真ならnil許容。
     Interrupt(usize, bool),
+    /// Cから受け取ったデータポインタ（[interrupt.pointer]）。由来を追跡しないので、
+    /// 変換（[interrupt.convert]）を通してだけSuzの参照にする。末端は数値型・C構造体・void。
+    CData(CDataLeaf),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -243,6 +246,46 @@ pub(crate) enum Type {
     Char,
     Symbol,
     Text,
+}
+
+/// Cから受け取ったデータポインタの指す先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CDataLeaf {
+    /// 指す先の型。`void` は型を持たないバイト列。
+    pub target: CDataTarget,
+    pub readonly: bool,
+    pub nilable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CDataTarget {
+    Void,
+    Integer(IntegerType),
+    Float(FloatType),
+    CInteger(CIntegerType),
+    Struct(usize),
+}
+
+impl CDataTarget {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Void => Type::Void,
+            Self::Integer(ty) => Type::Integer(ty),
+            Self::Float(ty) => Type::Float(ty),
+            Self::CInteger(ty) => Type::CInteger(ty),
+            Self::Struct(id) => Type::Struct(id),
+        }
+    }
+    pub fn from_type(ty: Type) -> Option<Self> {
+        Some(match ty {
+            Type::Void => Self::Void,
+            Type::Integer(ty) => Self::Integer(ty),
+            Type::Float(ty) => Self::Float(ty),
+            Type::CInteger(ty) => Self::CInteger(ty),
+            Type::Struct(id) => Self::Struct(id),
+            _ => return None,
+        })
+    }
 }
 
 /// ポインタの末端の値型。各段のnil許容性はPointerShapeで別に持つ。
@@ -270,6 +313,7 @@ pub(crate) enum PointerLeaf {
     StaticFunction(usize),
     Function(usize),
     Interrupt(usize, bool),
+    CData(CDataLeaf),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -339,6 +383,7 @@ impl Type {
             Self::Function(v) => PointerLeaf::Function(v),
             Self::InterruptShape(v, n) => PointerLeaf::InterruptShape(v, n),
             Self::Interrupt(v, n) => PointerLeaf::Interrupt(v, n),
+            Self::CData(v) => PointerLeaf::CData(v),
             Self::Enum(v) => PointerLeaf::Enum(v),
             Self::Range(v) => PointerLeaf::Range(v),
             Self::Void => PointerLeaf::Void,
@@ -460,6 +505,7 @@ impl Type {
             PointerLeaf::Function(v) => Self::Function(v),
             PointerLeaf::InterruptShape(v, n) => Self::InterruptShape(v, n),
             PointerLeaf::Interrupt(v, n) => Self::Interrupt(v, n),
+            PointerLeaf::CData(v) => Self::CData(v),
             PointerLeaf::Enum(v) => Self::Enum(v),
             PointerLeaf::Range(v) => Self::Range(v),
             PointerLeaf::Void => Self::Void,
@@ -618,6 +664,7 @@ impl Type {
             Self::Struct(_) => "struct",
             Self::StaticFunction(_) | Self::Function(_) => "function",
             Self::InterruptShape(..) | Self::Interrupt(..) => "interrupt fn",
+            Self::CData(_) => "C pointer",
         }
     }
     pub fn c_name(self) -> String {
@@ -648,6 +695,17 @@ impl Type {
             Self::StaticFunction(id) => format!("suz_fntype_{id}"),
             Self::Function(id) => format!("suz_callback_{id}"),
             Self::Interrupt(id, _) => format!("suz_fntype_{id}"),
+            Self::CData(leaf) => {
+                let target = match leaf.target {
+                    CDataTarget::Void => "void".to_owned(),
+                    target => target.ty().c_name(),
+                };
+                // 宣言の先頭の const がポインタ自体に掛かるよう、typeof で1つの型にする。
+                format!(
+                    "typeof({}{target} *)",
+                    if leaf.readonly { "const " } else { "" }
+                )
+            }
             Self::InterruptShape(..) => {
                 unreachable!("interrupt fn types are resolved before code generation")
             }

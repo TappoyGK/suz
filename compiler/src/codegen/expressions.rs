@@ -359,6 +359,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             format!("({setup}, {condition} ? {converted} : ({fallback}))")
         }
         Value::CastReturn { .. } => unreachable!("cast returns must be lowered to statements"),
+        Value::CArray { .. } => unreachable!("c_array appears only as a cast operand"),
         Value::CheckedCast {
             ref constant_struct,
             location,

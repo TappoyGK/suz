@@ -356,6 +356,11 @@ impl Analysis {
                 }
                 Shape::new()
             }
+            Value::CArray { pointer, length } => {
+                self.expr(pointer, region, arena);
+                self.expr(length, region, arena);
+                Shape::new()
+            }
             Value::Cast(v)
             | Value::NonNil(v)
             | Value::CByteLen { operand: v, .. }

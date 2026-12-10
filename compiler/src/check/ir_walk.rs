@@ -171,7 +171,12 @@ pub(super) fn walk_expression(expr: &CheckedExpression, v: &mut dyn Visit) {
         | Value::WrapNegate(inner)
         | Value::SaturatingNegate(inner)
         | Value::Negate(inner) => walk_expression(inner, v),
-        Value::Logical { left, right, .. } | Value::Binary { left, right, .. } => {
+        Value::Logical { left, right, .. }
+        | Value::Binary { left, right, .. }
+        | Value::CArray {
+            pointer: left,
+            length: right,
+        } => {
             walk_expression(left, v);
             walk_expression(right, v);
         }

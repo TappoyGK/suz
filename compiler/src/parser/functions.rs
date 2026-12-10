@@ -245,9 +245,53 @@ impl Parser<'_, '_> {
     }
 
     pub(super) fn function_parameter_type(&mut self) -> Result<Type, Diagnostic> {
+        if self.c_data_allowed && self.token().kind == Kind::Symbol("*") {
+            return self.c_data_type();
+        }
         let ty = self.type_atom()?;
         self.reject_error_spec()?;
         Ok(ty)
+    }
+
+    /// Cから受け取るデータポインタの型。指す先はC ABIの数値型・extern構造体・voidに限る。
+    fn c_data_type(&mut self) -> Result<Type, Diagnostic> {
+        let location = self.location();
+        self.cursor += 1;
+        let readonly = self.token().kind == Kind::Ident("const");
+        if readonly {
+            self.cursor += 1;
+        }
+        let target = if self.token().kind == Kind::TypeName("void") {
+            self.cursor += 1;
+            Type::Void
+        } else {
+            self.type_atom()?
+        };
+        let nilable = self.token().kind == Kind::Symbol("?");
+        if nilable {
+            self.cursor += 1;
+        }
+        let target = match target {
+            Type::Struct(id) if self.structs[id].external.is_none() => None,
+            Type::Integer(crate::ast::IntegerType::Len) => None,
+            Type::Unresolved => return Ok(Type::Unresolved),
+            ty => crate::ast::CDataTarget::from_type(ty),
+        };
+        let Some(target) = target else {
+            self.failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pointer",
+                    "C pointer targets must be a C numeric type, an extern struct or void"
+                ),
+            ));
+            return Ok(Type::Unresolved);
+        };
+        Ok(Type::CData(crate::ast::CDataLeaf {
+            target,
+            readonly,
+            nilable,
+        }))
     }
 
     fn reject_error_spec(&self) -> Result<(), Diagnostic> {

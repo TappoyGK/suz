@@ -1,6 +1,7 @@
 //! Cへ渡す `interrupt fn` の関数ポインタ。nil許容の受け渡し、Cからの呼び出しと、
-//! 呼び出し元の浮動小数点環境の保存・復元。
-//! 主な対象規則: `[interrupt.pass]`、`[runtime.interrupt]`、`[runtime.ffi-types]`。
+//! 呼び出し元の浮動小数点環境の保存・復元。Cから受け取ったデータポインタの参照・配列への変換。
+//! 主な対象規則: `[interrupt.pass]`、`[interrupt.convert]`、`[runtime.interrupt]`、
+//! `[runtime.interrupt-convert]`、`[runtime.ffi-types]`。
 use crate::test_util::TemporaryDirectory;
 use std::{fs, process::Command};
 
@@ -59,6 +60,73 @@ fn main() -> u8 {
         register_divider(fn divide)
         if divide_upward() != 3 { return 3 }
     }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    for optimization in ["-O0", "-O2"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+            .current_dir(&directory.0)
+            .args(["run", optimization, "main.suz", "--include-dir", "."])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{optimization}: {output:?}");
+    }
+}
+
+/// Cが渡した状態と出力バッファを変換して書き込む。NULL・整列していない先・負の長さは失敗として
+/// `or return` へ進み、何も書かない（[interrupt.convert]）。
+#[test]
+fn c_data_pointers_convert_to_references_and_arrays() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("audio.h"),
+        r#"#include <stdint.h>
+#include <stddef.h>
+struct state { int32_t count; };
+static void (*callback)(void *, uint8_t *, int);
+static inline void register_fill(void (*h)(void *, uint8_t *, int)) { callback = h; }
+/* 状態と出力バッファを渡して呼び、書き込まれた値の合計を返す。 */
+static inline int32_t run_fill(int32_t times) {
+    static struct state s;
+    static _Alignas(float) uint8_t buffer[16];
+    for (int32_t i = 0; i < times; ++i) callback(&s, buffer, 4);
+    callback(NULL, buffer, 4);       /* 状態がNULLなら何もしない */
+    callback(&s, NULL, 4);           /* 出力がNULLなら何もしない */
+    callback(&s, buffer + 1, 4);     /* 整列していなければ何もしない */
+    callback(&s, buffer, -1);        /* 負の長さなら何もしない */
+    float *values = (float *)buffer;
+    return s.count * 100 + (int32_t)(values[0] + values[1] + values[2] + values[3]);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"fnshape Fill(*void?, *u8?, _int) -> void
+extern "audio.h" {
+    struct state as State { count: i32 }
+    fn register_fill(handler: interrupt fn Fill) -> void
+    fn run_fill(times: i32) -> i32
+}
+interrupt fn fill(userdata: *void?, stream: *u8?, length: _int) -> void {
+    trusted {
+        fix state = userdata as mut State or return
+        fix out = c_array(stream, length) as #[f32] or return
+        state#count = state.count + 1
+        for i, x in out {
+            out#[i] = (i as f32) + 1.0
+        }
+    }
+}
+fn main() -> u8 {
+    var total = 0
+    trusted {
+        register_fill(fn fill)
+        total = run_fill(3)
+    }
+    if total != 310 { return 1 }
     return 0
 }
 "#,

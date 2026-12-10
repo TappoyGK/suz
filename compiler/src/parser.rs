@@ -111,6 +111,9 @@ struct Parser<'a, 's> {
     typeof_allowed: bool,
     /// 次に読む型に `interrupt fn Shape` を書けるか。extern関数の仮引数だけで立てる（[interrupt.pass]）。
     interrupt_type_allowed: bool,
+    /// 仮引数の型に、Cから受け取るデータポインタ `*T`・`*const T`・`*void`（`?` 付きを含む）を書けるか。
+    /// `interrupt fn` の宣言と `fnshape` の仮引数を読む間だけ立てる（[interrupt.pointer]）。
+    c_data_allowed: bool,
     /// `match type` のパターンを読んでいる間は真。スコープにない型引数名を新しい束縛として登録する。
     type_pattern: bool,
     allows: Vec<crate::warnings::AllowScope>,
@@ -137,6 +140,16 @@ impl<'a, 's> Parser<'a, 's> {
     fn check_name(&self, shape: names::Shape, name: &str, location: Location) {
         if let Err(error) = names::check(shape, name, location) {
             self.failures.record(error);
+        }
+        // `c_array(p, n)` は変換の被演算子に書く組み込みの形なので、宣言の名前にできない。
+        if name == "c_array" {
+            self.failures.record(location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.convert",
+                    "c_array is reserved for converting C arrays"
+                ),
+            ));
         }
     }
 
@@ -322,6 +335,7 @@ fn parse_program(
         generic_functions: std::rc::Rc::new(generics::function_names(tokens)),
         typeof_allowed: false,
         interrupt_type_allowed: false,
+        c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
         enums: &enums,
@@ -444,7 +458,10 @@ fn parse_program(
                         crate::diagnostic!("interrupt.decl", "interrupt must be followed by fn"),
                     ));
                 }
-                let mut function = p.function()?;
+                p.c_data_allowed = true;
+                let function = p.function();
+                p.c_data_allowed = false;
+                let mut function = function?;
                 function.interrupt = Some(interrupt);
                 functions.push(function);
             }

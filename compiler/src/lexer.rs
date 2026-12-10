@@ -761,7 +761,8 @@ pub(crate) fn format_char_literal(ch: char) -> String {
 
 /// 外部関数のSuz側の名前には、言語の予約語と組み込み型名を使わせない。
 pub(crate) fn reserved(name: &str) -> bool {
-    KEYWORDS.contains(&name) || TYPES.contains(&name)
+    // `c_array(p, n)` は変換の被演算子に書く組み込みの形なので、宣言の名前にできない。
+    KEYWORDS.contains(&name) || TYPES.contains(&name) || name == "c_array"
 }
 
 #[cfg(test)]

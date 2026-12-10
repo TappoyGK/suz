@@ -40,6 +40,9 @@ pub(super) fn cast_parts(
     location: crate::ast::Location,
     context: &mut ExpressionContext,
 ) -> (String, String, String) {
+    if matches!(operand.ty, crate::ast::Type::CData(_)) {
+        return c_data_parts(operand, target, context);
+    }
     if matches!(operand.ty, crate::ast::Type::CInteger(_))
         || matches!(target, crate::ast::Type::CInteger(_))
     {
@@ -284,4 +287,50 @@ pub(super) fn cast_parts(
         _ => unreachable!(),
     };
     (format!("{local} = {source}"), condition, converted)
+}
+
+/// Cのデータポインタを参照・配列にする変換（[runtime.interrupt-convert]）。NULL・負の長さ・
+/// 配列の長さの上限とバイト数のあふれ・要素型の整列を検査してから、ポインタをそのまま使う。
+fn c_data_parts(
+    operand: &CheckedExpression,
+    target: crate::ast::Type,
+    context: &mut ExpressionContext,
+) -> (String, String, String) {
+    use crate::check::ir::Value;
+    let (pointer, length) = match &operand.value {
+        Value::CArray { pointer, length } => (pointer.as_ref(), Some(length.as_ref())),
+        _ => (operand, None),
+    };
+    let id = context.temporaries.len();
+    context.temporaries.push(pointer.ty);
+    let p = format!("suz_cmp_{id}");
+    let pointer_code = super::expressions::expression(pointer, context);
+    let Some(length) = length else {
+        let element = target.pointee().unwrap().c_name();
+        return (
+            format!("{p} = {pointer_code}"),
+            format!("{p} != NULL && (uintptr_t){p} % _Alignof({element}) == 0"),
+            format!("({})({p})", target.c_name()),
+        );
+    };
+    let n_id = context.temporaries.len();
+    context.temporaries.push(length.ty);
+    let n = format!("suz_cmp_{n_id}");
+    let length_code = super::expressions::expression(length, context);
+    let crate::ast::Type::ArrayRef { id: array, .. } = target else {
+        unreachable!("c_array converts to an array reference")
+    };
+    let element = context.arrays.get(array).element.c_name();
+    // 長さは len_t（[len.type]）の範囲に収め、要素の総バイト数が size_t であふれないことを確かめる。
+    let condition = format!(
+        "{p} != NULL && (uintptr_t){p} % _Alignof({element}) == 0 && {n} >= 0 && (uint64_t){n} <= (uint64_t)INT32_MAX && (uint64_t){n} <= (uint64_t)(SIZE_MAX / sizeof({element}))"
+    );
+    (
+        format!("{p} = {pointer_code}, {n} = {length_code}"),
+        condition,
+        format!(
+            "(({}){{ (void *){p}, {{ (int32_t){n} }} }})",
+            target.c_name()
+        ),
+    )
 }

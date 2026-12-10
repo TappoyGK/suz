@@ -150,7 +150,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
 | `parallel.decl`・`parallel.place`・`parallel.escape` | `parallel` の本体の `spawn` 以外の文、`spawn` のない `parallel`、`parallel` の外の `spawn`、値ブロック・`ifexpr`・`matchexpr` の中の `parallel` は構文。後始末の本体の中の `parallel` と、`spawn` から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
-| `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。 |
+| `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass`・`interrupt.pointer`・`interrupt.convert` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。データポインタの型の `T` の制約と、`c_array` を名前に使う違反は構文。変換の違反は本体 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
 | `type.void` | 型注釈の格納・仮引数・戻り値の制約は宣言。初期値等の型を求めてから分かる違反は本体。 |
@@ -3045,9 +3045,19 @@ fn main() -> u8 {
 
 `fn` 型の値の呼び出し（間接呼び出し）の候補は、呼び出す値と同じ関数型を持つ、プログラムの中で値として取り出したすべての関数（`fn 名前`）と、作ったすべてのクロージャとする。クロージャの本体は、作った場所ではなく、候補として呼び出しうる場所から到達したものとして検査する。主位置は `interrupt fn` の `interrupt` とし、関連診断に違反の操作と、入口からその操作までの呼び出しの位置を順に示す。この検査は許可する操作の検査であり、反復の回数・入力の大きさ・OSのスケジューリングを含む完了時間を証明するものではない。
 
-**[interrupt.pass]** `extern` 関数の仮引数の型に `interrupt fn 名前`（`名前` は型引数のない `fnshape`）を書くと、その仮引数はCの関数ポインタになる。`interrupt fn 名前?` と書くと `nil` も渡せ、`nil` はCのヌルポインタになる。`fnshape` の仮引数と戻り値には [ffi.type] の引数・戻り値に使える型のうちポインタ以外の型だけを使え、エラーの指定は書けない。その仮引数へ渡せる値は、`fn 名前` で取り出した `interrupt fn` のうち、仮引数と戻り値の型が `fnshape` と一致するもの、または nil 許容の場合の `nil` だけである。通常の関数・クロージャ・関数型の束縛は渡せない。`interrupt fn` 型は `extern` 関数の仮引数にだけ書け、戻り値・Suzの関数の仮引数・局所変数・構造体のフィールドには書けない。違反はコンパイルエラーとし、主位置は、書けない位置に書いた型では `interrupt`、`interrupt` の後に `fn` がない型ではその位置の字句、`fnshape` の制約の違反では仮引数の名前、値の違反では渡した式とする。
+**[interrupt.pass]** `extern` 関数の仮引数の型に `interrupt fn 名前`（`名前` は型引数のない `fnshape`）を書くと、その仮引数はCの関数ポインタになる。`interrupt fn 名前?` と書くと `nil` も渡せ、`nil` はCのヌルポインタになる。`fnshape` の仮引数には [ffi.type] の引数に使える型のうちポインタ以外の型と [interrupt.pointer] のデータポインタ、戻り値には [ffi.type] の戻り値に使える型のうちポインタ以外の型だけを使え、エラーの指定は書けない。その仮引数へ渡せる値は、`fn 名前` で取り出した `interrupt fn` のうち、仮引数と戻り値の型が `fnshape` と一致するもの、または nil 許容の場合の `nil` だけである。通常の関数・クロージャ・関数型の束縛は渡せない。`interrupt fn` 型は `extern` 関数の仮引数にだけ書け、戻り値・Suzの関数の仮引数・局所変数・構造体のフィールドには書けない。違反はコンパイルエラーとし、主位置は、書けない位置に書いた型では `interrupt`、`interrupt` の後に `fn` がない型ではその位置の字句、`fnshape` の制約の違反では仮引数の名前、値の違反では渡した式とする。
 
 Cから関数ポインタを通して呼ばれると、呼び出し元の浮動小数点環境（丸めの方向・例外フラグ・トラップ）を保存し、最近接・偶数丸めで例外をトラップしない既定の環境（[runtime.float-environment](runtime.md)）に設定してから本体を実行し、戻る前に保存した環境へ戻す。Suzから `interrupt fn` を名前で呼ぶ場合は、この保存と復元を行わない。関数ポインタをCがいつまで保持してもよく、プログラムの終了まで有効である。
+
+**[interrupt.pointer]** `interrupt fn` の仮引数と `fnshape` の仮引数には、Cから受け取るデータポインタの型 `*T`・`*const T`・`*void`・`*const void` と、NULLを許すそれぞれの `?` 付きの形を書ける。`T` は [ffi.arena-pointer] の型（固定幅整数型・`f32`・`f64`・C固有整数型・externで宣言したC構造体）に限る。この型の値は由来と寿命を追跡しないSuzの外の値であり、束縛・コピー・[interrupt.convert] の変換にだけ使える。読み書き・演算・比較・Suzの参照への暗黙の変換はできない。ほかの位置にこの型を書くことは [ffi.pointer-type] のコンパイルエラーであり、`T` の制約の違反は、主位置を `*` とするコンパイルエラーである。
+
+**[interrupt.convert]** [ffi.trusted] の内側で、データポインタ `p` を `p as mut T or ...`・`p as ref T or ...` で1つの実体の参照に、`c_array(p, n) as #[T] or ...`・`c_array(p, n) as .[T] or ...` で長さ `n` の1次元の配列に変換できる。`T` は [interrupt.pointer] の型である。`p` が `*T`・`*const T` のときは同じ `T` だけを使え、`*u8`・`*const u8`・`*void`・`*const void` のときは任意の `T` を使える。`*const` のポインタからは `ref T`・`.[T]` だけを作れる。`n` は整数型またはC固有整数型の式とする。`p`、`n` の順に1回ずつ評価し、次のどれかに当たると失敗として `or` の処理へ進む。
+
+- `p` がNULLである。
+- `p` が `T` のアラインメントに合わない。
+- 配列で、`n` が負である、`len_t` の上限を超える、または `n` 個の `T` のバイト数がCの `size_t` で表せない。
+
+`or` には値（[expr.as] と同じく変換先の型の値）と `return` を書ける。`trusted` の外での変換は [ffi.trusted] のコンパイルエラーとする。`as%`・`as|`、`or` のない変換、上の型の制約に合わない変換、`c_array(p, n)` を変換の被演算子以外に書くこと、`c_array` を宣言の名前にすることは、コンパイルエラーとする。主位置は、`c_array` を被演算子以外に書いた場合と名前に使った場合はその `c_array`、`c_array` の実引数の型の違反はその実引数、ほかの違反では `as` とする。変換した参照と配列は、`p` が指す領域を複製せずにそのまま使う。その領域が変換先の型として読み書きでき、利用している間に有効であることは利用者が保証する（[runtime.ffi-contract]）。`T` は参照を含まない型なので、変換した参照と配列を通して、Suzの実体への参照がCの領域へ保存されることはない。
 
 **[interrupt.safe]** `extern` ブロックの関数宣言の直前の行に `@interrupt_safe` を書くと、その外部関数は、通常の経路で確保・出力・待機をせず、内部の処理量に上限があるという外部実装の契約を持つ。この契約は利用者が保証し、コンパイラは検証しない。外部関数を通してSuzの関数へ再入しうる場合、再入先を含む外部の呼び出し全体がこの契約を満たすことも利用者が保証する。`@interrupt_safe` は `extern` の関数宣言にだけ書け、ほかの名前を `@` の後に書くこと、同じ行に宣言を続けること、関数宣言以外の前に書くことはコンパイルエラーとする。`trusted`（[ffi.trusted]）の要求は変わらない。
 
@@ -3070,6 +3080,15 @@ Cから関数ポインタを通して呼ばれると、呼び出し元の浮動�
 | 内部の計算量 | O(1)。本体の実行に、浮動小数点環境の保存・設定・復元を加える |
 | 外部処理 | Cの標準ライブラリの浮動小数点環境の取得と設定を、1回の呼び出しにつき3回行う。その処理量はCの実装による |
 | 利用者の制御 | Cから呼ぶ回数で指定できる |
+
+**[interrupt.convert] の変換の処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1回の `p as mut T`・`p as ref T`・`c_array(p, n) as #[T]`・`c_array(p, n) as .[T]` |
+| 内部の計算量 | O(1)。要素を読まず、複製しない |
+| 外部処理 | なし |
+| 利用者の制御 | 変換を書く回数で指定できる |
 
 ## 11. メソッドと演算子メソッド
 
@@ -3863,9 +3882,10 @@ OperatorMethod  ::= "+" | "-" | "*" | "/" | "%" | "%%" | "+%" | "-%" | "*%" | "+
                   | "<" | "<=" | ">" | ">=" | "~" | "not" | "len"
 MethodReceiver   ::= IDENT TypeParameters? ( "." | "#" )
 FnShapeDeclaration ::= "fnshape" IDENT TypeParameters? "(" FnShapeParameters? ")" "->" ReturnType
-FnShapeParameters ::= Type ( "," Type )* ","?
+FnShapeParameters ::= ( Type | CDataType ) ( "," ( Type | CDataType ) )* ","?
 Parameters       ::= Parameter ( "," Parameter )* ","?
-Parameter        ::= IDENT ":" Type
+Parameter        ::= IDENT ":" ( Type | CDataType )
+CDataType        ::= "*" "const"? ( "void" | Type ) "?"?
 
 StructDeclaration ::= "struct" IDENT TypeParameters? "{" NL* Fields "}"
 Fields           ::= Field ( "," NL* Field )* ","? NL*
@@ -3996,7 +4016,8 @@ BitAnd           ::= Shift ( "&" Shift )*
 Shift            ::= Sum ( ( "<<" | ">>" | ">>>" | "<<%" | ">>%" | ">>>%" | "<<|" ) Sum )*
 Sum              ::= Product ( ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) Product )*
 Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
-Cast             ::= Unary ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
+Cast             ::= ( Unary | CArray ) ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
+CArray           ::= "c_array" "(" Expression "," Expression ")"
 CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
 Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | "disjoint" "(" Expression "," Expression ")" | Postfix
 Postfix          ::= Primary ( "." IDENT ( TypeArguments "(" Arguments? ")" )? | "#" IDENT TypeArguments? "(" Arguments? ")" | "." "[" Index "]" IndexHandler?

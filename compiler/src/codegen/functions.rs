@@ -46,7 +46,8 @@ fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
         | Type::CPointer
         | Type::Symbol
         | Type::StaticFunction(_)
-        | Type::Interrupt(..) => (8, 8),
+        | Type::Interrupt(..)
+        | Type::CData(_) => (8, 8),
         Type::Function(_) => (16, 8),
         Type::Text => (32, 8),
         Type::ArrayRef { id, .. } => {

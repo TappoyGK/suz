@@ -145,6 +145,7 @@ impl Schema {
             | Type::Function(_)
             | Type::Interrupt(..)
             | Type::InterruptShape(..)
+            | Type::CData(_)
             | Type::Application(_)
             | Type::StaticShape(_)
             | Type::Shape(_)

@@ -43,6 +43,7 @@ fn parser<'a, 's>(
         generic_functions: Default::default(),
         typeof_allowed: false,
         interrupt_type_allowed: false,
+        c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
         tokens,
@@ -202,10 +203,13 @@ pub(super) fn resolve(
             };
             p.pending_needs = ranges.remove(&d.start).unwrap_or_default();
             let needs = p.declaration_needs()?;
+            p.c_data_allowed = true;
             let parameters = p.list(
                 super::diagnostic_help::Start::Type,
                 Parser::function_parameter_type,
-            )?;
+            );
+            p.c_data_allowed = false;
+            let parameters = parameters?;
             p.expect(FixedToken::Symbol("->"))?;
             let result = p.parse_type()?;
             let errors = p.error_spec()?;

@@ -99,7 +99,10 @@ fn interrupt_parameter(
     let shape = structs.shapes.types.borrow()[id].clone();
     let scalar = |ty: Type| crate::parser::ffi::numeric_type(ty) || ty == Type::Bool;
     if !shape.errors.is_empty()
-        || !shape.parameters.iter().all(|&ty| scalar(ty))
+        || !shape
+            .parameters
+            .iter()
+            .all(|&ty| scalar(ty) || matches!(ty, Type::CData(_)))
         || !(shape.result == Type::Void || scalar(shape.result))
     {
         return Err(location.error(

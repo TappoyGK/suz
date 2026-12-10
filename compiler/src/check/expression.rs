@@ -685,7 +685,10 @@ fn checked_form(
         },
         ExpressionKind::Call {
             name, arguments, ..
-        } => super::functions::call(expr, name, arguments, inference_hint, bindings, None)?,
+        } => {
+            super::c_data::reject_call(expr)?;
+            super::functions::call(expr, name, arguments, inference_hint, bindings, None)?
+        }
         ExpressionKind::Block { statements, value } => {
             blocks::check(statements, value, inference_hint, bindings)?
         }

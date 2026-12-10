@@ -743,6 +743,12 @@ pub(crate) enum Value {
         location: Location,
         handler: Option<CheckedHandler>,
     },
+    /// `c_array(p, n)`。`as #[T]`・`as .[T]` の被演算子にだけ現れる（[interrupt.convert]）。
+    /// 型は `p` のCデータポインタの型。
+    CArray {
+        pointer: Box<CheckedExpression>,
+        length: Box<CheckedExpression>,
+    },
     CastReturn {
         return_location: Location,
         location: Location,
@@ -840,7 +846,7 @@ macro_rules! constant_children_visitor {
                     visit(operand);
                     visit(fallback);
                 }
-                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } => {
+                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } | Self::CArray { pointer: left, length: right } => {
                     visit(left);
                     visit(right);
                 }
