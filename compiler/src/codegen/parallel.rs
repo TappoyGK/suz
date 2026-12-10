@@ -14,7 +14,7 @@ use std::fmt::Write;
 
 pub(super) fn emit(
     c: &mut String,
-    _location: Location,
+    location: Location,
     spawns: &[CheckedSpawn],
     depth: usize,
     context: &mut ExpressionContext,
@@ -65,8 +65,11 @@ pub(super) fn emit(
     .unwrap();
     writeln!(
         c,
-        "{indent}    const uint64_t suz_parallel_error_{group} = suz_parallel(suz_parallel_tasks_{group}, {});",
-        spawns.len()
+        "{indent}    const uint64_t suz_parallel_error_{group} = suz_parallel(suz_parallel_tasks_{group}, {}, {}, {}, {});",
+        spawns.len(),
+        super::expressions::c_string(&context.source_name),
+        location.line,
+        location.column
     )
     .unwrap();
     if context.fallible {
@@ -294,7 +297,7 @@ fn function(
 /// ランタイムへ渡す。反復数が0なら何もしない。
 pub(super) fn emit_for(
     c: &mut String,
-    _location: Location,
+    location: Location,
     body: &CheckedFor,
     captures: &[SpawnCapture],
     depth: usize,
@@ -336,7 +339,10 @@ pub(super) fn emit_for(
     let values = values.join(", ");
     writeln!(
         c,
-        "{indent}{{\n{indent}    const {ty} suz_iter_{loop_id} = {value};\n{indent}    const size_t suz_pfor_count_{id} = {count};\n{indent}    if (suz_pfor_count_{id} > 0) {{\n{indent}        suz_spawn_env_{id} suz_spawn_values_{id} = {{ {values} }};\n{indent}        const size_t suz_pfor_chunks_{id} = suz_parallel_chunks(suz_pfor_count_{id});\n{indent}        suz_parallel_range suz_pfor_ranges_{id}[suz_pfor_chunks_{id}];\n{indent}        suz_parallel_task suz_pfor_tasks_{id}[suz_pfor_chunks_{id}];\n{indent}        for (size_t suz_k = 0; suz_k < suz_pfor_chunks_{id}; ++suz_k) {{\n{indent}            suz_pfor_ranges_{id}[suz_k] = (suz_parallel_range){{ .environment = &suz_spawn_values_{id}, .start = suz_pfor_count_{id} * suz_k / suz_pfor_chunks_{id}, .end = suz_pfor_count_{id} * (suz_k + 1) / suz_pfor_chunks_{id} }};\n{indent}            suz_pfor_tasks_{id}[suz_k].run = suz_pfor_chunk_{id};\n{indent}            suz_pfor_tasks_{id}[suz_k].environment = &suz_pfor_ranges_{id}[suz_k];\n{indent}        }}\n{indent}        const uint64_t suz_parallel_error_{id} = suz_parallel(suz_pfor_tasks_{id}, suz_pfor_chunks_{id});"
+        "{indent}{{\n{indent}    const {ty} suz_iter_{loop_id} = {value};\n{indent}    const size_t suz_pfor_count_{id} = {count};\n{indent}    if (suz_pfor_count_{id} > 0) {{\n{indent}        suz_spawn_env_{id} suz_spawn_values_{id} = {{ {values} }};\n{indent}        const size_t suz_pfor_chunks_{id} = suz_parallel_chunks(suz_pfor_count_{id});\n{indent}        suz_parallel_range suz_pfor_ranges_{id}[suz_pfor_chunks_{id}];\n{indent}        suz_parallel_task suz_pfor_tasks_{id}[suz_pfor_chunks_{id}];\n{indent}        for (size_t suz_k = 0; suz_k < suz_pfor_chunks_{id}; ++suz_k) {{\n{indent}            suz_pfor_ranges_{id}[suz_k] = (suz_parallel_range){{ .environment = &suz_spawn_values_{id}, .start = suz_pfor_count_{id} * suz_k / suz_pfor_chunks_{id}, .end = suz_pfor_count_{id} * (suz_k + 1) / suz_pfor_chunks_{id} }};\n{indent}            suz_pfor_tasks_{id}[suz_k].run = suz_pfor_chunk_{id};\n{indent}            suz_pfor_tasks_{id}[suz_k].environment = &suz_pfor_ranges_{id}[suz_k];\n{indent}        }}\n{indent}        const uint64_t suz_parallel_error_{id} = suz_parallel(suz_pfor_tasks_{id}, suz_pfor_chunks_{id}, {source}, {line}, {column});",
+        source = super::expressions::c_string(&context.source_name),
+        line = location.line,
+        column = location.column
     )
     .unwrap();
     if context.fallible {

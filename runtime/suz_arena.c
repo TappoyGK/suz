@@ -11,14 +11,14 @@ _Thread_local suz_arena_chunk **suz_arena_chain;
    parallelを含まないプログラムでは常に空で、拡張の経路で1回の読み取りだけが増える。 */
 static suz_arena_chunk *pool;
 static atomic_bool pooled;
-static atomic_flag lock = ATOMIC_FLAG_INIT;
+static atomic_bool lock;
 
 static void acquire(void) {
-    while (atomic_flag_test_and_set_explicit(&lock, memory_order_acquire)) {}
+    suz_lock_acquire(&lock);
 }
 
 static void release(void) {
-    atomic_flag_clear_explicit(&lock, memory_order_release);
+    suz_lock_release(&lock);
 }
 
 static suz_arena_chunk **head(void) {

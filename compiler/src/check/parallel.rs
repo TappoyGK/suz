@@ -40,6 +40,7 @@ pub(super) fn statement(
         escapes(&spawn.body, "a spawn body")?;
         let mut access = Access {
             outer: &context.bindings.locals,
+            structs: &context.bindings.structs,
             reads: BTreeMap::new(),
             writes: BTreeMap::new(),
             error: None,
@@ -244,6 +245,7 @@ fn conflict(name: &str, location: Location) -> Diagnostic {
 /// 子の本体が読む・書く外の束縛を集める。最初の位置を主位置にする。
 struct Access<'a> {
     outer: &'a BTreeMap<String, Binding>,
+    structs: &'a super::type_parameters::structs::Structs,
     reads: BTreeMap<String, Location>,
     writes: BTreeMap<String, Location>,
     error: Option<Diagnostic>,
@@ -264,6 +266,42 @@ impl Access<'_> {
         if self.outer(name) {
             self.writes.entry(name.to_owned()).or_insert(location);
         }
+    }
+    /// `name.f.g = v` の代入。途中で参照を通るなら、外の束縛が指す実体の書き換えになる。
+    fn assign(&mut self, name: &str, fields: &[String], location: Location) {
+        let Some(binding) = self.outer.get(name) else {
+            return;
+        };
+        let mut ty = binding.ty;
+        for field in fields {
+            if ty.is_reference() {
+                self.entity(
+                    &Expression {
+                        kind: ExpressionKind::Name(name.to_owned()),
+                        location,
+                        height: 0,
+                    },
+                    location,
+                    false,
+                );
+                return;
+            }
+            let Type::Struct(id) = ty else {
+                break;
+            };
+            let Some(next) = self
+                .structs
+                .get(id)
+                .fields
+                .iter()
+                .find(|f| &f.name == field)
+                .map(|f| f.ty)
+            else {
+                break;
+            };
+            ty = next;
+        }
+        self.write(name, location);
     }
     /// 外の束縛が指す実体の書き換え。
     fn entity(&mut self, target: &Expression, location: Location, append: bool) {
@@ -310,7 +348,12 @@ fn root(expr: &Expression) -> Option<&str> {
 impl<'ast> Visitor<'ast> for Access<'_> {
     fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         match statement {
-            Statement::Assign { name, location, .. } => self.write(name, *location),
+            Statement::Assign {
+                name,
+                fields,
+                location,
+                ..
+            } => self.assign(name, fields, *location),
             Statement::Store {
                 target, location, ..
             } => self.entity(target, *location, false),
@@ -448,6 +491,7 @@ pub(super) fn for_statement(
     }
     let mut access = Access {
         outer: &outer,
+        structs: &context.bindings.structs,
         reads: BTreeMap::new(),
         writes: BTreeMap::new(),
         error: None,

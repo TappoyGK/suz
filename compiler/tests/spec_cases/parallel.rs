@@ -84,6 +84,150 @@ fn child_blocks_are_handed_over_identically_at_every_degree() {
 }
 
 #[test]
+fn prestarted_workers_give_the_same_result() {
+    let directory = TemporaryDirectory::new();
+    fs::write(directory.0.join("main.suz"), STRESS).unwrap();
+    for degree in ["1", "4"] {
+        let run = suz(
+            &directory.0,
+            &[
+                "run",
+                "--parallel",
+                degree,
+                "--parallel-prestart",
+                "--arena-initial",
+                "4K",
+                "--arena-grow",
+                "4K",
+                "main.suz",
+            ],
+        );
+        assert!(run.status.success(), "{degree}: {run:?}");
+        let stderr = String::from_utf8(run.stderr).unwrap();
+        assert!(
+            stderr.ends_with("info main.suz:31: 453390\n"),
+            "{degree}: {stderr}"
+        );
+    }
+}
+
+/// 子の `log` は、レコードを混ぜずに出力する（[parallel.order]）。
+#[test]
+fn concurrent_logs_do_not_interleave_records() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"fn talk(tag: i32) -> void {
+    for i in 0..<300 { log info "record-${tag}-${i}-abcdefghijklmnopqrstuvwxyz" }
+}
+fn main() -> u8 {
+    parallel {
+        spawn { talk(1) }
+        spawn { talk(2) }
+        spawn { talk(3) }
+        spawn { talk(4) }
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let run = suz(&directory.0, &["run", "--parallel", "4", "main.suz"]);
+    assert!(run.status.success(), "{run:?}");
+    let stderr = String::from_utf8(run.stderr).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for line in stderr.lines() {
+        let record = line
+            .strip_prefix("info main.suz:2: record-")
+            .and_then(|rest| rest.strip_suffix("-abcdefghijklmnopqrstuvwxyz"))
+            .unwrap_or_else(|| panic!("mixed record: {line:?}"));
+        assert!(seen.insert(record.to_owned()), "{record}");
+    }
+    assert_eq!(seen.len(), 1200);
+}
+
+/// `--arena-limit` は、親と子のブロックを合わせた容量に適用する（[tool.parallel-arena]）。
+/// 子の確保は子専用のブロックから始まるため、`--arena-grow 0` では子が確保できない。
+#[test]
+fn arena_limit_counts_child_blocks_and_children_need_their_own_block() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"fn build(n: i32) -> text {
+    var t: text = textbuf "x"
+    for i in 0..<n { t <- "0123456789" }
+    return t
+}
+fn main() -> u8 {
+    var a: text = ""
+    var b: text = ""
+    var c: text = ""
+    var d: text = ""
+    parallel {
+        spawn { a = build(30000) }
+        spawn { b = build(30000) }
+        spawn { c = build(30000) }
+        spawn { d = build(30000) }
+    }
+    log info "${len a + len b + len c + len d}"
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    for degree in ["1", "4"] {
+        let unlimited = suz(
+            &directory.0,
+            &[
+                "run",
+                "--parallel",
+                degree,
+                "--arena-grow",
+                "64K",
+                "main.suz",
+            ],
+        );
+        assert!(unlimited.status.success(), "{degree}: {unlimited:?}");
+        let limited = suz(
+            &directory.0,
+            &[
+                "run",
+                "--parallel",
+                degree,
+                "--arena-initial",
+                "64K",
+                "--arena-grow",
+                "64K",
+                "--arena-limit",
+                "1M",
+                "main.suz",
+            ],
+        );
+        assert_eq!(limited.status.code(), Some(101), "{degree}: {limited:?}");
+        let stderr = String::from_utf8(limited.stderr).unwrap();
+        assert!(
+            stderr.contains("[rt.arena-allocation]"),
+            "{degree}: {stderr}"
+        );
+    }
+    fs::write(
+        directory.0.join("small.suz"),
+        "fn main() -> u8 {\n    var t: text = \"\"\n    parallel {\n        spawn { t = textbuf \"ab\" }\n    }\n    log info \"${t}\"\n    return 0\n}\n",
+    )
+    .unwrap();
+    let small = suz(
+        &directory.0,
+        &["run", "--parallel", "1", "--arena-grow", "0", "small.suz"],
+    );
+    assert_eq!(small.status.code(), Some(101), "{small:?}");
+    assert!(
+        String::from_utf8(small.stderr)
+            .unwrap()
+            .contains("small.suz:4:21: arena capacity exceeded")
+    );
+}
+
+#[test]
 fn parallel_settings_are_embedded_only_in_programs_with_parallel() {
     let directory = TemporaryDirectory::new();
     fs::write(directory.0.join("main.suz"), STRESS).unwrap();
@@ -107,7 +251,7 @@ fn parallel_settings_are_embedded_only_in_programs_with_parallel() {
     assert!(emitted.status.success(), "{emitted:?}");
     let c = fs::read_to_string(directory.0.join("out/program.c")).unwrap();
     assert!(c.contains("#define SUZ_PARALLEL 1\n"));
-    assert!(c.contains("suz_parallel_init(UINT64_C(3), true);"));
+    assert!(c.contains("suz_parallel_init(UINT64_C(3), true, \"main.suz\", "));
     assert!(directory.0.join("out/runtime/suz_parallel.c").is_file());
     let plain = suz(
         &directory.0,

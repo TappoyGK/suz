@@ -521,3 +521,189 @@ fn main() -> u8 {
     return 1
 }
 ```
+
+### parallel-028 外のmutの参照先のフィールドへ子が書く
+- 主根拠：`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 5:17
+
+`p` は `fix` だが、`p#value` は `p` が指す実体の書き換えである。
+
+```suz
+struct Node { value: i32 }
+fn main() -> u8 {
+    fix p: mut Node = new Node { value: 0 }
+    parallel {
+        spawn { p#value = 7 }
+    }
+    return p.value as u8 or 0
+}
+```
+
+### parallel-029 構造体のフィールドの参照を通して子が書く
+- 主根拠：`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 6:17
+
+`o` は値の構造体だが、左辺は `inner` の参照を通って届く場所である。
+
+```suz
+struct Inner { value: i32 }
+struct Outer { inner: mut Inner }
+fn main() -> u8 {
+    fix o = Outer { inner: new Inner { value: 0 } }
+    parallel {
+        spawn { o.inner#value = 7 }
+    }
+    return o.inner.value as u8 or 0
+}
+```
+
+### parallel-030 staticでないfnの値を子と共有する
+- 主根拠：`[parallel.share]`
+- 結果：コンパイルエラー `[parallel.share]` 5:21
+
+```suz
+fnshape Calc(i32) -> i32
+fn twice(f: fn Calc) -> i32 {
+    var r: i32 = 0
+    parallel {
+        spawn { r = f(1) }
+    }
+    return r
+}
+fn main() -> u8 {
+    fix base: i32 = 3
+    return twice(fn [base](n: i32) -> i32 { return n + base }) as u8 or 0
+}
+```
+
+### parallel-031 子の中から外のループへcontinueする
+- 主根拠：`[parallel.escape]`
+- 結果：コンパイルエラー `[parallel.escape]` 6:29
+
+```suz
+fn main() -> u8 {
+    var n: i32 = 0
+    for i in 0..<3 {
+        parallel {
+            spawn {
+                if i == 1 { continue }
+                n = n + 1
+            }
+        }
+    }
+    return n as u8 or 0
+}
+```
+
+### parallel-032 子の中から外のor errorの腕をrecoverで終える
+- 主根拠：`[parallel.escape]`
+- 補助根拠：`[err.recover]`
+- 結果：コンパイルエラー `[parallel.escape]` 10:25
+
+```suz
+error Job { Broken }
+fn check(n: i32) -> i32 or Job {
+    if n > 5 { fail Job.Broken }
+    return n
+}
+fn main() -> u8 {
+    fix v = check(7) or error {
+        Job.Broken => {
+            parallel {
+                spawn { recover 1 }
+            }
+            recover 2
+        }
+    }
+    return v as u8 or 0
+}
+```
+
+### parallel-033 ifexprの中にparallelを書く
+- 主根拠：`[parallel.place]`
+- 結果：コンパイルエラー `[parallel.place]` 4:9
+
+```suz
+fn main() -> u8 {
+    var a: i32 = 0
+    fix x: u8 = ifexpr a == 0 {
+        parallel {
+            spawn { a = 1 }
+        }
+        1
+    } else { 2 }
+    return x
+}
+```
+
+### parallel-034 子で作った配列を外のvarへ代入する
+- 主根拠：`[parallel.arena]`
+- 結果：正常終了 3
+
+子の確保は `parallel` を囲む作業領域の寿命を持ち、完了後に親から使える。
+
+```suz
+fn main() -> u8 {
+    var made: .[i32] = new #[0 as i32; 0]
+    parallel {
+        spawn { made = new #[1 as i32, 2 as i32, 3 as i32] }
+    }
+    return len made as u8 or 0
+}
+```
+
+### parallel-035 入れ子の子の失敗を外側の子の失敗として集める
+- 主根拠：`[parallel.fail]`
+- 結果：正常終了 7
+
+内側の `parallel` の失敗は、それを書いた外側の子の失敗になり、さらに外の `parallel` から `fail` する。
+
+```suz
+error Job { Inner }
+fn check(n: i32) -> void or Job {
+    if n > 5 { fail Job.Inner }
+}
+fn run() -> u8 or Job {
+    var a: i32 = 0
+    parallel {
+        spawn {
+            parallel {
+                spawn { a = 1 }
+                spawn { check(9) or fail }
+            }
+        }
+    }
+    return 0
+}
+fn main() -> u8 {
+    return run() or error {
+        Job.Inner => 7
+    }
+}
+```
+
+### parallel-036 spawnのないparallel
+- 主根拠：`[parallel.decl]`
+- 結果：コンパイルエラー `[parallel.decl]` 3:5
+
+```suz
+fn main() -> u8 {
+    parallel {
+    }
+    return 0
+}
+```
+
+### parallel-037 spawnの末尾にallowを書く
+- 主根拠：`[parallel.decl]`
+- 補助根拠：`[allow.contains-block]`
+- 結果：コンパイルエラー `[allow.contains-block]` 3:32
+
+```suz
+fn main() -> u8 {
+    parallel {
+        spawn { log info "x" } allow [arith.wrap: example]
+    }
+    return 0
+}
+```
