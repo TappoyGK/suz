@@ -260,6 +260,7 @@ pub(in crate::check) fn check_program(
     for id in external.chain(std::iter::once(program.empty)) {
         checked.push(CheckedFunction {
             name: String::new(),
+            location: crate::ast::Location { line: 0, column: 0 },
             id,
             lifetime: externs
                 .get(id - external_start)
@@ -281,6 +282,7 @@ pub(in crate::check) fn check_program(
                     analysis.statements(&input.statements, input.region, input.arena);
                     let mut function = CheckedFunction {
                         name: String::new(),
+                        location: crate::ast::Location { line: 0, column: 0 },
                         id: function.id,
                         lifetime: None,
                         mutable_receiver: false,
@@ -297,6 +299,7 @@ pub(in crate::check) fn check_program(
             other => {
                 checked.push(CheckedFunction {
                     name: String::new(),
+                    location: crate::ast::Location { line: 0, column: 0 },
                     id: function.id,
                     lifetime: other,
                     mutable_receiver: false,
@@ -379,6 +382,7 @@ pub(in crate::check) fn check_program(
         };
         checked.push(CheckedFunction {
             name: String::new(),
+            location: crate::ast::Location { line: 0, column: 0 },
             id,
             lifetime: Some(body),
             mutable_receiver: false,
