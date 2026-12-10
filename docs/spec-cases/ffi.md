@@ -1657,3 +1657,25 @@ interrupt fn two(a: *f64?, b: *f64?) -> void {
 }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-148 データポインタをnilと比較できない
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 2:10
+
+```suz
+interrupt fn f(p: *i32?) -> i32 {
+    if p == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-149 c_arrayはc_bytesと同じくフィールドの名前にできない
+- 主根拠：`[src.keywords]`
+- 結果：コンパイルエラー `[struct.field]` 1:13
+
+```suz
+struct Sa { c_array: i32 }
+fn main() -> u8 { return 0 }
+```

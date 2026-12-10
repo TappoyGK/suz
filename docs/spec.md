@@ -150,7 +150,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
 | `parallel.decl`・`parallel.place`・`parallel.escape` | `parallel` の本体の `spawn` 以外の文、`spawn` のない `parallel`、`parallel` の外の `spawn`、値ブロック・`ifexpr`・`matchexpr` の中の `parallel` は構文。後始末の本体の中の `parallel` と、`spawn` から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
-| `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass`・`interrupt.pointer`・`interrupt.convert` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置・`extern` ブロックの外への記述、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約と、型引数を持つ `fnshape` の名前は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。データポインタの型の `T` の制約と、`c_array` を名前に使う違反は構文。変換の違反は本体。 |
+| `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass`・`interrupt.pointer`・`interrupt.convert` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置・`extern` ブロックの外への記述、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約と、型引数を持つ `fnshape` の名前は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。データポインタの型の `T` の制約は構文。データポインタの比較と変換の違反は本体。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
 | `type.void` | 型注釈の格納・仮引数・戻り値の制約は宣言。初期値等の型を求めてから分かる違反は本体。 |
@@ -2648,7 +2648,7 @@ fn main() -> u8 {
 
 代入先を1回評価してから右辺を評価し、右辺がポインタ変数を変更しても確定済みの参照先へ書き込む。複合代入では右辺より先に更新前の値を読む。`#`は書き換えの許可を追加しない。fixのポインタ変数への再代入禁止、参照先への更新、非nilの要求、寿命と借用の制約には [arena.ptr-decl]・[arena.ptr-type]・[arena.store]・[ffi.borrow] を適用する。配列への参照の添字は [array.index]・[array.write] に従う。それ以外のポインタの添字、ポインタの算術・比較・型変換・文字列への埋め込みは認めない。ポインタを含む構造体の比較・文字列変換も認めない。
 
-**[arena.nil]** `nil`は実体を指さない値である。`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`（多次元・添字の型（列挙型・値域制限型）を含む）を「nil許容の参照型」と呼ぶ。`nil`は要求されるnil許容の参照型が分かる位置と、`extern` 関数の `interrupt fn 名前?` の仮引数（[interrupt.pass]）だけに書ける。[arena.ptr-join]で他の分岐から決まる型も、この要求型に含む。`var p: mut? Node = nil`は有効で、`var p: mut Node = nil`は型違反、`var p = nil`は型が決まらないためエラーとする。nilは参照先の領域や寿命を持たない。
+**[arena.nil]** `nil`は実体を指さない値である。`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`（多次元・添字の型（列挙型・値域制限型）を含む）を「nil許容の参照型」と呼ぶ。`nil`は要求されるnil許容の参照型が分かる位置と、`extern` 関数の `interrupt fn 名前?` の仮引数（[interrupt.pass]）と、Cのデータポインタの `?` 付きの型の仮引数（[interrupt.pointer]）だけに書ける。[arena.ptr-join]で他の分岐から決まる型も、この要求型に含む。`var p: mut? Node = nil`は有効で、`var p: mut Node = nil`は型違反、`var p = nil`は型が決まらないためエラーとする。nilは参照先の領域や寿命を持たない。
 
 **[arena.let]** `let 名前 = 式 { 文 ... } else { 文 ... }`は`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`の式を1回評価し、非nilなら取得した参照を非nil型の不変の名前へ束縛する（`mut? T`なら`mut T`、`ref? T`なら`ref T`、`#[T]?`なら`#[T]`、`.[T]?`なら`.[T]`、`soa #[T]?`なら`soa #[T]`、`soa .[T]?`なら`soa .[T]`）。束縛は本体内だけで有効で、else側からは使えない。nilならelse側を実行する。elseは省略できる。非nilの参照の式も受け付け、その場合は常に本体を実行する。束縛したポインタは元の変数やフィールドの変更後も取得時の参照を保持する。書き込み可能な参照であれば参照先の更新は許す。名前には通常の命名規則とシャドーイング禁止を適用する。
 
@@ -3075,7 +3075,7 @@ Cから関数ポインタを通して呼ばれると、呼び出し元の浮動�
 - `p` がNULLである。
 - 配列で、`n` が負である、`len_t` の上限を超える、または `n` 個の `T` のバイト数がCの `size_t` で表せない。
 
-`or` には値（[expr.as] と同じく変換先の型の値）、`return`、`panic` を書ける。`or` の値への代替は、確保・出力・待機をしない（[interrupt.effect] の判定でも数えない）。`trusted` の外での変換は [ffi.trusted] のコンパイルエラーとする。`as%`・`as|`、`or` のない変換、上の型の制約に合わない変換、`c_array(p, n)` を変換の被演算子以外に書くこと、`c_array` を宣言の名前にすることは、コンパイルエラーとする。主位置は、`c_array` を被演算子以外に書いた場合と名前に使った場合はその `c_array`、`c_array` の実引数の型の違反はその実引数、ほかの違反では `as` とする。変換した参照と配列は、`p` が指す領域を複製せずにそのまま使う。その領域が変換先の型として読み書きでき、`T` のアラインメントに合い、利用している間に有効であることは利用者が保証し、検査しない（[runtime.ffi-contract]）。変換した参照と配列は、変換を書いた関数の呼び出しの間だけ有効な借用とする。束縛・同じ関数の中での利用・呼び出しの実引数には使えるが、戻り値にすること、仮引数を通して外の実体へ保存すること、ほかの経路で呼び出しより長く残る位置へ保存することは、[arena.store]・[arena.summary] のコンパイルエラーとする。`T` は参照を含まない型なので、変換した参照と配列を通して、Suzの実体への参照がCの領域へ保存されることはない。
+`or` には値（[expr.as] と同じく変換先の型の値）、`return`、`panic` を書ける。`or` の値への代替は、確保・出力・待機をしない（[interrupt.effect] の判定でも数えない）。`trusted` の外での変換は [ffi.trusted] のコンパイルエラーとする。`as%`・`as|`、`or` のない変換、上の型の制約に合わない変換、`c_array(p, n)` を変換の被演算子以外に書くことは、コンパイルエラーとする。主位置は、`c_array` を被演算子以外に書いた場合はその `c_array`、`c_array` の実引数の型の違反はその実引数、ほかの違反では `as` とする。変換した参照と配列は、`p` が指す領域を複製せずにそのまま使う。その領域が変換先の型として読み書きでき、`T` のアラインメントに合い、利用している間に有効であることは利用者が保証し、検査しない（[runtime.ffi-contract]）。変換した参照と配列は、変換を書いた関数の呼び出しの間だけ有効な借用とする。束縛・同じ関数の中での利用・呼び出しの実引数には使えるが、戻り値にすること、仮引数を通して外の実体へ保存すること、ほかの経路で呼び出しより長く残る位置へ保存することは、[arena.store]・[arena.summary] のコンパイルエラーとする。`T` は参照を含まない型なので、変換した参照と配列を通して、Suzの実体への参照がCの領域へ保存されることはない。
 
 **処理量の上限を定める。**
 
