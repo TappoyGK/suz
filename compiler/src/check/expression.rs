@@ -411,6 +411,17 @@ fn expression_checked(
             crate::diagnostic!("arena.ptr-type", "pointer type nesting exceeds 256"),
         ));
     }
+    // Suzの参照と配列は、同じ実体を指すCのデータポインタとして渡す。由来と寿命は引き継ぐ。
+    if let Some(Type::CData(leaf)) = required
+        && checked.ty != Type::CData(leaf)
+        && super::c_data::accepts(checked.ty, leaf, bindings)
+    {
+        return Ok(CheckedExpression {
+            proof: 0,
+            ty: Type::CData(leaf),
+            value: Value::ArrayData(Box::new(checked)),
+        });
+    }
     let generic_result = matches!(&expr.kind, ExpressionKind::Call { name, .. }
         if bindings.functions.get(name).is_some_and(|f| f.result.generic()))
         || super::methods::generic_result(expr, bindings);
@@ -459,6 +470,7 @@ fn expression_checked(
     if matches!(widen, Widening::ExternArgument)
         && let Some(ty) = required
         && ty.pointee().is_some()
+        && checked.ty != ty
         && (checked.ty.array_id().is_some() || ty.pointee() == Some(Type::Void))
     {
         return Err(super::ffi::array_pointer_error(

@@ -26,7 +26,7 @@ fn contains_in(ty: Type, structs: &super::type_parameters::structs::Structs) -> 
 fn reference_target(ty: Type) -> Option<Type> {
     match ty {
         Type::ArrayRef { id, .. } => Some(Type::Array(id)),
-        Type::Text | Type::CPointer => Some(Type::Void),
+        Type::Text | Type::CPointer | Type::CData(_) => Some(Type::Void),
         _ => ty.pointee(),
     }
 }
@@ -61,6 +61,7 @@ pub(super) fn observe_type(ty: Type, scope: &Scope) {
             | Type::ArrayRef { .. }
             | Type::Text
             | Type::CPointer
+            | Type::CData(_)
             | Type::Struct(_)
             | Type::Function(_)
             | Type::StaticFunction(_)
@@ -122,7 +123,10 @@ pub(super) fn expression(
     match &expr.kind {
         ExpressionKind::Nil => {
             // Cへ渡す関数ポインタのnil許容型は、参照ではないが nil を渡せる（[interrupt.pass]）。
-            if let Some(ty @ Type::Interrupt(_, true)) = expected {
+            if let Some(ty) = expected.filter(|ty| {
+                matches!(ty, Type::Interrupt(_, true))
+                    || matches!(ty, Type::CData(leaf) if leaf.nilable)
+            }) {
                 return Ok(CheckedExpression {
                     proof: 0,
                     ty,

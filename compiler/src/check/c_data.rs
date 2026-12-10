@@ -131,7 +131,12 @@ pub(super) fn cast(
         CDataTarget::Void => false,
         source => source.ty() == element,
     };
-    if !c_compatible(element, scope) || !(matches_source || widened) {
+    // `*void` で受け取った利用者データは、元のSuzの構造体の1つの実体へ戻せる。元の型であることは
+    // 利用者の契約とする（[interrupt.convert]）。
+    let userdata = length.is_none()
+        && source == CDataTarget::Void
+        && matches!(element, Type::Struct(id) if scope.structs.get(id).external.is_none());
+    if !userdata && (!c_compatible(element, scope) || !(matches_source || widened)) {
         return Err(error(
             expr.location,
             "the target type must match the C pointer, or the pointer must be *u8 or *void",
@@ -211,4 +216,41 @@ pub(super) fn reject_call(expr: &Expression) -> Result<(), Diagnostic> {
         ));
     }
     Ok(())
+}
+
+/// Cのデータポインタの型へ暗黙に渡せる値か（[interrupt.pointer]）。非nilの `mut T`・`ref T` と
+/// 1次元の配列参照を、同じ `T` のポインタか `*void` へ渡せる。`*void` には利用者データとして
+/// Suzの構造体の `mut T`・`ref T` も渡せる。読み取り専用の参照は `*const` へだけ渡せる。
+pub(super) fn accepts(from: Type, to: crate::ast::CDataLeaf, scope: &Scope) -> bool {
+    if let Type::CData(leaf) = from {
+        return leaf.target == to.target
+            && (!leaf.readonly || to.readonly)
+            && (!leaf.nilable || to.nilable);
+    }
+    if from.is_nilable() {
+        return false;
+    }
+    let (element, readonly, single) = if let Some(pointee) = from.pointee() {
+        if pointee.pointee().is_some() {
+            return false;
+        }
+        (pointee, from.is_readonly_pointer(), true)
+    } else if let Type::ArrayRef { id, mutable, .. } = from {
+        let array = scope.structs.arrays.borrow().get(id).clone();
+        if array.soa || array.dims.len() != 1 {
+            return false;
+        }
+        (array.element, !mutable, false)
+    } else {
+        return false;
+    };
+    if readonly && !to.readonly {
+        return false;
+    }
+    match to.target {
+        CDataTarget::Void => {
+            c_compatible(element, scope) || (single && matches!(element, Type::Struct(_)))
+        }
+        target => target.ty() == element,
+    }
 }

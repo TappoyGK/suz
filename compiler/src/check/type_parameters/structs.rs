@@ -104,14 +104,16 @@ impl Structs {
         self.type_contains(ty, &self.contains_pointer_cache, |t| {
             matches!(
                 t,
-                Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer
+                Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer | Type::CData(_)
             )
         })
     }
     pub fn contains_arena_references(&self, ty: Type) -> bool {
         self.type_contains(ty, &self.contains_arena_ref_cache, |t| {
-            matches!(t, Type::ArrayRef { .. } | Type::Text | Type::CPointer)
-                || t.pointee().is_some()
+            matches!(
+                t,
+                Type::ArrayRef { .. } | Type::Text | Type::CPointer | Type::CData(_)
+            ) || t.pointee().is_some()
         })
     }
     pub fn contains_function(&self, ty: Type) -> bool {
@@ -124,7 +126,7 @@ impl Structs {
             matches!(
                 t,
                 Type::Pointer { .. } | Type::ArrayRef { mutable: true, .. }
-            )
+            ) || matches!(t, Type::CData(leaf) if !leaf.readonly)
         })
     }
     pub fn contains_c_type(&self, ty: Type) -> bool {
@@ -306,7 +308,12 @@ impl Structs {
             }
             let mut resolved = declaration.as_ref().clone();
             for field in &mut resolved.fields {
-                field.ty = self.resolve(field.ty, &[], field.location)?;
+                // extern 構造体の `interrupt fn Shape` は、Cの関数ポインタの型にする（[interrupt.pass]）。
+                field.ty = if matches!(field.ty, Type::InterruptShape(..)) {
+                    self.plain_shape(field.ty).unwrap_or(Type::Unresolved)
+                } else {
+                    self.resolve(field.ty, &[], field.location)?
+                };
             }
             self.declarations.borrow_mut()[id] = Rc::new(resolved);
         }

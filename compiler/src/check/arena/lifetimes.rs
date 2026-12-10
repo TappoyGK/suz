@@ -226,7 +226,11 @@ impl Analysis {
     fn paths(&self, ty: Type) -> Vec<Vec<usize>> {
         match ty {
             Type::Array(id) => self.paths(self.structs.arrays.borrow().get(id).element),
-            Type::ArrayRef { .. } | Type::Pointer { .. } | Type::Text | Type::CPointer => {
+            Type::ArrayRef { .. }
+            | Type::Pointer { .. }
+            | Type::Text
+            | Type::CPointer
+            | Type::CData(_) => {
                 vec![vec![]]
             }
             Type::Struct(id) => self

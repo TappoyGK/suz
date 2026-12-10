@@ -344,6 +344,15 @@ pub(super) fn c_array(ty: Type, scope: &Scope) -> bool {
 /// 非nil配列を、同じ要素型の型付きポインタ仮引数へ渡せるか（[ffi.arena-pointer]）。
 /// 読み取り専用の配列は`*const T`へだけ渡せる。SoAの配列は連続した要素の列ではない。
 pub(super) fn array_pointer(from: Type, to: Type, scope: &Scope) -> bool {
+    // `*void` へは、利用者データとしてSuzの構造体の書き込み可能な実体も渡せる（[ffi.arena-pointer]）。
+    if to.pointee() == Some(Type::Void)
+        && !to.is_readonly_pointer()
+        && from.is_nonnil()
+        && !from.is_readonly_pointer()
+        && matches!(from.pointee(), Some(Type::Struct(_)))
+    {
+        return true;
+    }
     let Type::ArrayRef {
         id,
         mutable,
@@ -355,7 +364,7 @@ pub(super) fn array_pointer(from: Type, to: Type, scope: &Scope) -> bool {
     let Type::Pointer { shape, .. } = to else {
         return false;
     };
-    if shape.depth() != 1 || shape.is_nilable() || (!mutable && !shape.is_readonly()) {
+    if shape.depth() != 1 || (!mutable && !shape.is_readonly()) {
         return false;
     }
     if to.pointee() == Some(Type::Void) {

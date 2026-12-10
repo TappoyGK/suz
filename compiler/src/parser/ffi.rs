@@ -27,16 +27,33 @@ impl Parser<'_, '_> {
                 self.cursor += 1;
             }
             let target = self.parse_type()?;
+            // `?` を付けると `nil`（CのNULL）も渡せる（[ffi.nil-pointer]）。
+            let nilable = self.token().kind == Kind::Symbol("?");
+            if nilable {
+                self.cursor += 1;
+            }
             if read_only && target == Type::Void {
+                if nilable {
+                    self.failures.record(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "ffi.nil-pointer",
+                            "*const void parameters cannot be nil-able"
+                        ),
+                    ));
+                }
                 Type::CPointer // 文字列のバイト列を渡す既存の契約を維持する。
             } else if target == Type::Void {
-                // `*void` は書き込み可能な非nil配列だけを受け取る（[ffi.arena-pointer]）。
-                target.pointer()
+                // `*void` は書き込み可能な配列と、Suzの構造体の実体を受け取る（[ffi.arena-pointer]）。
+                target.pointer().with_nilable(nilable)
             } else if target == Type::Unresolved
                 || numeric_type(target)
                 || matches!(target, Type::Struct(id) if self.structs[id].external.is_some())
             {
-                target.pointer().with_readonly(read_only)
+                target
+                    .pointer()
+                    .with_readonly(read_only)
+                    .with_nilable(nilable)
             } else {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,

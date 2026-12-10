@@ -340,15 +340,15 @@ constant symbolの本体は計測対象に含めない。dynamic symbolの本体
 | `_char` | `char` |
 | `void`（戻り値のみ） | `void` |
 | `*const void`（引数のみ） | `const void *` |
-| `*void`（引数のみ） | `void *` |
-| `*const T`・`*T`（引数のみ） | 対応するC型への`const T *`・`T *`。C構造体にはヘッダーの`struct`型を使う |
-| `interrupt fn 名前`・`interrupt fn 名前?`（引数のみ） | `fnshape` の仮引数と戻り値を上の表で対応させた関数ポインタ `R (*)(A...)` |
+| `*void`・`*void?`（引数と、extern構造体のフィールド） | `void *`。`nil` は `NULL` |
+| `*const T`・`*T`・`*const T?`・`*T?`（引数と、extern構造体のフィールド） | 対応するC型への`const T *`・`T *`。C構造体にはヘッダーの`struct`型を使う。`nil` は `NULL` |
+| `interrupt fn 名前`・`interrupt fn 名前?`（引数と、extern構造体のフィールド） | `fnshape` の仮引数と戻り値を上の表で対応させた関数ポインタ `R (*)(A...)` |
 
 型照合にはCの型互換性を使い、サイズが同じだけでは一致扱いにしない。引数はSuzの通常の関数と同じ順序で、それぞれ1回評価する。C関数の戻り値をそのまま受け取り、Suzのエラー値への変換はラッパー関数が行う。
 
 **[runtime.interrupt]** `interrupt fn` を [interrupt.pass](spec.md) の関数ポインタとして渡すときは、本体の関数ではなく、宣言ごとに1つ生成する入口の関数のアドレスを渡す。入口の関数はCの呼出規約で、`fnshape` と同じ仮引数と戻り値を持つ。`fegetenv` で呼び出し元の浮動小数点環境を保存し、`fesetenv(FE_DFL_ENV)` で既定の環境にしてから本体を呼び、`fesetenv` で保存した環境へ戻してから戻り値を返す。入口の関数は `#pragma STDC FENV_ACCESS ON` の下でコンパイルし、環境の操作を本体の呼び出しの前後から移動させない。入口の関数は確保も出力もせず、ランタイムの共有の状態に触れない。本体でパニックが起きた場合は、[runtime.panic-sequence] と同じ順で診断を出力し、`suz_env_panic` で終了コード 101 で終える。入口の関数へは戻らないので、保存した環境は戻さない。
 
-**[runtime.interrupt-convert]** [interrupt.pointer](spec.md) のデータポインタは、Cの `T *`・`const T *`・`void *`・`const void *` として受け渡す。[interrupt.convert](spec.md) の変換は、ポインタと長さを一時変数へ評価し、NULL・`_Alignof(T)` での整列・長さの範囲（0以上、`INT32_MAX` 以下、`SIZE_MAX / sizeof(T)` 以下）を検査する。成功すると、単一の実体ではポインタをそのまま `T *` として使い、配列ではポインタと長さから配列の記述子を作る。要素の読み書き、複製、作業領域の確保は行わない。
+**[runtime.interrupt-convert]** [interrupt.pointer](spec.md) のデータポインタは、Cの `T *`・`const T *`・`void *`・`const void *` として受け渡す。[interrupt.convert](spec.md) の変換は、ポインタと長さを一時変数へ評価し、NULL・`_Alignof(T)` での整列・長さの範囲（0以上、`INT32_MAX` 以下、`SIZE_MAX / sizeof(T)` 以下）を検査する。成功すると、単一の実体ではポインタをそのまま `T *` として使い、配列ではポインタと長さから配列の記述子を作る。要素の読み書き、複製、作業領域の確保は行わない。Suzの参照をデータポインタとして渡すときは、単一の実体ではそのアドレスを、配列では記述子の先頭要素のアドレスを、そのままCのポインタ型へ変換する。
 
 **[runtime.ffi-struct]** externで宣言した構造体の実体には、ヘッダーのC構造体型をそのまま使う。Suz内部名はその型のtypedefとし、フィールドにはヘッダーのメンバー名でアクセスする。配置の照合用に生成する構造体は実体の保存には使わない。同じ配置を持つ別の構造体型へキャストすることによるCの型に基づく別名規則の違反を避ける。
 

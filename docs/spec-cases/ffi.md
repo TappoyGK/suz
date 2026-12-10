@@ -1517,3 +1517,160 @@ fn main() -> u8 { return 0 }
 fn read(data: *u8?) -> void { }
 fn main() -> u8 { return 0 }
 ```
+
+### ffi-110 externの構造体のデータポインタのフィールドに配列と利用者データを入れる
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[ffi.struct]`・`[interrupt.convert]`
+- 結果：正常終了 20
+
+`iov_base` に配列・`nil`・Suzの構造体を入れ、利用者データを元の型へ戻す。
+
+```suz
+extern "sys/uio.h" {
+    struct iovec as IoVec {
+        iov_base: *void?,
+        iov_len: _size_t,
+    }
+}
+struct Synth { count: i32 }
+fn count(v: IoVec) -> i32 {
+    trusted {
+        fix synth = v.iov_base as mut Synth or return -1
+        return synth.count
+    }
+}
+fn main() -> u8 {
+    fix bytes = new #[1 as u8, 2 as u8, 3 as u8]
+    fix data = IoVec { iov_base: bytes, iov_len: 3 }
+    fix empty = IoVec { iov_base: nil, iov_len: 0 }
+    fix synth = new Synth { count: 7 }
+    fix user = IoVec { iov_base: synth, iov_len: 0 }
+    return (count(user) + (count(empty) + 2) * 10 + (data.iov_len as i32 or 0)) as u8 or 0
+}
+```
+
+### ffi-111 nil許容のポインタ仮引数にnilを渡し、*voidへ構造体を渡す
+- 主根拠：`[ffi.nil-pointer]`
+- 補助根拠：`[ffi.arena-pointer]`
+- 結果：正常終了 2
+
+```suz
+fnshape Compare(*const void?, *const void?) -> _int
+extern "time.h" { fn time(t: *_long?) -> _long }
+extern "stdlib.h" {
+    fn qsort(base: *void, count: _size_t, size: _size_t, order: interrupt fn Compare) -> void
+}
+struct Synth { count: i32 }
+interrupt fn compare(a: *const void?, b: *const void?) -> _int {
+    return 0
+}
+fn main() -> u8 {
+    fix stamp: #[_long] = new #[0]
+    fix synth = new Synth { count: 1 }
+    var ok: u8 = 0
+    trusted {
+        fix now = time(nil)
+        fix same = time(stamp)
+        if now > 0 {
+            if same >= now {
+                if stamp.[0] == same { ok = 1 }
+            }
+        }
+        qsort(synth, 0, 1, fn compare)
+    }
+    return ok + synth.count as u8 or 0
+}
+```
+
+### ffi-112 内側の作業領域の配列をフィールドへ保存する
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 11:9
+
+```suz
+extern "sys/uio.h" {
+    struct iovec as IoVec {
+        iov_base: *void?,
+        iov_len: _size_t,
+    }
+}
+fn main() -> u8 {
+    var data = IoVec { iov_base: nil, iov_len: 0 }
+    arena {
+        fix bytes = new #[1 as u8, 2 as u8]
+        data = IoVec { iov_base: bytes, iov_len: 2 }
+    }
+    return 0
+}
+```
+
+### ffi-113 読み取り専用の配列を*voidのフィールドへ入れる
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[type.expected]` 9:34
+
+```suz
+extern "sys/uio.h" {
+    struct iovec as IoVec {
+        iov_base: *void?,
+        iov_len: _size_t,
+    }
+}
+fn main() -> u8 {
+    fix bytes = .[1 as u8, 2 as u8]
+    fix data = IoVec { iov_base: bytes, iov_len: 2 }
+    return 0
+}
+```
+
+### ffi-114 *const voidにnil許容を付ける
+- 主根拠：`[ffi.nil-pointer]`
+- 結果：コンパイルエラー `[ffi.nil-pointer]` 1:31
+
+```suz
+extern "string.h" { fn strlen(s: *const void?) -> _size_t }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-115 関数ポインタのフィールドをSuzから呼ぶ
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[fn.value-call]`
+- 結果：コンパイルエラー `[fn.value-call]` 8:15
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" {
+    struct hooks as Hooks { tick: interrupt fn Tick? }
+}
+interrupt fn tick(n: _int) -> void { }
+fn main() -> u8 {
+    fix hooks = Hooks { tick: fn tick }
+    trusted { hooks.tick(1) }
+    return 0
+}
+```
+
+### ffi-116 関数ポインタのフィールドへ通常の関数を入れる
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 7:31
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" {
+    struct hooks as Hooks { tick: interrupt fn Tick? }
+}
+fn tick(n: _int) -> void { }
+fn main() -> u8 {
+    fix hooks = Hooks { tick: fn tick }
+    return 0
+}
+```
+
+### ffi-117 Suzの構造体のフィールドにデータポインタを書く
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:24
+
+```suz
+struct Holder { data: *void? }
+fn main() -> u8 { return 0 }
+```

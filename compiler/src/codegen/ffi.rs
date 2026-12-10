@@ -24,7 +24,7 @@ pub(super) fn declarations(c: &mut String, program: &CheckedProgram) {
     }
     for (id, declaration) in program.structs.iter().enumerate() {
         if let Some(external) = &declaration.external {
-            struct_checks(c, id, declaration, external);
+            struct_checks(c, id, declaration, external, &program.function_types);
         }
     }
     for (index, f) in program.externs.iter().enumerate() {
@@ -154,8 +154,14 @@ fn struct_checks(
     id: usize,
     declaration: &crate::ast::StructDeclaration,
     external: &crate::ast::ExternStruct,
+    function_types: &[crate::ast::FunctionType],
 ) {
     let tag = &external.c_name;
+    // 関数ポインタのフィールドは、宣言より前に出力するので型名ではなく型の式で書く。
+    let c_type = |ty: Type| match ty {
+        Type::Interrupt(id, _) => interrupt_type(&function_types[id]),
+        ty => ty.c_name(),
+    };
     writeln!(
         c,
         "#ifdef {tag}\n#error \"[tool.ffi-header] struct tag macros are not supported\"\n#endif"
@@ -163,7 +169,7 @@ fn struct_checks(
     .unwrap();
     writeln!(c, "struct suz_ffi_layout_{id} {{").unwrap();
     for (index, field) in declaration.fields.iter().enumerate() {
-        writeln!(c, "    {} suz_field_{index};", field.ty.c_name()).unwrap();
+        writeln!(c, "    {} suz_field_{index};", c_type(field.ty)).unwrap();
     }
     c.push_str("};\n");
     for property in ["sizeof", "_Alignof"] {
@@ -173,9 +179,9 @@ fn struct_checks(
         let name = &field.name;
         writeln!(c, "#ifdef {name}\n#error \"[tool.ffi-header] struct field macros are not supported\"\n#endif").unwrap();
         writeln!(c, "_Static_assert(offsetof(struct {tag}, {name}) == offsetof(struct suz_ffi_layout_{id}, suz_field_{index}), \"[tool.ffi-header] incompatible C field offset: {tag}.{name}\");").unwrap();
-        writeln!(c, "_Static_assert(__builtin_types_compatible_p(__typeof__(((struct {tag} *)0)->{name}), {}), \"[tool.ffi-header] incompatible C field type: {tag}.{name}\");", field.ty.c_name()).unwrap();
+        writeln!(c, "_Static_assert(__builtin_types_compatible_p(__typeof__(((struct {tag} *)0)->{name}), {}), \"[tool.ffi-header] incompatible C field type: {tag}.{name}\");", c_type(field.ty)).unwrap();
         // types_compatible_pはトップレベルのconst/volatileを無視するため、アドレスの型も照合する。
-        writeln!(c, "_Static_assert(__builtin_types_compatible_p(__typeof__(&((struct {tag} *)0)->{name}), {} *), \"[tool.ffi-header] incompatible C field qualifiers: {tag}.{name}\");", field.ty.c_name()).unwrap();
+        writeln!(c, "_Static_assert(__builtin_types_compatible_p(__typeof__(&((struct {tag} *)0)->{name}), {} *), \"[tool.ffi-header] incompatible C field qualifiers: {tag}.{name}\");", c_type(field.ty)).unwrap();
     }
 }
 
@@ -463,6 +469,10 @@ pub(super) fn array_data(
     context: &mut ExpressionContext,
 ) -> String {
     let value = expression(operand, context);
+    // 単一の実体の参照は、そのままCのデータポインタにする（[interrupt.pointer]）。
+    if operand.ty.array_id().is_none() {
+        return format!("(({})({value}))", ty.c_name());
+    }
     format!("(({}){value}.data)", ty.c_name())
 }
 

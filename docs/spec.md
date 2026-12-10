@@ -160,7 +160,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `generic.parameters`・`generic.numeric-existing`・`generic.receiver-parameters`・`closure.generic`・`method.target-type`・`method.name`・`operator.method`・`operator.no-equality` | 宣言の型仮引数、署名、所有型、名前・演算子の定義の制約は宣言。 |
 | `generic.needs-group`・`generic.needs-expand`・`generic.needs` | 要求一覧の名前・型仮引数・展開・循環、および宣言の要求の形は宣言。呼び出しで要求を満たすかの検査は本体。 |
 | `generic.type-arguments` | 型を構成する注釈・型名の型引数の制約は宣言。関数呼び出し・関数値の取得に必要な型引数の個数や推論は本体。 |
-| `ffi.decl`・`ffi.duplicate`・`ffi.name`・`ffi.type`・`ffi.keep`・`ffi.pointer-type`・`ffi.struct`・`error.decl`・`err.fn-return` | 宣言する名前・型・署名・エラー指定の制約は宣言。 |
+| `ffi.decl`・`ffi.duplicate`・`ffi.name`・`ffi.type`・`ffi.keep`・`ffi.pointer-type`・`ffi.nil-pointer`・`ffi.struct`・`error.decl`・`err.fn-return` | 宣言する名前・型・署名・エラー指定の制約は宣言。 |
 | `operator.overload`・`operator.unary` | 定義の重複と署名の制約は宣言。式に適用する定義がない、または適用できない場合は本体。 |
 | `arena.store`・`arena.return-lifetime`・`text.append-arena`・`arena.lifetime-diagnostic`・`arena.call-diagnostic` | 寿命。型や値を決定する前提が成立した参照についてだけ判定する。 |
 | 上記で宣言・寿命に分類しない、式・文・契約・値の意味の条件 | 本体。`type.expected`、値の名前解決、定数式の成立・評価、範囲・再代入・制御フロー・契約の証明、具体化した関数や型の使用条件を含む。 |
@@ -2647,7 +2647,7 @@ fn main() -> u8 {
 
 代入先を1回評価してから右辺を評価し、右辺がポインタ変数を変更しても確定済みの参照先へ書き込む。複合代入では右辺より先に更新前の値を読む。`#`は書き換えの許可を追加しない。fixのポインタ変数への再代入禁止、参照先への更新、非nilの要求、寿命と借用の制約には [arena.ptr-decl]・[arena.ptr-type]・[arena.store]・[ffi.borrow] を適用する。配列への参照の添字は [array.index]・[array.write] に従う。それ以外のポインタの添字、ポインタの算術・比較・型変換・文字列への埋め込みは認めない。ポインタを含む構造体の比較・文字列変換も認めない。
 
-**[arena.nil]** `nil`は実体を指さない値である。`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`（多次元・添字の型（列挙型・値域制限型）を含む）を「nil許容の参照型」と呼ぶ。`nil`は要求されるnil許容の参照型が分かる位置と、`extern` 関数の `interrupt fn 名前?` の仮引数（[interrupt.pass]）だけに書ける。[arena.ptr-join]で他の分岐から決まる型も、この要求型に含む。`var p: mut? Node = nil`は有効で、`var p: mut Node = nil`は型違反、`var p = nil`は型が決まらないためエラーとする。nilは参照先の領域や寿命を持たない。
+**[arena.nil]** `nil`は実体を指さない値である。`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`（多次元・添字の型（列挙型・値域制限型）を含む）を「nil許容の参照型」と呼ぶ。`nil`は要求されるnil許容の参照型が分かる位置と、`interrupt fn 名前?` の仮引数とフィールド（[interrupt.pass]）、`?` 付きのデータポインタの型（[interrupt.pointer]）、externの `*T?`・`*const T?`・`*void?` の仮引数（[ffi.nil-pointer]）だけに書ける。[arena.ptr-join]で他の分岐から決まる型も、この要求型に含む。`var p: mut? Node = nil`は有効で、`var p: mut Node = nil`は型違反、`var p = nil`は型が決まらないためエラーとする。nilは参照先の領域や寿命を持たない。
 
 **[arena.let]** `let 名前 = 式 { 文 ... } else { 文 ... }`は`mut? T`・`ref? T`・`#[T]?`・`.[T]?`・`soa #[T]?`・`soa .[T]?`の式を1回評価し、非nilなら取得した参照を非nil型の不変の名前へ束縛する（`mut? T`なら`mut T`、`ref? T`なら`ref T`、`#[T]?`なら`#[T]`、`.[T]?`なら`.[T]`、`soa #[T]?`なら`soa #[T]`、`soa .[T]?`なら`soa .[T]`）。束縛は本体内だけで有効で、else側からは使えない。nilならelse側を実行する。elseは省略できる。非nilの参照の式も受け付け、その場合は常に本体を実行する。束縛したポインタは元の変数やフィールドの変更後も取得時の参照を保持する。書き込み可能な参照であれば参照先の更新は許す。名前には通常の命名規則とシャドーイング禁止を適用する。
 
@@ -2882,7 +2882,7 @@ fn main() -> u8 {
 
 **[ffi.struct]** externブロック内に `struct Cタグ as Suz名 { フィールド名: 型, ... }` と宣言できる。Cタグはヘッダーの `struct Cタグ` を指し、typedef名やunion名ではない。Suz名は [name.type] に従い、Cタグがその規則を満たす場合は `as Suz名` を省略できる。`suz_`で始まるCタグは [ffi.name] により拒否する。
 
-フィールドは宣言順に並べ、名前には [name.value] を適用する。使える型はi8〜i64・u8〜u64、f32・f64、C固有整数型である。空の宣言、フィールド名の重複、bool・len_t・値域制限型・char・文字列・ポインタ・構造体・列挙型・関数値のフィールドは認めない。C側の配列、ビットフィールド、const・volatile・atomicのフィールドも対象外とする。
+フィールドは宣言順に並べ、名前には [name.value] を適用する。使える型はi8〜i64・u8〜u64、f32・f64、C固有整数型と、[interrupt.pointer] のデータポインタの型、[interrupt.pass] の `interrupt fn 名前`・`interrupt fn 名前?` である。空の宣言、フィールド名の重複、bool・len_t・値域制限型・char・文字列・Suzの参照・構造体・列挙型・関数値のフィールドは認めない。C側の配列、ビットフィールド、const・volatile・atomicのフィールドも対象外とする。
 
 Suz内では通常の構造体と同じく初期化・コピー・フィールドの読み書き・with・メソッド・newに使える。各フィールドの型に応じた通常の制約を適用する。C構造体もextern関数の値引数・戻り値には使えない。ヘッダーとの配置・型の照合は [tool.ffi-header] に従う。
 
@@ -2971,11 +2971,13 @@ fn main() -> u8 {
 
 **[ffi.arena-pointer]** externの仮引数には、Cが読み取るための `*const T` と、Cが読み書きするための `*T` を指定できる。Tはi8〜i64・u8〜u64、f32・f64、C固有整数型、externで宣言したC構造体のいずれかとする。通常のSuz構造体、bool・len_t・char・文字列・列挙型・関数値・ポインタをTには使えない。多段のCポインタは認めない。Cへ渡すための変換用領域や実体のコピーは作らない。
 
-さらに、Cが任意のバイト列として書き込むための `*void` を指定できる。`*void` はCの `void *` に対応し、要素型がTに使える型である書き込み可能な非nil配列（`#[T]`）だけを受け取る。`.[T]`・単一の実体・`c_bytes` の結果は渡せない。`*void` を通じた読み書きでも、元の要素型・配置・アラインメントに適合するアクセスはC側が保証する。
+さらに、Cが任意のバイト列として書き込むための `*void` を指定できる。`*void` はCの `void *` に対応し、要素型がTに使える型である書き込み可能な非nil配列（`#[T]`）と、利用者データとしてSuzの構造体・externで宣言したC構造体の非nilの `mut T` を受け取る。`.[T]`・`ref T`・`c_bytes` の結果は渡せない。利用者データとして渡したSuzの構造体の配置はCへ公開せず、C側がフィールドを読み書きすることは認めない。`*void` を通じた読み書きでも、元の要素型・配置・アラインメントに適合するアクセスはC側が保証する。
 
 この表記はexternの仮引数だけに使い、Suz内の変数や関数には [arena.ptr-type] の`mut T`・`ref T`を使う。`*const T`は同じTの非nilな`ref T`および`mut T`（[arena.ptr-conversion]）を受け取り、`*T`は同じTの非nilな`mut T`だけを要求する（`ref T`は渡せない）。`mut? T`・`ref? T`はletで確認してから渡す。Cで互換な型でも、異なるSuz型のポインタは暗黙変換しない。値そのものや`c_bytes`の結果は渡せない。
 
 `*const T`には同じTを要素型とする非nilの配列参照（`#[T]`・`.[T]`）も渡せ、`*T`には`#[T]`だけを渡せる。単一の実体と配列で仮引数を分けず、配列の先頭要素を指すポインタをコピーなしで渡す。配列の形状は [ffi.bytes-source] と同じものを対象とし、寸法の情報や行ポインタの表は渡さない（`T **`とも互換にしない）。nil許容の配列参照は [arena.let] で確認してから渡す。要素型が異なる配列は、Cで互換でも暗黙変換しない。長さ0の配列（空の定数配列、長さ0の確保、末尾の空の切り出し、内側の寸法が0の多次元配列を含む）でも、NULLでなくTのアラインメントを満たすポインタを渡す。このときC側がアクセスできる要素数は0であり、Tを1個読み書きできるとは定義しない。ポインタの取得はO(1)で、コピーや動的確保をしない。externの戻り値にはポインタを認めない。
+
+**[ffi.nil-pointer]** externの型付きポインタ仮引数に `*T?`・`*const T?`・`*void?` と書くと、`nil` も渡せ、`nil` はCのNULLになる（[arena.nil]）。非nilの値の受け取り方は `?` のない形と同じである。`mut? T`・`ref? T` も、`let` で確認せずにそのまま渡せる。nil許容の配列参照は、`?` のない形と同じく `let` で確認してから渡す。`*const void` には `?` を付けられず、付けた場合はコンパイルエラーとし、主位置は仮引数の名前とする。
 
 **[ffi.borrow]** 型付きポインタは [ffi.trusted] の内側でCへ渡し、`keep`のない仮引数ではCが実体を使える期間を呼び出し中だけとする。実体のコピーや所有権の移譲は行わない。実引数を左から右へ1回ずつ評価してから呼び出し、後の実引数がポインタ変数を付け替えても、先に評価したポインタが指す実体を渡す。
 
@@ -3055,7 +3057,7 @@ fn main() -> u8 {
 
 `fn` 型の値の呼び出し（間接呼び出し）の候補は、呼び出す値と同じ関数型を持つ、プログラムの中で値として取り出したすべての関数（`fn 名前`）と、作ったすべてのクロージャとする。クロージャの本体は、作った場所ではなく、候補として呼び出しうる場所から到達したものとして検査する。主位置は `interrupt fn` の `interrupt` とし、関連診断に違反の操作と、入口からその操作までの呼び出しの位置を順に示す。違反が複数ある場合は、入口の本体から、各本体の中の禁止操作と呼び出しを位置の順に見て、呼び出しはその先を同じ順に深さ優先でたどり、最初に見つかった違反を示す。同じ位置の禁止操作と呼び出しでは、禁止操作を先に見る。この検査は許可する操作の検査であり、反復の回数・入力の大きさ・OSのスケジューリングを含む完了時間を証明するものではない。
 
-**[interrupt.pass]** `extern` 関数の仮引数の型に `interrupt fn 名前`（`名前` は型引数のない `fnshape`）を書くと、その仮引数はCの関数ポインタになる。`interrupt fn 名前?` と書くと `nil` も渡せ、`nil` はCのヌルポインタになる。`fnshape` の仮引数には [ffi.type] の引数に使える型と [interrupt.pointer] のデータポインタ、戻り値には [ffi.type] の戻り値に使える型を使い、エラーの指定は書けない。その仮引数へ渡せる値は、`fn 名前` で取り出した `interrupt fn` のうち、仮引数と戻り値の型が `fnshape` と一致するもの、または nil 許容の場合の `nil` だけである。通常の関数・クロージャ・関数型の束縛と、丸括弧で包んだ `(fn 名前)` は渡せない。`interrupt fn` 型は、`extern` 関数の戻り値・Suzの関数の仮引数と戻り値・局所変数・Suzの構造体のフィールド・配列の要素・`fnshape` の仮引数と戻り値には書けない。付録Aの文法は `interrupt fn` 型を `ExternParameter` にだけ置くが、ほかの型の位置に書いた `interrupt` は [syntax.grammar] ではなくこの規則の違反とする。違反はコンパイルエラーとし、主位置は次のとおりとする。
+**[interrupt.pass]** `extern` 関数の仮引数と `extern` 構造体のフィールド（[ffi.struct]）の型に `interrupt fn 名前`（`名前` は型引数のない `fnshape`）を書くと、その仮引数とフィールドはCの関数ポインタになる。`interrupt fn 名前?` と書くと `nil` も渡せ、`nil` はCのヌルポインタになる。`fnshape` の仮引数には [ffi.type] の引数に使える型と [interrupt.pointer] のデータポインタ、戻り値には [ffi.type] の戻り値に使える型を使い、エラーの指定は書けない。その仮引数とフィールドへ渡せる値は、`fn 名前` で取り出した `interrupt fn` のうち、仮引数と戻り値の型が `fnshape` と一致するもの、または nil 許容の場合の `nil` だけである。通常の関数・クロージャ・関数型の束縛と、丸括弧で包んだ `(fn 名前)` は渡せない。`interrupt fn` 型の値は束縛・コピー・フィールドへの保存に使えるが、Suzから呼ぶことはできない（[fn.value-call]）。`interrupt fn` 型は、`extern` 関数の戻り値・Suzの関数の仮引数と戻り値・局所変数・Suzの構造体のフィールド・配列の要素・`fnshape` の仮引数と戻り値には書けない。付録Aの文法は `interrupt fn` 型を `ExternParameter` にだけ置くが、ほかの型の位置に書いた `interrupt` は [syntax.grammar] ではなくこの規則の違反とする。違反はコンパイルエラーとし、主位置は次のとおりとする。
 
 - 書けない位置に書いた型：`interrupt`。
 - `interrupt` の後に `fn` がない型：その位置の字句。
@@ -3067,9 +3069,19 @@ fn main() -> u8 {
 
 Cから関数ポインタを通して呼ばれると、呼び出し元の浮動小数点環境（丸めの方向・例外フラグ・トラップ）を保存し、最近接・偶数丸めで例外をトラップしない既定の環境（[runtime.float-environment](runtime.md)）に設定してから本体を実行し、戻る前に保存した環境へ戻す。Suzから `interrupt fn` を名前で呼ぶ場合は、この保存と復元を行わない。関数ポインタをCがいつまで保持してもよく、プログラムの終了まで有効である。Cから呼ばれた本体でパニックが起きた場合も、[rt.panic] と同じく位置と理由を標準エラー出力に書き、終了コード 101 でプロセスを終える。呼び出し元のCへは戻らない。
 
-**[interrupt.pointer]** `interrupt fn` の仮引数と `fnshape` の仮引数には、Cから受け取るデータポインタの型 `*T`・`*const T`・`*void`・`*const void` と、NULLを許すそれぞれの `?` 付きの形を書ける。`T` は [ffi.arena-pointer] の型（固定幅整数型・`f32`・`f64`・C固有整数型・externで宣言したC構造体）に限る。この型の値は由来と寿命を追跡しないSuzの外の値であり、束縛・コピー・[interrupt.convert] の変換にだけ使える。読み書き・演算・比較・Suzの参照への暗黙の変換はできない。ほかの位置にこの型を書くことは [ffi.pointer-type] のコンパイルエラーであり、`T` の制約の違反は、主位置を `*` とするコンパイルエラーである。
+**[interrupt.pointer]** `interrupt fn` の仮引数、`fnshape` の仮引数、`extern` 構造体のフィールド（[ffi.struct]）には、データポインタの型 `*T`・`*const T`・`*void`・`*const void` と、NULLを許すそれぞれの `?` 付きの形を書ける。`T` は [ffi.arena-pointer] の型（固定幅整数型・`f32`・`f64`・C固有整数型・externで宣言したC構造体）に限る。この型の値は、束縛・コピー・フィールドへの保存・[interrupt.convert] の変換にだけ使える。読み書き・演算・比較・Suzの参照への暗黙の変換はできない。ほかの位置にこの型を書くことは [ffi.pointer-type] のコンパイルエラーであり、`T` の制約の違反は、主位置を `*` とするコンパイルエラーである。
 
-**[interrupt.convert]** [ffi.trusted] の内側で、データポインタ `p` を `p as mut T or ...`・`p as ref T or ...` で1つの実体の参照に、`c_array(p, n) as #[T] or ...`・`c_array(p, n) as .[T] or ...` で長さ `n` の1次元の配列に変換できる。`T` は [interrupt.pointer] の型である。`p` が `*T`・`*const T` のときは同じ `T` だけを使え、`*u8`・`*const u8`・`*void`・`*const void` のときは任意の `T` を使える。`*const` のポインタからは `ref T`・`.[T]` だけを作れる。`n` は整数型またはC固有整数型の式とする。`p`、`n` の順に1回ずつ評価し、次のどれかに当たると失敗として `or` の処理へ進む。
+データポインタの型が要求される位置には、次のSuzの値を渡せる。実体の複製は作らず、同じ実体を指すポインタになる。
+
+- 非nilの `mut T`・`ref T` と、1次元で `soa` でない非nilの配列参照 `#[T]`・`.[T]`。要素型が `T` と同じ場合に `*T`・`*const T` へ、要素型が [ffi.arena-pointer] の型の場合に `*void`・`*const void` へ渡せる。
+- `*void`・`*const void` には、利用者データとして、Suzの構造体の非nilの `mut T`・`ref T` も渡せる。Cへ構造体の配置は公開せず、C側がフィールドを読み書きすることは認めない。
+- 読み取り専用の参照（`ref T`・`.[T]`）は `*const` の型へだけ渡せる。
+- 同じ `T` のデータポインタは、`*T` から `*const T` へ、非nilから `?` 付きへ渡せる。
+- `?` 付きの型には `nil`（CのNULL）を渡せる（[arena.nil]）。
+
+Suzの値から作ったデータポインタは、元の実体の由来と利用期間を引き継ぐ。コピー・フィールドの更新・構造体への格納・返却・関数呼び出しには [arena.store]・[arena.summary] の寿命検査を適用し、実体の回収後まで残る保存や返却を拒否する。`interrupt fn` の仮引数としてCから受け取ったデータポインタは、仮引数の由来を持つ。Cへ登録した後にCがポインタを使える期間は [ffi.keep] と同じく利用者の契約とし、新しい呼び出しが止まり、実行中の呼び出しがすべて終わるまで実体を生かす。
+
+**[interrupt.convert]** [ffi.trusted] の内側で、データポインタ `p` を `p as mut T or ...`・`p as ref T or ...` で1つの実体の参照に、`c_array(p, n) as #[T] or ...`・`c_array(p, n) as .[T] or ...` で長さ `n` の1次元の配列に変換できる。`T` は [interrupt.pointer] の型である。`p` が `*T`・`*const T` のときは同じ `T` だけを使え、`*u8`・`*const u8`・`*void`・`*const void` のときは任意の `T` を使える。`*const` のポインタからは `ref T`・`.[T]` だけを作れる。`*void`・`*const void` からは、Suzの構造体の1つの実体の参照（`mut T`・`ref T`）も作れる。このとき、ポインタが同じ型の実体を指すこと（[interrupt.pointer] で渡した利用者データを元の型へ戻すこと）は利用者が保証し、コンパイラは検証しない。`n` は整数型またはC固有整数型の式とする。`p`、`n` の順に1回ずつ評価し、次のどれかに当たると失敗として `or` の処理へ進む。
 
 - `p` がNULLである。
 - `p` が `T` のアラインメントに合わない。
@@ -3891,10 +3903,12 @@ ContractClause   ::= "@" ( "expects" | "ensures" ) "(" Expression ")" NL+
 
 ExternBlock      ::= "extern" HEADER "{" NL* ( ExternDeclaration NL+ )* ExternDeclaration? "}"
 ExternDeclaration ::= ( "@" "interrupt_safe" NL )? ExternFunction | ExternStruct
-ExternStruct     ::= "struct" CNAME ( "as" IDENT )? "{" NL* Fields "}"
+ExternStruct     ::= "struct" CNAME ( "as" IDENT )? "{" NL* ExternFields "}"
+ExternFields     ::= ExternField ( "," NL* ExternField )* ","? NL*
+ExternField      ::= IDENT ":" ( Type | CDataType | "interrupt" "fn" IDENT "?"? )
 ExternFunction   ::= "fn" CNAME ( "as" IDENT )? "(" ExternParameters? ")" "->" Type
 ExternParameters ::= ExternParameter ( "," ExternParameter )* ","?
-ExternParameter  ::= "keep"? IDENT ":" ( "*" "const"? Type | "interrupt" "fn" IDENT "?"? | Type )
+ExternParameter  ::= "keep"? IDENT ":" ( "*" "const"? Type "?"? | "interrupt" "fn" IDENT "?"? | Type )
 
 TopLevelBinding  ::= "fix" IDENT TypeAnnotation? "=" ConstExpression AllowClause?
 TypeAnnotation   ::= ":" Type

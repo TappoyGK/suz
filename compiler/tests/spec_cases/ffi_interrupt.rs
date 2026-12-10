@@ -192,3 +192,71 @@ fn main() -> u8 {
         assert!(output.status.success(), "{optimization}: {output:?}");
     }
 }
+
+/// `extern` 構造体の関数ポインタとデータポインタのフィールドに、`interrupt fn` と利用者データを
+/// 入れてCへ渡す。Cが保持した組で呼ばれた本体は、利用者データを元の構造体へ戻して更新する
+/// （[interrupt.pass]・[interrupt.pointer]・[interrupt.convert]）。
+#[test]
+fn extern_struct_fields_carry_callback_and_userdata() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("audio.h"),
+        r#"#include <stdint.h>
+struct spec { int32_t freq; void (*callback)(void *, uint8_t *, int); void *userdata; };
+static struct spec saved;
+static inline int32_t open_device(const struct spec *s) { saved = *s; return saved.callback != 0; }
+static inline void run(int32_t times) {
+    static _Alignas(float) uint8_t buffer[16];
+    for (int32_t i = 0; i < times; ++i) saved.callback(saved.userdata, buffer, 16);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"fnshape Fill(*void?, *u8?, _int) -> void
+extern "audio.h" {
+    struct spec as Spec {
+        freq: i32,
+        callback: interrupt fn Fill?,
+        userdata: *void?,
+    }
+    fn open_device(s: *const Spec) -> i32
+    fn run(times: i32) -> void
+}
+struct Synth { count: i32, phase: f32 }
+interrupt fn fill(userdata: *void?, stream: *u8?, length: _int) -> void {
+    trusted {
+        fix synth = userdata as mut Synth or return
+        fix bytes = length as i32 or return
+        fix out = c_array(stream, bytes / 4) as #[f32] or return
+        synth#count = synth.count + 1
+        for i, x in out {
+            synth#phase = synth.phase + 0.5
+            out#[i] = synth.phase
+        }
+    }
+}
+fn main() -> u8 {
+    fix synth = new Synth { count: 0, phase: 0.0 }
+    fix spec = new Spec { freq: 48000, callback: fn fill, userdata: synth }
+    trusted {
+        if open_device(spec) != 1 { return 1 }
+        run(3)
+    }
+    if synth.count != 3 { return 2 }
+    if synth.phase != 6.0 { return 3 }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    for optimization in ["-O0", "-O2"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+            .current_dir(&directory.0)
+            .args(["run", optimization, "main.suz", "--include-dir", "."])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{optimization}: {output:?}");
+    }
+}
