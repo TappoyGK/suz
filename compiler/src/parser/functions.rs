@@ -366,7 +366,7 @@ impl Parser<'_, '_> {
             }
             self.cursor += 1;
             let value_location = self.location();
-            let value = self.type_leaf()?;
+            let value = self.type_atom()?;
             match crate::ast::AtomicLeaf::from_type(value) {
                 Some(leaf) => Type::Atomic(leaf),
                 None if value == Type::Unresolved => Type::Unresolved,

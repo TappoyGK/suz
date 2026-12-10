@@ -274,7 +274,7 @@ impl AtomicLeaf {
     }
     pub fn from_type(ty: Type) -> Option<Self> {
         Some(match ty {
-            Type::Integer(ty) => Self::Integer(ty),
+            Type::Integer(ty) if ty != IntegerType::Len => Self::Integer(ty),
             Type::Float(ty) => Self::Float(ty),
             Type::Bool => Self::Bool,
             Type::Char => Self::Char,
@@ -316,7 +316,7 @@ impl CDataTarget {
     pub fn from_type(ty: Type) -> Option<Self> {
         Some(match ty {
             Type::Void => Self::Void,
-            Type::Integer(ty) => Self::Integer(ty),
+            Type::Integer(ty) if ty != IntegerType::Len => Self::Integer(ty),
             Type::Float(ty) => Self::Float(ty),
             Type::CInteger(ty) => Self::CInteger(ty),
             Type::Struct(id) => Self::Struct(id),

@@ -15,38 +15,12 @@ use crate::{
 
 /// 型が値として原子セルを含むか。参照の先は含めない。構造体はフィールドを再帰的に調べる。
 pub(crate) fn holds(ty: Type, scope: &Scope) -> bool {
-    let mut stack = vec![ty];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(ty) = stack.pop() {
-        match ty {
-            Type::Atomic(_) => return true,
-            Type::Struct(id) if seen.insert(id) => {
-                stack.extend(scope.structs.get(id).fields.iter().map(|f| f.ty));
-            }
-            _ => {}
-        }
-    }
-    false
+    scope.structs.contains_atomic(ty)
 }
 
 /// 参照・配列の要素・構造体のフィールドをたどって、原子セルに届くか。
 pub(crate) fn reaches(ty: Type, scope: &Scope) -> bool {
-    let mut stack = vec![ty];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(ty) = stack.pop() {
-        match ty {
-            Type::Atomic(_) => return true,
-            Type::Pointer { .. } => stack.extend(ty.pointee()),
-            Type::ArrayRef { id, .. } | Type::Array(id) => {
-                stack.push(scope.structs.arrays.borrow().get(id).element);
-            }
-            Type::Struct(id) if seen.insert(id) => {
-                stack.extend(scope.structs.get(id).fields.iter().map(|f| f.ty));
-            }
-            _ => {}
-        }
-    }
-    false
+    scope.structs.reaches_atomic(ty)
 }
 
 /// 原子セルを直接初期化する式（構造体リテラルか `atomic 式`。括弧を含む）か。

@@ -2175,3 +2175,104 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### ffi-157 入れ子の構造体の原子でないフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：正常終了 2
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+struct Outer { c: Cell, m: i32 }
+fn main() -> u8 {
+    arena {
+        fix o = new Outer { c: Cell { v: atomic 1, n: 2 }, m: 3 }
+        fix k = o.c.n
+        return k as u8 or 0
+    }
+}
+```
+
+### ffi-158 原子セルの値にlen_tを使えない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:23
+
+```suz
+struct Ab { x: atomic len_t }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-159 原子セルの値に参照を書けない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:23
+
+```suz
+struct Ab { x: atomic mut i32 }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-160 原子セルを含む構造体をwithで複製できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:17
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix d = (.c) with { n: 3 }
+    }
+    return 0
+}
+```
+
+### ffi-161 共有中の原子セルを含む構造体を再初期化できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:9
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        #c = Cell { v: atomic 5, n: 6 }
+    }
+    return 0
+}
+```
+
+### ffi-162 interrupt fnの中で原子セルを作れない
+- 主根拠：`[atomic.interrupt]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 2:1
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+interrupt fn tick(userdata: *void?) -> void {
+    trusted {
+        fix c = userdata as mut Cell or return
+        fix fresh = new atomic 0
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-163 storeは受け手を先に確定してから値を評価する
+- 主根拠：`[atomic.ops]`
+- 結果：正常終了
+
+```suz
+struct Cell { v: atomic i32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Cell { v: atomic 1 }
+        fix b = new Cell { v: atomic 2 }
+        var p: mut Cell = a
+        p.v#store(expr {
+            p = b
+            7
+        })
+        if a.v.load() != 7 || b.v.load() != 2 || p.v.load() != 2 { return 1 }
+    }
+    return 0
+}
+```
