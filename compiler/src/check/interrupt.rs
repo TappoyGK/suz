@@ -80,15 +80,26 @@ impl Collector<'_, '_> {
 /// symbol のフィールドを持つ構造体への変換は `symbol` の生成とする（[symbol.cast-struct-result]）。
 fn cast_effect(ty: Type, structs: &Structs) -> Option<Effect> {
     match ty {
+        // 入れ子の構造体のフィールドもたどる（[symbol.cast-struct-result]）。`text` があれば確保、
+        // なければ `symbol` があれば `symbol` の生成とする。
         Type::Struct(id) => {
-            let declaration = structs.get(id);
-            if declaration.fields.iter().any(|f| f.ty == Type::Text) {
-                Some(Effect::Allocation)
-            } else if declaration.fields.iter().any(|f| f.ty == Type::Symbol) {
-                Some(Effect::Symbol)
-            } else {
-                None
+            let mut stack = vec![id];
+            let mut seen = std::collections::BTreeSet::new();
+            let mut symbol = false;
+            while let Some(id) = stack.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                for field in &structs.get(id).fields {
+                    match field.ty {
+                        Type::Text => return Some(Effect::Allocation),
+                        Type::Symbol => symbol = true,
+                        Type::Struct(child) => stack.push(child),
+                        _ => {}
+                    }
+                }
             }
+            symbol.then_some(Effect::Symbol)
         }
         Type::Text => Some(Effect::Allocation),
         _ => None,
