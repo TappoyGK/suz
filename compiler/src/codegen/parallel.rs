@@ -97,8 +97,9 @@ struct Iteration<'a> {
 }
 
 /// 子の本体を `static void suz_spawn_N(void *environment, uint64_t *suz_error)` として出力する。
-/// `parallel for` の反復は `static void suz_pfor_N(void *environment, size_t suz_pos_ID, uint64_t *suz_error)`
-/// とし、環境の `target` から対象の配列を読み、位置の添字と要素を局所変数に置く。
+/// `parallel for` は、まとまりの関数 `static void suz_pfor_chunk_N(void *environment, uint64_t *suz_chunk_error)`
+/// のループの中に本体を直接置く。反復ごとに変わらない値はループの前で求め、位置の添字と要素は
+/// ループの中で局所変数に置く。
 fn function(
     captures: &[SpawnCapture],
     statements: &[CheckedStatement],
@@ -137,6 +138,8 @@ fn function(
     );
     // 読み取り専用にした参照は、子の入口で変換した値を局所変数に置く。
     let mut converted = String::new();
+    // `parallel for` で反復ごとに変わる位置・添字・要素。まとまりのループの中に置く。
+    let mut per_iteration = String::new();
     for capture in captures.iter().filter(|c| c.outer != c.inner) {
         let value = super::expressions::expression(
             &CheckedExpression {
@@ -196,7 +199,7 @@ fn function(
             }
         }
         super::arrays::iteration_locals(
-            &mut converted,
+            &mut per_iteration,
             "    ",
             iteration.body.index,
             iteration.body.discard_value,
@@ -210,17 +213,28 @@ fn function(
     let saved_fallible = std::mem::replace(&mut context.fallible, true);
     let mut body = String::from("    *suz_error = 0;\n");
     let saved_cleanups = super::cleanups::enter_function(statements, context);
-    if iteration.is_some() {
-        // `continue` はこの反復だけを終える（[parallel.for-escape]）。
+    let saved_exit = context.iteration_exit.take();
+    if let Some(iteration) = &iteration {
+        // 反復の本体をまとまりのループの中に直接置き、反復ごとに変わらない値はループの前で
+        // 1回だけ求める。失敗はラベルへ移ってこの反復だけを終え、`continue` も同じ反復を
+        // 終える（[parallel.for-escape]）。
+        let label = format!("suz_iteration_end_{id}");
+        context.iteration_exit = Some(label.clone());
         context.cleanups.push(super::cleanups::Cleanup::Loop);
-        body.push_str("    do {\n");
-        emit_block(&mut body, statements, 2, &mut 0, context);
-        body.push_str("    } while (0);\n");
+        body = format!(
+            "    *suz_chunk_error = 0;\n    for (int32_t suz_pos_{pos} = (int32_t)suz_range->start; suz_pos_{pos} < (int32_t)suz_range->end; ++suz_pos_{pos}) {{\n        uint64_t suz_iteration_error = 0;\n        {{\n        uint64_t *const suz_error = &suz_iteration_error;\n        (void)suz_error;\n{per_iteration}        do {{\n",
+            pos = iteration.body.id
+        );
+        emit_block(&mut body, statements, 3, &mut 0, context);
+        body.push_str(&format!(
+            "        }} while (0);\n        }}\n        {label}: __attribute__((unused));\n        if (suz_iteration_error != 0 && *suz_chunk_error == 0) *suz_chunk_error = suz_iteration_error;\n    }}\n"
+        ));
         context.cleanups.pop();
     } else {
         emit_block(&mut body, statements, 1, &mut 0, context);
     }
     super::cleanups::leave_function(saved_cleanups, context);
+    context.iteration_exit = saved_exit;
     let mut definition = String::new();
     if !captures.is_empty() || iteration.is_some() {
         writeln!(definition, "typedef struct {{").unwrap();
@@ -250,10 +264,23 @@ fn function(
             iteration.target.c_name()
         )
         .unwrap();
+        // まとまりの入口で取り込みと対象を1回だけフレームへ写す。
         writeln!(
             definition,
-            "static inline __attribute__((always_inline)) void suz_pfor_{id}(suz_pfor_frame_{id} *const suz_frame, size_t suz_pos_{}, uint64_t *suz_error) {{",
-            iteration.body.id
+            "static void suz_pfor_chunk_{id}(void *environment, uint64_t *suz_chunk_error) {{\n    const suz_parallel_range *const suz_range = environment;\n    const suz_spawn_env_{id} *const suz_environment = suz_range->environment;\n    suz_pfor_frame_{id} suz_frame_value = {{ {frame} }};\n    suz_pfor_frame_{id} *const suz_frame = &suz_frame_value;",
+            frame = captures
+                .iter()
+                .enumerate()
+                .map(|(index, capture)| format!(
+                    "*({} *)suz_environment->capture_{index}",
+                    capture.outer.c_name()
+                ))
+                .chain([format!(
+                    "*(const {} *)suz_environment->target",
+                    iteration.target.c_name()
+                )])
+                .collect::<Vec<_>>()
+                .join(", ")
         )
         .unwrap();
     } else {
@@ -292,27 +319,6 @@ fn function(
     definition.push_str(&converted);
     definition.push_str(&body);
     definition.push_str("}\n\n");
-    if let Some(iteration) = &iteration {
-        // チャンクの反復を記述順にすべて実行し、最初に失敗した反復のエラーを記録する。
-        writeln!(
-            definition,
-            "static void suz_pfor_chunk_{id}(void *environment, uint64_t *suz_error) {{\n    const suz_parallel_range *const suz_range = environment;\n    const suz_spawn_env_{id} *const suz_environment = suz_range->environment;\n    suz_pfor_frame_{id} suz_frame = {{ {frame} }};\n    *suz_error = 0;\n    for (int32_t suz_pos = (int32_t)suz_range->start; suz_pos < (int32_t)suz_range->end; ++suz_pos) {{\n        uint64_t suz_iteration_error = 0;\n        suz_pfor_{id}(&suz_frame, suz_pos, &suz_iteration_error);\n        if (suz_iteration_error != 0 && *suz_error == 0) *suz_error = suz_iteration_error;\n    }}\n}}\n",
-            frame = captures
-                .iter()
-                .enumerate()
-                .map(|(index, capture)| format!(
-                    "*({} *)suz_environment->capture_{index}",
-                    capture.outer.c_name()
-                ))
-                .chain([format!(
-                    "*(const {} *)suz_environment->target",
-                    iteration.target.c_name()
-                )])
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-        .unwrap();
-    }
     // 入れ子の子・クロージャ・値ブロックは、外側の本体より先に出力済み。
     context.functions.push_str(&definition);
     context.fallible = saved_fallible;

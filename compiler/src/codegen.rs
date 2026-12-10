@@ -105,6 +105,8 @@ struct ExpressionContext {
     next_cleanup: usize,
     /// 生成中のC関数が `uint64_t *suz_error` を受け取るか。
     fallible: bool,
+    /// `parallel for` のまとまりの関数の中で、反復の失敗の出口とするラベル。
+    iteration_exit: Option<String>,
     uses_parallel: bool,
     next_spawn: usize,
     next_spawn_function: usize,

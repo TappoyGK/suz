@@ -139,9 +139,21 @@ pub(super) fn interrupt_wrappers(c: &mut String, program: &CheckedProgram) {
         } else {
             (format!("{result} r = "), "\n    return r;".into())
         };
+        // 本体は入口の関数へ展開させない。`FENV_ACCESS` は入口の関数全体にかかるため、展開すると
+        // 本体の浮動小数点の演算も最適化されなくなる。本体は通常の関数と同じに最適化する。
+        let call = if function.result == Type::Void {
+            ""
+        } else {
+            "return "
+        };
         writeln!(
             c,
-            "static __attribute__((unused)) {result} suz_interrupt_{id}({parameters}) {{\n    #pragma STDC FENV_ACCESS ON\n    fenv_t environment;\n    fegetenv(&environment);\n    fesetenv(FE_DFL_ENV);\n    {store}suz_fn_{id}({names});\n    fesetenv(&environment);{returned}\n}}"
+            "static __attribute__((noinline, unused)) {result} suz_interrupt_body_{id}({parameters}) {{\n    {call}suz_fn_{id}({names});\n}}"
+        )
+        .unwrap();
+        writeln!(
+            c,
+            "static __attribute__((unused)) {result} suz_interrupt_{id}({parameters}) {{\n    #pragma STDC FENV_ACCESS ON\n    fenv_t environment;\n    fegetenv(&environment);\n    fesetenv(FE_DFL_ENV);\n    {store}suz_interrupt_body_{id}({names});\n    fesetenv(&environment);{returned}\n}}"
         )
         .unwrap();
     }
