@@ -7,6 +7,7 @@
 
 use super::ir::{CheckedExpression, CheckedFunction, CheckedStatement, Value};
 use super::ir_walk::{self, Visit};
+use super::type_parameters::structs::Structs;
 use crate::{
     Diagnostic, ErrorKind,
     ast::{self, Location, Type},
@@ -51,6 +52,7 @@ struct Graph<'a> {
     closures: usize,
     externs: &'a [ast::ExternFunction],
     external_base: usize,
+    structs: &'a Structs,
 }
 
 fn signature(ty: Type) -> Option<usize> {
@@ -74,19 +76,23 @@ impl Collector<'_, '_> {
     }
 }
 
-/// 構造体の変換が text を作る型か（[text.struct-cast] などの確保）。
-fn creates_text(ty: Type) -> bool {
-    !matches!(
-        ty,
-        Type::Integer(_)
-            | Type::Float(_)
-            | Type::Bool
-            | Type::Char
-            | Type::Enum(_)
-            | Type::Range(_)
-            | Type::CInteger(_)
-            | Type::Symbol
-    )
+/// 変換の結果が確保または `symbol` の生成を伴うか。text を作る変換は確保、
+/// symbol のフィールドを持つ構造体への変換は `symbol` の生成とする（[symbol.cast-struct-result]）。
+fn cast_effect(ty: Type, structs: &Structs) -> Option<Effect> {
+    match ty {
+        Type::Struct(id) => {
+            let declaration = structs.get(id);
+            if declaration.fields.iter().any(|f| f.ty == Type::Text) {
+                Some(Effect::Allocation)
+            } else if declaration.fields.iter().any(|f| f.ty == Type::Symbol) {
+                Some(Effect::Symbol)
+            } else {
+                None
+            }
+        }
+        Type::Text => Some(Effect::Allocation),
+        _ => None,
+    }
 }
 
 impl Visit for Collector<'_, '_> {
@@ -107,10 +113,15 @@ impl Visit for Collector<'_, '_> {
                 constant: None,
                 ..
             } => self.effect(Effect::Symbol, *location),
-            Value::CheckedCast { location, .. } | Value::CastReturn { location, .. }
-                if creates_text(expr.ty) =>
-            {
-                self.effect(Effect::Symbol, *location)
+            Value::CheckedCast { location, .. } => {
+                if let Some(effect) = cast_effect(expr.ty, self.graph.structs) {
+                    self.effect(effect, *location)
+                }
+            }
+            Value::HandledCall { handler, .. } => {
+                if let super::ir::CallHandler::Ignore(ignore) = handler.as_ref() {
+                    self.effect(Effect::Output, ignore.location)
+                }
             }
             Value::Call { id, location, .. } => {
                 if (self.graph.external_base..self.graph.external_base + self.graph.externs.len())
@@ -187,6 +198,16 @@ impl Visit for Collector<'_, '_> {
             } => {}
             CheckedStatement::Log { location, .. } => self.effect(Effect::Output, *location),
             CheckedStatement::Ignore(ignore) => self.effect(Effect::Output, ignore.location),
+            CheckedStatement::CastReturn { location, ty, .. } => {
+                if let Some(effect) = cast_effect(*ty, self.graph.structs) {
+                    self.effect(effect, *location)
+                }
+            }
+            CheckedStatement::HandleCall { handler, .. } => {
+                if let super::ir::CallHandler::Ignore(ignore) = handler.as_ref() {
+                    self.effect(Effect::Output, ignore.location)
+                }
+            }
             CheckedStatement::Parallel { location, .. }
             | CheckedStatement::ParallelFor { location, .. } => {
                 self.effect(Effect::Parallel, *location)
@@ -230,6 +251,7 @@ pub(super) fn check(
     functions: &[CheckedFunction],
     externs: &[ast::ExternFunction],
     external_base: usize,
+    structs: &Structs,
 ) -> Result<(), Diagnostic> {
     let entries: Vec<(usize, &ast::Function)> = declarations
         .iter()
@@ -245,6 +267,7 @@ pub(super) fn check(
         closures: 0,
         externs,
         external_base,
+        structs,
     };
     let names: BTreeMap<usize, &str> = functions.iter().map(|f| (f.id, f.name.as_str())).collect();
     for function in functions {
@@ -256,14 +279,15 @@ pub(super) fn check(
         };
         ir_walk::walk_statements(&function.statements, &mut collector);
     }
+    // 確かめ終えた節点は、その先に違反も再帰もないので、別の入口でもたどり直さない。
+    let mut search = Search {
+        graph: &graph,
+        names: &names,
+        stack: Vec::new(),
+        on_stack: BTreeSet::new(),
+        done: BTreeSet::new(),
+    };
     for (id, declaration) in entries {
-        let mut search = Search {
-            graph: &graph,
-            names: &names,
-            stack: Vec::new(),
-            on_stack: BTreeSet::new(),
-            done: BTreeSet::new(),
-        };
         if let Some((what, location, path)) = search.visit(Node::Function(id)) {
             let mut error = declaration.interrupt.unwrap().error(
                 ErrorKind::InvalidSource,
@@ -329,16 +353,30 @@ impl Search<'_, '_> {
         }
         self.on_stack.insert(node);
         let body = &self.graph.bodies[&node];
-        if let Some((effect, location)) = body.effects.first() {
-            return Some((self.describe(*effect), *location, self.stack.clone()));
-        }
-        for (call, location) in &body.calls {
+        // 本体の中の禁止操作と呼び出しを位置の順に見て、最初に見つかった違反を示す。
+        let mut items: Vec<(Location, Option<Effect>, Option<Call>)> = body
+            .effects
+            .iter()
+            .map(|(effect, location)| (*location, Some(*effect), None))
+            .chain(
+                body.calls
+                    .iter()
+                    .map(|(call, location)| (*location, None, Some(*call))),
+            )
+            .collect();
+        items.sort_by_key(|(location, effect, _)| (*location, effect.is_none()));
+        for (location, effect, call) in items {
+            if let Some(effect) = effect {
+                return Some((self.describe(effect), location, self.stack.clone()));
+            }
+            let call = call.unwrap();
+            let location = &location;
             let targets: Vec<Node> = match call {
-                Call::Direct(target) => vec![*target],
+                Call::Direct(target) => vec![target],
                 Call::Indirect(signature) => self
                     .graph
                     .candidates
-                    .get(signature)
+                    .get(&signature)
                     .map(|nodes| nodes.iter().copied().collect())
                     .unwrap_or_default(),
             };

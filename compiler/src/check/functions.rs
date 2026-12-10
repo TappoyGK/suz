@@ -484,6 +484,7 @@ pub(super) fn check(
         &functions,
         &program.externs,
         program.functions.len(),
+        &globals.structs,
     )?;
     // 関数型がスカラーだけでも、クロージャはポインタを捕捉できる。
     // 型検査済みの全本体・捕捉・具体化で参照を含む値がなければ、寿命解析自体が不要。

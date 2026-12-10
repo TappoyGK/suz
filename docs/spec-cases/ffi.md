@@ -959,6 +959,402 @@ extern "stdlib.h" { fn atexit(handler: interrupt Exit) -> _int }
 fn main() -> u8 { return 0 }
 ```
 
+### ffi-100 interrupt fn型のnil許容の仮引数にfn 名前とnilを渡す
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[arena.nil]`
+- 結果：正常終了
+
+`finish` はCへ渡し、Suzからも名前で呼ぶ。
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit?) -> _int }
+fn reset() -> _int {
+    trusted { return atexit(nil) }
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn finish) }
+    finish()
+    if false { fix z = reset() }
+    return 0
+}
+```
+
+### ffi-101 extern関数の戻り値にinterrupt fn型を書く
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 3:28
+
+```suz
+fnshape Hand(i32) -> i32
+extern "stdlib.h" { fn reg(cb: interrupt fn Hand) -> void }
+extern "x.h" { fn ret() -> interrupt fn Hand }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-102 書けない位置のinterrupt fn型は構文の段階で選ぶ
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[interrupt.pass]` 3:13
+
+2 行目の [name.value] は宣言の段階なので、構文の段階の違反を先に選ぶ。
+
+```suz
+fnshape Exit() -> void
+fn bad_Name() -> void { }
+fn later(h: interrupt fn Exit) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-103 fnshapeの制約の違反とほかの宣言の違反を位置で選ぶ
+- 主根拠：`[interrupt.pass]`
+- 補助根拠：`[diagnostic.selection]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:31
+
+```suz
+fnshape Exit(text) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Exit) -> _int }
+fn main() -> u8 { return 0 }
+fn other(x: Nope) -> void { }
+```
+
+### ffi-104 型引数を持つfnshapeをinterrupt fn型に書く
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:53
+
+```suz
+fnshape Gen[T](T) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Gen) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-105 型引数を書いたfnshapeをinterrupt fn型に書く
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 2:53
+
+```suz
+fnshape Gen[T](T) -> void
+extern "stdlib.h" { fn atexit(handler: interrupt fn Gen[i32]) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-106 fnshapeでない名前をinterrupt fn型に書く
+- 主根拠：`[fn.type-mark]`
+- 補助根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[fn.type-mark]` 2:53
+
+```suz
+struct Pt { x: i32 }
+extern "stdlib.h" { fn atexit(handler: interrupt fn Pt) -> _int }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-107 丸括弧で包んだfn 名前を渡す
+- 主根拠：`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 8:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" {
+    fn atexit(handler: interrupt fn Exit?) -> _int
+    fn abort() -> void
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit((fn finish)) }
+    return 0
+}
+```
+
+### ffi-108 extern関数の値を渡す
+- 主根拠：`[ffi.function-value]`
+- 補助根拠：`[interrupt.pass]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[ffi.function-value]` 8:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" {
+    fn atexit(handler: interrupt fn Exit?) -> _int
+    fn abort() -> void
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn abort) }
+    return 0
+}
+```
+
+### ffi-109 mainの値を渡す
+- 主根拠：`[fn.value-from-name]`
+- 補助根拠：`[interrupt.pass]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[fn.value-from-name]` 8:30
+
+```suz
+fnshape Exit() -> void
+extern "stdlib.h" {
+    fn atexit(handler: interrupt fn Exit?) -> _int
+    fn abort() -> void
+}
+interrupt fn finish() -> void { }
+fn main() -> u8 {
+    trusted { fix r = atexit(fn main) }
+    return 0
+}
+```
+
+### ffi-081 interrupt fnをmainにする
+- 主根拠：`[interrupt.decl]`
+- 結果：コンパイルエラー `[interrupt.decl]` 1:1
+
+```suz
+interrupt fn main() -> u8 { return 0 }
+```
+
+### ffi-082 署名の違うmainをinterrupt fnにする
+- 主根拠：`[interrupt.decl]`
+- 補助根拠：`[prog.main]`
+- 結果：コンパイルエラー `[interrupt.decl]` 1:1
+
+`main` の署名の違反より先に、`interrupt` の位置の [interrupt.decl] を報告する。
+
+```suz
+interrupt fn main(x: i32) -> u8 { return 0 }
+```
+
+### ffi-083 interrupt fnをメソッドにする
+- 主根拠：`[interrupt.decl]`
+- 結果：コンパイルエラー `[interrupt.decl]` 2:1
+
+```suz
+struct Counter { n: i32 }
+interrupt fn Counter.tick(n: i32) -> i32 {
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-084 型引数を持つinterrupt fn
+- 主根拠：`[interrupt.decl]`
+- 結果：コンパイルエラー `[interrupt.decl]` 1:1
+
+```suz
+interrupt fn tick[T](v: T) -> T {
+    return v
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-085 interruptの後にfnがない
+- 主根拠：`[interrupt.decl]`
+- 結果：コンパイルエラー `[interrupt.decl]` 1:1
+
+```suz
+interrupt tick(n: i32) -> i32 { return n }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-086 @の後にほかの名前を書く
+- 主根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.safe]` 2:6
+
+```suz
+extern "stdlib.h" {
+    @inline
+    fn abs(x: _int) -> _int
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-087 extern構造体の前に@interrupt_safeを書く
+- 主根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.safe]` 3:5
+
+```suz
+extern "time.h" {
+    @interrupt_safe
+    struct timespec as Ts { tv_sec: _long }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-088 @interrupt_safeを重ねて書く
+- 主根拠：`[interrupt.safe]`
+- 結果：コンパイルエラー `[interrupt.safe]` 3:5
+
+```suz
+extern "stdlib.h" {
+    @interrupt_safe
+    @interrupt_safe
+    fn abs(x: _int) -> _int
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-089 externブロックの外に@interrupt_safeを書く
+- 主根拠：`[interrupt.safe]`
+- 補助根拠：`[src.longest-match]`
+- 結果：コンパイルエラー `[interrupt.safe]` 1:2
+
+```suz
+@interrupt_safe
+fn f() -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-090 interrupt fnでsymbolを作る
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(s: text) -> i32 {
+    fix name = s as symbol
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-091 呼び出しのor ignoreで記録する
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 3:1
+
+```suz
+error Off { Down }
+fn work() -> void or Off { fail Off.Down }
+interrupt fn tick(n: i32) -> i32 {
+    work() or ignore [x]
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-092 interrupt fnでtextへ追記する
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(n: i32) -> i32 {
+    var buffer = "static"
+    buffer <- "x"
+    return n
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-093 同じ関数型のクロージャを間接呼び出しの候補にする
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 3:1
+
+`apply` の `f(n)` の候補には、`main` で作った `log` を書くクロージャも含まれる。関連診断は 8:9 の `log` を示す。
+
+```suz
+fnshape Step(i32) -> i32
+fn apply(f: fn Step, n: i32) -> i32 { return f(n) }
+interrupt fn tick(n: i32) -> i32 {
+    return apply(fn [](x: i32) -> i32 { return x + 1 }, n)
+}
+fn main() -> u8 {
+    fix n = apply(fn [](x: i32) -> i32 {
+        log info "x=${x}"
+        return x
+    }, 1)
+    return n as u8 or 0
+}
+```
+
+### ffi-094 interrupt fnの中でparallel forを使う
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(a: #[i32]) -> i32 {
+    parallel for i, x in a {
+        a#[i] = x + 1
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-095 textとsymbolのフィールドを持たない構造体へ変換する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[symbol.cast-struct-result]`
+- 結果：正常終了
+
+```suz
+struct Pt { x: i32, y: i32 }
+interrupt fn tick(s: text) -> i32 {
+    fix p = s as Pt or Pt { x: 0, y: 0 }
+    return p.x + p.y
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-096 symbolのフィールドを持つ構造体へ変換する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[symbol.cast-struct-result]`
+- 結果：コンパイルエラー `[interrupt.effect]` 2:1
+
+関連診断は、3:15 の変換を `symbol` の生成として示す。
+
+```suz
+struct Pt { x: i32, s: symbol }
+interrupt fn tick(s: text) -> i32 {
+    fix p = s as Pt or return 0
+    return p.x
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-097 textのフィールドを持つ構造体へ変換する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[symbol.cast-struct-result]`
+- 結果：コンパイルエラー `[interrupt.effect]` 2:1
+
+関連診断は、3:15 の変換を確保として示す。
+
+```suz
+struct Pt { x: i32, s: text }
+interrupt fn tick(s: text) -> i32 {
+    fix p = s as Pt or return 0
+    return p.x
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-098 違反が複数あれば位置の順に最初の違反を示す
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 5:1
+
+6 行目の `h` の呼び出しが 7 行目の `new` より前なので、関連診断は `h` の中の 2:5 の `log` と、6:13 の呼び出しを示す。
+
+```suz
+fn h(n: i32) -> i32 {
+    log info "h"
+    return n
+}
+interrupt fn a(n: i32) -> i32 {
+    fix m = h(n)
+    fix p = new #[1 as i32]
+    return m
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-099 text引数の直接テンプレートで確保する
+- 主根拠：`[interrupt.effect]`
+- 補助根拠：`[text.argument-template]`
+- 結果：コンパイルエラー `[interrupt.effect]` 4:1
+
+```suz
+fn take(t: text) -> i32 {
+    return len t as i32 or 0
+}
+interrupt fn tick(n: i32) -> i32 {
+    return take("n=${n}")
+}
+fn main() -> u8 { return 0 }
+```
+
 ### ffi-068 Cのデータポインタを参照と配列に変換する
 - 主根拠：`[interrupt.convert]`
 - 補助根拠：`[interrupt.pointer]`
