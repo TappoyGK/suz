@@ -64,6 +64,9 @@ pub(crate) struct CheckedProgram {
 pub(crate) struct CheckedFunction {
     /// 計測結果に表示するソース上の関数名。
     pub name: String,
+    /// 宣言の位置。具体化した関数は、型引数を持つ宣言の位置（[interrupt.effect] の候補の順）。
+    /// 寿命の要約だけの項目は、行0。
+    pub location: crate::ast::Location,
     /// 関数群がそろうまで保持する寿命制約。呼び出し要約の検査後に取り除く。
     pub lifetime: Option<super::arena::LifetimeBody>,
     pub mutable_receiver: bool,
