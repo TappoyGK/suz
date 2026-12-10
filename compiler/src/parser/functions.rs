@@ -264,6 +264,29 @@ impl Parser<'_, '_> {
         let target = if self.token().kind == Kind::TypeName("void") {
             self.cursor += 1;
             Type::Void
+        } else if self.token().kind == Kind::Symbol("*") {
+            // 多段のポインタも `T` の制約の違反とする（[interrupt.pointer]）。
+            self.failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pointer",
+                    "C pointer targets must be a C numeric type, an extern struct or void"
+                ),
+            ));
+            while self.token().kind == Kind::Symbol("*")
+                || self.token().kind == Kind::Ident("const")
+            {
+                self.cursor += 1;
+            }
+            if self.token().kind == Kind::TypeName("void") {
+                self.cursor += 1;
+            } else {
+                self.type_atom()?;
+            }
+            if self.token().kind == Kind::Symbol("?") {
+                self.cursor += 1;
+            }
+            return Ok(Type::Unresolved);
         } else {
             self.type_atom()?
         };

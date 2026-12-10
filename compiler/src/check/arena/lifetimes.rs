@@ -410,6 +410,24 @@ impl Analysis {
             _ => Shape::new(),
         }
     }
+    /// Cのデータポインタから変換した参照と配列は、その関数の呼び出しの借用とする
+    /// （[interrupt.convert]）。関数の本体の領域に置き、戻り値や外へ出る値への保存を拒否する。
+    fn c_borrow(&mut self, ty: Type, region: usize, location: Location) -> Shape {
+        let mut body = region;
+        while let Some(parent) = self.regions[body].parent
+            && parent != 0
+        {
+            body = parent;
+        }
+        let Some(target) = reference_target(ty) else {
+            return Shape::new();
+        };
+        let cell = self.cell(body, location, target);
+        let n = self.node();
+        self.targets[n].insert(Reference::object(cell));
+        self.nonnil_values.insert(n);
+        BTreeMap::from([(vec![], n)])
+    }
     fn outlives(&self, source: usize, mut destination: usize) -> bool {
         // 借用先は呼び出し中ずっと有効。ただし借用した実体への参照保存は別途禁止する。
 

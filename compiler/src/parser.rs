@@ -145,10 +145,7 @@ impl<'a, 's> Parser<'a, 's> {
         if name == "c_array" {
             self.failures.record(location.error(
                 crate::ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "interrupt.convert",
-                    "c_array is reserved for converting C arrays"
-                ),
+                crate::diagnostic!("src.ident", "expected a non-reserved identifier"),
             ));
         }
     }

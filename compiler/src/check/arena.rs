@@ -122,7 +122,11 @@ pub(super) fn expression(
     match &expr.kind {
         ExpressionKind::Nil => {
             // Cへ渡す関数ポインタのnil許容型は、参照ではないが nil を渡せる（[interrupt.pass]）。
-            if let Some(ty @ Type::Interrupt(_, true)) = expected {
+            // Cのデータポインタの `?` 付きの型も同じ（[interrupt.pointer]）。
+            if let Some(ty) = expected.filter(|ty| {
+                matches!(ty, Type::Interrupt(_, true))
+                    || matches!(ty, Type::CData(leaf) if leaf.nilable)
+            }) {
                 return Ok(CheckedExpression {
                     proof: 0,
                     ty,

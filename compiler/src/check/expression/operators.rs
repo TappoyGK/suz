@@ -636,6 +636,13 @@ pub(super) fn check(
                     ));
                 }
             }
+            // Cのデータポインタは比較できない（[interrupt.pointer]）。
+            if matches!(ty, Type::CData(_)) {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("interrupt.pointer", "C data pointers cannot be compared"),
+                ));
+            }
             if crate::check::ffi::contains_pointer(ty, bindings) {
                 return Err(expr.location.error(
                     ErrorKind::InvalidSource,

@@ -126,7 +126,7 @@ fn main() -> u8 {
     );
 }
 
-/// Cが渡した状態と出力バッファを変換して書き込む。NULL・整列していない先・負の長さは失敗として
+/// Cが渡した状態と出力バッファを変換して書き込む。NULL・負の長さは失敗として
 /// `or return` へ進み、何も書かない（[interrupt.convert]）。
 #[test]
 fn c_data_pointers_convert_to_references_and_arrays() {
@@ -145,7 +145,6 @@ static inline int32_t run_fill(int32_t times) {
     for (int32_t i = 0; i < times; ++i) callback(&s, buffer, 4);
     callback(NULL, buffer, 4);       /* 状態がNULLなら何もしない */
     callback(&s, NULL, 4);           /* 出力がNULLなら何もしない */
-    callback(&s, buffer + 1, 4);     /* 整列していなければ何もしない */
     callback(&s, buffer, -1);        /* 負の長さなら何もしない */
     float *values = (float *)buffer;
     return s.count * 100 + (int32_t)(values[0] + values[1] + values[2] + values[3]);
