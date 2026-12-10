@@ -2194,3 +2194,78 @@ fn later() -> i32 {
 interrupt fn tick(n: i32) -> i32 { return run(fn [](n: i32) -> i32 { return n }, n) }
 fn main() -> u8 { return gen(1) as u8 or 0 }
 ```
+
+### ffi-196 voidポインタから戻した構造体の参照をフィールドへ持ち出せない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 6:9
+
+```suz
+struct Synth { count: i32, pad: i32 }
+struct Holder { other: mut? Synth }
+interrupt fn link(h: mut Holder, b: *void?) -> void {
+    trusted {
+        fix s = b as mut Synth or return
+        h#other = s
+    }
+}
+fn main() -> u8 {
+    fix holder = new Holder { other: nil }
+    arena {
+        fix inner = new Synth { count: 42, pad: 0 }
+        link(holder, inner)
+    }
+    return 0
+}
+```
+
+### ffi-197 voidポインタから戻した構造体の参照をヘルパーを通しても持ち出せない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 3:47
+
+```suz
+struct Synth { count: i32, pad: i32 }
+struct Holder { other: mut? Synth }
+fn put(h: mut Holder, s: mut Synth) -> void { h#other = s }
+interrupt fn link(a: *void?, b: *void?) -> void {
+    trusted {
+        fix h = a as mut Holder or return
+        fix s = b as mut Synth or return
+        put(h, s)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-198 voidポインタから戻した構造体の参照を返せない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 5:16
+
+```suz
+struct Synth { count: i32, pad: i32 }
+interrupt fn f(p: *void?, d: mut Synth) -> mut Synth {
+    trusted {
+        fix s = p as mut Synth or return d
+        return s
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-199 データポインタと関数値の両方を持つ構造体の比較はポインタの規則で報告する
+- 主根拠：`[interrupt.pointer]`
+- 補助根拠：`[fn.value-compare]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 6:10
+
+```suz
+fnshape Tick(_int) -> void
+extern "h4.h" { struct mx as Mx { q: *void?, tick: interrupt fn Tick? } }
+fn main() -> u8 {
+    fix a = Mx { q: nil, tick: nil }
+    fix b = a
+    if a == b { return 1 }
+    return 0
+}
+```

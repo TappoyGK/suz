@@ -66,6 +66,9 @@ enum Origin {
     Permanent,
     Parameter,
     Call,
+    /// `*void` から戻した構造体（[interrupt.convert]）。実体は呼び出しより長く残るものとして
+    /// 扱い、参照の値の利用期間を呼び出しに限る。
+    CBorrow,
 }
 #[derive(Clone)]
 struct Region {
@@ -428,13 +431,21 @@ impl Analysis {
         let Some(target) = reference_target(ty) else {
             return Shape::new();
         };
-        let cell = if single && matches!(target, Type::Struct(_)) {
-            self.permanent_cell(target)
+        // `*void` から戻した構造体は、フィールドへ保存する値には呼び出しより長く残る実体として
+        // 扱う。参照の値そのものは呼び出しの借用なので、利用期間を呼び出しに限る
+        // （[interrupt.convert]）。
+        let reference = if single && matches!(target, Type::Struct(_)) {
+            let cell = self.cell(0, location, target);
+            self.cells.get_mut(&cell).unwrap().origin = Origin::CBorrow;
+            Reference {
+                target: cell,
+                limit: Some(body),
+            }
         } else {
-            self.cell(body, location, target)
+            Reference::object(self.cell(body, location, target))
         };
         let n = self.node();
-        self.targets[n].insert(Reference::object(cell));
+        self.targets[n].insert(reference);
         self.nonnil_values.insert(n);
         BTreeMap::from([(vec![], n)])
     }
@@ -474,11 +485,11 @@ impl Analysis {
         }
     }
     fn reference_outlives(&self, source: Reference, destination: usize) -> bool {
-        matches!(self.cells[&source.target].origin, Origin::Permanent)
-            || (self.outlives(self.cells[&source.target].region, destination)
-                && source
-                    .limit
-                    .is_none_or(|limit| self.outlives(limit, destination)))
+        (matches!(self.cells[&source.target].origin, Origin::Permanent)
+            || self.outlives(self.cells[&source.target].region, destination))
+            && source
+                .limit
+                .is_none_or(|limit| self.outlives(limit, destination))
     }
     fn solve(&mut self) -> Result<(), Diagnostic> {
         // 制約は固定し、候補集合と保存場所だけを更新する。列全体の複製は不要。
