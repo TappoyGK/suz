@@ -564,7 +564,9 @@ pub(super) fn for_statement(
     let saved_loop_depth = std::mem::replace(&mut context.bindings.loop_depth, 0);
     let saved_loop_breaks = context.bindings.array_bounds.loop_breaks.take();
     let plain = [Statement::For(Box::new(for_stmt.clone()))];
+    context.bindings.parallel_for_location = Some(for_stmt.loop_location);
     let result = super::statements::block(&plain, context.bindings, context.next_id, 0);
+    context.bindings.parallel_for_location = None;
     *context.bindings.array_bounds.loop_breaks.borrow_mut() = saved_loop_breaks;
     context.bindings.loop_depth = saved_loop_depth;
     context.bindings.parallel_for_depth = saved_for_depth;
@@ -580,7 +582,7 @@ pub(super) fn for_statement(
     };
     context.output.extend(statements);
     let CheckedForTarget::Array(target) = &checked.target else {
-        return Err(target_expr.location.error(
+        return Err(for_stmt.loop_location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("parallel.for", "parallel for requires an array to iterate"),
         ));
