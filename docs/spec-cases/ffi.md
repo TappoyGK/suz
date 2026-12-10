@@ -1451,3 +1451,25 @@ fn later() -> i32 {
 interrupt fn tick(n: i32) -> i32 { return run(fn [](n: i32) -> i32 { return n }, n) }
 fn main() -> u8 { return gen(1) as u8 or 0 }
 ```
+
+### ffi-200 型引数を持つ関数の値も宣言の順にたどる
+- 主根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 11:1
+
+```suz
+fnshape Step(i32) -> i32
+fn run(f: fn Step, n: i32) -> i32 { return f(n) }
+fn gen[T](n: T) -> T {
+    fix p = new #[1 as i32]
+    return n
+}
+fn later(n: i32) -> i32 {
+    log info "later"
+    return n
+}
+interrupt fn tick(n: i32) -> i32 { return run(fn later, n) }
+fn main() -> u8 {
+    fix a = 0
+    return run(fn gen[i32], 1) as u8 or 0
+}
+```
