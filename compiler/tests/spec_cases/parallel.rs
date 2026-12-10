@@ -1,5 +1,7 @@
-//! 構造化並行の実行時の動作と設定。子の確保先の引き継ぎ、並列度の設定と生成Cへの埋め込み。
-//! 主な対象規則: `[runtime.parallel]`、`[runtime.parallel-arena]`、`[tool.parallel]`。
+//! 構造化並行の実行時の動作と設定。子の確保先の引き継ぎ、事前起動、並行の `log`、作業領域の上限と計測、
+//! 並列度の設定と生成Cへの埋め込み。
+//! 主な対象規則: `[runtime.parallel]`、`[runtime.parallel-arena]`、`[runtime.parallel-shared]`、
+//! `[tool.parallel]`、`[tool.parallel-arena]`、`[tool.arena-parallel]`、`[parallel.order]`。
 
 use crate::test_util::TemporaryDirectory;
 use std::{
@@ -323,5 +325,45 @@ fn parallel_options_reject_invalid_duplicate_and_check_uses() {
     ] {
         let output = suz(&directory.0, arguments);
         assert!(output.status.success(), "{arguments:?}: {output:?}");
+    }
+}
+
+/// 子の中の `arena` が使い、共有の空きの列へ戻したブロックも `blocks`・`expansions` に数える
+/// （[tool.arena-parallel]）。
+#[test]
+fn arena_report_counts_blocks_used_inside_children() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"fn main() -> u8 {
+    var a: i32 = 0
+    parallel {
+        spawn { arena { fix u: text = textbuf "inner${1}" } }
+        spawn { a = 1 }
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    for degree in ["1", "4"] {
+        let run = suz(
+            &directory.0,
+            &[
+                "run",
+                "--parallel",
+                degree,
+                "--log-arena",
+                "--log-arena-format",
+                "summary",
+                "main.suz",
+            ],
+        );
+        assert!(run.status.success(), "{degree}: {run:?}");
+        let stderr = String::from_utf8(run.stderr).unwrap();
+        assert!(
+            stderr.contains("reserved=134217728 blocks=2 expansions=1"),
+            "{degree}: {stderr}"
+        );
     }
 }

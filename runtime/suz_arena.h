@@ -46,6 +46,8 @@ static SUZ_ARENA_THREAD suz_arena_cursor suz_arena_position;
 typedef struct {
     suz_arena_chunk *first;
     uint64_t total;
+    /* 確保したブロックの数。親・子・回収済みの列のどこにあっても数える（[tool.arena-parallel]）。 */
+    uint64_t blocks;
     uint64_t grow;
     uint64_t limit; /* 0は無制限。 */
 } suz_arena_state;

@@ -13,12 +13,14 @@ static suz_arena_chunk *pool;
 static atomic_bool pooled;
 static atomic_bool lock;
 
+/* ワーカーを起動する前はほかのスレッドがないので、ロックを取らない（[runtime.parallel-shared]）。
+   起動は主スレッドがロックを持たない間に行うため、取得と解放の判定は食い違わない。 */
 static void acquire(void) {
-    suz_lock_acquire(&lock);
+    if (atomic_load_explicit(&suz_threaded, memory_order_relaxed)) suz_lock_acquire(&lock);
 }
 
 static void release(void) {
-    suz_lock_release(&lock);
+    if (atomic_load_explicit(&suz_threaded, memory_order_relaxed)) suz_lock_release(&lock);
 }
 
 static suz_arena_chunk **head(void) {
@@ -171,6 +173,7 @@ suz_arena_cursor suz_arena_storage_init(uint64_t initial, uint64_t grow, uint64_
     suz_arena_chunk *chunk = allocate(initial, source, line, column);
     suz_arena.first = chunk;
     suz_arena.total = initial;
+    suz_arena.blocks = 1;
     return (suz_arena_cursor){chunk->bytes, chunk->capacity, 0, chunk};
 }
 
@@ -210,6 +213,7 @@ suz_arena_cursor suz_arena_expand(suz_arena_chunk *current, size_t size, const c
             suz_arena_capacity_exceeded(size, source, line, column);
         }
         suz_arena.total += capacity;
+        ++suz_arena.blocks;
         release();
         chunk = allocate(capacity, source, line, column);
     }
