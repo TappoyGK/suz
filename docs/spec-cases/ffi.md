@@ -1491,8 +1491,8 @@ fn main() -> u8 {
 ```
 
 ### ffi-078 c_arrayを関数名にできない
-- 主根拠：`[interrupt.convert]`
-- 結果：コンパイルエラー `[interrupt.convert]` 1:4
+- 主根拠：`[src.keywords]`
+- 結果：コンパイルエラー `[src.ident]` 1:4
 
 ```suz
 fn c_array(n: i32) -> i32 { return n }
@@ -1672,5 +1672,145 @@ fn main() -> u8 {
 
 ```suz
 struct Holder { data: *void? }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-118 変換した参照を返せない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 4:16
+
+```suz
+interrupt fn f(p: *i32?, d: mut i32) -> mut i32 {
+    trusted {
+        fix v = p as mut i32 or return d
+        return v
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-119 変換した参照を仮引数の先の構造体へ保存できない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 4:9
+
+```suz
+struct Holder { r: mut? i32 }
+interrupt fn f(h: mut Holder, p: *i32?) -> void {
+    trusted {
+        h#r = p as mut i32 or return
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-120 変換した配列を返せない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[arena.store]`
+- 結果：コンパイルエラー `[arena.store]` 4:16
+
+```suz
+interrupt fn f(p: *i32?, n: _int, d: #[i32]) -> #[i32] {
+    trusted {
+        fix a = c_array(p, n) as #[i32] or return d
+        return a
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-121 変換した配列を同じ関数の中で束縛し関数へ渡せる
+- 主根拠：`[interrupt.convert]`
+- 結果：正常終了
+
+```suz
+fn first(a: #[i32]) -> i32 { return a.[0] or 0 }
+interrupt fn f(p: *i32?, n: _int) -> i32 {
+    trusted {
+        fix a = c_array(p, n) as #[i32] or return 0
+        var b: #[i32]? = nil
+        if n > 0 { b = a }
+        return first(a)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-122 データポインタを比較できない
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 3:15
+
+```suz
+interrupt fn f(p: *i32?) -> void {
+    fix q = p
+    fix b = p == q
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-123 多段のデータポインタを書けない
+- 主根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 1:12
+
+```suz
+fnshape Sh(**i32) -> void
+fn main() -> u8 { return 0 }
+```
+
+### ffi-124 データポインタをinterrupt fnとfn Shapeの値へ渡し、nilも渡せる
+- 主根拠：`[interrupt.pointer]`
+- 結果：正常終了
+
+```suz
+fnshape Hook(*i32?) -> void
+interrupt fn g(p: *i32?) -> void {
+    trusted {
+        fix v = p as mut i32 or return
+    }
+}
+interrupt fn f(p: *i32?) -> void { g(p) }
+fn call(h: fn Hook) -> void { h(nil) }
+fn main() -> u8 {
+    f(nil)
+    call(fn g)
+    return 0
+}
+```
+
+### ffi-125 変換のorにpanicを書ける
+- 主根拠：`[interrupt.convert]`
+- 結果：正常終了 101
+
+```suz
+interrupt fn f(p: *i32?) -> void {
+    trusted {
+        fix v = p as mut i32 or panic "null"
+    }
+}
+fn main() -> u8 {
+    f(nil)
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+panic ffi-125.suz:3:33: null
+```
+
+### ffi-126 変換のorの値の代替は確保に数えない
+- 主根拠：`[interrupt.convert]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：正常終了
+
+```suz
+interrupt fn two(a: *f64?, b: *f64?) -> void {
+    trusted {
+        fix y = b as mut f64 or return
+        fix x = a as mut f64 or y
+    }
+}
 fn main() -> u8 { return 0 }
 ```

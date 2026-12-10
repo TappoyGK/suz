@@ -324,7 +324,11 @@ impl Analysis {
                 self.expr(operand, region, arena);
                 let returned = self.expr(return_value, region, arena);
                 self.return_value(return_value.ty, returned, *location);
-                self.text_allocations(value.ty, arena, *cast_location)
+                if c_data_operand(operand) {
+                    self.c_borrow(value.ty, region, *cast_location)
+                } else {
+                    self.text_allocations(value.ty, arena, *cast_location)
+                }
             }
             Value::Closure(closure) => {
                 // 本体は呼び出し文脈ごとに別の要約へ移した。ここでは捕捉値の評価だけを行う。
@@ -388,7 +392,9 @@ impl Analysis {
                 self.expr(operand, region, arena);
                 let fallback = self.expr(fallback, region, arena);
                 // 解析成功時の文字列は生成元とは独立する。代替値は元の由来を保つ。
-                let success = if let Some(constant) = constant_struct {
+                let success = if c_data_operand(operand) {
+                    self.c_borrow(value.ty, region, *location)
+                } else if let Some(constant) = constant_struct {
                     self.expr(constant, region, arena)
                 } else {
                     self.text_allocations(value.ty, arena, *location)
@@ -923,7 +929,11 @@ impl Analysis {
                     self.return_value(return_value.ty, returned, *location);
                     let cell = self.cell(region, self.regions[region].end, *ty);
                     self.locals.insert(*id, cell);
-                    let parsed = self.text_allocations(*ty, arena, *cast_location);
+                    let parsed = if c_data_operand(operand) {
+                        self.c_borrow(*ty, region, *cast_location)
+                    } else {
+                        self.text_allocations(*ty, arena, *cast_location)
+                    };
                     self.write(Place::Direct(cell), parsed, *cast_location);
                 }
                 CheckedStatement::Break
@@ -932,4 +942,9 @@ impl Analysis {
             }
         }
     }
+}
+
+/// Cのデータポインタからの変換か（`p as mut T`・`c_array(p, n) as #[T]`）。
+fn c_data_operand(operand: &CheckedExpression) -> bool {
+    matches!(operand.ty, Type::CData(_)) || matches!(operand.value, Value::CArray { .. })
 }

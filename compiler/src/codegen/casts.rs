@@ -305,11 +305,11 @@ fn c_data_parts(
     context.temporaries.push(pointer.ty);
     let p = format!("suz_cmp_{id}");
     let pointer_code = super::expressions::expression(pointer, context);
+    // 整列・型・有効期間は利用者の契約とし、検査しない（[interrupt.convert]）。
     let Some(length) = length else {
-        let element = target.pointee().unwrap().c_name();
         return (
             format!("{p} = {pointer_code}"),
-            format!("{p} != NULL && (uintptr_t){p} % _Alignof({element}) == 0"),
+            format!("{p} != NULL"),
             format!("({})({p})", target.c_name()),
         );
     };
@@ -323,7 +323,7 @@ fn c_data_parts(
     let element = context.arrays.get(array).element.c_name();
     // 長さは len_t（[len.type]）の範囲に収め、要素の総バイト数が size_t であふれないことを確かめる。
     let condition = format!(
-        "{p} != NULL && (uintptr_t){p} % _Alignof({element}) == 0 && {n} >= 0 && (uint64_t){n} <= (uint64_t)INT32_MAX && (uint64_t){n} <= (uint64_t)(SIZE_MAX / sizeof({element}))"
+        "{p} != NULL && {n} >= 0 && (uint64_t){n} <= (uint64_t)INT32_MAX && (uint64_t){n} <= (uint64_t)(SIZE_MAX / sizeof({element}))"
     );
     (
         format!("{p} = {pointer_code}, {n} = {length_code}"),

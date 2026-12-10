@@ -147,7 +147,6 @@ fn c_struct_declarations_reject_unsupported_fields_and_conflicts() {
         "text",
         "symbol",
         "mut i32",
-        "*const void",
         "Item",
     ] {
         let source = format!(
