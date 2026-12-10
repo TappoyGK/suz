@@ -161,6 +161,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `generic.needs-group`・`generic.needs-expand`・`generic.needs` | 要求一覧の名前・型仮引数・展開・循環、および宣言の要求の形は宣言。呼び出しで要求を満たすかの検査は本体。 |
 | `generic.type-arguments` | 型を構成する注釈・型名の型引数の制約は宣言。関数呼び出し・関数値の取得に必要な型引数の個数や推論は本体。 |
 | `ffi.decl`・`ffi.duplicate`・`ffi.name`・`ffi.type`・`ffi.keep`・`ffi.pointer-type`・`ffi.nil-pointer`・`ffi.struct`・`error.decl`・`err.fn-return` | 宣言する名前・型・署名・エラー指定の制約は宣言。 |
+| `atomic.type` | 型注釈の `atomic T` の `T` の制約と、`atomic` を書ける位置は宣言。`atomic 式` の値の型の違反は本体。 |
 | `operator.overload`・`operator.unary` | 定義の重複と署名の制約は宣言。式に適用する定義がない、または適用できない場合は本体。 |
 | `arena.store`・`arena.return-lifetime`・`text.append-arena`・`arena.lifetime-diagnostic`・`arena.call-diagnostic` | 寿命。型や値を決定する前提が成立した参照についてだけ判定する。 |
 | 上記で宣言・寿命に分類しない、式・文・契約・値の意味の条件 | 本体。`type.expected`、値の名前解決、定数式の成立・評価、範囲・再代入・制御フロー・契約の証明、具体化した関数や型の使用条件を含む。 |
@@ -207,7 +208,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 
 ```text
 fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
-defer errdefer parallel spawn disjoint interrupt
+defer errdefer parallel spawn disjoint interrupt atomic knob
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len c_array log panic fail ignore recover allow expr with
 embed_text embed_bytes
@@ -3129,6 +3130,42 @@ Suzの値から作ったデータポインタは、元の実体の由来と利�
 | 外部処理 | Cの標準ライブラリの浮動小数点環境の取得と設定を、1回の呼び出しにつき3回行う。その処理量はCの実装による |
 | 利用者の制御 | Cから呼ぶ回数で指定できる |
 
+### 10.4 待たずに値を受け渡すセル
+
+メインの処理と、Cから非同期に呼ばれる `interrupt fn`（10.3）の間で、相手を待たずに最新の値を受け渡すためのセルを定める。
+
+**[atomic.type]** `atomic T` は、`T` の値を1つ保持し、複数の利用者が待たずに読み書きできるセル（原子セル）の型である。`T` は64ビット以下の固定幅整数型（`i8`〜`i64`・`u8`〜`u64`。`len_t` は含まない）、`f32`・`f64`、`bool`、`char`、列挙型、値域制限型に限る。`atomic T` は、Suzの構造体のフィールドの型と、`mut`・`ref` の参照先（`mut atomic T` など）にだけ書ける。`T` の制約の違反と、ほかの位置に書くことはコンパイルエラーとし、主位置は、`T` の制約の違反では `T`、位置の違反では `atomic` とする。付録Aの文法は `atomic` の後に `ValueType` を置くが、`T` に原子セル・参照・配列などほかの型の形（`atomic atomic i32`・`atomic mut i32`・`atomic #[i32]`）を書いた場合も、[syntax.grammar] ではなく `T` の制約の違反とする。`extern` 構造体のフィールドには書けない（[ffi.struct]）。
+
+**[atomic.init]** `atomic 式` は、原子セルを初期値で作る式である。`T` は、期待する型が `atomic T` ならその `T`、なければ式の型（数値リテラルは [type.literal-default] の既定の型）とし、`T` が [atomic.type] の制約に合わなければ、式を主位置とする [atomic.type] のコンパイルエラーとする。式は1回だけ評価する。`atomic 式` と、原子セルを値として含む構造体の構造体リテラルは、`new` の被演算子（`new atomic 0.5`・`new Synth { level: atomic 0.5 }`）か、そこに書いた構造体リテラルのフィールドの初期値にだけ書け、セルはその最終的な保存場所に直接作る。ほかの位置に書くことは [atomic.copy] のコンパイルエラーとする。`atomic 式` は定数式ではない（[const.expression]）。
+
+**[atomic.copy]** 原子セルと、原子セルを値として含む構造体（フィールドを再帰的にたどる。参照の先は含めない）は、値としてコピーできない。[value.sharing-explicit] に従い、セルの共有は `mut atomic T`・`mut Synth` などの参照で行い、参照のコピーと受け渡しはできる。そのような型の値になる式（束縛の名前、参照外し `.p`、フィールドの読み出し、`with` の対象、配列の要素の初期値など）を、[atomic.init] の位置、[atomic.ops] の受け手、次のフィールドの読み出しの被演算子以外に書くことはコンパイルエラーとし、主位置はその式とする。フィールドの読み出し `x.f` の被演算子 `x` が、束縛の名前・参照外し `.p`・フィールドの読み出しか、それらを括弧で囲んだ形の場合は、`x` をその場所から読み、値を複製しないので、`x` の型ではなく、読んだフィールドの値の型で判定する（`o.c.n` の `n` が `i32` なら書ける）。被演算子がほかの形（値ブロック・`ifexpr` など）の場合は、その形が値を複製するので、その中のセルの値になる式（値ブロックの最後の式、`ifexpr` の各腕の値など）がこの規則の違反になる。値渡し・値返却・代入（`#p = .q` を含む）・`with`・配列の初期化による複製・束縛への保存が、これに当たる。
+
+**[atomic.ops]** セル `c`（`atomic T` 型のフィールドか、`mut atomic T`・`ref atomic T` の参照）には、次の2つの操作を書ける。
+
+- `c.load()`：値を取得（acquire）の順序で読み、`T` の値を返す。
+- `c#store(v)`：`T` の値 `v` を解放（release）の順序で書き、`void` を返す。受け手は [method.write-target] に従う。
+
+順序は固定し、利用者は選べない。どちらもセル自体をコピーしない組み込みの操作で、[method.self-read] の値の受け取りを適用しない。受け手を先に評価してセルを確定し、その後に `v` を1回評価して、確定したセルを書き換える。浮動小数点数は数値の変換をせずビット表現のまま転送し、`-0.0` の符号やNaNのビットを保つ。値域制限型と列挙型の値は、書いた値のまま読めるので、値域・列挙子の妥当性を保つ。ほかの名前、`.` と `#` の取り違え、実引数の数の違いはコンパイルエラーとし、主位置はメソッド呼び出しとする。
+
+**[atomic.contract]** 複数の利用者（スレッド・`interrupt fn`）が同じセルに同時に `load`・`#store` してよい。1回の `load`・`#store` はそれぞれ原子的だが、`load` してから計算して `#store` する一連の操作は原子的でなく、ほかの利用者の更新を失いうる。複数のセルを順に読んでも、全体として一貫した状態にはならない。セルの実体の寿命は作業領域の規則に従い、原子操作は寿命を延ばさない。セルの初期化を終えてから、ほかの利用者へ参照を渡し、すべての利用者が使い終えてから実体を回収することは、利用者が保証する。
+
+**[atomic.interrupt]** `load`・`#store` は確保・出力・待機をしないので、`interrupt fn` から到達してよい（[interrupt.effect]）。セルを作る `new` は確保なので、`interrupt fn` からは到達できない。
+
+**[atomic.parallel]** `spawn` の本体（[parallel.share]）と `parallel for` の本体が読む、外で宣言した束縛の型が、参照の先・配列の要素・構造体のフィールドをたどって原子セルに届く場合は、コンパイルエラーとし、主位置は本体の中で最初にその名前を書いた位置とする。
+
+**[atomic.cost]** 原子セルの操作の処理量を次に定める。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1回の `c.load()`・`c#store(v)`（受け手と `v` の評価は含めない） |
+| 内部の計算量 | O(1)。ロックのない原子命令1つで読み書きする（[runtime.atomic]） |
+| 外部処理 | なし。確保・出力・待機をしない |
+| 利用者の制御 | 操作を書く回数で指定できる |
+
+OSによる停止やメモリの遅延を含む、実時間での完了は保証しない（[execution.cost-resources]）。
+
 ## 11. メソッドと演算子メソッド
 
 ### 11.1 メソッド
@@ -3941,7 +3978,7 @@ ErrorSpec        ::= ErrorSpecItem ( "," ErrorSpecItem )*
 ErrorSpecItem    ::= IDENT ( "." IDENT )?
 Variants         ::= IDENT ( "," NL* IDENT )* ","? NL*
 
-Type             ::= ValueType | ArrayType | PointerType | "typeof" "(" Expression ")"
+Type             ::= ValueType | ArrayType | PointerType | "atomic" ValueType | "typeof" "(" Expression ")"
 PointerType      ::= ( "ref" | "mut" ) "?"? Type
 ValueType        ::= IntegerType | "len_t" | "f32" | "f64" | "bool" | "char" | "symbol" | "text" | "void"
                    | "int" | "float" | IDENT TypeArguments?
@@ -4060,7 +4097,7 @@ Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
 Cast             ::= ( Unary | CArray ) ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
 CArray           ::= "c_array" "(" Expression "," Expression ")"
 CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
-Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | "disjoint" "(" Expression "," Expression ")" | Postfix
+Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "atomic" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | "disjoint" "(" Expression "," Expression ")" | Postfix
 Postfix          ::= Primary ( "." IDENT ( TypeArguments "(" Arguments? ")" )? | "#" IDENT TypeArguments? "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
                              | "with" "{" NL* Initializers "}" )*

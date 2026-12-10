@@ -184,6 +184,9 @@ pub(super) struct Scope {
     pub instances: Rc<std::cell::RefCell<super::generic::Instances>>,
     // 式のポインターを鍵とするキャッシュは、一回のヒント取得と一つの型代入の間だけ保持する。
     pub type_hints: Rc<std::cell::RefCell<BTreeMap<usize, Option<Type>>>>,
+    /// 次に検査する式が、原子セルの値を置ける位置（`new` の被演算子・構造体リテラルの
+    /// フィールド・セルの操作の受け手）か（[atomic.copy]）。式の検査の入口で取り出して戻す。
+    pub atomic_slot: Rc<std::cell::Cell<bool>>,
     pub float_hints: Rc<std::cell::RefCell<BTreeMap<usize, bool>>>,
     pub hint_depth: Rc<std::cell::Cell<usize>>,
     pub outputs: Outputs,
@@ -248,6 +251,7 @@ impl Scope {
             generic_calls: self.generic_calls.clone(),
             instances: self.instances.clone(),
             type_hints: Default::default(),
+            atomic_slot: Default::default(),
             float_hints: Default::default(),
             hint_depth: Default::default(),
             outputs: self.outputs.clone(),
@@ -514,6 +518,7 @@ impl Scope {
 
     pub fn type_name(&self, ty: Type) -> String {
         match ty {
+            Type::Atomic(leaf) => format!("atomic {}", self.type_name(leaf.ty())),
             Type::Array(id) => {
                 let (element_ty, soa, dims) = {
                     let arrays = self.structs.arrays.borrow();
@@ -658,6 +663,7 @@ impl Default for Scope {
             array_bounds: Default::default(),
             ref_captured: Default::default(),
             type_hints: Rc::default(),
+            atomic_slot: Rc::default(),
             hint_depth: Rc::default(),
             float_hints: Rc::default(),
             outputs: Default::default(),

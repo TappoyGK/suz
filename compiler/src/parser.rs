@@ -111,6 +111,8 @@ struct Parser<'a, 's> {
     typeof_allowed: bool,
     /// 次に読む型に `interrupt fn Shape` を書けるか。extern関数の仮引数だけで立てる（[interrupt.pass]）。
     interrupt_type_allowed: bool,
+    /// 次に読む型が、Suzの構造体のフィールドの型全体か（[atomic.type]）。
+    atomic_type_allowed: bool,
     /// 仮引数の型に、Cから受け取るデータポインタ `*T`・`*const T`・`*void`（`?` 付きを含む）を書けるか。
     /// `interrupt fn` の宣言と `fnshape` の仮引数を読む間だけ立てる（[interrupt.pointer]）。
     c_data_allowed: bool,
@@ -332,6 +334,7 @@ fn parse_program(
         generic_functions: std::rc::Rc::new(generics::function_names(tokens)),
         typeof_allowed: false,
         interrupt_type_allowed: false,
+        atomic_type_allowed: false,
         c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),

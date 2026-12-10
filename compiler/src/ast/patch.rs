@@ -259,6 +259,7 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
             patch_expr(value, ranges);
         }
         ExpressionKind::New(inner)
+        | ExpressionKind::AtomicInit(inner)
         | ExpressionKind::Deref(inner)
         | ExpressionKind::Field { target: inner, .. }
         | ExpressionKind::Receiver { target: inner, .. }

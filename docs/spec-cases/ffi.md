@@ -1815,6 +1815,208 @@ interrupt fn two(a: *f64?, b: *f64?) -> void {
 fn main() -> u8 { return 0 }
 ```
 
+### ffi-127 原子セルを読み書きする
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.init]`
+- 結果：正常終了
+
+```suz
+enum Mode { Off, On }
+struct Synth {
+    level: atomic f32,
+    count: atomic u32,
+    mode: atomic Mode,
+    phase: f32,
+}
+fn bump(s: mut Synth) -> void {
+    s.count#store(s.count.load() + 1)
+}
+fn main() -> u8 {
+    arena {
+        fix synth = new Synth { level: atomic 0.5, count: atomic 0, mode: atomic Mode.Off, phase: 0.0 }
+        synth.level#store(-0.0)
+        synth.mode#store(Mode.On)
+        bump(synth)
+        bump(synth)
+        fix gain: mut atomic f64 = new atomic 1.5
+        gain#store(gain.load() * 2.0)
+        if synth.count.load() != 2 || synth.mode.load() != Mode.On || gain.load() != 3.0 {
+            return 1
+        }
+        log info "${synth.level.load()}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-127.suz:23: -0.0
+```
+
+### ffi-128 原子セルを含む構造体を値渡しできない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:14
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn take(c: Cell) -> void { }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        take(.c)
+    }
+    return 0
+}
+```
+
+### ffi-129 原子セルを含む構造体を値で返せない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 2:39
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn copy(c: mut Cell) -> Cell { return .c }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-130 原子セルを含む構造体へ代入できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:9
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix d = new Cell { v: atomic 3, n: 4 }
+        #c = .d
+    }
+    return 0
+}
+```
+
+### ffi-131 配列の初期化で原子セルを複製できない
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[atomic.init]`
+- 結果：コンパイルエラー `[atomic.copy]` 4:27
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix cells = new #[Cell { v: atomic 1, n: 2 }; 4]
+    }
+    return 0
+}
+```
+
+### ffi-132 atomic式を束縛の初期値にできない
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 2:13
+
+```suz
+fn main() -> u8 {
+    fix x = atomic 1
+    return 0
+}
+```
+
+### ffi-133 原子セルのフィールドを値として読めない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:19
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix v = c.v
+    }
+    return 0
+}
+```
+
+### ffi-134 原子セルの値にtextを使えない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:24
+
+```suz
+struct Bad { t: atomic text }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-135 仮引数の型にatomicを書けない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:12
+
+```suz
+fn read(a: atomic i32) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-136 原子セルにほかの操作を書けない
+- 主根拠：`[atomic.ops]`
+- 結果：コンパイルエラー `[atomic.ops]` 5:13
+
+```suz
+struct Cell { v: atomic i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1 }
+        c.v#load()
+    }
+    return 0
+}
+```
+
+### ffi-137 interrupt fnから原子セルを読み書きする
+- 主根拠：`[atomic.interrupt]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：正常終了
+
+```suz
+struct Synth { level: atomic f32 }
+interrupt fn tick(userdata: *void?) -> void {
+    trusted {
+        fix s = userdata as mut Synth or return
+        s.level#store(s.level.load() * 0.5)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-138 parallel forへ原子セルを持ち込めない
+- 主根拠：`[atomic.parallel]`
+- 結果：コンパイルエラー `[atomic.parallel]` 6:21
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix count = new atomic 0
+        fix xs = new #[1, 2, 3]
+        parallel for i, x in xs {
+            fix v = count.load()
+        }
+    }
+    return 0
+}
+```
+
+### ffi-139 読み取り専用の参照からstoreできない
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[method.write-target]`
+- 結果：コンパイルエラー `[method.write-target]` 2:5
+
+```suz
+fn reset(c: ref atomic i32) -> void {
+    c#store(0)
+}
+fn main() -> u8 { return 0 }
+```
+
 ### ffi-148 データポインタをnilと比較できない
 - 主根拠：`[interrupt.pointer]`
 - 補助根拠：`[arena.nil]`
@@ -1970,6 +2172,107 @@ fn main() -> u8 {
     fix a = Hk { tick: fn tick }
     fix b = Hk { tick: fn tock }
     log info "${a.tick}"
+    return 0
+}
+```
+
+### ffi-157 入れ子の構造体の原子でないフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：正常終了 2
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+struct Outer { c: Cell, m: i32 }
+fn main() -> u8 {
+    arena {
+        fix o = new Outer { c: Cell { v: atomic 1, n: 2 }, m: 3 }
+        fix k = o.c.n
+        return k as u8 or 0
+    }
+}
+```
+
+### ffi-158 原子セルの値にlen_tを使えない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:23
+
+```suz
+struct Ab { x: atomic len_t }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-159 原子セルの値に参照を書けない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:23
+
+```suz
+struct Ab { x: atomic mut i32 }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-160 原子セルを含む構造体をwithで複製できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:17
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix d = (.c) with { n: 3 }
+    }
+    return 0
+}
+```
+
+### ffi-161 共有中の原子セルを含む構造体を再初期化できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:9
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        #c = Cell { v: atomic 5, n: 6 }
+    }
+    return 0
+}
+```
+
+### ffi-162 interrupt fnの中で原子セルを作れない
+- 主根拠：`[atomic.interrupt]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 2:1
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+interrupt fn tick(userdata: *void?) -> void {
+    trusted {
+        fix c = userdata as mut Cell or return
+        fix fresh = new atomic 0
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-163 storeは受け手を先に確定してから値を評価する
+- 主根拠：`[atomic.ops]`
+- 結果：正常終了
+
+```suz
+struct Cell { v: atomic i32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Cell { v: atomic 1 }
+        fix b = new Cell { v: atomic 2 }
+        var p: mut Cell = a
+        p.v#store(expr {
+            p = b
+            7
+        })
+        if a.v.load() != 7 || b.v.load() != 2 || p.v.load() != 2 { return 1 }
+    }
     return 0
 }
 ```
@@ -2174,6 +2477,63 @@ interrupt fn f(p: *const void?) -> i32 {
     }
 }
 fn main() -> u8 { return 0 }
+```
+
+### ffi-176 括弧で囲んだ参照外しからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：正常終了 2
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (.a).n
+    return x as u8 or 9
+}
+```
+
+### ffi-177 文のない値ブロックからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:21
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (expr { .a }).n
+    return x as u8 or 9
+}
+```
+
+### ffi-178 文を持つ値ブロックからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:5
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (expr { fix t = 1
+    .a }).n
+    return x as u8 or 9
+}
+```
+
+### ffi-179 ifexprの値からフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:32
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (ifexpr a.n == 2 { .a } else { .b }).n
+    return x as u8 or 9
+}
 ```
 
 ### ffi-180 型引数を持つ関数の中のクロージャも位置の順にたどる

@@ -190,6 +190,9 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             }
         }),
         ExpressionKind::Deref(value) => operand_type(value, bindings).and_then(Type::pointee),
+        ExpressionKind::AtomicInit(value) => operand_type(value, bindings)
+            .and_then(crate::ast::AtomicLeaf::from_type)
+            .map(Type::Atomic),
         ExpressionKind::Nil => None,
         ExpressionKind::CBytes(_) => Some(Type::CPointer),
         ExpressionKind::Disjoint(..) => Some(Type::Bool),

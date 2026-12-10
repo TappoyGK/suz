@@ -36,6 +36,8 @@ pub(in crate::check) struct Structs {
     contains_c_data_cache: RefCell<BTreeMap<usize, bool>>,
     contains_arena_mutable_cache: RefCell<BTreeMap<usize, bool>>,
     contains_c_type_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_atomic_cache: RefCell<BTreeMap<usize, bool>>,
+    reaches_atomic_cache: RefCell<BTreeMap<usize, bool>>,
     minimum_size_cache: RefCell<BTreeMap<usize, u64>>,
     #[cfg(test)]
     pub(in crate::check) property_cache_misses: std::cell::Cell<usize>,
@@ -139,6 +141,58 @@ impl Structs {
             ) || matches!(t, Type::CData(leaf) if !leaf.readonly)
         })
     }
+    /// 値として原子セルを含むか（[atomic.copy]）。構造体ごとに結果を覚え、式ごとにたどり直さない。
+    pub fn contains_atomic(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_atomic_cache, |t| {
+            matches!(t, Type::Atomic(_))
+        })
+    }
+    /// 参照・配列の要素・構造体のフィールドをたどって原子セルに届くか（[atomic.parallel]）。
+    /// 参照を通して自身へ戻る構造体があるので、たどった型を覚え、構造体ごとの結果を覚える。
+    pub fn reaches_atomic(&self, ty: Type) -> bool {
+        if let Type::Struct(id) = ty {
+            let id = self.canonical_id(id);
+            if let Some(&cached) = self.reaches_atomic_cache.borrow().get(&id) {
+                return cached;
+            }
+        }
+        let mut stack = vec![ty];
+        let mut seen = BTreeSet::new();
+        let mut result = false;
+        while let Some(ty) = stack.pop() {
+            match ty {
+                Type::Atomic(_) => {
+                    result = true;
+                    break;
+                }
+                Type::Pointer { .. } => stack.extend(ty.pointee()),
+                Type::ArrayRef { id, .. } | Type::Array(id) => {
+                    stack.push(self.arrays.borrow().get(id).element);
+                }
+                Type::Struct(id) => {
+                    let id = self.canonical_id(id);
+                    match self.reaches_atomic_cache.borrow().get(&id) {
+                        Some(true) => {
+                            result = true;
+                            break;
+                        }
+                        Some(false) => continue,
+                        None => {}
+                    }
+                    if seen.insert(id) {
+                        stack.extend(self.get(id).fields.iter().map(|f| f.ty));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Type::Struct(id) = ty {
+            self.reaches_atomic_cache
+                .borrow_mut()
+                .insert(self.canonical_id(id), result);
+        }
+        result
+    }
     pub fn contains_c_type(&self, ty: Type) -> bool {
         self.type_contains(ty, &self.contains_c_type_cache, |t| {
             matches!(t, Type::CPointer | Type::CInteger(_))
@@ -231,6 +285,8 @@ impl Structs {
             self.contains_c_data_cache.borrow_mut().clear();
             self.contains_arena_mutable_cache.borrow_mut().clear();
             self.contains_c_type_cache.borrow_mut().clear();
+            self.contains_atomic_cache.borrow_mut().clear();
+            self.reaches_atomic_cache.borrow_mut().clear();
             self.minimum_size_cache.borrow_mut().clear();
             let count = self.declarations.borrow().len();
             for id in 0..count {

@@ -711,6 +711,9 @@ impl AxisLowerer<'_, '_> {
             ExpressionKind::New(inner) => {
                 ExpressionKind::New(Box::new(self.rewrite_expr(inner, must_eval)?))
             }
+            ExpressionKind::AtomicInit(inner) => {
+                ExpressionKind::AtomicInit(Box::new(self.rewrite_expr(inner, must_eval)?))
+            }
             ExpressionKind::TextAppend { left, right } => ExpressionKind::TextAppend {
                 left: Box::new(self.rewrite_expr(left, must_eval)?),
                 right: Box::new(self.rewrite_expr(right, must_eval)?),

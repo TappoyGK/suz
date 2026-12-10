@@ -237,6 +237,8 @@ pub(crate) enum Type {
     /// Cから受け取ったデータポインタ（[interrupt.pointer]）。由来を追跡しないので、
     /// 変換（[interrupt.convert]）を通してだけSuzの参照にする。末端は数値型・C構造体・void。
     CData(CDataLeaf),
+    /// 待たずに値を受け渡すスカラの原子セル `atomic T`（[atomic.type]）。
+    Atomic(AtomicLeaf),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -246,6 +248,41 @@ pub(crate) enum Type {
     Char,
     Symbol,
     Text,
+}
+
+/// `atomic T` の値の型。64ビット以下のスカラに限る。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AtomicLeaf {
+    Integer(IntegerType),
+    Float(FloatType),
+    Bool,
+    Char,
+    Enum(EnumType),
+    Range(RangeType),
+}
+
+impl AtomicLeaf {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Integer(ty) => Type::Integer(ty),
+            Self::Float(ty) => Type::Float(ty),
+            Self::Bool => Type::Bool,
+            Self::Char => Type::Char,
+            Self::Enum(ty) => Type::Enum(ty),
+            Self::Range(ty) => Type::Range(ty),
+        }
+    }
+    pub fn from_type(ty: Type) -> Option<Self> {
+        Some(match ty {
+            Type::Integer(ty) if ty != IntegerType::Len => Self::Integer(ty),
+            Type::Float(ty) => Self::Float(ty),
+            Type::Bool => Self::Bool,
+            Type::Char => Self::Char,
+            Type::Enum(ty) if !ty.is_error => Self::Enum(ty),
+            Type::Range(ty) => Self::Range(ty),
+            _ => return None,
+        })
+    }
 }
 
 /// Cから受け取ったデータポインタの指す先。
@@ -279,7 +316,7 @@ impl CDataTarget {
     pub fn from_type(ty: Type) -> Option<Self> {
         Some(match ty {
             Type::Void => Self::Void,
-            Type::Integer(ty) => Self::Integer(ty),
+            Type::Integer(ty) if ty != IntegerType::Len => Self::Integer(ty),
             Type::Float(ty) => Self::Float(ty),
             Type::CInteger(ty) => Self::CInteger(ty),
             Type::Struct(id) => Self::Struct(id),
@@ -314,6 +351,7 @@ pub(crate) enum PointerLeaf {
     Function(usize),
     Interrupt(usize, bool),
     CData(CDataLeaf),
+    Atomic(AtomicLeaf),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -384,6 +422,7 @@ impl Type {
             Self::InterruptShape(v, n) => PointerLeaf::InterruptShape(v, n),
             Self::Interrupt(v, n) => PointerLeaf::Interrupt(v, n),
             Self::CData(v) => PointerLeaf::CData(v),
+            Self::Atomic(v) => PointerLeaf::Atomic(v),
             Self::Enum(v) => PointerLeaf::Enum(v),
             Self::Range(v) => PointerLeaf::Range(v),
             Self::Void => PointerLeaf::Void,
@@ -506,6 +545,7 @@ impl Type {
             PointerLeaf::InterruptShape(v, n) => Self::InterruptShape(v, n),
             PointerLeaf::Interrupt(v, n) => Self::Interrupt(v, n),
             PointerLeaf::CData(v) => Self::CData(v),
+            PointerLeaf::Atomic(v) => Self::Atomic(v),
             PointerLeaf::Enum(v) => Self::Enum(v),
             PointerLeaf::Range(v) => Self::Range(v),
             PointerLeaf::Void => Self::Void,
@@ -665,6 +705,7 @@ impl Type {
             Self::StaticFunction(_) | Self::Function(_) => "function",
             Self::InterruptShape(..) | Self::Interrupt(..) => "interrupt fn",
             Self::CData(_) => "C pointer",
+            Self::Atomic(_) => "atomic",
         }
     }
     pub fn c_name(self) -> String {
@@ -695,6 +736,7 @@ impl Type {
             Self::StaticFunction(id) => format!("suz_fntype_{id}"),
             Self::Function(id) => format!("suz_callback_{id}"),
             Self::Interrupt(id, _) => format!("suz_fntype_{id}"),
+            Self::Atomic(leaf) => leaf.ty().c_name(),
             Self::CData(leaf) => {
                 let target = match leaf.target {
                     CDataTarget::Void => "void".to_owned(),
@@ -725,6 +767,11 @@ impl Type {
             Self::Range(ty) => *ty = ranges[ty.id].ty,
             Self::Pointer {
                 leaf: PointerLeaf::Range(ty),
+                ..
+            } => *ty = ranges[ty.id].ty,
+            Self::Atomic(AtomicLeaf::Range(ty))
+            | Self::Pointer {
+                leaf: PointerLeaf::Atomic(AtomicLeaf::Range(ty)),
                 ..
             } => *ty = ranges[ty.id].ty,
             _ => {}

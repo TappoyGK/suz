@@ -130,6 +130,9 @@ fn call_inner(
         unreachable!()
     };
     let mutable = *mutable;
+    if let Some(result) = super::atomic::operation(expr, target, member, mutable, args, scope) {
+        return result;
+    }
     let ty = match expression::operand_type(target, scope) {
         Some(ty) => ty,
         None => expression::expression(target, None, scope)?.ty,

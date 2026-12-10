@@ -809,6 +809,8 @@ pub(crate) enum ExpressionKind {
     /// 配列のリダクション（`sum[=> 式]`、`min[i => 式] or 0`、`all[=> 式]` 等）。
     ArrayReduction(Box<ArrayReduction>),
     New(Box<Expression>),
+    /// `atomic 式`。原子セルを最終的な保存場所へ直接初期化する（[atomic.init]）。
+    AtomicInit(Box<Expression>),
     /// 追記文の型検査用。ソースから値式として書くことはできない。
     TextAppend {
         left: Box<Expression>,

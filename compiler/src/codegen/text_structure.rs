@@ -211,6 +211,7 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
             | Type::Interrupt(..)
             | Type::InterruptShape(..)
             | Type::CData(_)
+            | Type::Atomic(_)
             | Type::Application(_)
             | Type::StaticShape(_)
             | Type::Shape(_)

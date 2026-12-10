@@ -291,11 +291,35 @@ fn expression_inner(
             ),
         ));
     }
-    let mut checked = if bindings.invalid_ranges.is_empty() {
+    // 原子セルの値を置ける位置か（[atomic.copy]）。フィールドの読み出しの被演算子のうち、
+    // その場所から読む形（名前・参照外し・フィールドの読み出しと、それらを囲む括弧）は
+    // 値を複製しないので、読んだフィールドの値の型で判定する。ほかの形は値を複製する。
+    let slot = bindings.atomic_slot.replace(false);
+    let place = |e: &Expression| {
+        let mut e = e;
+        while let ExpressionKind::Group(inner) = &e.kind {
+            e = inner;
+        }
+        matches!(
+            e.kind,
+            ExpressionKind::Name(_) | ExpressionKind::Deref(_) | ExpressionKind::Field { .. }
+        )
+    };
+    if matches!(&expr.kind, ExpressionKind::Field { target, .. } if place(target))
+        || (slot && matches!(expr.kind, ExpressionKind::Group(_)))
+    {
+        bindings.atomic_slot.set(true);
+    }
+    let checked = if bindings.invalid_ranges.is_empty() {
         expression_checked(expr, required, bindings, widen, argument)
     } else {
         expression_with_invalid_ranges(expr, required, bindings, widen, argument)
-    }?;
+    };
+    bindings.atomic_slot.set(false);
+    let mut checked = checked?;
+    if !slot && super::atomic::holds(checked.ty, bindings) {
+        return Err(super::atomic::copy_error(expr.location));
+    }
     finish_expression(&mut checked, expr, bindings);
     Ok(checked)
 }
@@ -707,6 +731,7 @@ fn checked_form(
         ExpressionKind::New(_) | ExpressionKind::Deref(_) | ExpressionKind::Nil => {
             super::arena::expression(expr, required, bindings)?
         }
+        ExpressionKind::AtomicInit(value) => super::atomic::init(expr, value, required, bindings)?,
         ExpressionKind::CBytes(inner) | ExpressionKind::CByteLen(inner) => {
             super::ffi::bytes(expr, inner, bindings)?
         }

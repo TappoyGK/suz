@@ -640,6 +640,12 @@ pub(crate) enum Value {
         location: Location,
     },
     Deref(Box<CheckedExpression>),
+    /// 原子セルの読み書き（[atomic.ops]）。`value` がなければ `load`、あれば `#store`。
+    /// `target` はセルを指す受け手（[`Value::Receiver`]）。
+    Atomic {
+        target: Box<CheckedExpression>,
+        value: Option<Box<CheckedExpression>>,
+    },
     NonNil(Box<CheckedExpression>),
     Nil,
 
@@ -850,6 +856,12 @@ macro_rules! constant_children_visitor {
                 Self::CheckedCast { operand, fallback, .. } => {
                     visit(operand);
                     visit(fallback);
+                }
+                Self::Atomic { target, value } => {
+                    visit(target);
+                    if let Some(value) = value {
+                        visit(value);
+                    }
                 }
                 Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } | Self::CArray { pointer: left, length: right } => {
                     visit(left);
