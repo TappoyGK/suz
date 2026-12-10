@@ -416,7 +416,9 @@ impl Analysis {
     }
     /// Cのデータポインタから変換した参照と配列は、その関数の呼び出しの借用とする
     /// （[interrupt.convert]）。関数の本体の領域に置き、戻り値や外へ出る値への保存を拒否する。
-    fn c_borrow(&mut self, ty: Type, region: usize, location: Location) -> Shape {
+    /// ただし、`*void` から戻したSuzの構造体は、呼び出しより長く残る実体として扱う
+    /// （[interrupt.convert]）。呼び出しの間だけ有効な借用を、そのフィールドへ保存させない。
+    fn c_borrow(&mut self, ty: Type, region: usize, location: Location, single: bool) -> Shape {
         let mut body = region;
         while let Some(parent) = self.regions[body].parent
             && parent != 0
@@ -426,7 +428,11 @@ impl Analysis {
         let Some(target) = reference_target(ty) else {
             return Shape::new();
         };
-        let cell = self.cell(body, location, target);
+        let cell = if single && matches!(target, Type::Struct(_)) {
+            self.permanent_cell(target)
+        } else {
+            self.cell(body, location, target)
+        };
         let n = self.node();
         self.targets[n].insert(Reference::object(cell));
         self.nonnil_values.insert(n);

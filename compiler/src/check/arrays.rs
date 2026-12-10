@@ -368,7 +368,12 @@ pub(super) fn initializer(
                 ),
             )
         })?;
-    if element == Type::Void || matches!(element, Type::Function(_)) {
+    if element == Type::Void
+        || matches!(
+            element,
+            Type::Function(_) | Type::Interrupt(..) | Type::CData(_)
+        )
+    {
         return Err(expr.location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("array.type", "array elements must be stored values"),

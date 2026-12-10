@@ -644,8 +644,8 @@ pub(super) fn check(
                     ));
                 }
             }
-            // Cのデータポインタは比較できない（[interrupt.pointer]）。
-            if matches!(ty, Type::CData(_)) {
+            // Cのデータポインタと、それをフィールドに含む構造体は比較できない（[interrupt.pointer]）。
+            if bindings.structs.contains_c_data(ty) {
                 return Err(expr.location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("interrupt.pointer", "C data pointers cannot be compared"),

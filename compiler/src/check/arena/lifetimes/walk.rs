@@ -325,7 +325,7 @@ impl Analysis {
                 let returned = self.expr(return_value, region, arena);
                 self.return_value(return_value.ty, returned, *location);
                 if c_data_operand(operand) {
-                    self.c_borrow(value.ty, region, *cast_location)
+                    self.c_borrow(value.ty, region, *cast_location, single_c_data(operand))
                 } else {
                     self.text_allocations(value.ty, arena, *cast_location)
                 }
@@ -393,7 +393,7 @@ impl Analysis {
                 let fallback = self.expr(fallback, region, arena);
                 // 解析成功時の文字列は生成元とは独立する。代替値は元の由来を保つ。
                 let success = if c_data_operand(operand) {
-                    self.c_borrow(value.ty, region, *location)
+                    self.c_borrow(value.ty, region, *location, single_c_data(operand))
                 } else if let Some(constant) = constant_struct {
                     self.expr(constant, region, arena)
                 } else {
@@ -930,7 +930,7 @@ impl Analysis {
                     let cell = self.cell(region, self.regions[region].end, *ty);
                     self.locals.insert(*id, cell);
                     let parsed = if c_data_operand(operand) {
-                        self.c_borrow(*ty, region, *cast_location)
+                        self.c_borrow(*ty, region, *cast_location, single_c_data(operand))
                     } else {
                         self.text_allocations(*ty, arena, *cast_location)
                     };
@@ -945,6 +945,11 @@ impl Analysis {
 }
 
 /// Cのデータポインタからの変換か（`p as mut T`・`c_array(p, n) as #[T]`）。
+/// `c_array` を通さない、単一の実体への変換の被演算子。
+fn single_c_data(operand: &CheckedExpression) -> bool {
+    matches!(operand.ty, Type::CData(_))
+}
+
 fn c_data_operand(operand: &CheckedExpression) -> bool {
     matches!(operand.ty, Type::CData(_)) || matches!(operand.value, Value::CArray { .. })
 }
