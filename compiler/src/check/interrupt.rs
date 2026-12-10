@@ -325,8 +325,32 @@ pub(super) fn check(
         };
         ir_walk::walk_statements(&function.statements, &mut collector);
     }
+    // 関数は宣言の順、クロージャは書いた位置の順にたどる（[interrupt.effect]）。関数型ごとの
+    // 並びは、1回の検査の中で1回だけ求める。
+    let ordered: BTreeMap<Option<usize>, Vec<Node>> = graph
+        .candidates
+        .iter()
+        .map(|(signature, nodes)| {
+            let mut nodes: Vec<(_, Node)> = nodes
+                .iter()
+                .map(|&node| {
+                    let key = match node {
+                        Node::Function(id) => (0, graph.function_locations.get(&id).copied(), id),
+                        Node::Closure(index) => (1, Some(graph.closure_locations[index]), 0),
+                    };
+                    (key, node)
+                })
+                .collect();
+            nodes.sort_unstable_by_key(|(key, _)| *key);
+            (
+                *signature,
+                nodes.into_iter().map(|(_, node)| node).collect(),
+            )
+        })
+        .collect();
     // 確かめ終えた節点は、その先に違反も再帰もないので、別の入口でもたどり直さない。
     let mut search = Search {
+        ordered: &ordered,
         graph: &graph,
         names: &names,
         stack: Vec::new(),
@@ -360,6 +384,8 @@ pub(super) fn check(
 }
 
 struct Search<'g, 'a> {
+    /// 関数型ごとの、たどる順に並べた候補。
+    ordered: &'g BTreeMap<Option<usize>, Vec<Node>>,
     graph: &'g Graph<'a>,
     names: &'g BTreeMap<usize, &'g str>,
     stack: Vec<(String, Location)>,
@@ -417,26 +443,17 @@ impl Search<'_, '_> {
             }
             let call = call.unwrap();
             let location = &location;
-            let targets: Vec<Node> = match call {
-                Call::Direct(target) => vec![target],
+            let direct;
+            let targets: &[Node] = match call {
+                Call::Direct(target) => {
+                    direct = [target];
+                    &direct
+                }
                 Call::Indirect(signature) => {
-                    // 関数は宣言の順、クロージャは書いた位置の順にたどる（[interrupt.effect]）。
-                    let mut nodes: Vec<Node> = self
-                        .graph
-                        .candidates
-                        .get(&signature)
-                        .map(|nodes| nodes.iter().copied().collect())
-                        .unwrap_or_default();
-                    nodes.sort_by_key(|node| match node {
-                        Node::Function(id) => {
-                            (0, self.graph.function_locations.get(id).copied(), *id)
-                        }
-                        Node::Closure(index) => (1, Some(self.graph.closure_locations[*index]), 0),
-                    });
-                    nodes
+                    self.ordered.get(&signature).map_or(&[], Vec::as_slice)
                 }
             };
-            for target in targets {
+            for &target in targets {
                 if !self.graph.bodies.contains_key(&target) {
                     continue;
                 }
