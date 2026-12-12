@@ -71,7 +71,9 @@ impl Schema {
             range_max: 0,
         };
         match ty {
-            Type::Unresolved => unreachable!("unresolved type escaped parsing"),
+            Type::Unresolved | Type::StaticOf(_) => {
+                unreachable!("unresolved type escaped parsing")
+            }
             Type::Integer(ty) => {
                 entry.bits = ty.bits();
                 entry.signed_integer = ty.bounds().0 < 0;

@@ -219,13 +219,19 @@ fn ffi_constant_initializers_are_source_errors() {
     let directory = TemporaryDirectory::new();
     let path = directory.0.join("constant.suz");
     // CLIの終了コードまで検査し、内部エラーに戻らないことを確認する。
-    for declaration in [
-        "fix N: _size_t = c_byte_len \"ab\"",
-        "fix T: text = \"ab\"\nfix N: _size_t = c_byte_len T",
-        "fix N: _int = 5",
-        "fix N = (5 as _int or 0) as i32 or 0",
-        "fix N = (5 as _int or 0) == 5",
-        "struct Item { n: _int }\nfix N = Item { n: 5 }",
+    // C固有整数型の型注釈を付けたfixは、整数リテラル以外の初期値を[const.initializer]で拒否する。
+    for (declaration, rule) in [
+        ("fix N: _size_t = c_byte_len \"ab\"", "[const.initializer]"),
+        (
+            "fix T: text = \"ab\"\nfix N: _size_t = c_byte_len T",
+            "[const.initializer]",
+        ),
+        ("fix N = (5 as _int or 0) as i32 or 0", "[const.expression]"),
+        ("fix N = (5 as _int or 0) == 5", "[const.expression]"),
+        (
+            "struct Item { n: _int }\nfix N = Item { n: 5 }",
+            "[const.expression]",
+        ),
     ] {
         let source = format!("{declaration}\nfn main() -> u8 {{ return 0 }}");
         fs::write(&path, source).unwrap();
@@ -236,7 +242,7 @@ fn ffi_constant_initializers_are_source_errors() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{declaration}: {output:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("[const.expression]"),
+            String::from_utf8_lossy(&output.stderr).contains(rule),
             "{declaration}: {output:?}"
         );
     }

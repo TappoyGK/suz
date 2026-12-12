@@ -12,6 +12,27 @@ use crate::{
 struct Candidate {
     ty: Type,
     location: Location,
+    template_only: bool,
+}
+
+impl Candidate {
+    fn argument(ty: Type, expr: &Expression) -> Self {
+        let mut direct = expr;
+        while let ExpressionKind::Group(inner) = &direct.kind {
+            direct = inner;
+        }
+        Self {
+            ty,
+            location: expr.location,
+            template_only: matches!(direct.kind, ExpressionKind::Template(_)),
+        }
+    }
+}
+
+pub(super) struct Inferred {
+    pub types: Vec<Type>,
+    /// 直接テンプレートだけから決まった型。実行時テンプレートだけなら拒否する。
+    pub template_only: Vec<bool>,
 }
 
 pub(super) fn resolve(
@@ -20,21 +41,54 @@ pub(super) fn resolve(
     scope: &Scope,
     location: Location,
     defer_checks: bool,
-) -> Result<Vec<Type>, Diagnostic> {
+) -> Result<Inferred, Diagnostic> {
+    resolve_after(signature, arguments, scope, location, defer_checks, &[])
+}
+
+/// 先頭の型引数を`receiver`で固定し、残りを実引数から決める。メソッド固有の型引数では、
+/// 受け手の型引数を受け手の型から固定し、受け手の実引数は推論に使わない。
+pub(super) fn resolve_after(
+    signature: &Signature,
+    arguments: &[Expression],
+    scope: &Scope,
+    location: Location,
+    defer_checks: bool,
+    receiver: &[Type],
+) -> Result<Inferred, Diagnostic> {
     let mut candidates: Vec<_> = signature
         .type_parameter_names
         .as_deref()
         .map_or(&[][..], Vec::as_slice)
         .iter()
-        .map(|name| (name.as_str(), None))
+        .enumerate()
+        .map(|(index, name)| {
+            (
+                name.as_str(),
+                receiver.get(index).map(|&ty| Candidate {
+                    ty,
+                    location,
+                    template_only: false,
+                }),
+            )
+        })
         .collect();
-    let known: Vec<_> = arguments.iter().map(|arg| known_type(arg, scope)).collect();
+    let skip = usize::from(!receiver.is_empty());
+    let known: Vec<_> = arguments
+        .iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            if index < skip {
+                None
+            } else {
+                known_type(arg, scope)
+            }
+        })
+        .collect();
     for ((argument, parameter), actual) in arguments.iter().zip(&signature.parameters).zip(&known) {
         if let Some(actual) = actual {
             constrain(
                 *parameter,
-                *actual,
-                argument.location,
+                Candidate::argument(*actual, argument),
                 scope,
                 &mut candidates,
                 &[],
@@ -49,15 +103,19 @@ pub(super) fn resolve(
         .map(|(_, candidate)| candidate.is_some())
         .collect();
     if fixed.iter().any(|fixed| !fixed) {
-        for ((argument, parameter), known) in arguments.iter().zip(&signature.parameters).zip(known)
+        for (index, ((argument, parameter), known)) in arguments
+            .iter()
+            .zip(&signature.parameters)
+            .zip(known)
+            .enumerate()
         {
-            if known.is_none()
+            if index >= skip
+                && known.is_none()
                 && let Some(actual) = defaulted(argument, scope)
             {
                 constrain(
                     *parameter,
-                    actual,
-                    argument.location,
+                    Candidate::argument(actual, argument),
                     scope,
                     &mut candidates,
                     &fixed,
@@ -67,7 +125,11 @@ pub(super) fn resolve(
         }
     }
 
-    candidates
+    let template_only = candidates
+        .iter()
+        .map(|(_, candidate)| candidate.is_some_and(|c| c.template_only))
+        .collect();
+    let types = candidates
         .into_iter()
         .map(|(name, candidate)| {
             candidate.map(|c| c.ty).ok_or_else(|| {
@@ -81,22 +143,26 @@ pub(super) fn resolve(
                 )
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Inferred {
+        types,
+        template_only,
+    })
 }
 
 // 仮引数の型構造だけを分解する。固定部分の変換可否は、型引数の決定後に
 // 通常の引数検査で確認し、構造体の型引数には暗黙変換を適用しない。
 fn constrain(
     parameter: Type,
-    actual: Type,
-    location: Location,
+    actual: Candidate,
     scope: &Scope,
     candidates: &mut [(&str, Option<Candidate>)],
     fixed: &[bool],
     defer_checks: bool,
 ) -> Result<(), Diagnostic> {
     let mut constraints = Constraints {
-        location,
+        location: actual.location,
+        template_only: actual.template_only,
         scope,
         candidates,
         fixed,
@@ -105,9 +171,9 @@ fn constrain(
         functions: Vec::new(),
     };
     if let Type::Parameter(id) = parameter {
-        return constraints.parameter(id, actual);
+        return constraints.parameter(id, actual.ty);
     }
-    constraints.apply(parameter, actual)?;
+    constraints.apply(parameter, actual.ty)?;
     while let Some((parameter, actual)) = constraints.functions.pop() {
         let expected = scope.function_types.borrow()[parameter].clone();
         let actual = scope.function_types.borrow()[actual].clone();
@@ -129,6 +195,7 @@ fn constrain(
 // 構造体・ポインタは型構造を直接たどる。循環しうる関数型だけ訪問済みの組を記録する。
 struct Constraints<'a, 'n> {
     location: Location,
+    template_only: bool,
     scope: &'a Scope,
     candidates: &'a mut [(&'n str, Option<Candidate>)],
     fixed: &'a [bool],
@@ -218,6 +285,9 @@ impl Constraints<'_, '_> {
             return Ok(());
         }
         let (name, candidate) = &mut self.candidates[id];
+        if let Some(candidate) = candidate.as_mut() {
+            candidate.template_only &= self.template_only;
+        }
         if let Some(previous) = *candidate {
             if previous.ty != actual {
                 let conflict = |a, b| {
@@ -260,6 +330,7 @@ impl Constraints<'_, '_> {
             *candidate = Some(Candidate {
                 ty: actual,
                 location: self.location,
+                template_only: self.template_only,
             });
         }
         Ok(())

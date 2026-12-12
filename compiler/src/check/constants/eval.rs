@@ -516,6 +516,7 @@ pub(super) fn constant_bool_raw(expr: &CheckedExpression) -> Option<bool> {
                         | Type::CPointer
                         | Type::CInteger(_)
                         | Type::Application(_)
+                        | Type::StaticOf(_)
                         | Type::StaticShape(_)
                         | Type::Shape(_)
                         | Type::Parameter(_)

@@ -125,10 +125,14 @@ pub(super) fn emit_block(
                 parts,
                 location,
                 level,
+                constant_texts,
             } => {
                 // 検査済みIRを保持したまま生成だけを省く。値の読み取りや表示用データも登録しない。
                 if !context.log_level.includes(*level) {
                     continue;
+                }
+                for text in constant_texts {
+                    super::text::constant(text, context);
                 }
                 let id = *next_assignment;
                 *next_assignment += 1;

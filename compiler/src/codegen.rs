@@ -9,6 +9,7 @@ mod blocks;
 mod casts;
 mod characters;
 mod closures;
+mod display;
 mod errors;
 mod exact;
 mod expressions;
@@ -63,6 +64,8 @@ struct ExpressionContext {
     struct_parsers: BTreeSet<usize>,
     enums: Vec<crate::ast::EnumDeclaration>,
     enum_logs: BTreeSet<usize>,
+    /// 生成済みの表示関数の名前。空文字列は共通部分の生成済みを表す。
+    displays: BTreeSet<String>,
     functions: String,
     next_block: usize,
     next_recovery: usize,
@@ -152,10 +155,16 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
             .collect(),
         ..ExpressionContext::default()
     };
-    // logの埋め込みは名前とフィールド参照だけ。ここには独立した宣言・式が必要とする
-    // symbol定数が入るため維持する。ログ本文と表示用の名前は、文の生成時だけ登録する。
+    // 独立した宣言・式が必要とするsymbol定数は維持する。
+    // ログだけが使う定数と表示用の名前は、生成対象の文でだけ登録する。
     for value in &program.constant_texts {
         text::constant(value, &mut context);
+    }
+    // 未使用のC固有整数型の定数も、宣言の初期値の範囲を生成Cで検査する。
+    for constant in &program.c_integer_constants {
+        if let crate::check::ir::Value::CIntegerLiteral { value, location } = constant.value {
+            ffi::literal(value, constant.ty, location, &mut context);
+        }
     }
     for declaration in &program.structs {
         for field in &declaration.fields {

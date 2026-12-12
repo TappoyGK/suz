@@ -98,7 +98,10 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
             }
             walk_handler(visitor, fallback)?;
         }
-        ExpressionKind::Template(parts) | ExpressionKind::Panic(parts) => {
+        ExpressionKind::Panic(body) => {
+            visitor.expression(body)?;
+        }
+        ExpressionKind::Template(parts) => {
             for part in parts {
                 if let TemplatePart::Value(value) = part {
                     visitor.expression(value)?;
@@ -151,6 +154,11 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
             visitor.expression(target)?;
             for arm in arms {
                 walk_pattern(visitor, &arm.pattern)?;
+                visitor.expression(&arm.body)?;
+            }
+        }
+        ExpressionKind::MatchType { arms, .. } => {
+            for arm in arms {
                 visitor.expression(&arm.body)?;
             }
         }
@@ -229,12 +237,8 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         | Statement::Fail(value)
         | Statement::Recover(value)
         | Statement::Expression(value) => visitor.expression(value)?,
-        Statement::Log { parts, .. } => {
-            for part in parts {
-                if let TemplatePart::Value(value) = part {
-                    visitor.expression(value)?;
-                }
-            }
+        Statement::Log { body, .. } => {
+            visitor.expression(body)?;
         }
         Statement::Arena { body, .. }
         | Statement::Block(body)
@@ -275,6 +279,11 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
             visitor.expression(target)?;
             for arm in arms {
                 walk_pattern(visitor, &arm.pattern)?;
+                visitor.scope(&arm.body, None)?;
+            }
+        }
+        Statement::MatchType { arms, .. } => {
+            for arm in arms {
                 visitor.scope(&arm.body, None)?;
             }
         }

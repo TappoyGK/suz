@@ -2,6 +2,41 @@ use crate::{integer_bounds::INTEGER_BOUNDS, support::batch::Batch, test_util::Te
 use std::{fs, process::Command};
 
 #[test]
+fn missing_output_bodies_keep_the_statement_diagnostic() {
+    for (prefix, rule) in [("log info", "log.syntax"), ("panic", "panic.stmt")] {
+        for suffix in ["\nreturn 0\n}", "\n\nreturn 0\n}", "}", ""] {
+            let source = format!("fn main() -> u8 {{\n    {prefix}{suffix}");
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(error.rule(), rule, "{source}: {error}");
+            assert_eq!((error.line, error.column), (2, 5 + prefix.len()));
+        }
+    }
+}
+
+#[test]
+fn output_templates_omit_empty_literal_fragments_on_every_panic_path() {
+    for statement in ["log info", "panic", "risky() or panic"] {
+        for body in ["\"\"", "\"${n}\"", "\"${n}:${n}\""] {
+            let source = format!(
+                "error Err {{ Bad }}\nfn risky() -> u8 or Err {{ fail Err.Bad }}\nfn main() -> u8 {{ fix n: i64 = 5\n{statement} {body}\nreturn 0 }}"
+            );
+            let c = suz::compile(source.as_bytes()).unwrap();
+            assert!(!c.contains("suz_log_text(\"\", 0)"), "{source}\n{c}");
+            assert_eq!(
+                c.matches("suz_log_i64(").count(),
+                body.matches("${n}").count(),
+                "{source}"
+            );
+            assert_eq!(
+                c.contains("suz_log_text(\":\", 1)"),
+                body.contains(':'),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn logs_preserve_integer_boundaries_boolean_values_and_utf8_bytes() {
     let mut source = String::from("fn main() -> u8 {\n");
     let mut expected = String::new();
@@ -52,10 +87,10 @@ fn templates_validate_syntax_escapes_and_embedded_expressions() {
         ("log info \"first\nsecond\"", "symbol.template-line"),
         ("log info \"${1 // comment}\"", "symbol.template-line"),
         ("log off \"text\"", "log.level"),
-        ("log info 1", "log.syntax"),
+        ("log info 1", "type.expected"),
         (
             "fix n: u16 = 2\nlog info \"${n as u8 or return 1}\"",
-            "output.embed-value",
+            "expr.or-return-position",
         ),
         ("log info \"a\" log info \"b\"", "src.statement-end"),
     ] {
@@ -211,10 +246,12 @@ fn main() -> u8 {
 }
 
 #[test]
-fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
-    let declarations = "error Err { Bad }\nstruct Point { x: u8 }\nfnshape Action() -> u8\nfn call(f: fn Action) -> u8 { return f() }\nfn read() -> u8 { return 1 }\nfn risky() -> u8 or Err { fail Err.Bad }\n";
+fn output_interpolations_accept_computation_for_logs_and_both_panic_forms() {
+    let declarations = "error Err { Bad }\nstruct Point { x: u8 }\nfn Point.read() -> u8 { return self.x }\nfn Point.+(other: Point) -> u8 { return self.x + other.x }\nfnshape Action() -> u8\nfn call(f: fn Action) -> u8 { return f() }\nfn read() -> u8 { return 1 }\nfn risky() -> u8 or Err { fail Err.Bad }\n";
     for expression in [
         "read()",
+        "point.read()",
+        "point + point",
         "f()",
         "call(fn []() -> u8 { return 1 })",
         "n + 1",
@@ -223,11 +260,9 @@ fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
         "not true",
         "n as u16",
         "n as% u8",
-        "message.[0:1]",
-        "message.[0]",
+        "message.[0:1] or \"\"",
+        "message.[0] or \\?",
         "len message",
-        "point with { x: 2 }",
-        "Point { x: 2 }",
         "\"nested\"",
         "ifexpr true { 1 } else { 2 }",
         "matchexpr n { _ => 1 }",
@@ -247,8 +282,7 @@ fn output_interpolations_reject_computation_for_logs_and_both_panic_forms() {
             let source = format!(
                 "{declarations}fn main() -> u8 {{ fix n = 1\nfix message: symbol = \"x\"\nfix point = Point {{ x: 1 }}\nfix f: static fn Action = fn read\n{output} \"${{{expression}}}\"\nreturn 0 }}"
             );
-            let error = suz::compile(source.as_bytes()).unwrap_err().to_string();
-            assert!(error.contains("[output.embed-value]"), "{source}\n{error}");
+            suz::compile(source.as_bytes()).unwrap_or_else(|error| panic!("{source}\n{error}"));
         }
     }
     // 通常のsymbolテンプレートは、計算した値を整形する用途を引き続き持つ。
@@ -306,4 +340,152 @@ fn migrated_log_escape_error_derivatives() {
     );
     assert_eq!(error.rule(), "symbol.escape", "log-015: {error}");
     assert_eq!((error.line, error.column), (2, 24), "log-015: {error}");
+}
+
+fn run_display(source: &str) -> std::process::Output {
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("display.suz");
+    fs::write(&path, source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_suz"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn panic_paths_display_arrays_and_structs() {
+    let prelude =
+        "struct Pt { x: i32 }\nerror Err { Bad }\nfn risky() -> i32 or Err { fail Err.Bad }\n";
+    for (body, expected) in [
+        (
+            "panic \"p=${Pt { x: 4 }} a=${.[1, 2]}\"",
+            "p=Pt { x: 4 } a=.[1, 2]",
+        ),
+        (
+            "fix v = risky() or panic \"p=${Pt { x: 5 }}\"",
+            "p=Pt { x: 5 }",
+        ),
+    ] {
+        let source = format!("{prelude}fn main() -> u8 {{\n{body}\nreturn 0\n}}");
+        let output = run_display(&source);
+        assert_eq!(output.status.code(), Some(101), "{source}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{source}: {stderr}");
+    }
+}
+
+#[test]
+fn log_display_writes_fragments_without_building_the_body() {
+    // ログでは表示関数が断片を直接書き出し、本文全体のための作業バッファを作らない。
+    let c = suz::compile(
+        b"struct Pt { x: i32, name: text }\nfn main() -> u8 {\nfix p = Pt { x: 1, name: \"a\" }\nlog info \"${p} ${.[1, 2]}\"\nreturn 0\n}",
+    )
+    .unwrap();
+    assert!(c.contains("suz_display_to_log"), "{c}");
+    let start = c.find("static inline uint8_t suz_fn_0(void) {").unwrap();
+    let main = &c[start..start + c[start..].find("\n}\n").unwrap()];
+    assert!(!main.contains("suz_text_buffer"), "{main}");
+}
+
+#[test]
+fn values_that_cannot_be_displayed_are_rejected_at_the_interpolation() {
+    for (declarations, value, note) in [
+        (
+            "struct Holder { f: static fn Act }\nfnshape Act() -> void",
+            "Holder { f: fn idle }",
+            Some("Holder.f"),
+        ),
+        (
+            "struct Holder { n: _int }",
+            "Holder { n: 1 }",
+            Some("Holder.n"),
+        ),
+        (
+            "struct Holder { n: i32 }",
+            "new .[new Holder { n: 1 }]",
+            None,
+        ),
+        (
+            "struct Tree { kids: .[Branch]? }\nstruct Branch { tree: Tree }",
+            "Tree { kids: nil }",
+            Some("Branch.tree"),
+        ),
+    ] {
+        let source = format!(
+            "{declarations}\nfn idle() -> void {{}}\nfn main() -> u8 {{\narena {{\nfix v = {value}\nlog info \"${{v}}\"\n}}\nreturn 0\n}}"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), "symbol.interpolation", "{source}: {error}");
+        let column = source
+            .lines()
+            .nth(error.line - 1)
+            .unwrap()
+            .find("${v}")
+            .unwrap()
+            + 3;
+        assert_eq!(error.column, column, "{source}: {error}");
+        match note {
+            Some(note) => assert!(error.related[0].to_string().contains(note), "{error}"),
+            None => assert!(error.related.is_empty(), "{error}"),
+        }
+    }
+    // 型引数を適用した有限の入れ子は、同じ型へ戻らない。
+    suz::compile(
+        b"struct Box[T] { value: T }\nfn main() -> u8 {\nfix b = Box[Box[Box[i32]]] { value: Box[Box[i32]] { value: Box[i32] { value: 1 } } }\nlog info \"${b}\"\nreturn 0\n}",
+    )
+    .unwrap();
+}
+
+#[test]
+fn display_requirements_are_checked_even_when_logs_are_filtered_out() {
+    // [generic.operations] 除外されるログ・呼び出さない関数・実行されない分岐でも、
+    // 表示可能性の要求を定義の時点で検査する。
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("filtered.suz");
+    fs::write(
+        &path,
+        "fn show[T](x: T) -> void {\n    if false { log debug \"x = ${x}\" }\n}\nfn main() -> u8 { return 0 }\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .args(["run", "--log-level", "off"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("filtered.suz:2:33: operation '${}' on type parameter T requires a matching @needs declaration [generic.operations]"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("filtered.suz:1:9: type parameter declared here"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn display_check_visits_each_nested_type_once() {
+    // 同じ型のフィールドを3つずつ40段重ねる。型ごとに一度だけたどれば、すぐに終わる。
+    let mut source = String::from("struct Sa0 { a: i32 }\n");
+    for depth in 1..=40 {
+        let previous = depth - 1;
+        source.push_str(&format!(
+            "struct Sa{depth} {{ a: Sa{previous}, b: Sa{previous}, c: Sa{previous} }}\n"
+        ));
+    }
+    source.push_str(
+        "fn show(x: Sa40) -> void { log debug \"${x}\" }\nfn main() -> u8 { return 0 }\n",
+    );
+    // C生成は対象にしない。検査だけを実行する。
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("deep.suz");
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

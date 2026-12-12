@@ -285,6 +285,8 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         ExpressionKind::Match { arms, .. } => {
             branch_type(arms.iter().map(|arm| &arm.body), bindings)
         }
+        // 分岐ごとに型引数を置き換えるため、外側へ型を推測しない。
+        ExpressionKind::MatchType { .. } => None,
         ExpressionKind::Cast { target, .. } => {
             bindings.resolve_type_at(*target, expr.location).ok()
         }

@@ -184,6 +184,141 @@ impl Parser<'_, '_> {
         Ok(arms)
     }
 
+    /// `match`・`matchexpr` の直後の `type` は、続く字句が `{` でなければ修飾語とする。
+    pub(super) fn type_match_follows(&self) -> bool {
+        self.tokens
+            .get(self.cursor + 1)
+            .is_some_and(|t| t.kind == Kind::Ident("type"))
+            && self
+                .tokens
+                .get(self.cursor + 2)
+                .is_some_and(|t| t.kind != Kind::Symbol("{"))
+    }
+
+    /// `type` から分岐の終わりまでを読む。パターンが束縛した型引数は、その分岐の本体でだけ有効にする。
+    pub(super) fn type_match<T>(
+        &mut self,
+        parse_body: fn(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<(crate::ast::Type, Vec<crate::ast::TypeArm<T>>), Diagnostic> {
+        self.cursor += 1;
+        self.typeof_allowed = true;
+        let subject = self.parse_type()?;
+        self.expect(FixedToken::Symbol("{"))?;
+        self.newlines();
+        let mut arms = Vec::new();
+        while self.token().kind != Kind::Symbol("}") {
+            let location = self.location();
+            let first = self.type_parameters.len();
+            let pattern = if self.token().kind == Kind::Wildcard {
+                self.cursor += 1;
+                None
+            } else {
+                self.type_pattern = true;
+                let pattern = self.parse_type();
+                self.type_pattern = false;
+                let pattern = pattern?;
+                if let Err(error) = self.check_type_pattern(pattern, first, location) {
+                    self.type_parameters.truncate(first);
+                    return Err(error);
+                }
+                Some(pattern)
+            };
+            let bindings = self.type_parameters[first..].to_vec();
+            let body = self
+                .expect(FixedToken::Symbol("=>"))
+                .and_then(|()| parse_body(self));
+            self.type_parameters.truncate(first);
+            arms.push(crate::ast::TypeArm {
+                pattern,
+                bindings,
+                first,
+                location,
+                body: body?,
+            });
+            match self.token().kind {
+                Kind::Newline | Kind::BlankLine => self.newlines(),
+                Kind::Symbol("}") => {}
+                _ => {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "match.separator",
+                            "match arms must be separated by a newline"
+                        ),
+                    ));
+                }
+            }
+        }
+        self.cursor += 1;
+        Ok((subject, arms))
+    }
+
+    /// 新しい型の束縛は、1次元配列の要素型の位置にだけ書ける。
+    fn check_type_pattern(
+        &self,
+        pattern: crate::ast::Type,
+        first: usize,
+        location: crate::ast::Location,
+    ) -> Result<(), Diagnostic> {
+        use crate::ast::Type;
+        let error = |message: &str| {
+            location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("match.type-pattern", "{message}"),
+            )
+        };
+        if let Type::Parameter(index) = pattern
+            && index >= first
+        {
+            return Err(error(&format!(
+                "type parameter '{}' is not in scope; use _ to match any type",
+                self.type_parameters[index].name
+            )));
+        }
+        let mut ty = pattern;
+        while let Type::ArrayRef { id, .. } | Type::Array(id) = ty {
+            let (element, rank) = {
+                let table = self.applications.borrow();
+                let array = table.arrays.get(id);
+                (array.element, array.rank())
+            };
+            if self.binds_new(element, first) && rank > 1 {
+                return Err(error(
+                    "multi-dimensional array patterns cannot bind an element type",
+                ));
+            }
+            if let Type::Parameter(index) = element
+                && index >= first
+            {
+                return Ok(());
+            }
+            ty = element;
+        }
+        if self.binds_new(ty, first) {
+            return Err(error(
+                "a type pattern can bind a type parameter only as an array element type",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn binds_new(&self, ty: crate::ast::Type, first: usize) -> bool {
+        use crate::ast::Type;
+        match ty {
+            Type::Parameter(index) => index >= first,
+            Type::ArrayRef { id, .. } | Type::Array(id) => {
+                let element = self.applications.borrow().arrays.get(id).element;
+                self.binds_new(element, first)
+            }
+            Type::Application(id) | Type::Shape(id) | Type::StaticShape(id) => {
+                let arguments = self.applications.borrow().entries[id].arguments.clone();
+                arguments.iter().any(|t| self.binds_new(*t, first))
+            }
+            Type::Pointer { .. } => ty.pointee().is_some_and(|t| self.binds_new(t, first)),
+            _ => false,
+        }
+    }
+
     pub(super) fn match_statement_body(&mut self) -> Result<Vec<Statement>, Diagnostic> {
         if self.token().kind == Kind::Symbol("{") {
             Ok(self.block()?.0)

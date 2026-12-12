@@ -80,7 +80,7 @@ fn invalid_syntax_reports_source_errors_through_check() {
         ),
         (
             "fn main() -> u8 { return _ }",
-            "expected an expression [syntax.grammar]",
+            "'_' does not name a value [src.ident]",
         ),
         (
             "fn main() -> u8 { return match true { true => 0\nfalse => 1 } }",

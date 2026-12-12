@@ -128,14 +128,11 @@ impl Parser<'_, '_> {
             return self.error_handler();
         }
         if self.token().kind == Kind::Keyword("panic") {
-            let crate::ast::Statement::Log {
-                parts, location, ..
-            } = self.panic()?
-            else {
+            let crate::ast::Statement::Log { body, location, .. } = self.panic()? else {
                 unreachable!()
             };
             return Ok(FailureHandler::Value(Box::new(
-                self.node(ExpressionKind::Panic(parts), location)?,
+                self.node(ExpressionKind::Panic(Box::new(body)), location)?,
             )));
         }
         if self.token().kind == Kind::Keyword("ignore") {
@@ -297,6 +294,7 @@ impl Parser<'_, '_> {
             let location = self.location();
             self.cursor += 1;
             self.check_height(operand.height + 1, location)?;
+            self.typeof_allowed = true;
             let target = self.parse_type()?;
             let fallback = if self.token().kind == Kind::Keyword("or") {
                 let handler_location = self.location();
@@ -421,6 +419,11 @@ impl Parser<'_, '_> {
             }
             Kind::Template(_) => ExpressionKind::Template(self.template()?),
             Kind::Keyword("ifexpr") => self.if_expression()?,
+            Kind::Keyword("matchexpr") if self.type_match_follows() => {
+                self.cursor += 1;
+                let (subject, arms) = self.type_match(Self::match_value_body)?;
+                ExpressionKind::MatchType { subject, arms }
+            }
             Kind::Keyword("matchexpr") => {
                 self.cursor += 1;
                 let target = Box::new(self.condition()?);
@@ -654,6 +657,13 @@ impl Parser<'_, '_> {
                 self.expect_close(")", location, super::diagnostic_help::Start::Expression)?;
                 ExpressionKind::Group(Box::new(inner))
             }
+            // `_`は名前を束縛しないため、値として読めない。
+            Kind::Wildcard => {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("src.ident", "'_' does not name a value"),
+                ));
+            }
             _ => {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -672,14 +682,20 @@ impl Parser<'_, '_> {
             self.token().kind,
             Kind::Symbol("." | "(") | Kind::Keyword("with")
         ) || (self.token().kind == Kind::Symbol("#")
-            && self
-                .tokens
-                .get(self.cursor + 1)
-                .is_some_and(|t| matches!(t.kind, Kind::Ident(_)))
-            && self
-                .tokens
-                .get(self.cursor + 2)
-                .is_some_and(|t| t.kind == Kind::Symbol("(")))
+            && self.tokens.get(self.cursor + 1).is_some_and(|name| {
+                let Kind::Ident(name) = name.kind else {
+                    return false;
+                };
+                // `#名前(` と、メソッド固有の型引数を明示する `#名前[型](`。
+                self.tokens
+                    .get(self.cursor + 2)
+                    .is_some_and(|t| t.kind == Kind::Symbol("("))
+                    || (self
+                        .tokens
+                        .get(self.cursor + 2)
+                        .is_some_and(|t| t.kind == Kind::Symbol("["))
+                        && self.generic_functions.contains(&format!("#{name}")))
+            }))
         {
             if self.token().kind == Kind::Symbol("(") {
                 let location = self.location();
@@ -801,6 +817,30 @@ impl Parser<'_, '_> {
                 ));
             };
             self.cursor += 1;
+            // メソッド固有の型引数を明示する `obj#put[i32](x)`。
+            let type_arguments = if self.token().kind == Kind::Symbol("[")
+                && self
+                    .explicit_type_arguments(&format!("{}{name}", if mutable { "#" } else { "." }))
+            {
+                let type_arguments = self.delimited_list(
+                    "[",
+                    "]",
+                    super::diagnostic_help::Start::Type,
+                    Self::type_argument,
+                )?;
+                if type_arguments.is_empty() && self.failures.syntax.borrow().is_none() {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.type-arguments",
+                            "type arguments cannot be empty"
+                        ),
+                    ));
+                }
+                type_arguments
+            } else {
+                Vec::new()
+            };
             if self.token().kind == Kind::Symbol("(") {
                 let arguments = self.list(
                     super::diagnostic_help::Start::Expression,
@@ -811,6 +851,7 @@ impl Parser<'_, '_> {
                         target: Box::new(result),
                         name: name.into(),
                         mutable,
+                        type_arguments,
                         arguments,
                     },
                     location,
@@ -836,18 +877,37 @@ impl Parser<'_, '_> {
         }
         // #fieldは代入先として文の解析へ残す。ただし後ろにメソッド呼び出しが
         // 続く形は、ポインタ代入ではなく受け手のたどり方の誤りとして診断する。
+        // 配列の要素（`#[...]`・`.[...]`）をたどる途中の#も同じに扱う。
         if self.token().kind == Kind::Symbol("#") {
             let mut cursor = self.cursor;
             while self
                 .tokens
                 .get(cursor)
                 .is_some_and(|t| matches!(t.kind, Kind::Symbol("." | "#")))
-                && self
-                    .tokens
-                    .get(cursor + 1)
-                    .is_some_and(|t| matches!(t.kind, Kind::Ident(_)))
             {
-                cursor += 2;
+                match self.tokens.get(cursor + 1).map(|t| &t.kind) {
+                    Some(Kind::Ident(_)) => cursor += 2,
+                    Some(Kind::Symbol("[")) => {
+                        let mut depth = 0usize;
+                        cursor += 1;
+                        loop {
+                            match self.tokens.get(cursor).map(|t| &t.kind) {
+                                Some(Kind::Symbol("[")) => depth += 1,
+                                Some(Kind::Symbol("]")) => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                Some(Kind::End) | None => break,
+                                _ => {}
+                            }
+                            cursor += 1;
+                        }
+                        cursor += 1;
+                    }
+                    _ => break,
+                }
             }
             if self
                 .tokens

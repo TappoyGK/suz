@@ -220,6 +220,7 @@ pub(crate) enum Type {
     CInteger(CIntegerType),
     Parameter(usize),
     Application(usize), // 構文中の構造体への型適用。
+    StaticOf(usize),    // 構文中の `typeof(式)`。意味検査で式の型へ置き換える。
     StaticShape(usize), // 構文中の保存可能なfnshapeへの型適用。
     Shape(usize),       // 構文中の呼び出し専用fnshapeへの型適用。
     GenericInt,
@@ -253,6 +254,7 @@ pub(crate) enum PointerLeaf {
     CInteger(CIntegerType),
     Parameter(usize),
     Application(usize),
+    StaticOf(usize),
     StaticShape(usize),
     Shape(usize),
     GenericInt,
@@ -316,6 +318,7 @@ impl Type {
             Self::CInteger(v) => PointerLeaf::CInteger(v),
             Self::Parameter(id) => PointerLeaf::Parameter(id),
             Self::Application(id) => PointerLeaf::Application(id),
+            Self::StaticOf(id) => PointerLeaf::StaticOf(id),
             Self::StaticShape(id) => PointerLeaf::StaticShape(id),
             Self::Shape(id) => PointerLeaf::Shape(id),
             Self::GenericInt => PointerLeaf::GenericInt,
@@ -434,6 +437,7 @@ impl Type {
             PointerLeaf::CInteger(v) => Self::CInteger(v),
             PointerLeaf::Parameter(id) => Self::Parameter(id),
             PointerLeaf::Application(id) => Self::Application(id),
+            PointerLeaf::StaticOf(id) => Self::StaticOf(id),
             PointerLeaf::StaticShape(id) => Self::StaticShape(id),
             PointerLeaf::Shape(id) => Self::Shape(id),
             PointerLeaf::GenericInt => Self::GenericInt,
@@ -578,6 +582,7 @@ impl Type {
             Self::StaticShape(_) => "static fn",
             Self::Shape(_) => "fn",
             Self::Application(_) => "generic struct",
+            Self::StaticOf(_) => "typeof",
             Self::Exact => "exact integer",
             Self::GenericInt => "int",
             Self::GenericFloat => "float",
@@ -619,6 +624,7 @@ impl Type {
             | Self::StaticShape(_)
             | Self::Shape(_)
             | Self::Application(_)
+            | Self::StaticOf(_)
             | Self::GenericInt
             | Self::GenericFloat
             | Self::Numeric(_) => {

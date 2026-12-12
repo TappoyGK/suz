@@ -327,8 +327,8 @@ fn nilable[T](p: mut? T, value: T) -> T { let q = p { return .q }
 return value }
 @needs T: +(T) -> T
 fn add[T](a: T, b: T) -> T { return a + b }
-@needs Item: +(Item) -> Item
-fn forward[Item](a: Item, b: Item) -> Item { return add(a, b) }
+@needs U: +(U) -> U
+fn forward[U](a: U, b: U) -> U { return add(a, b) }
 fn main() -> u8 {
     fix box = Box[Box[i32]] { value: Box[i32] { value: 9 } }
     if unbox(unbox(box)) != 9 { return 1 }
@@ -366,11 +366,11 @@ fn inference_conflicts_identify_both_arguments_without_widening() {
 
 #[test]
 fn inference_conflicts_preserve_declared_names_in_nested_types() {
-    let source = "struct Box[T] { value: T }\nfn first[T](a: T, b: T) -> T { return a }\nfn conflict[Left, Right](a: Box[Left], b: Box[Right]) -> void { first(a, b) }\nfn main() -> u8 { return 0 }";
+    let source = "struct Box[T] { value: T }\nfn first[T](a: T, b: T) -> T { return a }\nfn conflict[L, R](a: Box[L], b: Box[R]) -> void { first(a, b) }\nfn main() -> u8 { return 0 }";
     let error = suz::compile(source.as_bytes()).unwrap_err();
     assert_eq!(error.rule(), "generic.inference", "{error}");
-    assert!(error.message().contains("Box[Left]"), "{error}");
-    assert!(error.message().contains("Box[Right]"), "{error}");
+    assert!(error.message().contains("Box[L]"), "{error}");
+    assert!(error.message().contains("Box[R]"), "{error}");
 }
 
 #[test]
@@ -519,19 +519,19 @@ fn inference_diagnostics_name_the_callee_type_parameters() {
             "conflicting types i16 and i32 for type parameter T",
         ),
         (
-            "fn choose[Key, Item](key: Key, a: Item, b: Item) -> Item { return a }\nfn forward[Left, Right](a: Left, b: Right) -> void { choose(true, a, b) }",
+            "fn choose[K, I](key: K, a: I, b: I) -> I { return a }\nfn forward[L, R](a: L, b: R) -> void { choose(true, a, b) }",
             "",
-            "conflicting types Left and Right for type parameter Item",
+            "conflicting types L and R for type parameter I",
         ),
         (
-            "fn make[Result]() -> Result { panic \"missing\" }",
+            "fn make[R]() -> R { panic \"missing\" }",
             "fix n: i32 = make()",
-            "cannot infer type parameter Result; specify all type arguments explicitly",
+            "cannot infer type parameter R; specify all type arguments explicitly",
         ),
         (
-            "fn accept[Element](p: mut? Element) -> void {}",
+            "fn accept[E](p: mut? E) -> void {}",
             "accept(nil)",
-            "cannot infer type parameter Element; specify all type arguments explicitly",
+            "cannot infer type parameter E; specify all type arguments explicitly",
         ),
         (
             "fn pair[T, U](value: T) -> T { return value }",

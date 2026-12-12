@@ -433,19 +433,6 @@ fn main() -> u8 {
 }
 ```
 
-### array-021 配列参照をログのテンプレートに埋め込まない
-- 主根拠：`[symbol.interpolation]`
-- 補助根拠：`[array.readonly]`
-- 結果：コンパイルエラー `[symbol.interpolation]` 3:19
-
-```suz
-fn main() -> u8 {
-    fix a: .[i32] = .[1]
-    log info "v=${a}"
-    return 0
-}
-```
-
 ### array-023 配列参照へのポインタで内側の権限を変換しない
 - 主根拠：`[array.readonly-conversion]`
 - 補助根拠：`[type.expected]`・`[array.type]`

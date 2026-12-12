@@ -11,11 +11,27 @@ fn panic_reads_values_and_preserves_bytes() {
         output.stderr,
         "panic panic.suz:4:5: 日本語 7 true\0終\n次\n".as_bytes()
     );
-    let error = suz::compile(b"fn main() -> u8 { panic \"\" }").unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "1:25: panic requires a non-empty template [panic.stmt]"
-    );
+    let output = compile_and_run_c23("fn main() -> u8 { panic (\"\") }", "empty.suz");
+    assert_eq!(output.status.code(), Some(101));
+    assert_eq!(output.stderr, b"panic empty.suz:1:19: \n");
+}
+
+#[test]
+fn panic_reason_failure_does_not_print_the_outer_prefix() {
+    let mut sources = Vec::new();
+    for output in ["log info", "panic", "risky() or panic"] {
+        for reason in ["reason()", "\"outer ${reason()}\""] {
+            sources.push(format!(
+                "error Err {{ Bad }}\nfn risky() -> u8 or Err {{ fail Err.Bad }}\nfn reason() -> text {{ panic \"inner\" }}\nfn main() -> u8 {{ {output} {reason}\nreturn 0 }}"
+            ));
+        }
+    }
+    let inputs: Vec<_> = sources.iter().map(|s| (s.as_str(), "nested.suz")).collect();
+    for output in crate::test_util::compile_and_run_c23_batch(&inputs) {
+        assert_eq!(output.status.code(), Some(101));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, b"panic nested.suz:3:23: inner\n");
+    }
 }
 
 #[test]
@@ -54,8 +70,8 @@ fn main() -> u8 {
             "fn main() -> u8 { panic \"stop\"\nfix n: bool = 1 }",
             "type.expected",
         ),
-        ("fn main() -> u8 { panic(\"bad\") }", "panic.stmt"),
-        ("fn main() -> u8 { panic 1 }", "panic.stmt"),
+        ("fn main() -> u8 { panic }", "panic.stmt"),
+        ("fn main() -> u8 { panic 1 }", "type.expected"),
         ("fn main() -> u8 { fix panic = 1\nreturn 0 }", "src.ident"),
         (
             "fn main() -> u8 { log panic \"bad\"\nreturn 0 }",

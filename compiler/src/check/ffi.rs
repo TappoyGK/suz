@@ -82,6 +82,17 @@ pub(super) fn contains_c_type(ty: Type, scope: &Scope) -> bool {
     scope.structs.contains_c_type(ty)
 }
 
+/// C固有整数型の値をSuzの定数式として使った違反。
+pub(super) fn c_dependent_constant(location: Location) -> Diagnostic {
+    location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "const.expression",
+            "C-dependent values are not constant expressions"
+        ),
+    )
+}
+
 /// 整数リテラルだけを期待されるC型へ渡す。式の演算をC型で行う入口にはしない。
 pub(super) fn literal(
     expr: &Expression,

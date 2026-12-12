@@ -182,6 +182,31 @@ pub(super) fn coerced(
 }
 
 // この文脈は引数の境界だけに適用する。括弧はその境界を保ち、
+// textの直接テンプレートだけ現在の作業領域への組み立てを許す。
+pub(super) fn call_argument(
+    expr: &Expression,
+    expected: Type,
+    bindings: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let _hints = HintSession::new(bindings);
+    let mut direct = expr;
+    while let ExpressionKind::Group(inner) = &direct.kind {
+        direct = inner;
+    }
+    let checked = if expected == Type::Text
+        && let ExpressionKind::Template(parts) = &direct.kind
+    {
+        let mut checked = super::text::argument(parts, direct.location, bindings)?;
+        finish_expression(&mut checked, direct, bindings);
+        checked
+    } else {
+        expression_inner(expr, Some(expected), bindings, Widening::All, None)?
+    };
+    super::text::register_constants(&checked, bindings);
+    Ok(checked)
+}
+
+// この文脈は引数の境界だけに適用する。括弧はその境界を保ち、
 // その他の部分式はそれぞれ通常の検査文脈を使う。
 pub(super) fn generic_argument(
     expr: &Expression,
@@ -453,6 +478,56 @@ fn conversion_error(
 // 他の分岐にも型の手がかりがなければ、newの初期値に通常の既定型を使う。
 // 既知の分岐がある場合は先にそちらを使い、数値リテラルの文脈依存を保つ。
 
+/// `matchexpr type`。各分岐には、その位置に要求される型を分岐の置き換えに合わせて要求する。
+/// 汎用定義の検査では、要求される型がなければ全分岐が同じ型であることを求める。
+fn type_match(
+    subject: Type,
+    arms: &[crate::ast::TypeArm<Expression>],
+    required: Option<Type>,
+    location: crate::ast::Location,
+    bindings: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let plan = super::type_match::plan(subject, arms, location, bindings)?;
+    let instances = (!plan.selected).then(|| bindings.instances.borrow().clone());
+    let mut scope = bindings.clone();
+    let mut result: Option<CheckedExpression> = None;
+    for arm_scope in &plan.arms {
+        let arm = &arms[arm_scope.index];
+        let saved = super::type_match::enter(arm_scope, arm, &mut scope)?;
+        let expected = required
+            .map(|ty| scope.resolve_type_at(ty, arm.location))
+            .transpose();
+        let checked = expected.and_then(|expected| coerced(&arm.body, expected, &scope));
+        super::type_match::leave(saved, &mut scope);
+        let checked = checked?;
+        match &result {
+            Some(first) if required.is_none() && first.ty != checked.ty => {
+                return Err(arm.body.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "match.type-check",
+                        "arms of matchexpr type have different types {} and {}; write the required type",
+                        bindings.type_name(first.ty),
+                        bindings.type_name(checked.ty)
+                    ),
+                ));
+            }
+            Some(_) => {}
+            None => result = Some(checked),
+        }
+    }
+    if let Some(instances) = instances {
+        *bindings.instances.borrow_mut() = instances;
+    }
+    let mut result = result.expect("match type has at least one arm to check");
+    if !plan.selected
+        && let Some(required) = required
+    {
+        result.ty = required;
+    }
+    Ok(result)
+}
+
 // 値ブロックの再帰中に他の構文の一時領域をスタックへ積まない。
 #[inline(never)]
 fn checked_form(
@@ -473,8 +548,8 @@ fn checked_form(
         ExpressionKind::Receiver { target, mutable } => {
             super::methods::receiver(target, *mutable, bindings)?
         }
-        ExpressionKind::Panic(parts) => super::errors::panic(
-            parts,
+        ExpressionKind::Panic(body) => super::errors::panic(
+            body,
             expr.location,
             required.unwrap_or(Type::Void),
             bindings,
@@ -610,6 +685,9 @@ fn checked_form(
         )?,
         ExpressionKind::Match { .. } | ExpressionKind::If { .. } => {
             branches::check(expr, inference_hint, bindings)?
+        }
+        ExpressionKind::MatchType { subject, arms } => {
+            type_match(*subject, arms, required, expr.location, bindings)?
         }
         ExpressionKind::Integer { digits, negative } => literal(
             digits,

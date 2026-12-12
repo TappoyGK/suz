@@ -184,7 +184,8 @@ pub(super) fn dependencies(
         | ExpressionKind::Invoke { .. }
         | ExpressionKind::Block { .. }
         | ExpressionKind::If { .. }
-        | ExpressionKind::Match { .. } => {
+        | ExpressionKind::Match { .. }
+        | ExpressionKind::MatchType { .. } => {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
@@ -553,6 +554,26 @@ impl Resolver<'_> {
         &mut self,
         declaration: &TopLevelBinding,
     ) -> Result<CheckedExpression, Diagnostic> {
+        // C固有整数型の注釈を付けたfixは、整数リテラルだけを初期値にする。
+        // 範囲は生成Cのコンパイル時に検査し、Suzの定数式には含めない。初期値の依存を解決する前に
+        // 判定し、関数呼び出しなどの初期値も同じ規則で拒否する。
+        if let Some(ty @ crate::ast::Type::CInteger(_)) = declaration.annotation {
+            let Some(value) = super::ffi::literal(&declaration.initializer, ty)? else {
+                return Err(declaration.initializer.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "const.initializer",
+                        "a top-level fix of a C integer type requires an integer literal initializer"
+                    ),
+                ));
+            };
+            self.bindings
+                .outputs
+                .c_integer_constants
+                .borrow_mut()
+                .push(value.clone());
+            return Ok(value);
+        }
         // 選択されない分岐も含めて、すべての依存を解決する。
         // 定数式の文法・型・循環の判定は短絡評価に左右されない。
         self.resolve_dependencies(&declaration.initializer)?;

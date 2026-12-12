@@ -143,16 +143,7 @@ fn statement_height(statement: &Statement) -> usize {
         | Statement::Fail(value)
         | Statement::Recover(value)
         | Statement::Expression(value) => value.height,
-        Statement::Log { parts, .. } => {
-            1 + parts
-                .iter()
-                .filter_map(|p| match p {
-                    TemplatePart::Value(v) => Some(v.height),
-                    _ => None,
-                })
-                .max()
-                .unwrap_or(0)
-        }
+        Statement::Log { body, .. } => body.height,
         Statement::Arena { body, .. }
         | Statement::Block(body)
         | Statement::Trusted(body)
@@ -184,6 +175,11 @@ fn statement_height(statement: &Statement) -> usize {
                 .max()
                 .unwrap_or(0),
         ),
+        Statement::MatchType { arms, .. } => arms
+            .iter()
+            .map(|a| block_height(&a.body))
+            .max()
+            .unwrap_or(0),
         Statement::Break(_) | Statement::Continue(_) | Statement::Ignore(_) => 0,
     }
 }
@@ -232,7 +228,8 @@ fn kind_height(kind: &ExpressionKind) -> usize {
             .max(end.as_ref().map_or(0, |v| v.height))
             + usize::from(fallback.is_some()))
         .max(handler_height(fallback)),
-        Template(parts) | Panic(parts) => parts
+        Panic(body) => body.height,
+        Template(parts) => parts
             .iter()
             .filter_map(|p| match p {
                 TemplatePart::Value(v) => Some(v.height),
@@ -270,6 +267,7 @@ fn kind_height(kind: &ExpressionKind) -> usize {
                 .max()
                 .unwrap_or(0),
         ),
+        MatchType { arms, .. } => arms.iter().map(|a| a.body.height).max().unwrap_or(0),
         ArithmeticHandler { operand, fallback } => operand.height.max(handler_height(fallback)),
         Cast {
             operand, fallback, ..

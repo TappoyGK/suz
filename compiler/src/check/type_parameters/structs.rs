@@ -19,6 +19,9 @@ pub(in crate::check) struct Structs {
     pub arrays: RefCell<crate::ast::arrays::Types>,
     declarations: RefCell<Vec<Rc<StructDeclaration>>>,
     applications: Vec<Application>,
+    typeofs: Rc<Vec<crate::ast::Expression>>,
+    /// 型を決めている途中の `typeof`。自身の型を必要とする循環を検出する。
+    pub typeof_active: RefCell<Vec<usize>>,
     instances: RefCell<BTreeMap<Application, usize>>,
     aliases: RefCell<BTreeMap<usize, usize>>,
     names: BTreeSet<String>,
@@ -47,11 +50,16 @@ impl From<Vec<StructDeclaration>> for Structs {
     }
 }
 impl Structs {
+    /// `typeof(式)` の式。
+    pub fn typeof_expression(&self, id: usize) -> &crate::ast::Expression {
+        &self.typeofs[id]
+    }
     pub fn new(program: &Program) -> Self {
         Self {
             need_names: program.need_groups.iter().map(|g| g.name.clone()).collect(),
             arrays: RefCell::new(program.arrays.clone()),
             applications: program.applications.clone(),
+            typeofs: Rc::new(program.typeofs.clone()),
             shapes: super::shapes::Shapes::new(program),
             enums: program.enums.clone(),
             ranges: program.ranges.clone(),

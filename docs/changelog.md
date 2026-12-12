@@ -2,6 +2,19 @@
 
 利用者に関わる変更をバージョンごとに記載する。
 
+## v0.3.12
+
+- `log`・`panic`・`or panic`に通常の式を埋め込めるようにし、本文に`text`式と`symbol`を使えるようにした。直接のテンプレートは本文全体を確保せずに書き出し、除外されるログは呼び出しや確保を生成しないようにした。（[#287](https://github.com/TappoyGK/suz/issues/287)・[#349](https://github.com/TappoyGK/suz/pull/349)）
+- `text`を要求する実引数では、実行時のテンプレートの`textbuf`を省略できるようにした（`put("n=${n}")`）。（[#275](https://github.com/TappoyGK/suz/issues/275)・[#351](https://github.com/TappoyGK/suz/pull/351)）
+- 値域制限型に`.`・`#`メソッドを定義できるようにした。書き込み可能な配列の要素とそのフィールドを`#`メソッドの受け手にできるようにした。（[#278](https://github.com/TappoyGK/suz/issues/278)・[#352](https://github.com/TappoyGK/suz/pull/352)）
+- 演算子メソッドに失敗する戻り値型（`-> T or E`）を宣言できるようにした。呼び出しには関数呼び出しと同じ失敗処理を求め、`@needs`の演算子要求にもエラー指定を書けるようにした。（[#277](https://github.com/TappoyGK/suz/issues/277)・[#353](https://github.com/TappoyGK/suz/pull/353)）
+- 列挙型の基底型を省略できるようにした。省略した場合は`u8`として扱う。（[#276](https://github.com/TappoyGK/suz/issues/276)・[#354](https://github.com/TappoyGK/suz/pull/354)）
+- C固有整数型の型注釈を付けたトップレベルの`fix`を、整数リテラルで宣言できるようにした。範囲は生成Cのコンパイル時に検査する。（[#280](https://github.com/TappoyGK/suz/issues/280)・[#355](https://github.com/TappoyGK/suz/pull/355)）
+- 使わないループ変数を`_`と書けるようにした。2変数形式の片側にも書ける。（[#279](https://github.com/TappoyGK/suz/issues/279)・[#356](https://github.com/TappoyGK/suz/pull/356)）
+- 配列と構造体をテンプレートに埋め込んで表示できるようにした。入れ子の文字列は引用符とエスケープ付きで表示し、要素全体を複製せずに書き出す。（[#294](https://github.com/TappoyGK/suz/issues/294)・[#357](https://github.com/TappoyGK/suz/pull/357)）
+- 汎用宣言の型引数に、表示可能性の要求`@needs T: ${}`を書けるようにした。（[#295](https://github.com/TappoyGK/suz/issues/295)・[#358](https://github.com/TappoyGK/suz/pull/358)）
+- 型引数の名前を、ASCIIの大文字1文字と、それに続く0文字以上の数字（`T`・`K`・`T2`）に限った。`Item`のように小文字を含む名前は使えなくなった。読み取り・書き換えメソッドにメソッド固有の型引数を宣言できるようにした。式の静的な型を表す`typeof(式)`と、型で分岐する`match type`・`matchexpr type`、型引数を列挙した型に限る`@needs T: in(...)`を追加した。具体化では一致した腕だけのコードを生成する。（[#334](https://github.com/TappoyGK/suz/issues/334)・[#361](https://github.com/TappoyGK/suz/pull/361)）
+
 ## v0.3.11
 
 - コンパイルエラーの主位置と違反の報告順を統一し、独立した違反と先行エラーから派生する診断を区別した。字句・構文・型・定数・契約の検査で、原因と異なる位置や順序に診断が出る問題を修正した。（[#219](https://github.com/TappoyGK/suz/issues/219)・[#315](https://github.com/TappoyGK/suz/pull/315)）

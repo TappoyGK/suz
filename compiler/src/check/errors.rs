@@ -168,7 +168,7 @@ pub(super) fn invalid_handler(location: Location) -> Diagnostic {
 }
 
 pub(super) fn panic(
-    parts: &[crate::ast::TemplatePart<Expression>],
+    body: &Expression,
     location: Location,
     ty: Type,
     scope: &Scope,
@@ -177,7 +177,7 @@ pub(super) fn panic(
         proof: 0,
         ty,
         value: Value::Panic {
-            parts: super::text::parts(parts, scope)?,
+            parts: super::text::output(body, scope)?,
             location,
         },
     })

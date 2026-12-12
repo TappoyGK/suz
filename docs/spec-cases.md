@@ -20,7 +20,7 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 
 通常のソースブロックは、それぞれ独立した1ファイルである。IDをファイル名にし、たとえば `prog-001` は `prog-001.suz` として、コードブロックの先頭を1行目に保存する。改行はLFとする。バイト列を指定した例は、そのバイト列をそのまま保存する。
 
-通常設定での結果を基本とし、診断設定を比較する例には別途指定する。通常終了する例の標準出力は空。標準エラーは記載したログだけで、ログがない例では空。コンパイルエラーの終了コードや診断文言、パニックの診断文言は仕様で固定されていないため、理由と位置を確認する。ただし、診断文言に含める `char` 値の表示は [lit.display] に従う。
+通常設定での結果を基本とし、診断設定を比較する例には別途指定する。「正常終了」の結果行を持つ例は、標準出力と標準エラーを記載した出力と照合し、記載がなければ空とする。コンパイルエラーの終了コードや診断文言、実行時検査によるパニックの診断文言は仕様で固定されていないため、理由と位置を確認する。ただし、診断文言に含める `char` 値の表示は [lit.display] に従う。
 
 バイト列の入力図では、`<CR>`は復帰文字（0d）、`<LF>`は改行文字（0a）、`<FF>`は不正なUTF-8の1バイト（ff）を表す。`<EOF>`はファイルの終端であり、文字やバイトではない。図中の改行は表示のためで、ファイルに含める改行は記号で示したものだけ。
 
@@ -64,7 +64,7 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | 正常終了（終了コード0・警告0） | `- 結果：正常終了` | 設定=通常、終了コード=0、警告数=0 |
 | 正常終了（終了コード非0） | `- 結果：正常終了 1` | 設定=通常、終了コード=1、警告数=0 |
 | コンパイルエラー | ``- 結果：コンパイルエラー `[規則ID]` 行:列`` | 設定=通常、コンパイル診断1件 |
-| パニック | ``- 結果：パニック `[rt.規則ID]` 行:列`` | 設定=通常、終了コード=101、パニック診断1件 |
+| 実行時検査によるパニック | ``- 結果：パニック `[rt.規則ID]` 行:列`` | 設定=通常、終了コード=101、パニック診断1件 |
 | 警告を伴う場合（上記いずれにも付加可） | ``... / 警告：`[規則ID]` 行:列, `[規則ID]` 行:列`` | 警告数=列挙件数、各警告を過不足なく照合（順不同） |
 | 設定を明示する場合 | `- 結果（通常）：...` / `- 結果（警告）：...` / `- 結果（強制）：...` | 記載された設定だけを検証対象とする |
 
@@ -82,6 +82,8 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 - 行・列は1始まりの先頭0なし整数（Unicodeの文字単位）とする。パニックの規則IDは `rt.` で始まり、警告の規則IDは言語仕様の警告規則一覧にあるIDとする。同じ設定内で同じ警告（規則ID・行・列）を重複させない。
 - 診断文言全体は固定せず、規則と位置を照合する。警告の出力順は問わず、過不足なく照合する。
 
+規則IDを出力しないpanic文・or panicによる終了は、`- 結果：正常終了 101`と「標準エラー」で表す。この書式は実行結果の照合方法を指定するもので、言語上の正常終了を意味しない。接頭辞・位置・理由・改行を含む標準エラー全文と終了コード101を照合する。結果別件数では「受理」に数える。実行時検査のパニックは、規則ID付きの「パニック」を使う。
+
 ### 実行時の出力
 
 各ラベルの直後に空でない `text` ブロックを置く。種類ごとに1つまでとする。
@@ -89,12 +91,12 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | ラベル | 内容 |
 |---|---|
 | 標準出力 | 実行時の標準出力全文 |
-| 標準エラー | 正常終了する例の標準エラー全文 |
+| 標準エラー | 「正常終了」の結果行で照合する標準エラー全文（panic文・or panicの終了を含む） |
 | パニック前の標準エラー | パニック診断より前に出るログ |
 
 記載がなければ空とする。各ブロックは末尾の改行も出力に含め、その例の実行される設定すべてに適用する。適用先のない出力ブロック（コンパイルエラーだけの例への出力指定、正常終了だけの例へのパニック前標準エラー指定など）は置けない。
 
-パニック時は、終了コード101、標準出力、「パニック前の標準エラー」、それに続くパニック診断1件を照合する。診断の規則IDとソース位置は結果行の指定に従い、余分な出力を認めない。
+規則ID付きの「パニック」の結果行では、終了コード101、標準出力、「パニック前の標準エラー」、それに続くパニック診断1件を照合する。診断の規則IDとソース位置は結果行の指定に従い、余分な出力を認めない。
 
 ### 書式エラーとして検出する条件
 
@@ -118,21 +120,21 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 |---|---|---|---:|
 | [字句](spec-cases/lex.md) | `lex` | 第3章・付録A | 44 |
 | [プログラムの構造](spec-cases/prog.md) | `prog` | 第4章 | 19 |
-| [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 69 |
-| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 59 |
-| [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[添字の型（列挙型・値域制限型）の配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 147 |
-| [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 29 |
+| [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 75 |
+| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 85 |
+| [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[添字の型（列挙型・値域制限型）の配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 146 |
+| [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 34 |
 | [式（算術・変換・キャスト）](spec-cases/expr-arith.md)・[演算子・比較連鎖・値ブロック・制御](spec-cases/expr-ops.md) | `expr` | 第7・9章 | 84 |
-| [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[事実と証明](spec-cases/flow-facts.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第1・8・11・12章 | 214 |
+| [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[事実と証明](spec-cases/flow-facts.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第1・8・11・12章 | 222 |
 | [エラー型と失敗する関数](spec-cases/errors.md) | `err` | 第8章 | 10 |
 | [作業領域とポインタ](spec-cases/arena.md) | `arena` | 第5・9・11章 | 26 |
 | [C FFI](spec-cases/ffi.md) | `ffi` | 第10章 | 22 |
-| [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 34 |
-| [汎用](spec-cases/generic.md) | `generic` | 第12章 | 24 |
+| [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 59 |
+| [汎用](spec-cases/generic.md) | `generic` | 第7・12章 | 67 |
 | [実行時の検査](spec-cases/runtime.md) | `runtime` | 第13章 | 19 |
-| [ログ](spec-cases/log.md) | `log` | 第7・14章 | 17 |
+| [ログ](spec-cases/log.md) | `log` | 第7・8・13・14章 | 30 |
 | [警告と診断設定](spec-cases/diag.md)・[主診断位置・選択順](spec-cases/diag-order.md)・[段階優先](spec-cases/diag-stages.md) | `diag` | 第2章・第15章 | 92 |
-| 合計 | | | 909 |
+| 合計 | | | 1034 |
 
 件数はID接頭辞ごとに数える。flow-090・flow-091はメソッドのファイルに、flow接頭辞の匿名汎用22例は汎用のファイルに掲載する。
 
@@ -140,11 +142,11 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 
 | 結果 | 件数 | 設定分 |
 |---|---:|---:|
-| 受理 | 374 | 374 |
-| コンパイルエラー | 499 | 499 |
-| 実行時パニック | 23 | 23 |
+| 受理 | 421 | 421 |
+| コンパイルエラー | 572 | 572 |
+| 実行時パニック | 28 | 28 |
 | 診断設定の比較 | 13 | 39 |
-| 合計 | 909 | 935 |
+| 合計 | 1034 | 1060 |
 
 期待結果が複数の設定を持つ例は「診断設定の比較」に1例として数える。設定が1つの例は、その結果で分類する。設定分には、その分類の各例に記載された設定（`- 結果` の行）の数の合計を記載する。バイト列を指定する例も同じように数える。
 
@@ -183,13 +185,16 @@ Rust結合テストへ移管した例やリリース済みの例を削除して�
 | `flow-053`・`flow-154`・`flow-156`〜`flow-157` | [ranges.rs](../compiler/tests/spec_cases/ranges.rs)（`migrated_for_error_derivatives`） |
 | `flow-059`・`flow-126`〜`flow-127` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_function_and_contract_error_derivatives`） |
 | `text-049`〜`text-050`・`text-065` | [text_buffer.rs](../compiler/tests/spec_cases/text_buffer.rs)（`migrated_text_arena_error_derivatives`） |
-| `array-022`・`text-043`〜`text-044` | [symbol.rs](../compiler/tests/spec_cases/symbol.rs)（`migrated_symbol_template_error_derivatives`） |
+| `text-043`〜`text-044` | [symbol.rs](../compiler/tests/spec_cases/symbol.rs)（`migrated_symbol_template_error_derivatives`） |
 | `text-010`・`text-068` | [symbol_casts.rs](../compiler/tests/spec_cases/symbol_casts.rs)（`migrated_symbol_cast_handler_error_derivatives`） |
 | `bind-005` | [constants.rs](../compiler/tests/spec_cases/constants.rs)（`migrated_constant_expression_error_derivatives`） |
+| `log-013` | `[output.embed-value]`の廃止により拒否例を削除。再利用しない |
 | `log-015` | [logs.rs](../compiler/tests/spec_cases/logs.rs)（`migrated_log_escape_error_derivatives`） |
 | `type-042`・`type-058`・`type-060` | [numeric.rs](../compiler/tests/spec_cases/numeric.rs)（`migrated_range_type_error_derivatives`） |
 | `ffi-009`〜`ffi-010` | [ffi.rs](../compiler/tests/spec_cases/ffi.rs)（`migrated_ffi_type_error_derivatives`） |
 | `bind-025`・`bind-027` | [execution.rs](../compiler/tests/spec_cases/execution.rs)（`migrated_binding_and_assignment_error_derivatives`） |
 | `method-015` | [methods.rs](../compiler/tests/spec_cases/methods.rs)（`migrated_method_write_target_error_derivatives`） |
 | `type-005` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_void_type_error_derivatives`） |
+| `type-024` | [enum.base] が基底型の省略を認めたため、省略を拒否する例を削除した。受理の例は [type-075](spec-cases/type-basic.md#type-075-enumの基底型を省略する) に置く。再利用しない |
+| `log-003`・`array-021`・`array-022` | [symbol.interpolation] が構造体・配列の表示を認めたため、埋め込みを拒否する例を削除した（array-022 は symbol.rs へ移管していたテストの項目を削除した）。受理の例は [text-086](spec-cases/text-template.md#text-086-ログに構造体を埋め込む)・[text-087](spec-cases/text-template.md#text-087-配列参照をログのテンプレートに埋め込む)・[text-094](spec-cases/text-template.md#text-094-トップレベルの定数配列をtextbufに埋め込む) に置く。再利用しない |
 | `arena-003` | [diag-079](spec-cases/diag-stages.md#diag-079-ptrはポインタ型の修飾語ではない)へ移動（構文と型名解決の段階優先を検証） |

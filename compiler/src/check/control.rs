@@ -145,7 +145,10 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                 }
                 visit_handler(fallback, allowed, in_value)?;
             }
-            ExpressionKind::Template(parts) | ExpressionKind::Panic(parts) => {
+            ExpressionKind::Panic(body) => {
+                visit(body, false, in_value)?;
+            }
+            ExpressionKind::Template(parts) => {
                 for part in parts {
                     if let crate::ast::TemplatePart::Value(value) = part {
                         visit(value, false, in_value)?;
@@ -236,12 +239,8 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
     }
     for statement in statements {
         match statement {
-            Statement::Log { parts, .. } => {
-                for part in parts {
-                    if let crate::ast::TemplatePart::Value(value) = part {
-                        visit(value, false, in_value)?;
-                    }
-                }
+            Statement::Log { body, .. } => {
+                visit(body, false, in_value)?;
             }
             // ここでは呼び出し全体という構文だけを許可し、成功型voidは文の型検査で確認する。
             Statement::Expression(value) => visit(value, call_statement(value), in_value)?,
@@ -258,6 +257,11 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                             visit(end, false, in_value)?;
                         }
                     }
+                    validate_statements(&arm.body, in_value)?;
+                }
+            }
+            Statement::MatchType { arms, .. } => {
+                for arm in arms {
                     validate_statements(&arm.body, in_value)?;
                 }
             }
@@ -621,6 +625,7 @@ pub(super) fn stops(statements: &[Statement]) -> bool {
             body, otherwise, ..
         } => stops(body) && stops(otherwise),
         Statement::Match { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
+        Statement::MatchType { arms, .. } => arms.iter().all(|arm| stops(&arm.body)),
         Statement::Return(_)
         | Statement::Fail(_)
         | Statement::Recover(_)

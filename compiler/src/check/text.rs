@@ -29,9 +29,6 @@ pub(super) fn parts(
                         Type::StaticFunction(_)
                             | Type::Function(_)
                             | Type::Void
-                            | Type::Parameter(_)
-                            | Type::Struct(_)
-                            | Type::ArrayRef { .. }
                             | Type::Pointer { .. }
                             | Type::CPointer
                             | Type::CInteger(_)
@@ -44,11 +41,39 @@ pub(super) fn parts(
                             ),
                         ));
                     }
+                    // 配列・構造体は、要素・フィールドまで表示できる型だけを埋め込める。
+                    if matches!(
+                        result.ty,
+                        Type::Struct(_) | Type::ArrayRef { .. } | Type::Parameter(_)
+                    ) {
+                        super::display::check(result.ty, value.location, bindings)?;
+                    }
                     TemplatePart::Value(result)
                 }
             })
         })
         .collect()
+}
+
+/// 直接テンプレートは断片として検査し、それ以外の本文はtextを要求する。
+/// 丸括弧だけを剥がし、条件式の腕などへ断片出力の特例を広げない。
+pub(super) fn output(
+    body: &Expression,
+    scope: &Scope,
+) -> Result<Vec<TemplatePart<CheckedExpression>>, Diagnostic> {
+    let mut body = body;
+    while let crate::ast::ExpressionKind::Group(inner) = &body.kind {
+        body = inner;
+    }
+    if let crate::ast::ExpressionKind::Template(input) = &body.kind {
+        parts(input, scope)
+    } else {
+        Ok(vec![TemplatePart::Value(super::expression::coerced(
+            body,
+            Some(Type::Text),
+            scope,
+        )?)])
+    }
 }
 
 pub(super) fn expression(
@@ -124,6 +149,40 @@ pub(super) fn template(
             parts,
             location,
             constant,
+        },
+    })
+}
+
+/// textを要求する直接の実引数では、実行時テンプレートだけを組み立てる。
+/// 検査済みの断片を再利用し、埋め込みの検査・副作用の記録を重複させない。
+pub(super) fn argument(
+    parts: &[TemplatePart<Expression>],
+    location: Location,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let value = template(parts, location, false, true, scope)?;
+    if matches!(
+        &value.value,
+        Value::Template {
+            constant: Some(_),
+            ..
+        }
+    ) {
+        return Ok(value);
+    }
+    if scope.arena_depth == 0 {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!("text.buffer", "textbuf requires a current arena"),
+        ));
+    }
+    Ok(CheckedExpression {
+        proof: 0,
+        ty: Type::Text,
+        value: Value::TextBuffer {
+            capacity: None,
+            value: Box::new(value),
+            location,
         },
     })
 }

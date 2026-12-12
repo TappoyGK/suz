@@ -74,8 +74,10 @@ fn log_threshold_removes_reads_output_and_log_only_data() {
 fn filtering_keeps_diagnostics_and_all_panic_paths() {
     for source in [
         "fn main() -> u8 { log debug \"${missing}\"\nreturn 0 }",
-        "struct Point { x: u8 }\nfn main() -> u8 { fix point = Point { x: 1 }\nlog debug \"${point}\"\nreturn 0 }",
-        "fn main() -> u8 { log debug \"${1 + 2}\"\nreturn 0 }",
+        "fnshape Act() -> void\nstruct Hook { run: static fn Act }\nfn nop() -> void {}\nfn main() -> u8 { fix hook = Hook { run: fn nop }\nlog debug \"${hook}\"\nreturn 0 }",
+        "fn main() -> u8 { log debug \"${1 / 0}\"\nreturn 0 }",
+        "fn main() -> u8 { log debug 1\nreturn 0 }",
+        "fn main() -> u8 { log debug expr { var saved: text = \"\"\narena { saved = textbuf \"inner\" }\nsaved }\nreturn 0 }",
         "fix BAD: u8 = 1 / 0\nfn main() -> u8 { log debug \"${BAD}\"\nreturn 0 }",
     ] {
         let expected =
@@ -113,6 +115,14 @@ fn filtering_keeps_diagnostics_and_all_panic_paths() {
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].allowed_reason.as_deref(), Some("small"));
     }
+    let source = b"fn main() -> u8 { for i in 0..<2 { log debug textbuf \"${i}\" }\nreturn 0 }";
+    for level in LEVELS {
+        let warnings = suz::compile_with_options(source, "allocation.suz", &options(level))
+            .unwrap()
+            .warnings;
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].rule(), "arena.loop-allocation");
+    }
     let directory = TemporaryDirectory::new();
     let mut files = Vec::new();
     for (i, body) in [
@@ -139,6 +149,45 @@ fn filtering_keeps_diagnostics_and_all_panic_paths() {
         assert_eq!(output.status.code(), Some(101), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
     }
+}
+
+#[test]
+fn filtered_output_removes_calls_allocations_and_inline_body_data() {
+    let source = r#"struct Counter { n: u8 }
+fn next(p: mut Counter) -> u8 { p#n += 1
+    return p.n }
+fn main() -> u8 {
+    fix p = new Counter { n: 0 }
+    log debug ("hidden-fragment ${next(p)}")
+    log debug textbuf "hidden-body ${next(p)}"
+    log debug ("hidden-symbol" as symbol)
+    return p.n
+}"#;
+    let directory = TemporaryDirectory::new();
+    let mut files = Vec::new();
+    for (index, level) in [LogLevel::Debug, LogLevel::Off].into_iter().enumerate() {
+        let c = suz::compile_with_options(source.as_bytes(), "filter.suz", &options(level))
+            .unwrap()
+            .c;
+        assert_eq!(c.contains("hidden-fragment"), index == 0);
+        assert_eq!(c.contains("hidden-body"), index == 0);
+        assert_eq!(c.contains("hidden-symbol"), index == 0);
+        assert_eq!(c.contains("suz_text_intern("), index == 0);
+        assert_eq!(c.contains("suz_textbuf_build("), index == 0);
+        let path = directory.0.join(format!("output-{index}.c"));
+        fs::write(&path, c).unwrap();
+        files.push((index, path));
+    }
+    let batch = Batch::build(&directory.0, &files, 2).unwrap();
+    let included = batch.run(0).unwrap();
+    assert_eq!(included.status.code(), Some(2));
+    assert_eq!(
+        included.stderr,
+        b"debug filter.suz:6: hidden-fragment 1\ndebug filter.suz:7: hidden-body 2\ndebug filter.suz:8: hidden-symbol\n"
+    );
+    let excluded = batch.run(1).unwrap();
+    assert_eq!(excluded.status.code(), Some(0));
+    assert!(excluded.stdout.is_empty() && excluded.stderr.is_empty());
 }
 
 #[test]

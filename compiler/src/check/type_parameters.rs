@@ -13,7 +13,7 @@ use crate::{
     Diagnostic, ErrorKind,
     ast::{Expression, ExpressionKind, FailureHandler, Location, Program, Type},
 };
-pub(super) use requirements::{hint, operation, struct_equality};
+pub(super) use requirements::{allowed_types, hint, operation, struct_equality};
 use std::rc::Rc;
 
 /// 具体化待ちの関数。依存経路は型引数が増え続ける再帰を検出するために保持する。
@@ -34,8 +34,9 @@ pub(super) fn call(
     scope: &Scope,
     handler: Option<&FailureHandler>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let receiver_arguments;
-    let explicit = if signature.method.is_some() {
+    // メソッドでは、受け手の型引数を受け手の型から固定する。明示する型引数と推論する型引数は、
+    // その後ろのメソッド固有の型引数だけである。
+    let receiver_arguments = if signature.method.is_some() {
         let receiver = arguments
             .first()
             .and_then(|a| super::expression::operand_type(a, scope))
@@ -45,28 +46,42 @@ pub(super) fn call(
                     crate::diagnostic!("method.call", "cannot determine receiver type"),
                 )
             })?;
-        receiver_arguments = scope.method_arguments(receiver);
-        receiver_arguments.as_slice()
+        scope.method_arguments(receiver)
     } else {
-        explicit
+        Vec::new()
     };
-    if (signature.method.is_some() || !explicit.is_empty())
-        && explicit.len() != signature.type_parameters
-    {
+    let own = signature.type_parameters - receiver_arguments.len();
+    if !explicit.is_empty() && explicit.len() != own {
         return Err(expr.location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
                 "generic.type-arguments",
                 "expected {} explicit type arguments, found {}",
-                signature.type_parameters,
+                own,
                 explicit.len()
             ),
         ));
     }
-    let types: Vec<_> = if signature.method.is_some() {
-        explicit.to_vec()
+    let mut template_only = Vec::new();
+    let types: Vec<_> = if signature.method.is_some() && own == 0 {
+        receiver_arguments
     } else if explicit.is_empty() {
-        inference::resolve(signature, arguments, scope, expr.location, true)?
+        let inferred = inference::resolve_after(
+            signature,
+            arguments,
+            scope,
+            expr.location,
+            true,
+            &receiver_arguments,
+        )?;
+        template_only = inferred.template_only;
+        inferred.types
+    } else if signature.method.is_some() {
+        let mut types = receiver_arguments;
+        for ty in explicit {
+            types.push(scope.resolve_type_at(*ty, expr.location)?);
+        }
+        types
     } else {
         explicit
             .iter()
@@ -97,6 +112,13 @@ pub(super) fn call(
         .iter()
         .zip(&signature.parameters)
         .map(|(arg, ty)| {
+            if signature.method.is_some_and(|m| m.operator.is_some()) {
+                return super::expression::coerced(
+                    arg,
+                    Some(scope.substitute(*ty, &types, expr.location)?),
+                    scope,
+                );
+            }
             super::function_values::argument(
                 arg,
                 scope.substitute(*ty, &types, expr.location)?,
@@ -104,6 +126,32 @@ pub(super) fn call(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // 未確定のTを実行時テンプレートからtextへ決めない。定数テンプレートは
+    // 既存どおり推論元にでき、検査済みIRを使うことで埋め込みを再検査しない。
+    if template_only.iter().any(|only| *only) {
+        for (ty, arg) in signature.parameters.iter().zip(&checked_arguments) {
+            if let Type::Parameter(id) = ty
+                && matches!(
+                    &arg.value,
+                    Value::Template {
+                        constant: Some(_),
+                        ..
+                    }
+                )
+            {
+                template_only[*id] = false;
+            }
+        }
+        if template_only.iter().any(|only| *only) {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.inference",
+                    "cannot infer text from runtime templates; specify type arguments or textbuf explicitly"
+                ),
+            ));
+        }
+    }
     let call_location = if matches!(expr.kind, ExpressionKind::MethodCall { .. }) {
         expr.start_location()
     } else {
@@ -266,6 +314,16 @@ pub(super) fn method_signature(
     if signature.type_parameters == 0 {
         return Ok(resolved);
     }
+    // メソッド固有の型引数は受け手から決まらないため、要求の署名と照合できない。
+    if signature.type_parameters > arguments.len() {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "generic.needs-check",
+                "methods with their own type parameters cannot satisfy @needs requirements"
+            ),
+        ));
+    }
     check_requirements(signature, &arguments, scope, location)?;
     resolved.parameters = signature
         .parameters
@@ -367,7 +425,9 @@ pub(super) fn call_hint(
     location: Location,
 ) -> Option<Type> {
     let types = if explicit.is_empty() {
-        inference::resolve(signature, arguments, scope, location, false).ok()?
+        inference::resolve(signature, arguments, scope, location, false)
+            .ok()?
+            .types
     } else {
         if explicit.len() != signature.type_parameters {
             return None;

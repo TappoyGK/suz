@@ -195,6 +195,7 @@ impl Parser<'_, '_> {
         parameter: bool,
     ) -> Result<(Type, Vec<crate::ast::arrays::Dimension>), Diagnostic> {
         if names && self.token().kind == Kind::Keyword("soa") {
+            self.typeof_allowed = false;
             self.cursor += 1;
             let (ty, dimensions) = self.array_type_dimensions(true, true)?;
             self.reject_error_spec()?;
@@ -207,6 +208,7 @@ impl Parser<'_, '_> {
                 .get(self.cursor + 1)
                 .is_some_and(|t| t.kind == Kind::Symbol("["))
         {
+            self.typeof_allowed = false;
             let (ty, dimensions) = self.array_type_dimensions(true, false)?;
             self.reject_error_spec()?;
             return Ok((ty, dimensions));
@@ -263,6 +265,8 @@ impl Parser<'_, '_> {
 
     // 戻り値に続くエラー指定と、変換に続くorハンドラーは呼び出し側で解析する。
     pub(super) fn type_atom(&mut self) -> Result<Type, Diagnostic> {
+        // 入れ子の型やポインタの参照先には `typeof` を書けない。
+        let typeof_allowed = std::mem::take(&mut self.typeof_allowed);
         let mut layers = Vec::new();
         while matches!(self.token().kind, Kind::Keyword("mut" | "ref")) {
             let readonly = self.token().kind == Kind::Keyword("ref");
@@ -291,6 +295,7 @@ impl Parser<'_, '_> {
         {
             self.array_type(false)?
         } else {
+            self.typeof_allowed = typeof_allowed && layers.is_empty();
             self.type_leaf()?
         };
         if !self.type_parameters.is_empty() && ty.generic() {
@@ -319,6 +324,31 @@ impl Parser<'_, '_> {
     }
 
     fn type_leaf(&mut self) -> Result<Type, Diagnostic> {
+        // `typeof(式)`：式は評価せず、意味検査で式の静的な型に置き換える。
+        if self.token().kind == Kind::Ident("typeof")
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| t.kind == Kind::Symbol("("))
+        {
+            let open = self.location();
+            if !std::mem::take(&mut self.typeof_allowed) {
+                return Err(open.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "type.typeof",
+                        "typeof can only be the whole type of a local binding, a cast, a return type or a match type subject"
+                    ),
+                ));
+            }
+            self.cursor += 2;
+            let expression = self.expression()?;
+            self.expect_close(")", open, super::diagnostic_help::Start::Expression)?;
+            let mut table = self.applications.borrow_mut();
+            table.typeofs.push(expression);
+            return Ok(Type::StaticOf(table.typeofs.len() - 1));
+        }
+        self.typeof_allowed = false;
         if self.token().kind == Kind::Symbol("*") {
             let location = self.location();
             self.cursor += 1;
@@ -443,6 +473,18 @@ impl Parser<'_, '_> {
             return Ok(Type::Parameter(index));
         }
         if let Kind::Ident(name) = self.token().kind
+            && self.type_pattern
+            && super::names::is_type_parameter_spelling(name)
+        {
+            self.type_parameters
+                .push(crate::ast::generics::TypeParameter {
+                    name: name.into(),
+                    location: self.location(),
+                });
+            self.cursor += 1;
+            return Ok(Type::Parameter(self.type_parameters.len() - 1));
+        }
+        if let Kind::Ident(name) = self.token().kind
             && let Some(&id) = self.struct_names.get(name)
         {
             self.cursor += 1;
@@ -501,6 +543,7 @@ impl Parser<'_, '_> {
         } else {
             Vec::new()
         };
+        let mut method_parameters = Vec::new();
         let (mut name, method) = if matches!(self.token().kind, Kind::Symbol("." | "#")) {
             let mutable = self.token().kind == Kind::Symbol("#");
             let owner = self
@@ -516,6 +559,11 @@ impl Parser<'_, '_> {
                         .map(|e| Type::Enum(e.ty))
                 })
                 .or_else(|| {
+                    self.range_names
+                        .get(owner_name)
+                        .map(|&id| Type::Range(self.ranges[id].ty))
+                })
+                .or_else(|| {
                     self.failures
                         .invalid_types
                         .borrow()
@@ -527,7 +575,7 @@ impl Parser<'_, '_> {
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "method.target-type",
-                            "methods require a struct or enum declared in this source"
+                            "methods require a struct, enum, or range declared in this source"
                         ),
                     ));
                     Type::Unresolved
@@ -604,9 +652,34 @@ impl Parser<'_, '_> {
             }
             if operator.is_none() {
                 self.check_name(super::names::Shape::Value, method_name, self.location());
+            } else if matches!(owner, Type::Range(_)) && !matches!(method_name, "==" | "!=") {
+                // 値域制限型は組み込みの算術・比較を持つため、演算子の意味を重ねて定義させない。
+                self.failures.record(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.method",
+                        "operator methods require a struct or enum; range types keep their built-in operators"
+                    ),
+                ));
             }
             let name = format!("{owner_name}.{method_name}");
             self.cursor += 1;
+            // [generic.receiver-parameters] 読み取り・書き換えメソッドは、受け手の型引数の後に
+            // メソッド固有の型引数を宣言できる。演算子メソッドは呼び出し位置で型引数を書けない。
+            if self.token().kind == Kind::Symbol("[") {
+                let own_location = self.location();
+                let own = self.generic_parameters()?;
+                if operator.is_some() {
+                    self.failures.record(own_location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.receiver-parameters",
+                            "operator methods cannot declare their own type parameters"
+                        ),
+                    ));
+                }
+                method_parameters = own;
+            }
             (
                 name,
                 Some(Method {
@@ -647,6 +720,30 @@ impl Parser<'_, '_> {
                     ),
                 ));
             }
+            for parameter in &method_parameters {
+                if let Some(previous) = self
+                    .type_parameters
+                    .iter()
+                    .find(|p| p.name == parameter.name)
+                {
+                    let mut error = parameter.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.receiver-parameters",
+                            "method type parameter {} conflicts with a receiver type parameter",
+                            parameter.name
+                        ),
+                    );
+                    error.related.push(previous.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.receiver-parameters",
+                            "receiver type parameter declared here"
+                        ),
+                    ));
+                    self.failures.record(error);
+                }
+            }
             if let Type::Struct(id) = receiver.owner {
                 inherited = self.structs[id].needs.clone();
                 if !declared.is_empty() {
@@ -655,6 +752,8 @@ impl Parser<'_, '_> {
                 }
             }
         }
+        // メソッド固有の型引数は、受け手の型引数の後ろの添字を使う。
+        self.type_parameters.extend(method_parameters);
         let mut needs = self.declaration_needs()?;
         let contracts = self.declaration_contracts()?;
         // 継承がなければ、解析済みの要求を再び確保・重複除去しない。
@@ -708,6 +807,7 @@ impl Parser<'_, '_> {
             return Err(error);
         }
         self.cursor += 1;
+        self.typeof_allowed = true;
         let result = self.parse_type()?;
         if name == "main"
             && (!parameters.is_empty()
@@ -759,11 +859,27 @@ impl Parser<'_, '_> {
             );
         }
         let errors = self.error_spec()?;
-        if method.is_some_and(|m| m.operator.is_some()) && !errors.is_empty() {
-            self.failures.record(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("operator.method", "operator methods cannot return errors"),
-            ));
+        // 失敗する戻り値型は、結果の型を固定した比較・not・lenには認めない。
+        if let Some(op) = method.and_then(|m| m.operator)
+            && !errors.is_empty()
+        {
+            match op {
+                "<" | "<=" | ">" | ">=" => self.failures.record(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.method",
+                        "comparison operator methods cannot return errors"
+                    ),
+                )),
+                "not" | "len" => self.failures.record(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "operator.unary",
+                        "unary operator {op} cannot return errors"
+                    ),
+                )),
+                _ => {}
+            }
         }
         if name == "main" && !errors.is_empty() {
             self.failures.record(location.error(

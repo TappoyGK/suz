@@ -44,6 +44,8 @@ pub(crate) struct CheckedProgram {
     pub comparison_warnings: Vec<(Location, bool)>,
     /// 実行開始時に登録する文字列定数。
     pub constant_texts: std::collections::BTreeSet<String>,
+    /// C固有整数型のトップレベルfixの初期値（整数リテラル）。
+    pub c_integer_constants: Vec<CheckedExpression>,
     /// 起動時の初期化失敗を報告するmainの位置。
     pub main_location: Location,
     pub structs: Vec<crate::ast::StructDeclaration>,
@@ -152,6 +154,7 @@ pub(crate) enum CheckedStatement {
         level: crate::ast::LogLevel,
         parts: Vec<crate::ast::TemplatePart<CheckedExpression>>,
         location: Location,
+        constant_texts: std::collections::BTreeSet<String>,
     },
     Expression(CheckedExpression),
     Match {

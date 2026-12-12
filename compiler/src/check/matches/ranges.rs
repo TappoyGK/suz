@@ -431,6 +431,10 @@ fn eval_c_int_endpoint(
     }
     let checked = exact::comparison_value(expr, bindings)?;
     diagnostics::collect(&checked, warnings);
+    // リテラル以外でC固有整数型の値になるのは、C固有整数型の定数名である。
+    if matches!(checked.value, Value::CIntegerLiteral { .. }) {
+        return Err(super::super::ffi::c_dependent_constant(expr.location));
+    }
     if matches!(checked.ty, Type::Range(_)) {
         return Err(expr.location.error(
             ErrorKind::InvalidSource,

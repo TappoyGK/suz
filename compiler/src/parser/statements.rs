@@ -159,6 +159,16 @@ impl Parser<'_, '_> {
             )),
             Kind::Keyword("log") => self.log(),
             Kind::Keyword("panic") => self.panic(),
+            Kind::Keyword("match") if self.type_match_follows() => {
+                let location = self.location();
+                self.cursor += 1;
+                let (subject, arms) = self.type_match(Self::match_statement_body)?;
+                Ok(Statement::MatchType {
+                    subject,
+                    arms,
+                    location,
+                })
+            }
             Kind::Keyword("match") => {
                 let location = self.location();
                 self.cursor += 1;
@@ -291,6 +301,7 @@ impl Parser<'_, '_> {
                 let mut dimensions = Vec::new();
                 let annotation = if self.token().kind == Kind::Symbol(":") {
                     self.cursor += 1;
+                    self.typeof_allowed = true;
                     let (ty, names) = self.annotated_array_type(!mutable, false)?;
                     dimensions = names;
                     if ty == Type::Void {
@@ -508,25 +519,38 @@ impl Parser<'_, '_> {
         let reverse = self.token().kind == Kind::Keyword("rev");
         self.cursor += 1;
         let first_location = self.location();
-        let Kind::Ident(first_name) = self.token().kind else {
-            return Err(self.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("src.ident", "expected a loop variable name"),
-            ));
+        // `_`は名前を束縛しないループ変数を表す。
+        let first_name = match self.token().kind {
+            Kind::Wildcard => "_",
+            Kind::Ident(name) => {
+                self.check_name(super::names::Shape::Value, name, first_location);
+                name
+            }
+            _ => {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("src.ident", "expected a loop variable name"),
+                ));
+            }
         };
-        self.check_name(super::names::Shape::Value, first_name, first_location);
         let first_name = first_name.to_owned();
         self.cursor += 1;
         let (index, name, location) = if self.token().kind == Kind::Symbol(",") {
             self.cursor += 1;
             let second_location = self.location();
-            let Kind::Ident(second_name) = self.token().kind else {
-                return Err(self.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("src.ident", "expected a loop variable name"),
-                ));
+            let second_name = match self.token().kind {
+                Kind::Wildcard => "_",
+                Kind::Ident(name) => {
+                    self.check_name(super::names::Shape::Value, name, second_location);
+                    name
+                }
+                _ => {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("src.ident", "expected a loop variable name"),
+                    ));
+                }
             };
-            self.check_name(super::names::Shape::Value, second_name, second_location);
             let second_name = second_name.to_owned();
             self.cursor += 1;
             (

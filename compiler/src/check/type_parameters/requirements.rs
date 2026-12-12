@@ -127,7 +127,7 @@ pub(in crate::check) fn hint(expr: &Expression, scope: &Scope) -> Option<Type> {
     }
     match &expr.kind {
         ExpressionKind::Binary { operator, left, right } => find(target(left, scope)?, operator.symbol(), std::slice::from_ref(right), scope).and_then(|n| scope.resolve_type_at(n.result, expr.location).ok()),
-        ExpressionKind::MethodCall { target: receiver, name, mutable, arguments } => method_target(receiver, scope).and_then(|parameter| scope.named.needs.candidates(parameter, true, name).find(|n| {
+        ExpressionKind::MethodCall { target: receiver, name, mutable, arguments, .. } => method_target(receiver, scope).and_then(|parameter| scope.named.needs.candidates(parameter, true, name).find(|n| {
             n.parameters.len() == arguments.len()
                 && matches!(&n.operation, RequiredOperation::Method { mutable: write, .. } if mutable == write)
         })).and_then(|n| scope.resolve_type_at(n.result, expr.location).ok()),
@@ -194,6 +194,33 @@ pub(in crate::check) fn operation(
             && method_target(receiver, scope).is_some()
         {
             return method(inner, scope, fallback.as_ref()).map(Some);
+        }
+        // 失敗する演算子の要求に対するorは、その要求の呼び出しの失敗処理とする。
+        let required = match &inner.kind {
+            ExpressionKind::Binary {
+                operator,
+                left,
+                right,
+            } if crate::check::operator_methods::supported(*operator) => target(left, scope)
+                .and_then(|p| {
+                    find(
+                        p,
+                        operator.symbol(),
+                        std::slice::from_ref(right.as_ref()),
+                        scope,
+                    )
+                })
+                .map(|need| (need, left.as_ref(), std::slice::from_ref(right.as_ref()))),
+            _ => crate::check::operator_methods::unary(inner).and_then(|(op, operand)| {
+                target(operand, scope)
+                    .and_then(|p| find(p, op, &[], scope))
+                    .map(|need| (need, operand, &[] as &[Expression]))
+            }),
+        };
+        if let Some((need, receiver, arguments)) = required
+            && !need.errors.is_empty()
+        {
+            return invoke(need, receiver, arguments, inner, scope, fallback.as_ref()).map(Some);
         }
         if symbolic_arithmetic(inner, scope) {
             return Err(expr.location.error(
@@ -313,6 +340,7 @@ fn method(
         target: receiver,
         name,
         mutable,
+        type_arguments: _,
         arguments,
     } = &expr.kind
     else {
@@ -346,6 +374,65 @@ fn error_spec(errors: &[crate::ast::ErrorVariant], scope: &Scope) -> String {
     format!(" or {}", names.join(", "))
 }
 
+/// `in(...)` の型の一覧を、宣言の位置で解決する。
+pub(in crate::check) fn allowed_types(need: &Need, scope: &Scope) -> Result<Vec<Type>, Diagnostic> {
+    need.parameters
+        .iter()
+        .map(|t| scope.resolve_type_at(*t, need.location))
+        .collect()
+}
+
+/// 具体型は一覧に含まれること、型引数は自身の `in(...)` が一覧に含まれることを確かめる。
+fn within(need: &Need, target: Type, scope: &Scope, location: Location) -> Result<(), Diagnostic> {
+    let allowed = allowed_types(need, scope)?;
+    let names = || {
+        allowed
+            .iter()
+            .map(|t| scope.type_name(*t))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let satisfied = if let Type::Parameter(parameter) = target {
+        scope
+            .named
+            .needs
+            .iter()
+            .filter(|n| n.parameter == parameter && n.operation == RequiredOperation::In)
+            .map(|n| allowed_types(n, scope))
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .any(|own| own.iter().all(|t| allowed.contains(t)))
+    } else {
+        allowed.contains(&target)
+    };
+    if satisfied {
+        return Ok(());
+    }
+    let mut error = location.error(
+        ErrorKind::InvalidSource,
+        if let Type::Parameter(_) = target {
+            crate::diagnostic!(
+                "generic.needs-check",
+                "type parameter {} must be limited by in(...) to types among in({})",
+                scope.type_name(target),
+                names()
+            )
+        } else {
+            crate::diagnostic!(
+                "generic.needs-check",
+                "type {} is not one of in({})",
+                scope.type_name(target),
+                names()
+            )
+        },
+    );
+    error.related.push(need.location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!("generic.needs", "requirement declared here"),
+    ));
+    Err(error)
+}
+
 pub(super) fn satisfy(
     need: &Need,
     types: &[Type],
@@ -353,6 +440,28 @@ pub(super) fn satisfy(
     location: Location,
 ) -> Result<(), Diagnostic> {
     let target = types[need.parameter];
+    if need.operation == RequiredOperation::In {
+        return within(need, target, scope, location);
+    }
+    if need.operation == RequiredOperation::Display {
+        // 表示可能性は、埋め込みと同じ表示可能型の判定で照合する。
+        return crate::check::display::satisfied(target, scope).map_err(|notes| {
+            let mut error = location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.needs-check",
+                    "type {} does not satisfy ${{}}",
+                    scope.type_name(target)
+                ),
+            );
+            error.related.push(need.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("generic.needs", "requirement declared here"),
+            ));
+            error.related.extend(notes);
+            error
+        });
+    }
     let parameters: Vec<_> = need
         .parameters
         .iter()
@@ -370,6 +479,8 @@ pub(super) fn satisfy(
                     RequiredOperation::Operator(op) => (*op).to_owned(),
                     RequiredOperation::Method { name, mutable } =>
                         format!("{}{name}", if *mutable { "#" } else { "." }),
+                    RequiredOperation::Display => "${}".to_owned(),
+                    RequiredOperation::In => "in".to_owned(),
                 },
                 parameters
                     .iter()
@@ -426,6 +537,7 @@ pub(super) fn satisfy(
             type_parameters: scope.named.type_parameters.clone(),
             type_arguments: None,
             instantiation_path: Default::default(),
+            substitution: scope.named.substitution.clone(),
         }),
         ..Scope::default()
     };
@@ -471,6 +583,9 @@ pub(super) fn satisfy(
             return Ok(());
         }
         RequiredOperation::Operator(op) => operator(op, receiver.clone(), args.clone(), location)?,
+        RequiredOperation::Display | RequiredOperation::In => {
+            unreachable!("display and in requirements return early")
+        }
     };
     let expr = Expression {
         kind,
@@ -509,6 +624,7 @@ pub(super) fn satisfy(
         .map_err(|_| error())?;
         let actual = resolved.concrete();
         if actual.resolve(signature.result) != result
+            || signature.errors != need.errors
             || signature.parameters[1..]
                 .iter()
                 .map(|t| actual.resolve(*t))
@@ -527,6 +643,10 @@ pub(super) fn satisfy(
             ));
         }
         return Ok(());
+    }
+    // 組み込みの演算は宣言されたエラーを返さないため、エラー指定のある要求を満たさない。
+    if !need.errors.is_empty() {
+        return Err(error());
     }
     let checked = expression::coerced(&expr, Some(result), &context).map_err(|cause| {
         let mut error = error();
