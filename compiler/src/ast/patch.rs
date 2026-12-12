@@ -43,6 +43,9 @@ impl Program {
             }
             patch_statements(&mut f.statements, ranges);
         }
+        for e in &mut self.typeofs {
+            patch_expr(e, ranges);
+        }
         for e in &mut self.externs {
             for p in &mut e.parameters {
                 p.ty.patch_ranges(ranges);
@@ -98,6 +101,15 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
                 patch_expr(target, ranges);
                 for arm in arms {
                     patch_pattern(&mut arm.pattern, ranges);
+                    patch_statements(&mut arm.body, ranges);
+                }
+            }
+            Statement::MatchType { subject, arms, .. } => {
+                subject.patch_ranges(ranges);
+                for arm in arms {
+                    if let Some(pattern) = &mut arm.pattern {
+                        pattern.patch_ranges(ranges);
+                    }
                     patch_statements(&mut arm.body, ranges);
                 }
             }
@@ -329,6 +341,15 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
             patch_expr(target, ranges);
             for arm in arms {
                 patch_pattern(&mut arm.pattern, ranges);
+                patch_expr(&mut arm.body, ranges);
+            }
+        }
+        ExpressionKind::MatchType { subject, arms } => {
+            subject.patch_ranges(ranges);
+            for arm in arms {
+                if let Some(pattern) = &mut arm.pattern {
+                    pattern.patch_ranges(ranges);
+                }
                 patch_expr(&mut arm.body, ranges);
             }
         }

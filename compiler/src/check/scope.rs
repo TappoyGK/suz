@@ -132,6 +132,8 @@ pub(super) struct NamedTypes {
     pub type_parameters: Rc<Vec<crate::ast::generics::TypeParameter>>,
     pub needs: Rc<Requirements>,
     pub instantiation_path: Rc<Vec<(usize, Vec<Type>)>>,
+    /// `match type` の分岐の中で、型引数を置き換える型。型引数の具体化より先に適用する。
+    pub substitution: Option<Rc<Vec<Type>>>,
 }
 
 #[derive(Clone)]
@@ -368,6 +370,43 @@ impl Scope {
         self.structs
             .resolve_with_parameters(ty, arguments, location, &self.named.type_parameters)
     }
+    /// `typeof(式)` を、式を評価せずに検査して得た静的な型に置き換える。要求型は流し込まず、
+    /// 決まらない数値リテラルには [type.literal-default] の既定型を使う。
+    fn type_of(
+        &self,
+        id: usize,
+        location: crate::ast::Location,
+    ) -> Result<Type, crate::Diagnostic> {
+        let expression = self.structs.typeof_expression(id).clone();
+        if self.structs.typeof_active.borrow().contains(&id) {
+            return Err(expression.location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!("type.typeof", "typeof depends on its own type"),
+            ));
+        }
+        self.structs.typeof_active.borrow_mut().push(id);
+        // 式は評価しないため、式の中の汎用呼び出しの具体化を生成するコードへ残さない。
+        let instances = self.instances.borrow().clone();
+        let checked = super::expression::expression(&expression, None, self);
+        *self.instances.borrow_mut() = instances;
+        self.structs.typeof_active.borrow_mut().pop();
+        let ty = match checked?.ty {
+            Type::GenericInt | Type::GenericFloat | Type::Numeric(_) => {
+                super::expression::default_type(&expression, self)
+            }
+            ty => ty,
+        };
+        if matches!(ty, Type::Void | Type::Function(_)) {
+            return Err(location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "type.typeof",
+                    "typeof requires an expression with a storable value type"
+                ),
+            ));
+        }
+        Ok(ty)
+    }
     pub fn method_arguments(&self, ty: Type) -> Vec<Type> {
         if let Type::Struct(id) = ty.pointee().unwrap_or(ty)
             && let Some(app) = &self.structs.get(id).application
@@ -390,6 +429,9 @@ impl Scope {
         ty: Type,
         location: crate::ast::Location,
     ) -> Result<Type, crate::Diagnostic> {
+        if let Type::StaticOf(id) = ty {
+            return self.type_of(id, location);
+        }
         if let Type::Range(r) = ty {
             self.require_range(r.id)?;
             return Ok(Type::Range(self.ranges[r.id].ty));
@@ -419,6 +461,10 @@ impl Scope {
         if self.structs.shapes.has_generics {
             super::type_parameters::shape_requirements(ty, self, location)?;
         }
+        let ty = match &self.named.substitution {
+            Some(substitution) => self.substitute(ty, substitution, location)?,
+            None => ty,
+        };
         let ty = self.substitute(
             ty,
             self.named

@@ -145,6 +145,8 @@ pub(super) fn collect(
         in_ensures: false,
         need_groups: Default::default(),
         generic_functions: Default::default(),
+        typeof_allowed: false,
+        type_pattern: false,
         allows: Vec::new(),
         tokens,
         fragments: &tokens.fragments,

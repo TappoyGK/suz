@@ -197,6 +197,9 @@ fn block<'a>(
                 Statement::Match { arms, .. } => arms
                     .iter()
                     .find_map(|arm| block(&arm.body, names, at, arrays)),
+                Statement::MatchType { arms, .. } => arms
+                    .iter()
+                    .find_map(|arm| block(&arm.body, names, at, arrays)),
                 Statement::For(loop_) => {
                     let source = match &loop_.target {
                         crate::ast::ForTarget::Expression(value) => {

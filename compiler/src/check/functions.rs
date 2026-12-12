@@ -171,6 +171,73 @@ fn build_signatures(
     ))
 }
 
+/// 戻り値型の `typeof(式)` を、仮引数を見えるようにして署名の型へ置き換える。別の関数の
+/// `typeof` の戻り値型に依存する場合は、その関数を先に決める。決まらなければ循環である。
+fn typeof_results(program: &Program, mut globals: Scope) -> Result<Scope, Diagnostic> {
+    let mut pending: Vec<&crate::ast::Function> = program
+        .functions
+        .iter()
+        .filter(|f| matches!(f.result, Type::StaticOf(_)))
+        .collect();
+    while !pending.is_empty() {
+        let mut waiting = Vec::new();
+        for function in &pending {
+            let mut scope = definition_scope(
+                &globals,
+                &function.type_parameters,
+                &function.needs,
+                function.location,
+            )?;
+            let signature = Rc::clone(&globals.functions[&function.name]);
+            let receiver = signature.parameters.len() - function.parameters.len();
+            if receiver == 1 {
+                scope.insert_local(
+                    "self".into(),
+                    Binding::local(0, signature.parameters[0], false, false, function.location),
+                );
+            }
+            for (index, parameter) in function.parameters.iter().enumerate() {
+                scope.insert_local(
+                    parameter.name.clone(),
+                    Binding::local(
+                        index + receiver,
+                        signature.parameters[index + receiver],
+                        false,
+                        false,
+                        parameter.location,
+                    ),
+                );
+            }
+            let result = scope.resolve_type_at(function.result, function.location)?;
+            if matches!(result.leaf(), Type::StaticOf(_)) {
+                waiting.push(*function);
+                continue;
+            }
+            let mut resolved = (*signature).clone();
+            resolved.result = result;
+            let resolved = Rc::new(resolved);
+            let mut functions = (*globals.functions).clone();
+            functions.insert(function.name.clone(), Rc::clone(&resolved));
+            globals.functions = Rc::new(functions);
+            let mut by_id = (*globals.functions_by_id).clone();
+            let id = resolved.id;
+            by_id[id] = Some(resolved);
+            globals.functions_by_id = Rc::new(by_id);
+        }
+        if waiting.len() == pending.len() {
+            let Type::StaticOf(id) = waiting[0].result else {
+                unreachable!("pending results are typeof")
+            };
+            return Err(globals.structs.typeof_expression(id).location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("type.typeof", "typeof depends on its own type"),
+            ));
+        }
+        pending = waiting;
+    }
+    Ok(globals)
+}
+
 fn declaration_scope(
     program: &Program,
     enum_names: &Rc<BTreeMap<String, usize>>,
@@ -273,6 +340,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
     };
     let (globals, _, mut warnings) =
         declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
+    let globals = typeof_results(program, globals)?;
     let mut failures = super::failures::Failures::default();
     for error in globals.invalid_constants.values() {
         failures.record(error.clone());
@@ -691,8 +759,12 @@ pub(super) fn check_with_captures(
         scope.outputs.float_sat_nans = Default::default();
     }
     scope.errors = Rc::new(function.errors.clone());
-    scope.result = scope.resolve_type_at(function.result, function.location)?;
-    super::arena::observe_type(scope.result, &scope);
+    // `typeof(仮引数)` の戻り値型は、仮引数を登録した後に決める。
+    let typeof_result = matches!(function.result, Type::StaticOf(_));
+    if !typeof_result {
+        scope.result = scope.resolve_type_at(function.result, function.location)?;
+        super::arena::observe_type(scope.result, &scope);
+    }
     let mut declared = Vec::new();
     for (parameter_id, parameter) in function.parameters.iter().enumerate() {
         if declared.contains(&parameter.name) {
@@ -734,6 +806,10 @@ pub(super) fn check_with_captures(
                 constant: None,
             },
         );
+    }
+    if typeof_result {
+        scope.result = scope.resolve_type_at(function.result, function.location)?;
+        super::arena::observe_type(scope.result, &scope);
     }
     for binding in scope.locals.values().cloned().collect::<Vec<_>>() {
         super::arrays::bounds::register(
@@ -860,7 +936,8 @@ pub(super) fn call(
         scope.require_type_ranges(ty)?;
     }
     let explicit = match &expr.kind {
-        ExpressionKind::Call { type_arguments, .. } => type_arguments.as_slice(),
+        ExpressionKind::Call { type_arguments, .. }
+        | ExpressionKind::MethodCall { type_arguments, .. } => type_arguments.as_slice(),
         _ => &[],
     };
     if signature.type_parameters != 0 || !explicit.is_empty() {
@@ -953,6 +1030,7 @@ fn definition_scope(
         needs: Rc::new(needs.to_vec().into()),
         type_arguments: None,
         instantiation_path: Rc::default(),
+        substitution: None,
     });
     if !needs.is_empty() {
         super::type_parameters::definition_needs(&context, location)?;

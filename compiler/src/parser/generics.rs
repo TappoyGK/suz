@@ -317,6 +317,62 @@ impl Parser<'_, '_> {
                 location,
             }));
         }
+        // `in(型, ...)` は型の集合の制約で、結果型やエラー指定を書かない。
+        if self.token().kind == Kind::Keyword("in")
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| t.kind == Kind::Symbol("("))
+        {
+            self.cursor += 1;
+            let types = self.delimited_list(
+                "(",
+                ")",
+                super::diagnostic_help::Start::Type,
+                Self::parse_type,
+            )?;
+            if self.cursor != end {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "generic.needs",
+                        "an in(...) requirement takes no result type or error specification"
+                    ),
+                ));
+            }
+            if types.is_empty() {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("generic.needs", "in(...) requires at least one type"),
+                ));
+            }
+            for (index, ty) in types.iter().enumerate() {
+                if self.binds_new(*ty, 0) {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs",
+                            "the types in in(...) cannot use type parameters"
+                        ),
+                    ));
+                }
+                if types[..index].contains(ty) {
+                    return Err(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("generic.needs", "in(...) lists the same type twice"),
+                    ));
+                }
+            }
+            return Ok(parameter.map(|parameter| Need {
+                definition: location,
+                parameter,
+                operation: RequiredOperation::In,
+                parameters: types,
+                result: Type::Void,
+                errors: Vec::new(),
+                location,
+            }));
+        }
         let operation = match self.token().kind {
             Kind::Symbol("." | "#") => {
                 let mutable = self.token().kind == Kind::Symbol("#");
@@ -422,6 +478,37 @@ impl Parser<'_, '_> {
 pub(super) fn function_names(
     tokens: &[crate::lexer::Token<'_>],
 ) -> std::collections::BTreeSet<String> {
+    let mut names = plain_function_names(tokens);
+    names.extend(method_names(tokens));
+    names
+}
+
+/// メソッド固有の型引数を持つメソッドの名前を、`.名前`・`#名前` の形で集める。
+/// 宣言の `fn` から仮引数の `(` までに、`.`・`#`、名前、`[` が並ぶものを選ぶ。
+fn method_names(tokens: &[crate::lexer::Token<'_>]) -> Vec<String> {
+    let mut names = Vec::new();
+    for (start, token) in tokens.iter().enumerate() {
+        if token.kind != Kind::Keyword("fn") {
+            continue;
+        }
+        let header = tokens[start + 1..]
+            .iter()
+            .take_while(|t| t.kind != Kind::Symbol("(") && t.kind != Kind::Symbol("{"));
+        let header: Vec<_> = header.collect();
+        for part in header.windows(3) {
+            if let [separator, name, open] = part
+                && let Kind::Symbol(symbol @ ("." | "#")) = separator.kind
+                && let Kind::Ident(name) = name.kind
+                && open.kind == Kind::Symbol("[")
+            {
+                names.push(format!("{symbol}{name}"));
+            }
+        }
+    }
+    names
+}
+
+fn plain_function_names(tokens: &[crate::lexer::Token<'_>]) -> std::collections::BTreeSet<String> {
     tokens
         .windows(3)
         .filter_map(|part| {

@@ -983,3 +983,575 @@ struct Box[T] { value: T }
 fn show[T](b: Box[T]) -> void { log info "${b}" }
 fn main() -> u8 { return 0 }
 ```
+### generic-039 メソッド固有の型引数を呼び出しごとに決める
+- 主根拠：`[generic.receiver-parameters]`
+- 補助根拠：`[generic.inference]`・`[method.call]`
+- 結果：正常終了
+
+受け手の型引数は受け手の型から決まり、メソッド固有の型引数は呼び出しごとに実引数から決めるか明示する。同じ受け手への呼び出しでも、前の呼び出しの型に固定しない。
+
+```suz
+struct Query { count: i32 }
+fn Query#val[T](v: T) -> void { self#count += 1 }
+struct Box[U] { value: U, hits: i32 }
+fn Box[U]#put[T](v: T) -> U {
+    self#hits += 1
+    return self.value
+}
+fn Box[U].pair[T](v: T) -> T { return v }
+fn main() -> u8 {
+    var q = Query { count: 0 }
+    q#val(1)
+    q#val("x")
+    q#val[bool](true)
+    var b = Box[text] { value: "a", hits: 0 }
+    fix got: text = b#put(2.5)
+    fix p: bool = b.pair[bool](true)
+    if q.count != 3 || b.hits != 1 || got != "a" || not p { return 1 }
+    return 0
+}
+```
+
+### generic-040 メソッド固有の型引数に受け手の型引数の名前を使わない
+- 主根拠：`[generic.receiver-parameters]`
+- 結果：コンパイルエラー `[generic.receiver-parameters]` 2:16
+
+```suz
+struct Box[T] { value: T }
+fn Box[T].pair[T](v: T) -> T { return v }
+fn main() -> u8 { return 0 }
+```
+
+### generic-041 演算子メソッドはメソッド固有の型引数を持てない
+- 主根拠：`[generic.receiver-parameters]`
+- 補助根拠：`[operator.method]`
+- 結果：コンパイルエラー `[generic.receiver-parameters]` 2:8
+
+```suz
+struct Pt { x: i32 }
+fn Pt.+[T](d: T) -> Pt { return self }
+fn main() -> u8 { return 0 }
+```
+
+### generic-042 明示する型引数はメソッド固有の型引数の個数に合わせる
+- 主根拠：`[generic.receiver-parameters]`
+- 補助根拠：`[generic.type-arguments]`
+- 結果：コンパイルエラー `[generic.type-arguments]` 5:15
+
+受け手の型引数は明示しない。
+
+```suz
+struct Box[U] { value: U }
+fn Box[U].pair[T](v: T) -> T { return v }
+fn main() -> u8 {
+    fix b = Box[i32] { value: 1 }
+    fix p = b.pair[i32, bool](true)
+    return 0
+}
+```
+
+### generic-043 メソッド固有の型引数の要求はその呼び出しで検査する
+- 主根拠：`[generic.needs-owner]`
+- 補助根拠：`[generic.receiver-parameters]`・`[generic.needs-check]`
+- 結果：コンパイルエラー `[generic.needs-check]` 9:7
+
+```suz
+fnshape Act() -> void
+struct Query { count: i32 }
+@needs T: ${}
+fn Query#val[T](v: T) -> void { log info "${v}" }
+fn nop() -> void {}
+fn main() -> u8 {
+    var q = Query { count: 0 }
+    q#val(1)
+    q#val(fn nop)
+    return 0
+}
+```
+
+### generic-044 型引数の名前は大文字1文字と数字にする
+- 主根拠：`[name.type-parameter]`
+- 結果：コンパイルエラー `[name.type-parameter]` 1:9
+
+小文字を含む名前は型の名前（[name.type]）と区別できないため、型引数には使えない。`T`・`K`・`T2`のように書く。
+
+```suz
+fn keep[Item](x: Item) -> Item { return x }
+fn main() -> u8 { return 0 }
+```
+
+### generic-045 型引数の名前に数字を続ける
+- 主根拠：`[name.type-parameter]`
+- 結果：正常終了
+
+```suz
+fn second[T1, T2](a: T1, b: T2) -> T2 { return b }
+fn main() -> u8 {
+    if second(1, true) { return 0 }
+    return 1
+}
+```
+
+### generic-046 型引数で分岐し、一致した腕だけを実行する
+- 主根拠：`[match.type]`
+- 補助根拠：`[generic.needs-in]`
+- 結果：正常終了
+
+`in(...)` のない型引数には最後の `_` が要る。`in(...)` があれば、一覧の型の腕だけで網羅できる。腕の中では `v` を腕の型として検査する。
+
+```suz
+fn is_i64[T](v: T) -> bool {
+    match type T {
+        i64 => { return v == 5 }
+        _ => { return false }
+    }
+}
+@needs T: in(i64, f64, bool)
+fn describe[T](v: T) -> i32 {
+    match type T {
+        i64 => { return (v + 1) as| i32 }
+        f64 => { return 20 }
+        bool => {
+            if v { return 30 }
+            return 31
+        }
+    }
+}
+fn width[T](v: T) -> i32 {
+    fix w: i32 = matchexpr type T {
+        i32 => 4
+        i64 => 8
+        _ => 0
+    }
+    return w
+}
+fn main() -> u8 {
+    fix a: i64 = 5
+    fix b: i32 = 5
+    if not is_i64(a) || is_i64(b) { return 1 }
+    if describe(a) != 6 || describe(1.5) != 20 || describe(false) != 31 { return 2 }
+    if width(b) != 4 || width(a) != 8 || width(true) != 0 { return 3 }
+    return 0
+}
+```
+
+### generic-047 配列のパターンで要素型を束縛し、集合を引き継ぐ
+- 主根拠：`[match.type-pattern]`
+- 補助根拠：`[match.type-check]`
+- 結果：正常終了
+
+`in(.[i64], .[f64])` の型を `.[E]` で照合した腕では、`E` は `in(i64, f64)` を持つ。`U` の腕の `T` は外側の型引数との同一性で照合する。メソッド固有の型引数は呼び出しごとに具体化する。
+
+```suz
+@needs T: in(.[i64], .[f64])
+fn total[T](xs: T) -> i32 {
+    match type T {
+        .[E] => {
+            match type E {
+                i64 => { return (len xs) as| i32 }
+                f64 => { return 100 }
+            }
+        }
+    }
+}
+fn same[T, U](a: T, b: U) -> bool {
+    match type U {
+        T => { return true }
+        _ => { return false }
+    }
+}
+fn elements[T](xs: T) -> i32 {
+    match type T {
+        .[E] => { return 1 }
+        #[E] => { return 2 }
+        .[E]? => { return 3 }
+        _ => { return 0 }
+    }
+}
+struct Query { count: i32 }
+fn Query#val[T](v: T) -> void {
+    match type T {
+        i64 => { self#count += 1 }
+        bool => { self#count += 10 }
+        _ => { self#count += 100 }
+    }
+}
+fn main() -> u8 {
+    arena {
+        fix ints: .[i64] = .[1, 2, 3]
+        fix floats: .[f64] = .[1.0]
+        if total(ints) != 3 || total(floats) != 100 { return 1 }
+        fix a: i64 = 1
+        fix b: i64 = 2
+        fix c: i32 = 3
+        if not same(a, b) || same(a, c) { return 2 }
+        fix m: #[i64] = new #[0, 0]
+        if elements(ints) != 1 || elements(m) != 2 || elements(a) != 0 { return 3 }
+        var q = Query { count: 0 }
+        q#val(a)
+        q#val(true)
+        q#val(c)
+        if q.count != 111 { return 4 }
+        fix s = matchexpr type typeof(c) {
+            i32 => 5
+            _ => 6
+        }
+        if s != 5 { return 5 }
+    }
+    return 0
+}
+```
+
+### generic-048 in(...)にない型では呼び出せない
+- 主根拠：`[generic.needs-in]`
+- 結果：コンパイルエラー `[generic.needs-check]` 10:13
+
+```suz
+@needs T: in(i64, f64)
+fn f[T](v: T) -> i32 {
+    match type T {
+        i64 => { return 1 }
+        f64 => { return 2 }
+    }
+}
+fn main() -> u8 {
+    fix x: i32 = 1
+    fix r = f(x)
+    return 0
+}
+```
+
+### generic-049 in(...)の型に腕がない
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[generic.needs-in]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 3:5
+
+```suz
+@needs T: in(i64, f64)
+fn f[T](v: T) -> i32 {
+    match type T {
+        i64 => { return 1 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-050 in(...)にない型の腕を書かない
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[generic.needs-in]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 6:9
+
+```suz
+@needs T: in(i64, f64)
+fn f[T](v: T) -> i32 {
+    match type T {
+        i64 => { return 1 }
+        f64 => { return 2 }
+        bool => { return 3 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-051 in(...)のない型引数には最後の_が要る
+- 主根拠：`[match.type-exhaustive]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 2:5
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        i64 => { return 1 }
+        f64 => { return 2 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-052 使われない腕も定義時に検査する
+- 主根拠：`[match.type-check]`
+- 補助根拠：`[generic.check]`
+- 結果：コンパイルエラー `[struct.access]` 3:27
+
+`f` は呼ばれないが、`i64` の腕では `v` を `i64` として検査する。
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        i64 => { return v.count }
+        _ => { return 2 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-053 要素型の束縛と宣言された型の配列は重なる
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 5:9
+
+```suz
+struct Item { v: i32 }
+fn f[T](v: T) -> i32 {
+    match type T {
+        .[E] => { return 1 }
+        .[Item] => { return 2 }
+        _ => { return 3 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-054 in(...)のない型引数の配列は具体型の配列と重なる
+- 主根拠：`[match.type-exhaustive]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 4:9
+
+```suz
+fn f[T, U](v: T, w: U) -> i32 {
+    match type U {
+        .[T] => { return 1 }
+        .[i64] => { return 2 }
+        _ => { return 3 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-055 in(...)で重ならないことを示せる
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[generic.needs-in]`
+- 結果：正常終了
+
+`T` は `i32` か `bool` なので、`.[T]` は `.[i64]` と重ならない。
+
+```suz
+@needs T: in(i32, bool)
+fn f[T, U](v: T, w: U) -> i32 {
+    match type U {
+        .[T] => { return 1 }
+        .[i64] => { return 2 }
+        _ => { return 3 }
+    }
+}
+fn main() -> u8 {
+    arena {
+        fix n: i32 = 1
+        fix xs: .[i32] = .[1]
+        fix ys: .[i64] = .[1]
+        if f(n, xs) != 1 || f(n, ys) != 2 || f(n, n) != 3 { return 1 }
+    }
+    return 0
+}
+```
+
+### generic-056 パターンの最上位に有効でない型引数名だけを書かない
+- 主根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-pattern]` 3:9
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        E => { return 1 }
+        _ => { return 3 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-057 _は最後の腕に書く
+- 主根拠：`[match.type-exhaustive]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 3:9
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        _ => { return 3 }
+        i64 => { return 1 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-058 matchexpr typeの腕ではreturnしない
+- 主根拠：`[match.type]`
+- 補助根拠：`[expr.jump-prohibited]`
+- 結果：コンパイルエラー `[expr.jump-prohibited]` 3:16
+
+```suz
+fn f[T](v: T) -> i32 {
+    fix w: i32 = matchexpr type T {
+        i64 => return 1
+        _ => 0
+    }
+    return w
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-059 要求される型がなければmatchexpr typeの腕の型をそろえる
+- 主根拠：`[match.type-check]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[match.type-check]` 4:14
+
+```suz
+fn f[T](v: T) -> i32 {
+    fix w = matchexpr type T {
+        i64 => true
+        _ => 0
+    }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-060 多次元配列のパターンでは要素型を束縛しない
+- 主根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-pattern]` 3:9
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        .[E; _, _] => { return 1 }
+        _ => { return 0 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-061 配列の要素型以外の位置では束縛しない
+- 主根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-pattern]` 4:9
+
+```suz
+struct Box[T] { v: T }
+fn f[T](v: T) -> i32 {
+    match type T {
+        Box[E] => { return 1 }
+        _ => { return 0 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-062 in(...)を渡す先の一覧は使用元の一覧を含む
+- 主根拠：`[generic.needs-in]`
+- 補助根拠：`[generic.forward-needs]`
+- 結果：コンパイルエラー `[generic.needs-check]` 4:31
+
+```suz
+@needs T: in(i64)
+fn g[T](v: T) -> i32 { return 1 }
+@needs T: in(i64, f64)
+fn f[T](v: T) -> i32 { return g(v) }
+fn main() -> u8 { return 0 }
+```
+
+### generic-063 型の同一性で照合する
+- 主根拠：`[match.type-pattern]`
+- 結果：正常終了
+
+`i32` は `i64` の腕に、`symbol` は `text` の腕に一致しない。型引数を含まない多次元配列型とSoA配列型は同一性で照合できる。
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        i64 => { return 1 }
+        _ => { return 0 }
+    }
+}
+fn s[T](v: T) -> i32 {
+    match type T {
+        text => { return 1 }
+        _ => { return 0 }
+    }
+}
+fn d[T](v: T) -> i32 {
+    match type T {
+        .[i32; _, _] => { return 1 }
+        soa #[E] => { return 2 }
+        _ => { return 0 }
+    }
+}
+struct Pt { x: i32 }
+fn main() -> u8 {
+    fix n: i32 = 1
+    fix y: symbol = "a"
+    if f(n) != 0 || s(y) != 0 { return 1 }
+    arena {
+        fix grid: .[i32; _, _] = .[[1, 2], [3, 4]]
+        fix ps = new soa #[Pt { x: 1 }; 2]
+        if d(grid) != 1 || d(ps) != 2 || d(n) != 0 { return 2 }
+    }
+    return 0
+}
+```
+
+### generic-064 in(...)のない型引数の要素型には最後の_が要る
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type-check]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 4:13
+
+generic-047 の `total` と異なり、`T` に `in(...)` がないので `E` は任意の型である。
+
+```suz
+fn f[T](xs: T) -> i32 {
+    match type T {
+        .[E] => {
+            match type E {
+                i64 => { return 1 }
+                f64 => { return 2 }
+            }
+        }
+        _ => { return 0 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-065 対象に一致しえない腕を書かない
+- 主根拠：`[match.type-exhaustive]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 3:9
+
+```suz
+fn f[T](v: T) -> i32 {
+    match type T {
+        .[T] => { return 1 }
+        _ => { return 3 }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-066 型引数を含まない対象では一致しない腕を検査しない
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type]`
+- 結果：正常終了
+
+対象の型 `i64` は型引数を含まないので、一致する `i64` の腕だけを検査し、生成する。一致しない `f64` の腕は、本体に型の誤りがあってもエラーにせず、検査もしない。
+
+```suz
+fn main() -> u8 {
+    match type i64 {
+        i64 => { return 0 }
+        f64 => { return "x" + 1 }
+    }
+}
+```
+
+### generic-067 書き込み可能な配列は読み取り専用の配列のパターンに一致しない
+- 主根拠：`[match.type-pattern]`
+- 補助根拠：`[match.type-exhaustive]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 4:9
+
+対象の型は型引数を含まないので、一致する腕がなければコンパイルエラーとする。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix m: #[i64] = new #[0]
+        match type typeof(m) {
+            .[E] => { return 1 }
+        }
+    }
+    return 0
+}
+```

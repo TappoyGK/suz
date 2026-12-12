@@ -83,7 +83,9 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
         return slice_value(expr);
     }
     let value = match expr.ty {
-        Type::Unresolved => unreachable!("unresolved type escaped parsing"),
+        Type::Unresolved | Type::StaticOf(_) => {
+            unreachable!("unresolved type escaped parsing")
+        }
         Type::StaticFunction(_) | Type::Function(_) => match expr.value {
             Value::Function { .. } => expr.value.clone(),
             _ => return None,

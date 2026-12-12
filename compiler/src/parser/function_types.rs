@@ -41,6 +41,8 @@ fn parser<'a, 's>(
         pending_contracts: Vec::new(),
         in_ensures: false,
         generic_functions: Default::default(),
+        typeof_allowed: false,
+        type_pattern: false,
         allows: Vec::new(),
         tokens,
         fragments: &tokens.fragments,

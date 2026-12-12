@@ -109,6 +109,8 @@ pub(crate) struct Program {
     pub arrays: arrays::Types,
     pub need_groups: Vec<generics::NeedGroup>,
     pub applications: Vec<generics::Application>,
+    /// `typeof(式)` の式。`Type::StaticOf` の番号で参照する。
+    pub typeofs: Vec<Expression>,
     pub externs: Vec<ExternFunction>,
     pub fnshapes: Vec<FnShapeDeclaration>,
     pub function_types: Vec<FunctionType>,
@@ -209,6 +211,18 @@ pub(crate) struct MatchArm<T = Vec<Statement>> {
     pub body: T,
 }
 
+/// `match type`・`matchexpr type` の一つの分岐。本体は文の列または値の式であり、Tで区別する。
+#[derive(Clone)]
+pub(crate) struct TypeArm<T = Vec<Statement>> {
+    /// 照合する型。`None` は `_`。
+    pub pattern: Option<Type>,
+    /// パターンが新たに束縛した型引数。番号は `first` から順に振る。
+    pub bindings: Vec<generics::TypeParameter>,
+    pub first: usize,
+    pub location: Location,
+    pub body: T,
+}
+
 /// 出力文のレベル。Panicはpanic文でのみ使い、出力後に終了する。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LogLevel {
@@ -281,6 +295,12 @@ pub(crate) enum Statement {
     Match {
         target: Expression,
         arms: Vec<MatchArm>,
+        location: Location,
+    },
+    /// `match type T { ... }`。
+    MatchType {
+        subject: Type,
+        arms: Vec<TypeArm>,
         location: Location,
     },
     For(Box<ForStatement>),
@@ -692,6 +712,8 @@ pub(crate) enum ExpressionKind {
         target: Box<Expression>,
         name: String,
         mutable: bool,
+        /// メソッド固有の型引数の明示。受け手の型引数は含まない。
+        type_arguments: Vec<Type>,
         arguments: Vec<Expression>,
     },
     /// メソッド呼び出しを通常の呼び出しへ渡す際の受け手。ソースからは直接作らない。
@@ -785,6 +807,11 @@ pub(crate) enum ExpressionKind {
     Match {
         target: Box<Expression>,
         arms: Vec<MatchArm<Expression>>,
+    },
+    /// `matchexpr type T { ... }`。
+    MatchType {
+        subject: Type,
+        arms: Vec<TypeArm<Expression>>,
     },
     ArithmeticHandler {
         operand: Box<Expression>,

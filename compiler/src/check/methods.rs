@@ -124,6 +124,7 @@ fn call_inner(
         name: member,
         mutable,
         arguments: args,
+        ..
     } = &expr.kind
     else {
         unreachable!()

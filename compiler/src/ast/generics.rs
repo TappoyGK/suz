@@ -18,6 +18,8 @@ pub(crate) enum RequiredOperation {
     },
     /// `${}`：テンプレートへ埋め込める（表示可能である）こと。
     Display,
+    /// `in(型, ...)`：型引数を列挙した型のいずれかに限ること。型は `Need::parameters` に置く。
+    In,
 }
 
 /// 型引数が満たすべき操作の署名。対象の型引数は宣言内の添字で示す。
@@ -40,6 +42,7 @@ impl Need {
             RequiredOperation::Operator(op) => (false, op, &self.parameters),
             RequiredOperation::Method { name, .. } => (true, name, &[]),
             RequiredOperation::Display => (false, "${}", &[]),
+            RequiredOperation::In => (false, "in", &[]),
         }
     }
     /// 重複した要求をまとめるときに、操作の修飾・引数・結果・エラーを照合する。
@@ -63,6 +66,8 @@ pub(crate) struct Application {
 pub(crate) struct ApplicationTable {
     pub arrays: super::arrays::Types,
     pub entries: Vec<Application>,
+    /// `typeof(式)` の式。`Type::StaticOf` の番号で参照する。
+    pub typeofs: Vec<super::Expression>,
     ids: std::collections::BTreeMap<Application, usize>,
 }
 impl ApplicationTable {
