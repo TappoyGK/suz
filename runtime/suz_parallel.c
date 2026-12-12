@@ -2,6 +2,7 @@
 #include "suz_runtime.h"
 #include <pthread.h>
 #include <sched.h>
+#include <time.h>
 #include <unistd.h>
 
 /* 試験用：同期の境界でほかのスレッドへ譲り、取得・完了・睡眠の競合を起こしやすくする。
@@ -44,6 +45,26 @@ static bool started;
    起こしたワーカーを数えておき、同じワーカーを別の集まりのために重ねて起こさない。 */
 static size_t sleeping;
 static size_t wakeups;
+/* 公開中の集まりの数。眠る前に待つワーカーが、mutexを取らずに読む。 */
+static atomic_size_t listed;
+/* 眠る前に短く待っているワーカーがいるか。待つワーカーは多くても1つに限る。mutexを保持して読み書きする。 */
+static bool spinning;
+/* 眠る前に新しい公開を待つ時間の上限（ナノ秒）。 */
+#define SPIN_NANOSECONDS 50000
+
+static inline void relax(void) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+    __asm__ __volatile__("pause");
+#endif
+}
+
+static uint64_t now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
 
 /* 子の本体は通常のC関数として再帰や外部関数を呼ぶため、主スレッドに近い大きさのスタックを使う。 */
 #define STACK_SIZE ((size_t)8 * 1024 * 1024)
@@ -56,7 +77,8 @@ static inline size_t claim(group *g) {
 
 /* mutexを保持して呼ぶ。眠っていて、まだ起こしていないワーカーがいれば1つだけ起こす。 */
 static void wake_one(void) {
-    if (sleeping <= wakeups) return;
+    /* 短く待っているワーカーがいれば、そのワーカーが公開を見つけるので起こさない。 */
+    if (spinning || sleeping <= wakeups) return;
     ++wakeups;
     pthread_cond_signal(&work);
 }
@@ -70,6 +92,7 @@ static void unlist(group *g) {
     else tail = g->previous;
     g->previous = g->following = NULL;
     g->listed = false;
+    atomic_fetch_sub_explicit(&listed, 1, memory_order_relaxed);
 }
 
 static void *worker(void *unused) {
@@ -77,6 +100,20 @@ static void *worker(void *unused) {
     pthread_mutex_lock(&mutex);
     for (;;) {
         group *g = head;
+        if (g == NULL && !spinning) {
+            /* 眠る前に、上限の時間まで、mutexを取らずに新しい公開を待つ。待つのは1つのワーカーだけで、
+               上限を過ぎたら眠る。待ち終えたら、mutexの下で一覧を確かめ直す。 */
+            spinning = true;
+            pthread_mutex_unlock(&mutex);
+            uint64_t deadline = now() + SPIN_NANOSECONDS;
+            for (unsigned n = 1; atomic_load_explicit(&listed, memory_order_relaxed) == 0; ++n) {
+                relax();
+                if (n % 64 == 0 && now() >= deadline) break;
+            }
+            pthread_mutex_lock(&mutex);
+            spinning = false;
+            continue;
+        }
         if (g == NULL) {
             ++sleeping;
             pthread_cond_wait(&work, &mutex);
@@ -164,6 +201,7 @@ void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *so
         else head = &g;
         tail = &g;
         g.listed = true;
+        atomic_fetch_add_explicit(&listed, 1, memory_order_relaxed);
         /* 起こすのは1つだけにする。起きたワーカーは、子が残っていれば次の1つを起こす。
            小さい仕事は、起きたワーカーが参加する前に呼び出し元が終えることが多い。 */
         wake_one();
