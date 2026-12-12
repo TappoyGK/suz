@@ -1847,6 +1847,61 @@ fn main() -> u8 {
 }
 ```
 
+### generic-093 SoA配列の添字の型の次元に型引数を書き、列と要素を読む
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[array.soa-type]`、`[array.enum-iteration]`、`[array.bulk-new]`
+- 結果：正常終了
+
+```suz
+enum Voice: u8 { Low, Mid, High }
+
+struct Sample {
+    gain: i32,
+    pan: i32,
+}
+
+@needs K: index
+fn mix[K](samples: soa .[Sample; K]) -> i32 {
+    fix gains: .[i32; K] = samples.gain
+    var total: i32 = 0
+    for k, s in samples {
+        total = total + s.pan + gains.[k]
+    }
+    return total
+}
+
+@needs K: index
+fn reset[K](samples: soa .[Sample; K]) -> soa #[Sample; K] {
+    return new soa #[k: K => Sample { gain: samples.[k].gain * 2, pan: 0 }]
+}
+
+fn main() -> u8 {
+    fix samples: soa #[Sample; Voice] = new soa #[Sample { gain: 2, pan: 1 }; Voice]
+    if mix(samples) != 9 { return 1 }
+    if mix(reset(samples)) != 12 { return 2 }
+    return 0
+}
+```
+
+### generic-094 SoA配列の要素の型引数が構造体でなければ具体化しない
+- 主根拠：`[array.soa-type]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：コンパイルエラー `[array.soa-type]` 9:13
+
+```suz
+enum Voice: u8 { Low, Mid, High }
+
+@needs K: index
+fn columns[K, T](items: soa .[T; K]) -> len_t {
+    return len items
+}
+
+fn main() -> u8 {
+    fix n = columns[Voice, i32](new .[0; Voice])
+    return 0
+}
+```
+
 ### generic-063 型の同一性で照合する
 - 主根拠：`[match.type-pattern]`
 - 結果：正常終了
@@ -1958,7 +2013,39 @@ fn main() -> u8 {
 }
 ```
 
-### generic-093 配列のパターンで要素型と添字の型を束縛し、組を保って内側で分岐する
+### generic-095 match type でSoA配列の添字の型を束縛する
+- 主根拠：`[match.type-pattern]`
+- 補助根拠：`[generic.needs-index]`、`[array.soa-type]`
+- 結果：正常終了
+
+```suz
+enum Voice: u8 { Low, Mid, High }
+
+struct Sample {
+    gain: i32,
+}
+
+@needs T: ${}
+fn count[T](xs: T) -> len_t {
+    match type T {
+        soa .[Sample; K] => {
+            fix copy: soa #[Sample; K] = new soa #[Sample { gain: 0 }; K]
+            return len copy
+        }
+        _ => { return 0 }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix samples: soa .[Sample; Voice] = new soa .[Sample { gain: 1 }; Voice]
+    fix plain: .[Sample; Voice] = new .[Sample { gain: 1 }; Voice]
+    if count(samples) != 3 || count(plain) != 0 { return 1 }
+    return 0
+}
+```
+
+### generic-096 配列のパターンで要素型と添字の型を束縛し、組を保って内側で分岐する
 - 主根拠：`[match.type-check]`
 - 補助根拠：`[match.type-pattern]`、`[match.type-exhaustive]`、`[generic.needs-index]`
 - 結果：正常終了
@@ -2001,7 +2088,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-094 組にない添字の型の腕は一致しえない
+### generic-097 組にない添字の型の腕は一致しえない
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-check]`、`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 12:25
@@ -2030,7 +2117,7 @@ fn weight[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-095 添字の型の束縛は長さの次元の配列に一致しない
+### generic-098 添字の型の束縛は長さの次元の配列に一致しない
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[match.type-exhaustive]`
 - 結果：正常終了
@@ -2056,7 +2143,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-096 in(...) の長さの次元の配列には添字の型の束縛の腕が一致しない
+### generic-099 in(...) の長さの次元の配列には添字の型の束縛の腕が一致しない
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 5:5
@@ -2074,7 +2161,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-097 多次元配列のパターンでは添字の型を束縛しない
+### generic-100 多次元配列のパターンでは添字の型を束縛しない
 - 主根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-pattern]` 4:9
 
@@ -2090,7 +2177,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-098 添字の型の束縛と具体的な添字の型の配列は重なる
+### generic-101 添字の型の束縛と具体的な添字の型の配列は重なる
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 7:9
@@ -2110,7 +2197,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-099 束縛した添字の型で配列を作り、反復する
+### generic-102 束縛した添字の型で配列を作り、反復する
 - 主根拠：`[match.type-check]`
 - 補助根拠：`[generic.needs-index]`、`[array.bulk-new]`、`[array.enum-init]`
 - 結果：正常終了
@@ -2138,7 +2225,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-100 in(...) のない束縛した添字の型の分岐には最後の_が要る
+### generic-103 in(...) のない束縛した添字の型の分岐には最後の_が要る
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-check]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 7:13
@@ -2161,7 +2248,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-101 有効な型引数を添字の型に書いたパターンは同一性で照合する
+### generic-104 有効な型引数を添字の型に書いたパターンは同一性で照合する
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：正常終了
@@ -2187,7 +2274,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-102 束縛した添字の型の値も算術には要求が要る
+### generic-105 束縛した添字の型の値も算術には要求が要る
 - 主根拠：`[generic.operations]`
 - 補助根拠：`[match.type-check]`
 - 結果：コンパイルエラー `[generic.operations]` 6:27
