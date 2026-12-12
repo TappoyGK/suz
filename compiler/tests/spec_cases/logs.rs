@@ -341,3 +341,123 @@ fn migrated_log_escape_error_derivatives() {
     assert_eq!(error.rule(), "symbol.escape", "log-015: {error}");
     assert_eq!((error.line, error.column), (2, 24), "log-015: {error}");
 }
+
+fn run_display(source: &str) -> std::process::Output {
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("display.suz");
+    fs::write(&path, source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_suz"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn panic_paths_display_arrays_and_structs() {
+    let prelude =
+        "struct Pt { x: i32 }\nerror Err { Bad }\nfn risky() -> i32 or Err { fail Err.Bad }\n";
+    for (body, expected) in [
+        (
+            "panic \"p=${Pt { x: 4 }} a=${.[1, 2]}\"",
+            "p=Pt { x: 4 } a=.[1, 2]",
+        ),
+        (
+            "fix v = risky() or panic \"p=${Pt { x: 5 }}\"",
+            "p=Pt { x: 5 }",
+        ),
+    ] {
+        let source = format!("{prelude}fn main() -> u8 {{\n{body}\nreturn 0\n}}");
+        let output = run_display(&source);
+        assert_eq!(output.status.code(), Some(101), "{source}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{source}: {stderr}");
+    }
+}
+
+#[test]
+fn log_display_writes_fragments_without_building_the_body() {
+    // ログでは表示関数が断片を直接書き出し、本文全体のための作業バッファを作らない。
+    let c = suz::compile(
+        b"struct Pt { x: i32, name: text }\nfn main() -> u8 {\nfix p = Pt { x: 1, name: \"a\" }\nlog info \"${p} ${.[1, 2]}\"\nreturn 0\n}",
+    )
+    .unwrap();
+    assert!(c.contains("suz_display_to_log"), "{c}");
+    let start = c.find("static inline uint8_t suz_fn_0(void) {").unwrap();
+    let main = &c[start..start + c[start..].find("\n}\n").unwrap()];
+    assert!(!main.contains("suz_text_buffer"), "{main}");
+}
+
+#[test]
+fn values_that_cannot_be_displayed_are_rejected_at_the_interpolation() {
+    for (declarations, value, note) in [
+        (
+            "struct Holder { f: static fn Act }\nfnshape Act() -> void",
+            "Holder { f: fn idle }",
+            Some("Holder.f"),
+        ),
+        (
+            "struct Holder { n: _int }",
+            "Holder { n: 1 }",
+            Some("Holder.n"),
+        ),
+        (
+            "struct Holder { n: i32 }",
+            "new .[new Holder { n: 1 }]",
+            None,
+        ),
+        (
+            "struct Tree { kids: .[Branch]? }\nstruct Branch { tree: Tree }",
+            "Tree { kids: nil }",
+            Some("Branch.tree"),
+        ),
+    ] {
+        let source = format!(
+            "{declarations}\nfn idle() -> void {{}}\nfn main() -> u8 {{\narena {{\nfix v = {value}\nlog info \"${{v}}\"\n}}\nreturn 0\n}}"
+        );
+        let error = suz::compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.rule(), "symbol.interpolation", "{source}: {error}");
+        let column = source
+            .lines()
+            .nth(error.line - 1)
+            .unwrap()
+            .find("${v}")
+            .unwrap()
+            + 3;
+        assert_eq!(error.column, column, "{source}: {error}");
+        match note {
+            Some(note) => assert!(error.related[0].to_string().contains(note), "{error}"),
+            None => assert!(error.related.is_empty(), "{error}"),
+        }
+    }
+    // 型引数を適用した有限の入れ子は、同じ型へ戻らない。
+    suz::compile(
+        b"struct Box[T] { value: T }\nfn main() -> u8 {\nfix b = Box[Box[Box[i32]]] { value: Box[Box[i32]] { value: Box[i32] { value: 1 } } }\nlog info \"${b}\"\nreturn 0\n}",
+    )
+    .unwrap();
+}
+
+#[test]
+fn display_check_visits_each_nested_type_once() {
+    // 同じ型のフィールドを3つずつ40段重ねる。型ごとに一度だけたどれば、すぐに終わる。
+    let mut source = String::from("struct Sa0 { a: i32 }\n");
+    for depth in 1..=40 {
+        let previous = depth - 1;
+        source.push_str(&format!(
+            "struct Sa{depth} {{ a: Sa{previous}, b: Sa{previous}, c: Sa{previous} }}\n"
+        ));
+    }
+    source.push_str(
+        "fn show(x: Sa40) -> void { log debug \"${x}\" }\nfn main() -> u8 { return 0 }\n",
+    );
+    // C生成は対象にしない。検査だけを実行する。
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("deep.suz");
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}

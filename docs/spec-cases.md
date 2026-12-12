@@ -121,8 +121,8 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | [字句](spec-cases/lex.md) | `lex` | 第3章・付録A | 44 |
 | [プログラムの構造](spec-cases/prog.md) | `prog` | 第4章 | 19 |
 | [型（基本型・構造体・列挙型）](spec-cases/type-basic.md)・[値域制限型](spec-cases/type-range.md) | `type` | 第3・5・10章 | 70 |
-| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 70 |
-| [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[添字の型（列挙型・値域制限型）の配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 147 |
+| [symbolとtext（基本操作・変換・切り出し）](spec-cases/text-basic.md)・[テンプレート・追記・textbuf・寿命](spec-cases/text-template.md) | `text` | 第5・6・7・8・9・10・14章 | 85 |
+| [配列（基本・定数配列・読み取り専用・反復）](spec-cases/array-basic.md)・[範囲保証・ハンドラ・寿命](spec-cases/array-bounds.md)・[一括書き込み・演算・マスク](spec-cases/array-bulk.md)・[添字の型（列挙型・値域制限型）の配列](spec-cases/array-enum.md)・[SoA配列](spec-cases/array-soa.md) | `array` | 第5・6・7・9・13・15章 | 146 |
 | [定数・変数・代入](spec-cases/bind.md) | `bind` | 第4・6・9章 | 34 |
 | [式（算術・変換・キャスト）](spec-cases/expr-arith.md)・[演算子・比較連鎖・値ブロック・制御](spec-cases/expr-ops.md) | `expr` | 第7・9章 | 84 |
 | [関数・fnshape](spec-cases/flow-fn.md)・[制御構文・反復・分岐](spec-cases/flow-control.md)・[クロージャ](spec-cases/flow-closure.md)・[契約](spec-cases/flow-contract.md)・[事実と証明](spec-cases/flow-facts.md)・[メソッド](spec-cases/method.md)・[匿名汎用](spec-cases/generic.md) | `flow` | 第1・8・11・12章 | 222 |
@@ -132,9 +132,9 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 | [メソッドと演算子メソッド](spec-cases/method.md) | `method` | 第11章 | 59 |
 | [汎用](spec-cases/generic.md) | `generic` | 第12章 | 26 |
 | [実行時の検査](spec-cases/runtime.md) | `runtime` | 第13章 | 19 |
-| [ログ](spec-cases/log.md) | `log` | 第7・8・13・14章 | 31 |
+| [ログ](spec-cases/log.md) | `log` | 第7・8・13・14章 | 30 |
 | [警告と診断設定](spec-cases/diag.md)・[主診断位置・選択順](spec-cases/diag-order.md)・[段階優先](spec-cases/diag-stages.md) | `diag` | 第2章・第15章 | 92 |
-| 合計 | | | 975 |
+| 合計 | | | 988 |
 
 件数はID接頭辞ごとに数える。flow-090・flow-091はメソッドのファイルに、flow接頭辞の匿名汎用22例は汎用のファイルに掲載する。
 
@@ -142,11 +142,11 @@ IDは分野の接頭辞と番号で構成し、期待結果の種類を含めな
 
 | 結果 | 件数 | 設定分 |
 |---|---:|---:|
-| 受理 | 401 | 401 |
-| コンパイルエラー | 533 | 533 |
+| 受理 | 411 | 411 |
+| コンパイルエラー | 536 | 536 |
 | 実行時パニック | 28 | 28 |
 | 診断設定の比較 | 13 | 39 |
-| 合計 | 975 | 1001 |
+| 合計 | 988 | 1014 |
 
 期待結果が複数の設定を持つ例は「診断設定の比較」に1例として数える。設定が1つの例は、その結果で分類する。設定分には、その分類の各例に記載された設定（`- 結果` の行）の数の合計を記載する。バイト列を指定する例も同じように数える。
 
@@ -185,7 +185,7 @@ Rust結合テストへ移管した例やリリース済みの例を削除して�
 | `flow-053`・`flow-154`・`flow-156`〜`flow-157` | [ranges.rs](../compiler/tests/spec_cases/ranges.rs)（`migrated_for_error_derivatives`） |
 | `flow-059`・`flow-126`〜`flow-127` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_function_and_contract_error_derivatives`） |
 | `text-049`〜`text-050`・`text-065` | [text_buffer.rs](../compiler/tests/spec_cases/text_buffer.rs)（`migrated_text_arena_error_derivatives`） |
-| `array-022`・`text-043`〜`text-044` | [symbol.rs](../compiler/tests/spec_cases/symbol.rs)（`migrated_symbol_template_error_derivatives`） |
+| `text-043`〜`text-044` | [symbol.rs](../compiler/tests/spec_cases/symbol.rs)（`migrated_symbol_template_error_derivatives`） |
 | `text-010`・`text-068` | [symbol_casts.rs](../compiler/tests/spec_cases/symbol_casts.rs)（`migrated_symbol_cast_handler_error_derivatives`） |
 | `bind-005` | [constants.rs](../compiler/tests/spec_cases/constants.rs)（`migrated_constant_expression_error_derivatives`） |
 | `log-013` | `[output.embed-value]`の廃止により拒否例を削除。再利用しない |
@@ -196,4 +196,5 @@ Rust結合テストへ移管した例やリリース済みの例を削除して�
 | `method-015` | [methods.rs](../compiler/tests/spec_cases/methods.rs)（`migrated_method_write_target_error_derivatives`） |
 | `type-005` | [functions.rs](../compiler/tests/spec_cases/functions.rs)（`migrated_void_type_error_derivatives`） |
 | `type-024` | [enum.base] が基底型の省略を認めたため、省略を拒否する例を削除した。受理の例は [type-075](spec-cases/type-basic.md#type-075-enumの基底型を省略する) に置く。再利用しない |
+| `log-003`・`array-021`・`array-022` | [symbol.interpolation] が構造体・配列の表示を認めたため、埋め込みを拒否する例を削除した（array-022 は symbol.rs へ移管していたテストの項目を削除した）。受理の例は [text-086](spec-cases/text-template.md#text-086-ログに構造体を埋め込む)・[text-087](spec-cases/text-template.md#text-087-配列参照をログのテンプレートに埋め込む)・[text-094](spec-cases/text-template.md#text-094-トップレベルの定数配列をtextbufに埋め込む) に置く。再利用しない |
 | `arena-003` | [diag-079](spec-cases/diag-stages.md#diag-079-ptrはポインタ型の修飾語ではない)へ移動（構文と型名解決の段階優先を検証） |

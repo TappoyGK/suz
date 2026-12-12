@@ -54,21 +54,6 @@ fn main() -> u8 {
 info log-014.suz:2: a`b`c "q"
 ```
 
-### log-003 ログに構造体を埋め込む
-- 主根拠：`[symbol.interpolation]`
-- 結果：コンパイルエラー `[symbol.interpolation]` 4:17
-
-構造体は埋め込める型に含まれない。
-
-```suz
-struct Point { x: i32 }
-fn main() -> u8 {
-    fix p = Point { x: 1 }
-    log info "${p}"
-    return 0
-}
-```
-
 ### log-004 voidの戻り値は表示できない
 - 主根拠：`[symbol.interpolation]`
 - 結果：コンパイルエラー `[symbol.interpolation]` 4:17

@@ -657,3 +657,331 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### text-080 構造体と配列をログに表示する
+- 主根拠：`[symbol.value-format]`
+- 補助根拠：`[symbol.interpolation]`・`[array.enum-type]`・`[array.soa-type]`
+- 結果：正常終了
+
+多次元配列は内側の次元を角括弧だけで囲む。添字の型の次元は、列挙子の宣言順・値域の最小値から順に表示する。SoA配列も論理的な要素の並びで、配列参照を要素に持つ配列は各要素を`.[...]`で表示する。
+
+```suz
+struct Point { x: i32, y: i32 }
+enum Wave: u8 { Sine, Saw }
+range Lane: i8 = -1..=1
+fn main() -> u8 {
+    arena {
+        fix p = Point { x: 1, y: -2 }
+        fix grid = new #[0; 2, 3]
+        fix waves: #[i32; Wave] = new #[Wave.Sine: 1, Wave.Saw: 2]
+        fix lanes: #[i32; Lane] = new #[-1, 0, 1]
+        fix packed: soa #[Point] = new soa #[Point { x: 1, y: 2 }; 2]
+        fix rows: .[.[i32]] = .[.[1], .[2, 3]]
+        fix empty: .[i32] = .[]
+        fix missing: .[i32]? = nil
+        log info "${p} ${grid}"
+        log info "${waves} ${lanes} ${packed}"
+        log info "${rows} ${empty} ${missing}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-080.suz:14: Point { x: 1, y: -2 } .[[0, 0, 0], [0, 0, 0]]
+info text-080.suz:15: .[1, 2] .[-1, 0, 1] .[Point { x: 1, y: 2 }, Point { x: 1, y: 2 }]
+info text-080.suz:16: .[.[1], .[2, 3]] .[] nil
+```
+
+### text-081 入れ子の中の文字列・文字・列挙型を区切れる形で表示する
+- 主根拠：`[symbol.value-format]`
+- 補助根拠：`[symbol.escape]`・`[char.literal]`・`[error.ops]`
+- 結果：正常終了
+
+入れ子の中のtext・symbolは二重引用符で囲んでエスケープし、charは文字リテラル、列挙型・エラー型は型名を付けて表示する。最上位の埋め込みの表示は変わらない。
+
+```suz
+enum Wave: u8 { Sine, Saw }
+error ReadError { Missing }
+struct Tag { name: text, key: symbol, mark: char, kana: char, wave: Wave, failure: ReadError }
+fn main() -> u8 {
+    fix tag = Tag { name: "a\"b\\c\n\${x}", key: "k" as symbol, mark: \a, kana: \あ, wave: Wave.Saw, failure: ReadError.Missing }
+    log info "${tag}"
+    log info "${tag.name} ${tag.wave}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-081.suz:6: Tag { name: "a\"b\\c\n\${x}", key: "k", mark: \a, kana: \u{3042}, wave: Wave.Saw, failure: ReadError.Missing }
+info text-081.suz:7: a"b\c
+${x} Saw
+```
+
+### text-082 symbol・textbuf・追記でも同じ形式で表示する
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[symbol.value-format]`・`[text.buffer]`・`[text.append]`
+- 結果：正常終了
+
+型引数を持つ構造体は、型引数を付けた型名で表示する。`Box[Box[i32]]`は同じ型へ戻らないため表示できる。
+
+```suz
+struct Point { x: i32, y: i32 }
+struct Box[T] { value: T }
+fn main() -> u8 {
+    arena {
+        fix p = Point { x: 1, y: 2 }
+        fix nested = Box[Box[i32]] { value: Box[i32] { value: 3 } }
+        fix key: symbol = "${p}"
+        fix built = textbuf "${nested}"
+        var line = textbuf "a="
+        fix pair = new .[p, p]
+        line <- "${pair}"
+        log info "${key} ${built} ${line}"
+        if len built != 46 { return 1 }
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-082.suz:12: Point { x: 1, y: 2 } Box[Box[i32]] { value: Box[i32] { value: 3 } } a=.[Point { x: 1, y: 2 }, Point { x: 1, y: 2 }]
+```
+
+### text-083 配列の埋め込みは要素を複製しない
+- 主根拠：`[symbol.display-snapshot]`
+- 補助根拠：`[log.evaluation]`・`[array.value]`
+- 結果：正常終了
+
+最初の`${a}`は参照と寸法だけを保持するため、後の埋め込みの評価が変えた要素を表示する。
+
+```suz
+fn change(a: #[i32]) -> i32 {
+    a#[0] = 9
+    return 0
+}
+fn main() -> u8 {
+    arena {
+        fix a: #[i32] = new #[1, 2]
+        log info "${a} ${change(a)} ${a}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-083.suz:8: .[9, 2] 0 .[9, 2]
+```
+
+### text-084 ポインタのフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 6:21
+
+主診断位置は埋め込みの式で、表示できないフィールドの宣言を関連診断で示す。
+
+```suz
+struct Cell { v: i32 }
+struct Holder { n: i32, cell: mut Cell }
+fn main() -> u8 {
+    arena {
+        fix h = Holder { n: 1, cell: new Cell { v: 2 } }
+        log info "${h}"
+    }
+    return 0
+}
+```
+
+### text-085 同じ型へ戻る構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[log.filter]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 4:18
+
+値がnilでも表示可能型としない。既定の設定で除外される`log debug`でも、型は検査する。関連診断は同じ型へ戻るフィールドの宣言を示す。
+
+```suz
+struct Node { value: i32, children: #[Node]? }
+fn main() -> u8 {
+    fix leaf = Node { value: 1, children: nil }
+    log debug "${leaf}"
+    return 0
+}
+```
+
+### text-086 ログに構造体を埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[symbol.value-format]`
+- 結果：正常終了
+
+すべてのフィールドが表示可能型の構造体は、型名とフィールドを表示する。
+
+```suz
+struct Point { x: i32 }
+fn main() -> u8 {
+    fix p = Point { x: 1 }
+    log info "${p}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-086.suz:4: Point { x: 1 }
+```
+
+### text-087 配列参照をログのテンプレートに埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[array.readonly]`・`[symbol.value-format]`
+- 結果：正常終了
+
+要素型が表示可能型の配列参照は、全要素を表示する。
+
+```suz
+fn main() -> u8 {
+    fix a: .[i32] = .[1]
+    log info "v=${a}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-087.suz:3: v=.[1]
+```
+
+### text-088 panicに構造体と配列を埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[panic.stmt]`・`[symbol.value-format]`
+- 結果：正常終了 101
+
+```suz
+struct Pt { x: i32 }
+fn main() -> u8 {
+    fix p = Pt { x: 4 }
+    fix a: .[i32] = .[1, 2]
+    panic "p=${p} a=${a}"
+}
+```
+
+**標準エラー：**
+
+```text
+panic text-088.suz:5:5: p=Pt { x: 4 } a=.[1, 2]
+```
+
+### text-089 or panicに構造体と配列を埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[err.or-panic]`・`[symbol.value-format]`
+- 結果：正常終了 101
+
+```suz
+struct Pt { x: i32 }
+error Fault { Bad }
+fn risky() -> i32 or Fault { fail Fault.Bad }
+fn main() -> u8 {
+    fix p = Pt { x: 5 }
+    fix a: .[i32] = .[1, 2]
+    fix v = risky() or panic "p=${p} a=${a}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+panic text-089.suz:7:24: p=Pt { x: 5 } a=.[1, 2]
+```
+
+### text-090 入れ子のtextのNULと制御文字をエスケープする
+- 主根拠：`[symbol.value-format]`
+- 結果：正常終了
+
+```suz
+struct Note { body: text }
+fn main() -> u8 {
+    fix n = Note { body: "a\0b\u{1}" }
+    log info "${n}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-090.suz:4: Note { body: "a\0b\u{1}" }
+```
+
+### text-091 関数値のフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 6:17
+
+関連診断は表示できないフィールドの宣言を示す。
+
+```suz
+fnshape Act() -> void
+struct Hook { run: static fn Act }
+fn idle() -> void {}
+fn main() -> u8 {
+    fix hook = Hook { run: fn idle }
+    log info "${hook}"
+    return 0
+}
+```
+
+### text-092 C固有型のフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[ffi.c-integer]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 4:17
+
+```suz
+struct Holder { n: _int }
+fn main() -> u8 {
+    fix h = Holder { n: 1 }
+    log info "${h}"
+    return 0
+}
+```
+
+### text-093 *const voidのフィールドを持つ構造体は表示できない
+- 主根拠：`[symbol.interpolation]`
+- 結果：コンパイルエラー `[symbol.interpolation]` 2:42
+
+値を作らなくても、埋め込みの式の型で拒否する。
+
+```suz
+struct Holder { p: *const void }
+fn show(h: Holder) -> void { log info "${h}" }
+fn main() -> u8 { return 0 }
+```
+
+### text-094 トップレベルの定数配列をtextbufに埋め込む
+- 主根拠：`[symbol.interpolation]`
+- 補助根拠：`[text.buffer]`・`[symbol.value-format]`
+- 結果：正常終了
+
+v0.3.11 の array-022 では拒否していた入力である。
+
+```suz
+fix VALUES: .[i32] = .[1, 2]
+fn main() -> u8 {
+    fix message = textbuf "v=${VALUES}"
+    log info "${message}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-094.suz:4: v=.[1, 2]
+```

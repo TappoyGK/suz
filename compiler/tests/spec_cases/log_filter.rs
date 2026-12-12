@@ -74,7 +74,7 @@ fn log_threshold_removes_reads_output_and_log_only_data() {
 fn filtering_keeps_diagnostics_and_all_panic_paths() {
     for source in [
         "fn main() -> u8 { log debug \"${missing}\"\nreturn 0 }",
-        "struct Point { x: u8 }\nfn main() -> u8 { fix point = Point { x: 1 }\nlog debug \"${point}\"\nreturn 0 }",
+        "fnshape Act() -> void\nstruct Hook { run: static fn Act }\nfn nop() -> void {}\nfn main() -> u8 { fix hook = Hook { run: fn nop }\nlog debug \"${hook}\"\nreturn 0 }",
         "fn main() -> u8 { log debug \"${1 / 0}\"\nreturn 0 }",
         "fn main() -> u8 { log debug 1\nreturn 0 }",
         "fn main() -> u8 { log debug expr { var saved: text = \"\"\narena { saved = textbuf \"inner\" }\nsaved }\nreturn 0 }",
