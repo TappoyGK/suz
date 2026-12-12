@@ -15,6 +15,14 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
         )
         .unwrap();
     }
+    for (text, (id, _)) in &context.text_views {
+        writeln!(
+            c,
+            "static const char suz_text_bytes_{id}[] = {};",
+            super::expressions::c_string(text)
+        )
+        .unwrap();
+    }
     for id in &context.enum_logs {
         let names = &context.enums[*id].variants;
         let strings = names
