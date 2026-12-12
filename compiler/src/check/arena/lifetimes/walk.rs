@@ -335,6 +335,11 @@ impl Analysis {
             }
             Value::Receiver { target, .. } => self.expr(target, region, arena),
             // 範囲やC向けの表現が変わっても、本文の由来と利用期間は同じ。
+            // 配列の先頭ポインタは、配列の実体の由来と利用期間を引き継ぐ。
+            Value::ArrayData(v) => {
+                let source = self.expr(v, region, arena);
+                self.alternatives(value.ty, vec![source])
+            }
             Value::CBytes(v) | Value::TextView(v) => {
                 let source = self.expr(v, region, arena);
                 if v.ty == Type::Symbol {

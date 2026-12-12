@@ -22,6 +22,10 @@
 #if !defined(__has_embed)
 #error "C23 #embed required [runtime.c-check]"
 #endif
+/* len_t から size_t への変換を、常に成功する拡大変換にする（[len.type-widen]）。 */
+#if SIZE_MAX < 2147483647
+#error "size_t must represent every len_t value [runtime.c-check]"
+#endif
 
 /* フラグの指定履歴ではなく、最終的に危険な設定が残っている場合を拒否する。 */
 #if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ > 0)

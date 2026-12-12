@@ -29,6 +29,9 @@ impl Parser<'_, '_> {
             let target = self.parse_type()?;
             if read_only && target == Type::Void {
                 Type::CPointer // 文字列のバイト列を渡す既存の契約を維持する。
+            } else if target == Type::Void {
+                // `*void` は書き込み可能な非nil配列だけを受け取る（[ffi.arena-pointer]）。
+                target.pointer()
             } else if target == Type::Unresolved
                 || numeric_type(target)
                 || matches!(target, Type::Struct(id) if self.structs[id].external.is_some())
@@ -205,7 +208,7 @@ impl Parser<'_, '_> {
 }
 
 /// extern関数とC構造体で共通の数値型。len_tやchar、汎用型はC ABIの型ではない。
-pub(super) fn numeric_type(ty: Type) -> bool {
+pub(crate) fn numeric_type(ty: Type) -> bool {
     matches!(
         ty,
         Type::CInteger(_)

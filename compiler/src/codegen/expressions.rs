@@ -138,6 +138,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
         Value::NonNil(ref value) => format!("({} != NULL)", expression(value, context)),
         Value::Nil => "NULL".into(),
         Value::CBytes(ref operand) => super::ffi::bytes(operand, context),
+        Value::ArrayData(ref operand) => super::ffi::array_data(operand, expr.ty, context),
         Value::CByteLen {
             ref operand,
             location,

@@ -250,7 +250,10 @@ pub(super) fn cast(
             fallback: Box::new(super::expression::coerced(value, Some(target), scope)?),
         },
         Some(_) => return Err(super::errors::invalid_handler(location)),
+        // len_t は 2^31-1 以下なので、_size_t への変換は常に成功する（[len.type-widen]）。
         None if operand.ty == target
+            || (operand.ty == Type::Integer(crate::ast::IntegerType::Len)
+                && target == Type::CInteger(crate::ast::CIntegerType::Size))
             || domain::judge_one(target, |t| matches!(t, Type::Float(_)))
                 == domain::Judgment::Valid =>
         {
@@ -278,6 +281,79 @@ pub(super) fn cast(
     })
 }
 
+/// Cの実体表現のまま連続して並ぶ、非nil配列か（[ffi.bytes-source]）。
+/// 要素型は [ffi.arena-pointer] の型付きポインタと同じく、C互換の数値型とextern構造体に限る。
+pub(super) fn c_array(ty: Type, scope: &Scope) -> bool {
+    let Type::ArrayRef {
+        id, nilable: false, ..
+    } = ty
+    else {
+        return false;
+    };
+    let array = scope.structs.arrays.borrow().get(id).clone();
+    !array.soa
+        && (crate::parser::numeric_c_type(array.element)
+            || matches!(array.element, Type::Struct(id) if scope.structs.get(id).external.is_some()))
+}
+
+/// 非nil配列を、同じ要素型の型付きポインタ仮引数へ渡せるか（[ffi.arena-pointer]）。
+/// 読み取り専用の配列は`*const T`へだけ渡せる。SoAの配列は連続した要素の列ではない。
+pub(super) fn array_pointer(from: Type, to: Type, scope: &Scope) -> bool {
+    let Type::ArrayRef {
+        id,
+        mutable,
+        nilable: false,
+    } = from
+    else {
+        return false;
+    };
+    let Type::Pointer { shape, .. } = to else {
+        return false;
+    };
+    if shape.depth() != 1 || shape.is_nilable() || (!mutable && !shape.is_readonly()) {
+        return false;
+    }
+    if to.pointee() == Some(Type::Void) {
+        return c_array(from, scope);
+    }
+    let array = scope.structs.arrays.borrow().get(id).clone();
+    !array.soa && Some(array.element) == to.pointee()
+}
+
+/// 配列を渡せない理由を、Cのポインタ表記で示す。
+pub(super) fn array_pointer_error(
+    location: crate::ast::Location,
+    from: Type,
+    to: Type,
+    scope: &Scope,
+) -> Diagnostic {
+    let pointee = to.pointee().expect("pointer parameter");
+    let target = if pointee == Type::Void {
+        "*void".to_owned()
+    } else if to.is_readonly_pointer() {
+        format!("*const {}", scope.type_name(pointee))
+    } else {
+        format!("*{}", scope.type_name(pointee))
+    };
+    let reason = if matches!(from, Type::ArrayRef { nilable: true, .. }) {
+        "check a nilable array with let before passing it"
+    } else if from.is_readonly_array() && !to.is_readonly_pointer() {
+        "a read-only array can only be passed to a *const T parameter"
+    } else if pointee == Type::Void {
+        "*void requires a writable array of a C-compatible element type"
+    } else {
+        "the array element type must be the same as the pointer target type"
+    };
+    location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "ffi.arena-pointer",
+            "cannot pass {} to {target}: {reason}",
+            scope.type_name(from)
+        ),
+    )
+}
+
 /// ポインタを含む値にも比較を認めず、アドレス同一性を言語の値の等値性にしない。
 pub(super) fn contains_pointer(ty: Type, scope: &Scope) -> bool {
     scope.structs.contains_pointer(ty)
@@ -297,10 +373,13 @@ pub(super) fn bytes(
         ));
     }
     let operand = super::expression::expression(inner, None, bindings)?;
-    if !operand.ty.is_text() {
+    if !operand.ty.is_text() && !c_array(operand.ty, bindings) {
         return Err(expr.location.error(
             ErrorKind::InvalidSource,
-            crate::diagnostic!("ffi.bytes-source", "C byte access requires symbol or text"),
+            crate::diagnostic!(
+                "ffi.bytes-source",
+                "C byte access requires symbol, text, or a non-nil array of a C-compatible element type"
+            ),
         ));
     }
     Ok(if bytes {
