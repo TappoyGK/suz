@@ -1016,3 +1016,483 @@ fn pick(x: bool) -> u8 {
 }
 fn main() -> u8 { return pick(false) - 5 }
 ```
+
+### flow-299 `if` の腕を `panic` 文で抜けた後ろで、条件の否定を整数の変換の証明に使う
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[expr.cast-risk]`
+- 結果：正常終了
+
+`n < 0` と `n > 255` の腕はどちらも `panic` 文で抜けるので、後ろへ進むのは両方の否定が成り立つ経路だけである。そのため `n as u8` は常に成功する変換になり、`or` を書かずに受理する。
+
+```suz
+fn f(n: i32) -> u8 {
+    if n < 0 { panic "neg" }
+    if n > 255 { panic "big ${n}" }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(7)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-299.suz:8: 7
+```
+
+### flow-300 `panic` 文で抜けた後ろで、条件の否定を配列の添字の証明に使う
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[array.access-handler]`
+- 結果：正常終了
+
+`i >= len xs` の腕を `panic` 文で抜けた後ろでは `i < len xs` が成り立つので、`xs.[i]` は `or` なしで書ける。
+
+```suz
+fn get(xs: .[i64], i: len_t) -> i64 {
+    if i >= len xs { panic "out" }
+    return xs.[i]
+}
+
+fn main() -> u8 {
+    fix xs = new #[1, 2, 3]
+    log info "${get(xs, 1)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-300.suz:8: 2
+```
+
+### flow-301 `panic` 文で抜けた後ろで、条件の否定を `@expects` の証明に使う
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[contract.expects]`
+- 結果：正常終了
+
+`n <= 0` の腕を `panic` 文で抜けた後ろでは `n > 0` が成り立つので、`pos(n)` の `@expects(n > 0)` を証明できる。
+
+```suz
+@expects(n > 0)
+fn pos(n: i32) -> i32 {
+    return n
+}
+
+fn f(n: i32) -> i32 {
+    if n <= 0 { panic "nonpos" }
+    return pos(n)
+}
+
+fn main() -> u8 {
+    log info "${f(3)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-301.suz:12: 3
+```
+
+### flow-302 `panic` 文で抜けた後ろで、条件の否定を `@ensures` の証明に使う
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[contract.ensures]`
+- 結果：正常終了
+
+成功型が `void` の関数で、`n <= 0` の腕を `panic` 文で抜けた後ろの末尾では `n > 0` が成り立つので、`@ensures(n > 0)` を証明できる。
+
+```suz
+@ensures(n > 0)
+fn check(n: i32) -> void {
+    if n <= 0 { panic "nonpos" }
+}
+
+fn main() -> u8 {
+    check(3)
+    return 0
+}
+```
+
+### flow-303 ループの中で `panic` 文で抜けた後ろで、条件の否定を添字の証明に使う
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[array.access-handler]`
+- 結果：正常終了
+
+ループの本体でも、`i >= len xs` の腕を `panic` 文で抜けた後ろでは `i < len xs` が成り立つ。
+
+```suz
+fn main() -> u8 {
+    fix xs = new #[1, 2, 3]
+    var total: i32 = 0
+    for i in 0..<5 {
+        if i >= len xs { panic "out ${i}" }
+        total = total + xs.[i]
+        if i == 2 { break }
+    }
+    log info "${total}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-303.suz:9: 6
+```
+
+### flow-304 `elif`・`match`・入れ子のブロック・`arena`・nil 許容の参照の `let` の腕を `panic` 文で抜ける
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[facts.join]`・`[panic.flow]`・`[if.elif]`・`[match.arm]`・`[arena.let]`
+- 結果：正常終了
+
+条件が真の腕がすべて `panic` 文で抜けるとき、その腕を合流から除く。`elif` の各腕、`match` の全腕、ブロック・`trusted`・`objection`・`arena` で包んだ `panic` 文、nil 許容の参照の `let` の `else` の腕でも同じである。
+
+```suz
+enum Mode: u8 {
+    Low,
+    High,
+}
+
+fn elif_all(n: i32) -> u8 {
+    if n < 0 {
+        panic "neg"
+    } elif n > 255 {
+        panic "big"
+    } else {
+        log info "ok ${n}"
+    }
+    return n as u8
+}
+
+fn match_all(m: Mode, n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        match m {
+            Mode.Low => { panic "low" }
+            Mode.High => { panic "high" }
+        }
+    }
+    return n as u8
+}
+
+fn nested(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        {
+            trusted {
+                objection [試験] {
+                    panic "nested ${n}"
+                }
+            }
+        }
+    }
+    return n as u8
+}
+
+fn in_arena(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        arena {
+            panic "arena ${n}"
+        }
+    }
+    return n as u8
+}
+
+struct Node { value: i32 }
+
+fn letelse(p: ref? Node, n: i32) -> u8 {
+    let node = p {
+        if n < 0 || n > 255 { panic "range ${node.value}" }
+    } else {
+        panic "nil"
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${elif_all(1)} ${match_all(Mode.Low, 2)} ${nested(3)} ${in_arena(4)} ${letelse(new Node { value: 1 }, 5)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-304.suz:12: ok 1
+info flow-304.suz:61: 1 2 3 4 5
+```
+
+### flow-305 条件の評価で代入した値について、`panic` 文で抜けた後ろで条件の否定を使う
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[facts.join]`
+- 結果：正常終了
+
+条件の値ブロックで `n` に代入してから比べる。`panic` 文の腕を除いた後ろの経路は、代入の後の `n` について条件の否定が成り立つ経路である。
+
+```suz
+fn f(m: i32) -> u8 {
+    var n: i32 = 0
+    if expr {
+        n = m
+        n
+    } < 0 || n > 255 {
+        panic "out ${n}"
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(200)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-305.suz:13: 200
+```
+
+### flow-306 関数の末尾の到達の判定と事実の合流が、同じ `panic` 文の形を先へ進まない文として扱う
+- 主根拠：`[panic.flow]`
+- 補助根拠：`[fn.flow-analysis]`・`[fn.value-return-required]`・`[facts.conditions]`
+- 結果：正常終了
+
+`match` の全腕が `trusted`・`arena` で包んだ `panic` 文で抜けるので、後ろでは `n` が `u8` に収まる。最後の `objection` の中の `panic` 文は、値を返す関数の末尾の到達の判定でも先へ進まない文になるので、末尾に `return` がなくても受理する。
+
+```suz
+enum Mode: u8 {
+    Low,
+    High,
+}
+
+fn pick(n: i32, m: Mode) -> u8 {
+    if n < 0 || n > 255 {
+        match m {
+            Mode.Low => { trusted { panic "low ${n}" } }
+            Mode.High => { arena { panic "high ${n}" } }
+        }
+    }
+    if m == Mode.Low { return n as u8 }
+    objection [High のときは呼ばない] {
+        panic "high mode ${n}"
+    }
+}
+
+fn main() -> u8 {
+    log info "${pick(9, Mode.Low)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-306.suz:20: 9
+```
+
+### flow-307 `else` のない `if` で `panic` する腕は、末尾へ進みうるので退出に数えない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 5:14
+
+内側の `if b` が偽なら、外側の腕は末尾へ進む。外側の腕は必ず抜けるとは言えないので、合流に残り、`n as u8` は証明できない。
+
+```suz
+fn f(n: i32, b: bool) -> u8 {
+    if n < 0 || n > 255 {
+        if b { panic "maybe" }
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1, true)}"
+    return 0
+}
+```
+
+### flow-308 通常の `log` は腕を抜けない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 3:14
+
+`log error` は `panic` と違い先へ進む文である。腕は合流に残るので、`n as u8` は証明できない。
+
+```suz
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 { log error "out ${n}" }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
+
+### flow-309 成功しうる `or panic` を含む文は腕を抜けない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 6:14
+
+`n as u16 or panic "wide"` は、変換が成功すれば先へ進む。腕は必ず抜けるとは言えないので、`n as u8` は証明できない。
+
+```suz
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        fix wide = n as u16 or panic "wide"
+        log info "${wide}"
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
+
+### flow-310 `panic` を含むクロージャを渡すだけの呼び出しは腕を抜けない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[closure.place]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 11:14
+
+クロージャの本体の `panic` は、そのクロージャの中で判定する。外側の腕は `keep` の呼び出しから先へ進むので、`n as u8` は証明できない。
+
+```suz
+fnshape Later() -> void
+
+fn keep(g: fn Later) -> void {
+    log info "kept"
+}
+
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        keep(fn []() -> void { panic "later" })
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
+
+### flow-311 中で `panic` する関数の呼び出しは腕を抜けない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 7:14
+
+呼び出し先の本体は調べない。`die()` の呼び出しは先へ進む文として扱うので、`n as u8` は証明できない。
+
+```suz
+fn die() -> void {
+    panic "die"
+}
+
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 { die() }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
+
+### flow-312 条件の評価で起きた変更は、`panic` 文の腕を除いても残る
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[facts.join]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 9:14
+
+条件の値ブロックで `n = 300` を代入してから `n < 0` を比べる。`panic` 文の腕を除いても、条件を評価する前の `n = 5` には戻らない。後ろの `n` は 300 なので、`n as u8` は証明できない。
+
+```suz
+fn f() -> u8 {
+    var n: i32 = 5
+    if expr {
+        n = 300
+        n
+    } < 0 {
+        panic "neg"
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f()}"
+    return 0
+}
+```
+
+### flow-313 `spawn` の中の `panic` は外側の腕を抜けない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 7:14
+
+子の `panic` は子の本体の中で判定する。外側の腕は `parallel` の後ろへ進むので、`n as u8` は証明できない。
+
+```suz
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        parallel {
+            spawn { panic "child" }
+        }
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
+
+### flow-314 後始末に登録した `panic` は登録した腕を抜けない
+- 主根拠：`[facts.conditions]`
+- 補助根拠：`[panic.flow]`・`[defer.exit]`・`[expr.cast-handler]`
+- 結果：コンパイルエラー `[expr.cast-handler]` 5:14
+
+`defer` は本体を登録するだけで、登録した腕は先へ進む。`n as u8` は証明できない。
+
+```suz
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        defer { panic "later" }
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
+
+### flow-315 `panic` 文の後ろの到達しない文も型検査する
+- 主根拠：`[panic.flow]`
+- 補助根拠：`[type.expected]`
+- 結果：コンパイルエラー `[type.expected]` 4:23
+
+`panic` 文で腕を抜けても、その後ろの文の型の誤りは報告する。
+
+```suz
+fn f(n: i32) -> u8 {
+    if n < 0 || n > 255 {
+        panic "out"
+        fix bad: u8 = true
+    }
+    return n as u8
+}
+
+fn main() -> u8 {
+    log info "${f(1)}"
+    return 0
+}
+```
