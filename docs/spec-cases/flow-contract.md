@@ -499,6 +499,113 @@ fn main() -> u8 {
 }
 ```
 
+### flow-256 void関数の末尾まで実行して戻る経路でも@ensuresを証明する
+- 主根拠：`[contract.ensures]`
+- 結果：コンパイルエラー `[contract.ensures]` 4:1
+
+成功型が `void` の関数で `return` を書かずに末尾まで実行して戻る経路も、正常に戻る位置である。主診断位置は本体の閉じ波括弧とする。
+
+```suz
+@ensures(n > 5)
+fn check(n: i32) -> void {
+    if n > 10 { return }
+}
+
+fn main() -> u8 {
+    check(20)
+    return 0
+}
+```
+
+### flow-257 void関数の末尾まで実行して戻る経路で証明できる@ensuresは受理する
+- 主根拠：`[contract.ensures]`
+- 補助根拠：`[contract.expects]`
+- 結果：正常終了
+
+```suz
+@expects(n > 5)
+@ensures(n > 5)
+fn check(n: i32) -> void {
+    if n > 10 { return }
+}
+
+fn main() -> u8 {
+    check(6)
+    return 0
+}
+```
+
+### flow-258 void or エラー型の関数の末尾まで実行して戻る経路も検査する
+- 主根拠：`[contract.ensures]`
+- 結果：コンパイルエラー `[contract.ensures]` 6:1
+
+`fail` 経路は検査しないが、末尾まで実行して戻る経路は正常に戻る経路である。
+
+```suz
+error Bad { Oops }
+
+@ensures(n > 5)
+fn check(n: i32) -> void or Bad {
+    if n < 0 { fail Bad.Oops }
+}
+
+fn main() -> u8 {
+    check(6) or return 1
+    return 0
+}
+```
+
+### flow-268 後始末のあるvoid関数の末尾まで実行して戻る経路でも@ensuresを証明する
+- 主根拠：`[contract.ensures]`
+- 補助根拠：`[defer.proof]`・`[defer.exit]`
+- 結果：コンパイルエラー `[contract.ensures]` 5:1
+
+後始末を登録した関数でも、`return` を書かずに末尾まで実行して戻る経路は、正常に戻る位置である。`n > 10` でない経路では `n > 5` を証明できない。主診断位置は本体の閉じ波括弧とする。
+
+```suz
+@ensures(n > 5)
+fn check(n: i32) -> void {
+    defer { log info "bye" }
+    if n > 10 { return }
+}
+
+fn main() -> u8 {
+    check(20)
+    return 0
+}
+```
+
+### flow-269 後始末のあるvoid関数の末尾まで実行して戻る経路で証明できる@ensuresは受理する
+- 主根拠：`[contract.ensures]`
+- 補助根拠：`[defer.proof]`・`[defer.exit]`・`[contract.expects]`
+- 結果：正常終了
+
+`@expects` の条件は、後始末を実行した後の末尾でも成り立つ。`return` で戻る経路と、末尾まで実行して戻る経路の両方で、後始末を実行する。
+
+```suz
+@expects(n > 5)
+@ensures(n > 5)
+fn check(n: i32) -> void {
+    defer { log info "bye ${n}" }
+    if n > 10 { return }
+    log info "small ${n}"
+}
+
+fn main() -> u8 {
+    check(20)
+    check(7)
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info flow-269.suz:4: bye 20
+info flow-269.suz:6: small 7
+info flow-269.suz:4: bye 7
+```
+
 ### flow-140 or returnで束縛した呼び出し結果へ@ensuresを持ち越す
 - 主根拠：`[contract.ensures-propagate]`
 - 補助根拠：`[contract.expects]`
