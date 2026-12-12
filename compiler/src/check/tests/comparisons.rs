@@ -158,16 +158,6 @@ fn array_reference_comparisons_report_array_value_at_operator() {
             15,
         ),
         (
-            "fn main() -> u8 {\n    fix a = new #[1, 2]\n    fix m = nil == a\n    return 0\n}",
-            3,
-            17,
-        ),
-        (
-            "fn main() -> u8 {\n    fix m = nil == .[]\n    return 0\n}",
-            2,
-            17,
-        ),
-        (
             "struct Point { x: i32, y: i32 }\nfn main() -> u8 {\n    fix a = new soa #[Point { x: 1, y: 2 }]\n    fix m = a == 1\n    return 0\n}",
             4,
             15,
@@ -181,6 +171,29 @@ fn array_reference_comparisons_report_array_value_at_operator() {
         let error = compile(source.as_bytes()).unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidSource, "{source}: {error}");
         assert_eq!(error.rule(), "array.value", "{source}: {error}");
+        assert_eq!(
+            (error.line, error.column),
+            (line, column),
+            "{source}: {error}"
+        );
+    }
+    // 左の nil の違反は、右の配列参照の比較禁止と独立に成立し、主位置が先にある（#408）。
+    // `.[]` の要素型は決まらないが、空の配列リテラルは nil 許容の参照型にならないので、nil の違反は変わらない。
+    for (source, line, column) in [
+        (
+            "fn main() -> u8 {\n    fix a = new #[1, 2]\n    fix m = nil == a\n    return 0\n}",
+            3,
+            13,
+        ),
+        (
+            "fn main() -> u8 {\n    fix m = nil == .[]\n    return 0\n}",
+            2,
+            13,
+        ),
+    ] {
+        let error = compile(source.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidSource, "{source}: {error}");
+        assert_eq!(error.rule(), "arena.nil", "{source}: {error}");
         assert_eq!(
             (error.line, error.column),
             (line, column),

@@ -499,28 +499,18 @@ pub(super) fn check(
                             value: Value::Void,
                         });
                     }
-                    if has_array_operand && is_nil_literal(operand) {
-                        return Ok(CheckedExpression {
-                            proof: 0,
-                            ty: Type::Void,
-                            value: Value::Void,
-                        });
-                    }
                     // C整数リテラルとnilだけは比較相手から型を得る。
                     // 型の決まった値へ他方の型を要求せず、組合せは演算子で判定する。
                     if matches!(ty, Type::CInteger(_))
                         && let Some(value) = super::super::ffi::literal(operand, ty)?
                     {
                         Ok(value)
-                    } else if is_nil_literal(operand) && matches!(ty, Type::CData(_)) {
-                        // データポインタの比較は相手によらず拒否する（[interrupt.pointer]）。
-                        // `?` のない型でも、`nil` の型ではなく比較演算子の違反にする。
-                        Ok(CheckedExpression {
-                            proof: 0,
-                            ty,
-                            value: Value::Void,
-                        })
-                    } else if is_nil_literal(operand) && ty.is_reference() {
+                    } else if is_nil_literal(operand)
+                        && (ty.is_reference() || matches!(ty, Type::CData(_) | Type::Interrupt(..)))
+                    {
+                        // nil は比較相手の型を要求型にする。nil 許容の型なら nil は正しく、
+                        // そうでなければ nil の位置の [arena.nil] を、比較の禁止とは独立した
+                        // 候補に残す（[diagnostic.independent]）。
                         expression(operand, Some(ty), bindings)
                     } else if operand_type(operand, bindings).is_none()
                         && has_float_source(operand, bindings)
@@ -594,6 +584,19 @@ pub(super) fn check(
                             "comparison requires compatible operand types"
                         ),
                     ));
+                }
+            }
+            // 正しく型付けされたオペランドの型だけで成立する比較の禁止（ポインタ・関数値・
+            // データポインタ）。nil の違反とは独立に、そのオペランドの直前の比較演算子を主位置にする。
+            // 同じ演算子の位置では、上の型の組み合わせの違反を先に残す。
+            for (index, operand) in checked_operands.iter().enumerate() {
+                if let Ok(operand) = operand
+                    && let Some(diagnostic) = forbidden_comparison(operand.ty, bindings)
+                {
+                    failures.record(
+                        locations[index.saturating_sub(1)]
+                            .error(ErrorKind::InvalidSource, diagnostic),
+                    );
                 }
             }
             failures.finish()?;
@@ -727,6 +730,39 @@ pub(super) fn check(
         }
         _ => unreachable!(),
     })
+}
+
+/// 比較できない値の型の規則（[interrupt.pointer]・[arena.ptr-operations]・
+/// [ffi.pointer-operations]・[fn.value-compare]）。配列参照（[array.value]）は呼び出し元で扱う。
+fn forbidden_comparison(ty: Type, bindings: &Scope) -> Option<crate::DiagnosticMessage> {
+    if ty.is_numeric() || matches!(ty, Type::Exact | Type::Void) {
+        return None;
+    }
+    if bindings.structs.contains_c_data(ty) {
+        return Some(crate::diagnostic!(
+            "interrupt.pointer",
+            "C data pointers cannot be compared"
+        ));
+    }
+    if crate::check::ffi::contains_pointer(ty, bindings) {
+        return Some(
+            if crate::check::arena::contains(ty, bindings) || ty.array_id().is_some() {
+                crate::diagnostic!("arena.ptr-operations", "pointer values cannot be compared")
+            } else {
+                crate::diagnostic!(
+                    "ffi.pointer-operations",
+                    "pointer values cannot be compared"
+                )
+            },
+        );
+    }
+    if bindings.contains_function(ty) {
+        return Some(crate::diagnostic!(
+            "fn.value-compare",
+            "function values and structs containing them cannot be compared"
+        ));
+    }
+    None
 }
 
 fn is_nil_literal(mut expr: &Expression) -> bool {
