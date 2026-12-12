@@ -1,7 +1,7 @@
 //! 構造化並行の実行時の動作と設定。子の確保先の引き継ぎ、事前起動、並行の `log` と `symbol`、作業領域の上限と計測、
 //! 並列度の設定と生成Cへの埋め込み。
 //! 主な対象規則: `[runtime.parallel]`、`[runtime.parallel-arena]`、`[runtime.parallel-shared]`、
-//! `[tool.parallel]`、`[tool.parallel-arena]`、`[tool.arena-parallel]`、`[parallel.order]`。
+//! `[tool.parallel]`、`[tool.parallel-arena]`、`[tool.arena-parallel]`、`[parallel.order]`、`[runtime.parallel-for]`。
 
 use crate::test_util::TemporaryDirectory;
 use std::{
@@ -433,4 +433,65 @@ fn arena_report_counts_blocks_used_inside_children() {
             "{degree}: {stderr}"
         );
     }
+}
+
+/// `parallel for` の結果と選ぶエラーは、並列度・まとまりの分け方・最適化によらない
+/// （[parallel.for]・[parallel.for-fail]・[runtime.parallel-for]）。
+#[test]
+fn parallel_for_results_do_not_depend_on_degree_or_optimization() {
+    let directory = TemporaryDirectory::new();
+    fs::write(
+        directory.0.join("main.suz"),
+        r#"error Job { Small, Large }
+@expects(disjoint(dst, src))
+@expects(len dst == len src)
+fn step(dst: #[i64], src: .[i64], fail_at: i64) -> void or Job {
+    parallel for i, x in dst {
+        defer { }
+        if i as i64 == fail_at { fail Job.Large }
+        if i as i64 == fail_at * 2 { fail Job.Small }
+        if i % 7 == 3 { continue }
+        dst#[i] = x + src.[i] * 3
+    }
+}
+fn run(n: i32, fail_at: i64) -> i64 {
+    fix dst = new #[1 as i64; n]
+    fix src = new #[2 as i64; n]
+    if len dst != len src { return -1 }
+    var code: i64 = 0
+    step(dst, src, fail_at) or error {
+        Job.Small => { code = 1 }
+        Job.Large => { code = 2 }
+    }
+    var total: i64 = 0
+    for x in dst { total = total + x }
+    return total * 10 + code
+}
+fn main() -> u8 {
+    log info "${run(0, -1)} ${run(1, -1)} ${run(5000, -1)} ${run(5000, 1234)} ${run(5000, 4000)}"
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let mut outputs = Vec::new();
+    for optimization in ["-O0", "-O2"] {
+        for degree in ["1", "2", "3", "8", "auto"] {
+            let run = suz(
+                &directory.0,
+                &["run", optimization, "--parallel", degree, "main.suz"],
+            );
+            assert!(run.status.success(), "{optimization} {degree}: {run:?}");
+            outputs.push(String::from_utf8(run.stderr).unwrap());
+        }
+    }
+    assert!(
+        outputs.windows(2).all(|pair| pair[0] == pair[1]),
+        "{outputs:?}"
+    );
+    assert!(
+        outputs[0].ends_with("info main.suz:27: 0 70 307160 307042 307162\n"),
+        "{}",
+        outputs[0]
+    );
 }

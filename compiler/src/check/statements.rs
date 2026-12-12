@@ -164,14 +164,26 @@ fn check_statement_inner(
         Statement::Parallel { location, spawns } => {
             super::parallel::statement(*location, spawns, context)?
         }
+        Statement::ParallelFor { location, body } => {
+            context.bindings.program_loops_used.set(true);
+            super::parallel::for_statement(*location, body, context)?
+        }
         Statement::Recover(value, keyword) => {
             if context.bindings.recovery.is_none()
                 && context.bindings.in_spawn
                 && !context.bindings.in_cleanup
             {
+                // `parallel for` の本体では spawn と区別して報告する（[parallel.for-escape]）。
                 return Err(keyword.error(
                     ErrorKind::InvalidSource,
-                    crate::diagnostic!("parallel.escape", "recover cannot leave a spawn body"),
+                    if context.bindings.parallel_for_depth.is_some() {
+                        crate::diagnostic!(
+                            "parallel.for-escape",
+                            "recover cannot leave a parallel for"
+                        )
+                    } else {
+                        crate::diagnostic!("parallel.escape", "recover cannot leave a spawn body")
+                    },
                 ));
             }
             if context.bindings.recovery.is_none() && context.bindings.in_cleanup {
@@ -404,6 +416,18 @@ fn check_statement_inner(
             });
         }
         Statement::Break(location) | Statement::Continue(location) => {
+            if matches!(statement, Statement::Break(_))
+                && context.bindings.parallel_for_depth == Some(context.loop_depth)
+                && !context.bindings.in_cleanup
+            {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "parallel.for-escape",
+                        "break cannot leave a parallel for; use continue to finish one iteration"
+                    ),
+                ));
+            }
             if context.loop_depth == 0 && context.bindings.in_spawn && !context.bindings.in_cleanup
             {
                 return Err(location.error(
@@ -556,6 +580,7 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         body,
         ..
     } = for_stmt.as_ref();
+    let parallel_for = context.bindings.parallel_for_location.take();
 
     let (checked_target, index_type, variable_type) = match target {
         crate::ast::ForTarget::Range {
@@ -628,6 +653,14 @@ fn check_for(statement: &Statement, context: &mut StatementContext<'_>) -> Resul
         crate::ast::ForTarget::Expression(start) => {
             super::ranges::check_references(start, context.bindings)?;
             let value = expression(start, None, context.bindings)?;
+            if let Some(location) = parallel_for
+                && (value.ty.array_id().is_none() || value.ty.is_nilable())
+            {
+                return Err(location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("parallel.for", "parallel for requires an array to iterate"),
+                ));
+            }
             if let Some(id) = value.ty.array_id().filter(|_| !value.ty.is_nilable()) {
                 // 配列への `_, _` は1変数形式と同じ反復になるため、2個目の `_` で拒否する。
                 // 配列以外の対象では、名前を書いた場合と同じ [for.pair-target] で拒否する。
@@ -964,6 +997,7 @@ fn check_binding(
     if !*mutable {
         super::value_facts::shapes::bind(id, &[], &initializer, *location, context.bindings);
     }
+    super::disjoint::record(id, *mutable, &initializer, context.bindings);
     super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);

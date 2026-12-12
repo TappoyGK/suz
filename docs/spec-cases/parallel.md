@@ -764,3 +764,775 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### parallel-038 書き込む配列と読む配列の非重複を契約で受け取る
+- 主根拠：`[parallel.for]`
+- 補助根拠：`[array.disjoint-proof]`
+- 結果：正常終了 36
+
+`@expects(disjoint(dst, src))` が呼び出し側で証明され、本体では対象と `src` の非重複に使える。
+
+```suz
+@expects(disjoint(dst, src))
+@expects(len dst == len src)
+fn apply_gain(dst: #[i32], src: .[i32], gain: i32) -> void {
+    parallel for i, x in dst {
+        dst#[i] = src.[i] * gain + x
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32]
+    fix b = new #[4 as i32, 5 as i32, 6 as i32]
+    if len a == len b {
+        apply_gain(a, b, 2)
+    }
+    return (a.[0] + a.[1] + a.[2]) as u8 or 0
+}
+```
+
+### parallel-039 非重複を証明できない仮引数を読む
+- 主根拠：`[parallel.for-disjoint]`
+- 結果：コンパイルエラー `[parallel.for-disjoint]` 3:19
+
+```suz
+fn scale(dst: #[i32], src: .[i32]) -> void {
+    parallel for i, x in dst {
+        dst#[i] = src.[i] or 0
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### parallel-040 if not disjointで抜けた後に並行で書く
+- 主根拠：`[parallel.for-disjoint]`
+- 補助根拠：`[array.disjoint]`
+- 結果：正常終了 1
+
+同じ配列を渡すと `disjoint` は偽になり、ループの前に戻る。
+
+```suz
+fn scale(dst: #[i32], src: .[i32]) -> void {
+    if not disjoint(dst, src) { return }
+    parallel for i, x in dst {
+        dst#[i] = (src.[i] or 0) + x
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    scale(a, a)
+    return a.[0] as u8 or 0
+}
+```
+
+### parallel-041 同じ配列の重ならない切り出し
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for]`
+- 結果：正常終了 10
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32, 4 as i32]
+    if len a < 4 { return 0 }
+    fix low = a.[0:2]
+    fix high: .[i32] = a.[2:4]
+    parallel for i, x in low {
+        low#[i] = x + high.[i]
+    }
+    return (a.[0] + a.[1]) as u8 or 0
+}
+```
+
+### parallel-042 同じ配列の重なる切り出し
+- 主根拠：`[parallel.for-disjoint]`
+- 補助根拠：`[array.disjoint-proof]`
+- 結果：コンパイルエラー `[parallel.for-disjoint]` 7:24
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32, 4 as i32]
+    if len a < 4 { return 0 }
+    fix low = a.[0:3]
+    fix high: .[i32] = a.[2:4]
+    parallel for i, x in low {
+        low#[i] = x + (high.[i] or 0)
+    }
+    return 0
+}
+```
+
+### parallel-043 担当外の添字へ書く
+- 主根拠：`[parallel.for-owned]`
+- 結果：コンパイルエラー `[parallel.for-owned]` 4:9
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32]
+    parallel for i, x in a {
+        a#[i + 1] = x
+    }
+    return 0
+}
+```
+
+### parallel-044 外のvarへ代入する
+- 主根拠：`[parallel.for-write]`
+- 結果：コンパイルエラー `[parallel.for-write]` 5:9
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32]
+    var total: i32 = 0
+    parallel for x in a {
+        total = total + x
+    }
+    return 0
+}
+```
+
+### parallel-045 parallel forからbreakする
+- 主根拠：`[parallel.for-escape]`
+- 結果：コンパイルエラー `[parallel.for-escape]` 5:25
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32]
+    for k in 0..<2 {
+        parallel for x in a {
+            if x == 2 { break }
+        }
+    }
+    return 0
+}
+```
+
+### parallel-079 continueで終えた反復のdeferを実行する
+- 主根拠：`[parallel.for-escape]`
+- 補助根拠：`[defer.exit]`
+- 結果：正常終了 40
+
+`continue` は、その反復だけを成功として終える。`continue` で終えた反復でも、末尾まで実行した反復でも、反復の `defer` を実行する。3つの要素は 12・12・16 になる。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32]
+    parallel for i, x in a {
+        defer { a#[i] = a.[i] + 10 }
+        if x == 2 { continue }
+        a#[i] = x * 2
+    }
+    return (a.[0] + a.[1] + a.[2]) as u8 or 0
+}
+```
+
+### parallel-046 すべての反復を実行し、反復順で最初のエラーを選ぶ
+- 主根拠：`[parallel.for-fail]`
+- 結果：正常終了 2
+
+位置1の `Job.Big` と位置3の `Job.Odd` が失敗し、位置1のエラーを選ぶ。成功した位置0・2は書き込まれる。
+
+```suz
+error Job { Odd, Big }
+fn check(values: #[i32]) -> void or Job {
+    parallel for i, x in values {
+        if x > 4 { fail Job.Big }
+        if x % 2 == 1 { fail Job.Odd }
+        values#[i] = x * 10
+    }
+}
+fn run(a: #[i32]) -> u8 {
+    check(a) or error {
+        Job.Odd => { return 1 }
+        Job.Big => { return 2 }
+    }
+    return 0
+}
+fn main() -> u8 {
+    fix a = new #[2 as i32, 5 as i32, 4 as i32, 3 as i32]
+    fix code = run(a)
+    if a.[0] != 20 || a.[2] != 40 { return 9 }
+    return code
+}
+```
+
+### parallel-047 最初の次元が0なら実行せず、3×0では3回実行する
+- 主根拠：`[parallel.for]`
+- 結果：正常終了 3
+
+```suz
+error Grid { Third }
+fn visit(grid: .[i32; _, _], empty: .[i32]) -> void or Grid {
+    parallel for i, row in grid {
+        if i == 2 && len row == 0 { fail Grid.Third }
+    }
+    parallel for x in empty {
+        fail Grid.Third
+    }
+}
+fn main() -> u8 {
+    fix none = new #[0 as i32; 0]
+    visit(new #[0 as i32; 0, 0], none) or error {
+        Grid.Third => { return 9 }
+    }
+    visit(new #[0 as i32; 3, 0], none) or error {
+        Grid.Third => { return 3 }
+    }
+    return 0
+}
+```
+
+### parallel-048 多次元の担当行を関数に渡す
+- 主根拠：`[parallel.for]`
+- 補助根拠：`[parallel.for-owned]`
+- 結果：正常終了 23
+
+```suz
+fn fill(row: #[i32], v: i32) -> void {
+    for j, x in row { row#[j] = v + j as i32 }
+}
+fn main() -> u8 {
+    fix grid = new #[0 as i32; 3, 4]
+    parallel for i, row in grid {
+        fill(row, i as i32 * 10)
+    }
+    fix last = grid.[2]
+    return last.[3] as u8 or 0
+}
+```
+
+### parallel-049 disjointの実行時の判定
+- 主根拠：`[array.disjoint]`
+- 結果：正常終了 127
+
+別々の `new`・定数配列・型の違う配列・端が接する切り出し・空の配列同士は真、同じ配列と重なる切り出しは偽になる。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix b = .[1 as i32, 2 as i32]
+    fix c = new #[0 as i32; 2]
+    fix d = a
+    fix e = new #[0 as f64; 2]
+    var n: u8 = 0
+    if disjoint(a, b) { n = n + 1 }
+    if disjoint(a, c) { n = n + 2 }
+    if not disjoint(a, d) { n = n + 4 }
+    if disjoint(a.[0:1], a.[1:2]) { n = n + 8 }
+    if not disjoint(a.[0:2], a.[1:2]) { n = n + 16 }
+    if disjoint(a, e) { n = n + 32 }
+    fix z = new #[0 as i32; 0]
+    if disjoint(z, z) { n = n + 64 }
+    return n
+}
+```
+
+### parallel-050 nil許容の配列をdisjointに渡す
+- 主根拠：`[array.disjoint]`
+- 結果：コンパイルエラー `[array.disjoint]` 4:17
+
+```suz
+fn main() -> u8 {
+    fix a: #[i32]? = nil
+    fix b = new #[1 as i32]
+    if disjoint(a, b) { return 1 }
+    return 0
+}
+```
+
+### parallel-051 構造体を通して配列を読む
+- 主根拠：`[parallel.for-input]`
+- 結果：コンパイルエラー `[parallel.for-input]` 6:22
+
+```suz
+struct Pack { data: .[i32] }
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix p = Pack { data: new #[3 as i32, 4 as i32] }
+    parallel for i, x in a {
+        a#[i] = x + (p.data.[i] or 0)
+    }
+    return 0
+}
+```
+
+### parallel-052 soaの配列のフィールドを並行で書く
+- 主根拠：`[parallel.for]`
+- 結果：正常終了 5
+
+```suz
+struct Vec { x: f64, y: f64 }
+fn main() -> u8 {
+    fix ps = new soa #[Vec { x: 1.0, y: 2.0 }; 3]
+    parallel for i, p in ps {
+        ps.[i]#x = p.x + p.y + i as f64
+    }
+    return ps.[2].x as u8 or 0
+}
+```
+
+### parallel-053 列挙型の添字の配列を並行で書く
+- 主根拠：`[parallel.for]`
+- 補助根拠：`[parallel.for-fail]`
+- 結果：正常終了 6
+
+```suz
+enum Wave: u8 { Saw, Square, Triangle }
+error Bad { Odd }
+fn check(levels: #[i32; Wave]) -> void or Bad {
+    parallel for w, level in levels {
+        if level % 2 == 1 { fail Bad.Odd }
+        levels#[w] = level * 10
+    }
+}
+fn main() -> u8 {
+    fix levels: #[i32; Wave] = new #[Wave.Saw: 2, Wave.Square: 4, Wave.Triangle: 6]
+    check(levels) or error {
+        Bad.Odd => { return 1 }
+    }
+    return (levels.[Wave.Triangle] / 10) as u8 or 0
+}
+```
+
+### parallel-054 列挙型の添字では宣言順で最初のエラーを選ぶ
+- 主根拠：`[parallel.for-fail]`
+- 補助根拠：`[array.enum-iteration]`
+- 結果：正常終了 2
+
+`Square` と `Triangle` の反復が失敗し、宣言順で先の `Square` のエラーを選ぶ。
+
+```suz
+enum Wave: u8 { Saw, Square, Triangle }
+error Bad { Saw, Square, Triangle }
+fn check(levels: #[i32; Wave]) -> void or Bad {
+    parallel for w, level in levels {
+        if level < 0 {
+            match w {
+                Wave.Saw => { fail Bad.Saw }
+                Wave.Square => { fail Bad.Square }
+                Wave.Triangle => { fail Bad.Triangle }
+            }
+        }
+        levels#[w] = level * 10
+    }
+}
+fn main() -> u8 {
+    fix levels: #[i32; Wave] = new #[Wave.Saw: 2, Wave.Square: -1, Wave.Triangle: -1]
+    check(levels) or error {
+        Bad.Saw => { return 1 }
+        Bad.Square => { return 2 }
+        Bad.Triangle => { return 3 }
+    }
+    return 0
+}
+```
+
+### parallel-055 失敗した反復のerrdeferだけを実行する
+- 主根拠：`[parallel.for-fail]`
+- 補助根拠：`[defer.exit]`
+- 結果：正常終了 159
+
+失敗した反復だけが要素を -1 にし、成功した反復の書き込みは残る。
+
+```suz
+error Bad { Odd }
+fn mark(a: #[i32]) -> void or Bad {
+    parallel for i, x in a {
+        errdefer { a#[i] = -1 }
+        if x % 2 == 1 { fail Bad.Odd }
+        a#[i] = x * 10
+    }
+}
+fn main() -> u8 {
+    fix a = new #[2 as i32, 3 as i32, 4 as i32]
+    var failed: i32 = 0
+    mark(a) or error {
+        Bad.Odd => { failed = 100 }
+    }
+    return (failed + a.[0] + a.[1] + a.[2]) as u8 or 0
+}
+```
+
+### parallel-056 定数配列は書き込む配列と重ならない
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 3
+
+```suz
+fn main() -> u8 {
+    fix table = .[1 as i32, 2 as i32, 3 as i32]
+    fix a = new #[0 as i32; 3]
+    parallel for i, x in a {
+        a#[i] = x + table.[i]
+    }
+    return a.[2] as u8 or 0
+}
+```
+
+### parallel-057 soaの別の葉の列は重ならない
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 3
+
+```suz
+struct Vec { x: f64, y: f64 }
+fn main() -> u8 {
+    fix ps = new soa #[Vec { x: 1.0, y: 2.0 }; 3]
+    fix xs = ps.x
+    fix ys = ps.y
+    parallel for i, x in xs {
+        xs#[i] = x + ys.[i]
+    }
+    return (ps.[0].x) as u8 or 0
+}
+```
+
+### parallel-058 葉の要素型の違う配列は重ならない
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 20
+
+```suz
+fn scale(dst: #[i32], weights: .[f64]) -> void {
+    parallel for i, x in dst {
+        dst#[i] = x * ((weights.[i] or 1.0) as i32 or 0)
+    }
+}
+fn main() -> u8 {
+    fix a = new #[3 as i32, 4 as i32]
+    fix w = new #[2.0, 5.0]
+    scale(a, w)
+    return a.[1] as u8 or 0
+}
+```
+
+### parallel-059 disjointの条件は対称に使う
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 22
+
+`disjoint(src, dst)` から `dst` と `src` の非重複が分かる。
+
+```suz
+@expects(disjoint(src, dst))
+fn add(dst: #[i32], src: .[i32]) -> void {
+    parallel for i, x in dst {
+        dst#[i] = x + (src.[i] or 0)
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix b = new #[10 as i32, 20 as i32]
+    add(a, b)
+    return a.[1] as u8 or 0
+}
+```
+
+### parallel-060 条件は元の配列の切り出しに引き継ぐ
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 22
+
+```suz
+@expects(disjoint(dst, src))
+fn add(dst: #[i32], src: .[i32]) -> void {
+    if len src < 2 { return }
+    fix head = src.[0:2]
+    parallel for i, x in dst {
+        dst#[i] = x + (head.[i] or 0)
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix b = new #[10 as i32, 20 as i32, 30 as i32]
+    add(a, b)
+    return a.[1] as u8 or 0
+}
+```
+
+### parallel-077 条件は元のsoaの配列の列に引き継ぐ
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`・`[array.soa-column]`
+- 結果：正常終了 22
+
+`dst` と `src` の非重複から、`src` から取り出した列 `xs` と `dst` の非重複が分かる。列の要素型は `dst` と同じ `i32` なので、要素型の違いでは証明できない形である。
+
+```suz
+struct Particle {
+    x: i32,
+    v: i32,
+}
+@expects(disjoint(dst, src))
+fn add(dst: #[i32], src: soa .[Particle]) -> void {
+    fix xs = src.x
+    parallel for i, x in dst {
+        dst#[i] = x + (xs.[i] or 0)
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix p = new soa #[Particle { x: 10, v: 0 }, Particle { x: 20, v: 0 }]
+    add(a, p)
+    return a.[1] as u8 or 0
+}
+```
+
+### parallel-078 条件は元の多次元の配列の行に引き継ぐ
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 42
+
+`dst` と `src` の非重複から、`src` から取り出した行（部分配列）`row` と `dst` の非重複が分かる。
+
+```suz
+@expects(disjoint(dst, src))
+fn add(dst: #[i32], src: .[i32; _, _]) -> void {
+    if len src < 2 { return }
+    fix row = src.[1]
+    parallel for i, x in dst {
+        dst#[i] = x + (row.[i] or 0)
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix m = new #[[10 as i32, 20 as i32], [30 as i32, 40 as i32]]
+    add(a, m)
+    return a.[1] as u8 or 0
+}
+```
+
+### parallel-061 if disjointの真の枝で並行に書く
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：正常終了 22
+
+```suz
+fn add(dst: #[i32], src: .[i32]) -> void {
+    if disjoint(dst, src) {
+        parallel for i, x in dst {
+            dst#[i] = x + (src.[i] or 0)
+        }
+    }
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix b = new #[10 as i32, 20 as i32]
+    add(a, b)
+    return a.[1] as u8 or 0
+}
+```
+
+### parallel-062 varを付け替えると条件を忘れる
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：コンパイルエラー `[parallel.for-disjoint]` 6:24
+
+```suz
+fn add(dst: #[i32], first: .[i32], second: .[i32]) -> void {
+    var src = first
+    if not disjoint(dst, src) { return }
+    src = second
+    parallel for i, x in dst {
+        dst#[i] = x + (src.[i] or 0)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### parallel-063 フィールドを書き換えると条件を忘れる
+- 主根拠：`[array.disjoint-proof]`
+- 補助根拠：`[parallel.for-disjoint]`
+- 結果：コンパイルエラー `[parallel.for-disjoint]` 7:24
+
+```suz
+struct Pair { src: .[i32] }
+fn add(dst: #[i32], pair: mut Pair, other: .[i32]) -> void {
+    if not disjoint(dst, pair.src) { return }
+    pair#src = other
+    fix src = pair.src
+    parallel for i, x in dst {
+        dst#[i] = x + (src.[i] or 0)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### parallel-064 refを通して配列を読む
+- 主根拠：`[parallel.for-input]`
+- 結果：コンパイルエラー `[parallel.for-input]` 3:24
+
+```suz
+fn add(dst: #[i32], src: ref .[i32]) -> void {
+    parallel for i, x in dst {
+        dst#[i] = x + (src.[i] or 0)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### parallel-065 soaの同じ葉の列の別名は重なる
+- 主根拠：`[array.disjoint]`
+- 結果：正常終了
+
+```suz
+struct Vec { x: f64, y: f64 }
+fn main() -> u8 {
+    fix ps = new soa #[Vec { x: 1.0, y: 2.0 }; 3]
+    fix first = ps.x
+    fix second = ps.x
+    if disjoint(first, second) { return 1 }
+    if not disjoint(ps.x, ps.y) { return 2 }
+    return 0
+}
+```
+
+### parallel-066 parallel forからreturnする
+- 主根拠：`[parallel.for-escape]`
+- 結果：コンパイルエラー `[parallel.for-escape]` 4:20
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    parallel for i, x in a {
+        if x > 1 { return 1 }
+        a#[i] = x
+    }
+    return 0
+}
+```
+
+### parallel-067 parallel forからor returnで抜ける
+- 主根拠：`[parallel.for-escape]`
+- 結果：コンパイルエラー `[parallel.for-escape]` 9:29
+
+```suz
+error Bad { Odd }
+fn check(n: i32) -> i32 or Bad {
+    if n % 2 == 1 { fail Bad.Odd }
+    return n
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    parallel for i, x in a {
+        a#[i] = check(x) or return 1
+    }
+    return 0
+}
+```
+
+### parallel-068 parallel forから外のor errorの腕をrecoverで終える
+- 主根拠：`[parallel.for-escape]`
+- 補助根拠：`[err.recover]`
+- 結果：コンパイルエラー `[parallel.for-escape]` 11:28
+
+```suz
+error Bad { Odd }
+fn check(n: i32) -> i32 or Bad {
+    if n % 2 == 1 { fail Bad.Odd }
+    return n
+}
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32]
+    fix v = check(1) or error {
+        Bad.Odd => {
+            parallel for i, x in a {
+                if x > 1 { recover 1 }
+            }
+            recover 2
+        }
+    }
+    return v as u8 or 0
+}
+```
+
+### parallel-069 書き換え可能な参照を要素に持つ配列
+- 主根拠：`[parallel.for-element]`
+- 結果：コンパイルエラー `[parallel.for-element]` 4:26
+
+```suz
+struct Node { value: i32 }
+fn main() -> u8 {
+    fix nodes = new #[new Node { value: 1 }, new Node { value: 2 }]
+    parallel for i, n in nodes {
+        n#value = 3
+    }
+    return 0
+}
+```
+
+### parallel-070 disjointに配列でない値を渡す
+- 主根拠：`[array.disjoint]`
+- 結果：コンパイルエラー `[array.disjoint]` 4:20
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32]
+    fix n: i32 = 3
+    if disjoint(a, n) { return 1 }
+    return 0
+}
+```
+
+### parallel-071 構造体を通した配列の読み取りと共有の型の違反が重なる
+- 主根拠：`[parallel.share]`
+- 補助根拠：`[parallel.for-input]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[parallel.share]` 6:17
+
+同じ位置で [parallel.for-input] にも当たり、[diagnostic.priority] で [parallel.share] を選ぶ。
+
+```suz
+struct Game { a: #[i32] }
+fn main() -> u8 {
+    fix g = Game { a: new #[1 as i32, 2 as i32] }
+    fix b = new #[1 as i32, 2 as i32]
+    parallel for i, x in b {
+        b#[i] = g.a.[i] or 0
+    }
+    return 0
+}
+```
+
+### parallel-072 局所の名前でない対象へ書く
+- 主根拠：`[parallel.for-owned]`
+- 補助根拠：`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 5:17
+
+対象へ書くには、先に `fix a = g.a` で名前に取り出す。
+
+```suz
+struct Game { a: #[i32] }
+fn main() -> u8 {
+    fix g = Game { a: new #[1 as i32, 2 as i32] }
+    parallel for i, x in g.a {
+        g.a#[i] = x + 1
+    }
+    return 0
+}
+```
+
+### parallel-073 添字のない形でlenを書く
+- 主根拠：`[parallel.for-owned]`
+- 結果：正常終了
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1 as i32, 2 as i32, 3 as i32]
+    parallel for x in a {
+        fix n = len a
+    }
+    return 0
+}
+```
+
+### parallel-074 textを2つの変数で並行に反復する
+- 主根拠：`[parallel.for]`
+- 補助根拠：`[for.pair-target]`
+- 結果：コンパイルエラー `[parallel.for]` 3:14
+
+配列でない対象は、[for.pair-target] より先に `for` の位置で拒否する。
+
+```suz
+fn main() -> u8 {
+    fix s = "ab"
+    parallel for i, x in s { }
+    return 0
+}
+```

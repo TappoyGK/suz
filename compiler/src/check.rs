@@ -13,6 +13,7 @@ mod control;
 mod declarations;
 mod diagnostic_help;
 mod diagnostics;
+mod disjoint;
 pub(super) mod display;
 mod embed;
 mod errors;

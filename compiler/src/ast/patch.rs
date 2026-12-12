@@ -134,7 +134,7 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
                     patch_statements(&mut arm.body, ranges);
                 }
             }
-            Statement::For(for_stmt) => {
+            Statement::For(for_stmt) | Statement::ParallelFor { body: for_stmt, .. } => {
                 match &mut for_stmt.target {
                     ForTarget::Range { start, end, .. } => {
                         patch_expr(start, ranges);
@@ -400,6 +400,7 @@ fn patch_expr(expr: &mut Expression, ranges: &[RangeDeclaration]) {
         }
         ExpressionKind::Binary { left, right, .. }
         | ExpressionKind::Logical { left, right, .. }
+        | ExpressionKind::Disjoint(left, right)
         | ExpressionKind::TextAppend { left, right } => {
             patch_expr(left, ranges);
             patch_expr(right, ranges);

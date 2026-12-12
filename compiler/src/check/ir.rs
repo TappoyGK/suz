@@ -224,6 +224,14 @@ pub(crate) enum CheckedStatement {
         location: Location,
         spawns: Vec<CheckedSpawn>,
     },
+    /// `parallel for`（[parallel.for]）。対象は開始時に一度だけ評価し、反復を並行に実行する。
+    /// 失敗した反復があれば、通常の `for` の反復順で最初のエラーで失敗する。
+    ParallelFor {
+        location: Location,
+        body: Box<CheckedFor>,
+        /// 本体が使う、`parallel for` より外の局所変数（番号の昇順）。
+        captures: Vec<SpawnCapture>,
+    },
     Binding {
         location: Location,
         mutable: bool,
@@ -749,6 +757,11 @@ pub(crate) enum Value {
         fallback: Box<CheckedExpression>,
     },
     Len(Box<CheckedExpression>),
+    /// `disjoint(a, b)`（[array.disjoint]）。左から右へ1回ずつ評価する。
+    Disjoint {
+        left: Box<CheckedExpression>,
+        right: Box<CheckedExpression>,
+    },
     Negate(Box<CheckedExpression>),
     Float(u64),
     If {
@@ -825,7 +838,7 @@ macro_rules! constant_children_visitor {
                     visit(operand);
                     visit(fallback);
                 }
-                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } => {
+                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } => {
                     visit(left);
                     visit(right);
                 }

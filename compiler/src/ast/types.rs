@@ -281,6 +281,9 @@ impl Type {
             _ => None,
         }
     }
+    pub fn is_writable_array(self) -> bool {
+        matches!(self, Self::ArrayRef { mutable: true, .. })
+    }
     pub fn is_readonly_array(self) -> bool {
         matches!(self, Self::ArrayRef { mutable: false, .. })
     }

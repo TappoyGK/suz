@@ -332,7 +332,11 @@ impl<'ast> Visitor<'ast> for Names<'_, 'ast> {
                 })?;
                 self.scope(&binary.otherwise, None)
             }
-            Statement::For(for_statement) => {
+            Statement::For(for_statement)
+            | Statement::ParallelFor {
+                body: for_statement,
+                ..
+            } => {
                 match &for_statement.target {
                     ast::ForTarget::Range { start, end, .. } => {
                         self.expression(start)?;

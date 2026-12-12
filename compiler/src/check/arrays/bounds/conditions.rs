@@ -409,6 +409,10 @@ pub(in crate::check) fn pred_expr_from_checked(expr: &CheckedExpression) -> Opti
             ..
         } => pred_expr_from_exact(e),
         Value::Negate(inner) => Some(PredExpr::Neg(Box::new(pred_expr_from_checked(inner)?))),
+        Value::Disjoint { left, right } => Some(PredExpr::disjoint(
+            pred_expr_from_checked(left)?,
+            pred_expr_from_checked(right)?,
+        )),
         Value::Not(inner) => Some(pred_expr_from_checked(inner)?.negate()),
         Value::Binary {
             operator,

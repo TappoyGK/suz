@@ -16,6 +16,7 @@ const KEYWORDS: &[&str] = &[
     "errdefer",
     "parallel",
     "spawn",
+    "disjoint",
     "objection",
     "new",
     "textbuf",

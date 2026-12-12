@@ -658,6 +658,16 @@ fn prove_comparison_pair(
 fn prove_condition(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> bool {
     match &expr.kind {
         ExpressionKind::Group(inner) => prove_condition(inner, env, scope),
+        // 実引数を評価した後のビューについて、固定規則と記憶した条件から証明する（[array.disjoint-proof]）。
+        ExpressionKind::Disjoint(left, right) => {
+            match (
+                subst_checked_target(left, env, scope),
+                subst_checked_target(right, env, scope),
+            ) {
+                (Some(left), Some(right)) => super::disjoint::proves(&left, &right, scope),
+                _ => false,
+            }
+        }
         ExpressionKind::Bool(b) => *b,
         ExpressionKind::Logical {
             operator: LogicalOperator::And,

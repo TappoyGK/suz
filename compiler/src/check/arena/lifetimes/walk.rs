@@ -392,6 +392,7 @@ impl Analysis {
             }
             Value::ArrayDimensionGuard { left, right, .. }
             | Value::Binary { left, right, .. }
+            | Value::Disjoint { left, right }
             | Value::Logical { left, right, .. } => {
                 self.expr(left, region, arena);
                 self.expr(right, region, arena);
@@ -788,7 +789,8 @@ impl Analysis {
                 } => {
                     self.loop_body(body, condition.as_ref(), region, arena, *location);
                 }
-                CheckedStatement::For(for_stmt) => {
+                CheckedStatement::For(for_stmt)
+                | CheckedStatement::ParallelFor { body: for_stmt, .. } => {
                     let crate::check::ir::CheckedFor {
                         index,
                         id,

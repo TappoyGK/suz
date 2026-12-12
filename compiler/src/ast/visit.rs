@@ -181,6 +181,7 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
         | ExpressionKind::WrapNegate(inner)
         | ExpressionKind::SaturatingNegate(inner) => visitor.expression(inner)?,
         ExpressionKind::TextAppend { left, right }
+        | ExpressionKind::Disjoint(left, right)
         | ExpressionKind::Binary { left, right, .. }
         | ExpressionKind::Logical { left, right, .. } => {
             visitor.expression(left)?;
@@ -274,7 +275,7 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
             }
             visitor.scope(body, None)?;
         }
-        Statement::For(for_stmt) => {
+        Statement::For(for_stmt) | Statement::ParallelFor { body: for_stmt, .. } => {
             match &for_stmt.target {
                 crate::ast::ForTarget::Range { start, end, .. } => {
                     visitor.expression(start)?;

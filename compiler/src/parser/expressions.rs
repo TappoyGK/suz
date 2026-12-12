@@ -3,7 +3,7 @@
 //! 利用元: [`crate::parser::statements`]、[`crate::parser::functions`]。
 //! 主な対象規則: `[assign.statement]`、`[const.expression]`、`[enum.access]`、`[expr.block]`、`[expr.comparison-chain]`、`[expr.if-value]`。
 
-use super::Parser;
+use super::{FixedToken, Parser};
 use crate::{
     Diagnostic, ErrorKind,
     ast::{
@@ -553,6 +553,16 @@ impl Parser<'_, '_> {
                 }
             }
             Kind::Keyword("new") => return self.new_expression(location),
+            Kind::Keyword("disjoint") => {
+                self.cursor += 1;
+                let open = self.location();
+                self.expect(FixedToken::Symbol("("))?;
+                let left = self.expression()?;
+                self.expect(FixedToken::Symbol(","))?;
+                let right = self.expression()?;
+                self.expect_close(")", open, super::diagnostic_help::Start::Name)?;
+                ExpressionKind::Disjoint(Box::new(left), Box::new(right))
+            }
             Kind::Symbol("~" | "-%" | "-|")
             | Kind::Keyword("len" | "not" | "c_bytes" | "c_byte_len") => {
                 let constructor: fn(Box<Expression>) -> ExpressionKind = match self.token().kind {
