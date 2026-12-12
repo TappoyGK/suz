@@ -109,7 +109,8 @@ static void identity(void) {
     assert(b == intern("constant first", false));
     assert(empty == intern("", false));
     assert(live == suz_symbol_pool_used());
-    assert(frees > 0);
+    /* 索引を作り直しても、検索中のスレッドが読みうる古い索引は解放しない。 */
+    assert(frees == 0);
 }
 
 static void collision(void) {
@@ -141,18 +142,26 @@ static void accounting(void) {
     assert(live == before && calls == before_calls);
 }
 
+static uint64_t table_capacity(void) {
+    suz_symbol_table *table = atomic_load(&pool.table);
+    return table == NULL ? 0 : table->capacity;
+}
+
 static void growth(void) {
-    /* 索引を最初に置き換える時点で止める。確保中は新旧両方の索引サイズをプール使用量に含める。 */
-    while (frees == 0) {
+    /* 索引を最初に作り直す時点で止める。古い索引は保持し、新旧両方の索引サイズをプール使用量に含める。 */
+    while (table_capacity() <= 16) {
         char text[32];
         snprintf(text, sizeof(text), "entry %zu", calls);
         intern(text, false);
         assert(live == suz_symbol_pool_used());
     }
-    assert(peak > live);
-    assert(frees == 1);
-    /* 最後の確保は、古い索引を解放した後のエントリーだった。 */
-    assert(peak == live + allocations[1].size - last_size);
+    assert(frees == 0 && peak == live);
+    suz_symbol_table *table = atomic_load(&pool.table);
+    assert(table->capacity == 32 && table->retired != NULL && table->retired->capacity == 16);
+    assert(table->retired->retired == NULL);
+    /* 最初の確保は古い索引で、最後の2つは新しい索引と、それを必要とした実体である。 */
+    assert(allocations[1].size == sizeof(suz_symbol_table) + 16 * sizeof(_Atomic(suz_text)));
+    assert(allocations[calls - 1].size == sizeof(suz_symbol_table) + 32 * sizeof(_Atomic(suz_text)));
     printf("%llu\n", (unsigned long long)peak);
 }
 
