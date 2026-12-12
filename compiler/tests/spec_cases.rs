@@ -156,6 +156,8 @@ mod readme;
 mod runtime;
 #[path = "spec_cases/saturating.rs"]
 mod saturating;
+#[path = "spec_cases/sealed_structs.rs"]
+mod sealed_structs;
 #[path = "spec_cases/shifts.rs"]
 mod shifts;
 #[path = "spec_cases/structs.rs"]

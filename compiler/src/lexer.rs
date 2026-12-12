@@ -46,6 +46,7 @@ const KEYWORDS: &[&str] = &[
     "needs",
     "static",
     "struct",
+    "sealed",
     "enum",
     "range",
     "error",

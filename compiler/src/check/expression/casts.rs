@@ -184,6 +184,14 @@ pub(in crate::check) fn check(
                         },
                     ));
                 }
+                if let Type::Struct(id) = target {
+                    crate::check::sealed::conversion(
+                        id,
+                        operand.ty.name(),
+                        expr.location,
+                        bindings,
+                    )?;
+                }
                 if fallback.is_none() {
                     return Err(expr.location.error(
                         ErrorKind::InvalidSource,

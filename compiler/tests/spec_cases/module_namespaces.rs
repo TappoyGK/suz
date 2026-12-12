@@ -164,6 +164,25 @@ const BUNDLE: &[Bundled] = &[
         ]),
         implementations: &[],
     },
+    // `sealed struct` を持つモジュールと、そのフィールドを読もうとするモジュール。
+    Bundled {
+        path: "std:vault",
+        sif: Source::File(
+            "sealed struct Key {\n    id: i32,\n}\n\nfn key(id: i32) -> Key\nfn Key.number() -> i32\n",
+        ),
+        suz: Source::File(
+            "impl fn key(id: i32) -> Key {\n    return Key { id: id }\n}\n\nimpl fn Key.number() -> i32 {\n    return self.id\n}\n",
+        ),
+        implementations: &[],
+    },
+    Bundled {
+        path: "std:peek",
+        sif: Source::File("use std:vault\n\nfn peek(k: vault.Key) -> i32\n"),
+        suz: Source::File(
+            "use std:vault\n\nimpl fn peek(k: vault.Key) -> i32 {\n    return k.id\n}\n",
+        ),
+        implementations: &[],
+    },
 ];
 
 fn write(directory: &Path, name: &str, text: &str) {
@@ -524,5 +543,38 @@ fn main() -> u8 {
     ] {
         let entry = format!("{uses}\n\nfn main() -> u8 {{\n    return 0\n}}\n");
         assert_eq!(check(&directory.0, &entry), expected, "{uses}");
+    }
+}
+
+#[test]
+fn sealed_structs_of_bundled_modules_follow_the_same_rule() {
+    // `std:` のモジュールの `sealed struct` は、そのモジュールの関数で作り、メソッドで読む。
+    let directory = TemporaryDirectory::new();
+    let entry = "use std:vault
+
+fn main() -> u8 {
+    fix k = vault.key(7)
+    return k.number() as u8 or 0
+}
+";
+    let output = run(&directory.0, entry);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    for (entry, expected) in [
+        // 利用者のプログラムからは、構築もフィールドの参照もできない。
+        (
+            "use std:vault\n\nfn main() -> u8 {\n    fix k = vault.Key { id: 1 }\n    return 0\n}\n",
+            "main.suz:4:13: sealed struct 'vault.Key' can be constructed only in the module that declares it [sealed.hidden]",
+        ),
+        (
+            "use std:vault\n\nfn main() -> u8 {\n    return vault.key(7).id as u8 or 0\n}\n",
+            "main.suz:4:25: fields of sealed struct 'vault.Key' can be accessed only in the module that declares it [sealed.hidden]",
+        ),
+        // `std:` のモジュールも、ほかの `std:` のモジュールの `sealed struct` を特別には扱えない。
+        (
+            "use std:peek\n\nfn main() -> u8 {\n    return 0\n}\n",
+            "std:peek.suz:4:14: fields of sealed struct 'vault.Key' can be accessed only in the module that declares it [sealed.hidden]",
+        ),
+    ] {
+        assert_eq!(check(&directory.0, entry), expected, "{entry}");
     }
 }

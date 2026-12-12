@@ -24,6 +24,12 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
                     crate::diagnostic!("struct.with-target", "with requires a struct value"),
                 ));
             };
+            crate::check::sealed::access(
+                id,
+                expr.location,
+                crate::check::sealed::Operation::With,
+                scope,
+            )?;
             let declaration = &scope.structs.get(id);
             let fields = initializers(declaration, fields, expr.location, false, scope)?;
             Ok(CheckedExpression {
@@ -39,6 +45,12 @@ pub(super) fn check(expr: &Expression, scope: &Scope) -> Result<CheckedExpressio
             let Type::Struct(id) = scope.resolve_type_at(*ty, expr.location)? else {
                 unreachable!("struct type resolved");
             };
+            crate::check::sealed::access(
+                id,
+                expr.location,
+                crate::check::sealed::Operation::Construct,
+                scope,
+            )?;
             let declaration = &scope.structs.get(id);
             let values = initializers(declaration, fields, expr.location, true, scope)?;
             Ok(CheckedExpression {
@@ -119,6 +131,7 @@ pub(crate) fn field(
             crate::diagnostic!("struct.access", "field access requires a struct value"),
         ));
     };
+    crate::check::sealed::access(id, location, crate::check::sealed::Operation::Field, scope)?;
     scope
         .structs
         .get(id)

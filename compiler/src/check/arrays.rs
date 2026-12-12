@@ -930,8 +930,36 @@ pub(super) fn write_target(
     expr: &Expression,
     scope: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
+    write_target_at(expr, scope, None)
+}
+
+/// 代入先の式。`assignment` は代入文の代入先の先頭で、`sealed struct` のフィールドへの代入の
+/// 違反の主位置にする（[sealed.hidden]）。
+pub(super) fn write_target_at(
+    expr: &Expression,
+    scope: &Scope,
+    assignment: Option<crate::ast::Location>,
+) -> Result<CheckedExpression, Diagnostic> {
+    write_target_checked(expr, scope, assignment, true)
+}
+
+/// [`write_target_at`] から [sealed.hidden] の判定を除いたもの。同じ位置の、より優先する
+/// 違反（書き込めない参照など。[diagnostic.priority]）を調べるのに使う。
+pub(super) fn write_target_unsealed(
+    expr: &Expression,
+    scope: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    write_target_checked(expr, scope, None, false)
+}
+
+fn write_target_checked(
+    expr: &Expression,
+    scope: &Scope,
+    assignment: Option<crate::ast::Location>,
+    sealed: bool,
+) -> Result<CheckedExpression, Diagnostic> {
     match &expr.kind {
-        ExpressionKind::Group(v) => write_target(v, scope),
+        ExpressionKind::Group(v) => write_target_checked(v, scope, assignment, sealed),
         ExpressionKind::Slice { .. } => {
             let address = address(expr, scope)?;
             Ok(CheckedExpression {
@@ -941,7 +969,20 @@ pub(super) fn write_target(
             })
         }
         ExpressionKind::Field { target, name } => {
-            let value = write_target(target, scope)?;
+            let value = match write_target_checked(target, scope, assignment, sealed) {
+                Ok(value) => value,
+                // 読み取り専用の配列の要素を通した代入でも、代入先の先頭の [sealed.hidden] は、
+                // 後ろの `.` の位置の [array.readonly] より主位置が先になる（[diagnostic.selection]）。
+                Err(error) if sealed && error.rule() == "array.readonly" => {
+                    if let Some(at) = assignment
+                        && let Some(Type::Struct(id)) = target_type(target, scope)
+                    {
+                        super::sealed::access(id, at, super::sealed::Operation::Field, scope)?;
+                    }
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            };
             let value = if value.ty.pointee().is_some() {
                 super::arena::deref(value, expr.location)?
             } else {
@@ -953,6 +994,14 @@ pub(super) fn write_target(
                     crate::diagnostic!("struct.field", "field target must be a struct"),
                 ));
             };
+            if sealed {
+                super::sealed::access(
+                    id,
+                    assignment.unwrap_or(expr.location),
+                    super::sealed::Operation::Field,
+                    scope,
+                )?;
+            }
             let declaration = scope.structs.get(id);
             let (index, field) = declaration
                 .fields
@@ -976,6 +1025,29 @@ pub(super) fn write_target(
         }
         _ => expression::expression(expr, None, scope),
     }
+}
+
+/// 代入先の途中の式の型。読み取り専用の配列の要素も、書き込みの検査をせずにたどる。
+fn target_type(expr: &Expression, scope: &Scope) -> Option<Type> {
+    let ty = match &expr.kind {
+        ExpressionKind::Group(v) => target_type(v, scope)?,
+        ExpressionKind::Slice { .. } => access(expr, scope).ok()?.0.ty,
+        ExpressionKind::Field { target, name } => {
+            let ty = target_type(target, scope)?;
+            let Type::Struct(id) = ty.pointee().unwrap_or(ty) else {
+                return None;
+            };
+            scope
+                .structs
+                .get(id)
+                .fields
+                .iter()
+                .find(|f| &f.name == name)?
+                .ty
+        }
+        _ => expression::expression(expr, None, scope).ok()?.ty,
+    };
+    Some(ty.pointee().unwrap_or(ty))
 }
 
 /// Cのパディングやポインタ幅によらず必要な最小バイト数。環境依存の配置は生成Cで追加検査する。

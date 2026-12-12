@@ -438,6 +438,81 @@ pub(crate) fn type_name(name: &str) -> String {
     result
 }
 
+/// ファイルの最後の、閉じていないトップレベルの宣言が `sealed` で始まる場合の [sealed.decl]。
+/// `sealed` の次が `struct` でなければその次の字句（ファイルの終わりでは `at`、改行を挟む場合は
+/// `sealed` の直後）、`.suz` の
+/// `sealed struct` なら `sealed` を主位置にする。`.sif` の `sealed struct` は、ほかの宣言と
+/// 同じく閉じていない宣言とする。
+fn sealed_end(
+    body: &[&crate::lexer::Token<'_>],
+    at: crate::ast::Location,
+    sif: bool,
+) -> Option<Diagnostic> {
+    use crate::ErrorKind;
+    use crate::lexer::Kind;
+    let mut depth = 0isize;
+    let mut sealed = None;
+    for (index, token) in body.iter().enumerate() {
+        match token.kind {
+            Kind::Symbol("{" | "(" | "[") => depth += 1,
+            Kind::Symbol(")" | "]") => depth -= 1,
+            // 本体を閉じた宣言は終わっている。
+            Kind::Symbol("}") => {
+                depth -= 1;
+                if depth == 0 {
+                    sealed = None;
+                }
+            }
+            Kind::Keyword("sealed") if depth == 0 && sealed.is_none() => sealed = Some(index),
+            _ => {}
+        }
+    }
+    let index = sealed?;
+    let location = |token: &crate::lexer::Token<'_>| crate::ast::Location {
+        line: token.line,
+        column: token.column,
+    };
+    let sealed_token = body[index];
+    match body.get(index + 1) {
+        // `sealed` と `struct` の間の改行は、`sealed` の直後を主位置にする。
+        Some(next) if next.line != sealed_token.line => Some(
+            crate::ast::Location {
+                line: sealed_token.line,
+                column: sealed_token.column + "sealed".len(),
+            }
+            .error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "sealed.decl",
+                    "sealed must be followed by a struct declaration"
+                ),
+            ),
+        ),
+        Some(next) if next.kind != Kind::Keyword("struct") => Some(location(next).error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "sealed.decl",
+                "sealed must be followed by a struct declaration"
+            ),
+        )),
+        None => Some(at.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "sealed.decl",
+                "sealed must be followed by a struct declaration"
+            ),
+        )),
+        Some(_) if !sif => Some(location(body[index]).error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "sealed.decl",
+                "a sealed struct must be declared in a .sif file"
+            ),
+        )),
+        Some(_) => None,
+    }
+}
+
 /// 最後のファイル以外が、そのファイルの中で宣言を閉じていることを確かめる（[module.files]）。
 /// つないだソースでは、次のファイルの先頭が前のファイルの宣言の続きとして読めてしまう。
 /// 括弧が閉じていない、続きを待つ記号で終わる、宣言の前の要求・契約で終わるファイルは、
@@ -500,6 +575,14 @@ pub(crate) fn file_ends(
                 if !matches!(word, "true" | "false" | "nan" | "inf" | "nil"))
             || (matches!(last.kind, Kind::Symbol(symbol) if !matches!(symbol, ")" | "]" | "}"))
                 && !nilable_array);
+        // 閉じていない最後の宣言が `sealed` で始まれば、構文解析が1つのファイルで報告する
+        // [sealed.decl] と同じ違反・位置にする（エントリとモジュールのファイルで同じ結果）。
+        if open
+            && decorator.is_none()
+            && let Some(error) = sealed_end(&body, at, file.sif)
+        {
+            return Err(error);
+        }
         let error = decorator.or_else(|| {
             open.then(|| {
                 crate::diagnostic!(
@@ -672,6 +755,35 @@ impl Layout {
             }
             _ => path.to_owned(),
         }
+    }
+    /// 行を含むファイルと同じモジュールの、すべてのファイルの行の範囲（[sealed.self-module]）。
+    /// 範囲は行の順に並べ、続いている範囲はまとめる。空の配置では、単一ファイルの全体。
+    pub fn module_lines(&self, line: usize) -> std::rc::Rc<[(usize, usize)]> {
+        let Some(home) = self.at(line) else {
+            return [(1, usize::MAX)].into();
+        };
+        let mut ranges: Vec<(usize, usize)> = self
+            .files
+            .iter()
+            .filter(|file| file.entry == home.entry && file.module == home.module)
+            .map(|file| (file.first, file.last))
+            .collect();
+        ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+        for (first, last) in ranges {
+            match merged.last_mut() {
+                Some(previous) if first <= previous.1.saturating_add(1) => {
+                    previous.1 = previous.1.max(last);
+                }
+                _ => merged.push((first, last)),
+            }
+        }
+        merged.into()
+    }
+    /// 行を含むファイルのモジュールを表す鍵（エントリか、モジュールのパス）。
+    pub fn module_key(&self, line: usize) -> Option<(bool, &[String])> {
+        self.at(line)
+            .map(|file| (file.entry, file.module.as_slice()))
     }
     /// 行がエントリのモジュールにあるか。空の配置ではすべてエントリ。
     pub fn in_entry(&self, line: usize) -> bool {
