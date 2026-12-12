@@ -283,6 +283,7 @@ impl<'a, 's> Parser<'a, 's> {
 }
 
 pub(crate) use modules::leading_uses;
+pub(crate) use names::is_value_spelling;
 
 /// 単一ファイルのソースを読む。テストから使う。
 #[cfg(test)]

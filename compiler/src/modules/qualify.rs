@@ -57,6 +57,70 @@ pub(crate) struct Names {
     modules: BTreeMap<Vec<String>, Declarations>,
     entry: BTreeSet<String>,
     hidden: BTreeMap<String, String>,
+    /// `extern` ブロックの項目の名前から、それを書いたファイルの番号ごとの内部名と、ほかの
+    /// ファイルから参照できない名前（[module.dir-file-local]）。
+    externs: BTreeMap<String, (BTreeMap<usize, String>, String)>,
+    /// `extern` の項目の名前のトークンの位置と、`as` を補うか（C名がSuz名を兼ねる場合）。
+    extern_names: BTreeMap<(usize, usize), bool>,
+}
+
+/// `extern` の項目のファイル内の名前の印。表示では、この印までを除く。
+pub(crate) const FILE_LOCAL: char = '\u{2027}';
+
+/// `extern` の項目。名前、名前のトークンの行・列、`as` を補うか。
+struct ExternItem<'s> {
+    name: &'s str,
+    line: usize,
+    column: usize,
+    alias: bool,
+}
+
+/// `extern` ブロックの項目（関数と構造体）の、Suzでの名前と行を集める。
+fn extern_items<'s>(tokens: &[Token<'s>]) -> Vec<ExternItem<'s>> {
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].kind != Kind::Keyword("extern") || !is_top_level_start(tokens, index) {
+            index += 1;
+            continue;
+        }
+        // ブロックの `{` から対応する `}` までの、深さ1の `fn`・`struct` を読む。
+        let mut depth = 0usize;
+        index += 1;
+        while index < tokens.len() {
+            match tokens[index].kind {
+                Kind::Symbol("{" | "(" | "[") => depth += 1,
+                Kind::Symbol("}" | ")" | "]") => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Kind::Keyword("fn" | "struct") if depth == 1 => {
+                    let name = |at: usize| match tokens.get(at).map(|t| t.kind) {
+                        Some(Kind::Ident(name) | Kind::TypeName(name)) => Some(name),
+                        _ => None,
+                    };
+                    let alias = matches!(
+                        tokens.get(index + 2).map(|t| t.kind),
+                        Some(Kind::Keyword("as"))
+                    );
+                    let at = if alias { index + 3 } else { index + 1 };
+                    if let Some(name) = name(at) {
+                        found.push(ExternItem {
+                            name,
+                            line: tokens[at].line,
+                            column: tokens[at].column,
+                            alias: !alias,
+                        });
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+    }
+    found
 }
 
 fn is_top_level_start(tokens: &[Token<'_>], index: usize) -> bool {
@@ -108,10 +172,9 @@ fn declarations<'s>(tokens: &[Token<'s>]) -> Vec<(&'s str, usize)> {
                     tokens.get(index + 2).map(|t| t.kind),
                     Some(Kind::Keyword("as"))
                 );
-                let declared = name(if aliased { index + 3 } else { index + 1 });
-                if let Some(declared) = declared {
-                    found.push((declared, tokens[index].line));
-                }
+                // `extern` の項目は、書いたファイルの中だけの名前で、モジュールの宣言ではない
+                // （[module.dir-file-local]。`collect` がファイルごとの内部名を作る）。
+                let _ = name(if aliased { index + 3 } else { index + 1 });
             }
             continue;
         }
@@ -182,6 +245,43 @@ pub(crate) fn collect(tokens: &[Token<'_>], layout: &Layout) -> Names {
     }
     for name in &names.entry {
         names.hidden.insert(name.clone(), format!("{HIDDEN}{name}"));
+    }
+    // ファイルが1つなら、`extern` の項目の名前を付け替えない。
+    if layout.files.len() > 1 {
+        // 共有の宣言と同じ名前の `extern` は、最初の `extern` があるファイルのものを、すべて
+        // 付け替えずに残す（同じファイルの中の重複は [decl.duplicate] で報告する）。ほかの
+        // ファイルの `extern` はファイルごとの名前にし、`extern` どうしを重複にしない
+        // （[ffi.duplicate]）。
+        let mut bare = BTreeMap::new();
+        for item in extern_items(tokens) {
+            let Some(file) = layout.index(item.line) else {
+                continue;
+            };
+            let name = item.name;
+            // 書いたファイルからは、同じモジュールの共有の宣言も見える。同じ名前の宣言があれば
+            // 付け替えず、[decl.duplicate] で報告する（[ffi.duplicate]・[module.dir-file-local]）。
+            let shared = names
+                .modules
+                .get(&layout.files[file].module)
+                .is_some_and(|module| module.names.contains_key(name));
+            if shared
+                && *bare
+                    .entry((layout.files[file].module.clone(), name.to_owned()))
+                    .or_insert(file)
+                    == file
+            {
+                continue;
+            }
+            names
+                .externs
+                .entry(name.to_owned())
+                .or_insert_with(|| (BTreeMap::new(), format!("{HIDDEN}{name}")))
+                .0
+                .insert(file, format!("{file}{FILE_LOCAL}{name}"));
+            names
+                .extern_names
+                .insert((item.line, item.column), item.alias);
+        }
     }
     names
 }
@@ -379,6 +479,55 @@ fn rewrite<'s>(
                     old[index - 1].kind,
                     Kind::Keyword("fix" | "var" | "range" | "enum")
                 ));
+        // `extern` の項目は、それを書いたファイルの中だけで使える（[module.dir-file-local]）。
+        // ほかのファイルからの参照は、参照できない名前へ付け替え、見つからない名前とする。
+        let externs = !names.externs.is_empty();
+        let own = externs
+            && if file.entry {
+                names.entry.contains(name)
+            } else {
+                names
+                    .modules
+                    .get(&file.module)
+                    .is_some_and(|m| m.names.contains_key(name))
+            };
+        // 書いたファイルの中では、ファイルごとの内部名にする。ほかのファイルの同じ名前の項目と
+        // 衝突させない。C名を兼ねる名前には `as 内部名` を補い、C名を変えない。
+        if externs
+            && let Some(&alias) = names.extern_names.get(&(token.line, token.column))
+            && let Some(internal) = names
+                .externs
+                .get(name)
+                .and_then(|(files, _)| files.get(&file_index))
+        {
+            if alias {
+                tokens.push(token.clone());
+                tokens.push(Token {
+                    kind: Kind::Keyword("as"),
+                    ..token.clone()
+                });
+            }
+            tokens.push(Token {
+                kind: renamed(token.kind, internal),
+                ..token.clone()
+            });
+            index += 1;
+            continue;
+        }
+        if externs
+            && !after_dot
+            && !field_name
+            && !own
+            && let Some((files, hidden)) = names.externs.get(name)
+        {
+            let replacement = files.get(&file_index).unwrap_or(hidden);
+            tokens.push(Token {
+                kind: renamed(token.kind, replacement),
+                ..token.clone()
+            });
+            index += 1;
+            continue;
+        }
         if !file.entry && !after_dot && !field_name {
             let own = names
                 .modules
@@ -418,7 +567,10 @@ pub(crate) fn apply<'s>(
                 .collect()
         })
         .collect();
-    if file_uses.iter().all(BTreeMap::is_empty) && layout.files.iter().all(|file| file.entry) {
+    if file_uses.iter().all(BTreeMap::is_empty)
+        && layout.files.iter().all(|file| file.entry)
+        && (names.externs.is_empty() || layout.files.len() <= 1)
+    {
         return pending;
     }
     let loaded: BTreeSet<_> = layout.files.iter().map(|file| &file.module).collect();

@@ -131,36 +131,55 @@ pub fn execute(directory: &Path, id: &str, index: usize, run: &Run) -> Result<()
     )
 }
 
-/// ほかのファイルを持つ例の、エントリ以外のモジュール。
+/// ほかのファイルを持つ例の、エントリとエントリ以外のモジュール。
 struct Modules {
-    sif: Option<Vec<u8>>,
+    entry: suz::modules::Module,
     others: Vec<suz::modules::Module>,
+    /// 診断の表示情報のファイルの識別子ごとの、例のディレクトリからのパス。
+    names: Vec<String>,
 }
 
 impl Modules {
-    fn load(own: &Path, id: &str, bytes: &[u8]) -> Self {
+    fn load(own: &Path, id: &str, bytes: &[u8], source_name: &str) -> Self {
         let sif = std::fs::read(own.join(format!("{id}.sif"))).ok();
-        let entry: Vec<&[u8]> = sif.as_deref().into_iter().chain([bytes]).collect();
-        let others = suz::modules::load(&entry, Some(id), own);
-        Self { sif, others }
+        let files: Vec<&[u8]> = sif.as_deref().into_iter().chain([bytes]).collect();
+        let others = suz::modules::load(&files, Some(id), own);
+        let entry = suz::modules::Module::single(Some(id), sif.as_deref(), bytes);
+        let names = suz::modules::sources(
+            &suz::modules::ModuleFiles {
+                name: Some(id),
+                entry: &entry,
+                others: &others,
+            },
+            source_name,
+        )
+        .into_iter()
+        .map(|(name, _)| {
+            // エントリのファイルの名前は、例のディレクトリからのパスにする。
+            Path::new(&name)
+                .strip_prefix(own)
+                .map_or(name.clone(), |path| path.display().to_string())
+        })
+        .collect();
+        Self {
+            entry,
+            others,
+            names,
+        }
+    }
+
+    fn files<'a>(&'a self, id: &'a str) -> suz::modules::ModuleFiles<'a> {
+        suz::modules::ModuleFiles {
+            name: Some(id),
+            entry: &self.entry,
+            others: &self.others,
+        }
     }
 
     /// 診断の表示情報のファイルの、例のディレクトリからのパス。エントリの `.suz` は `None`。
-    fn file(
-        &self,
-        id: &str,
-        presentation: Option<&suz::diagnostics::Presentation>,
-    ) -> Option<String> {
+    fn file(&self, presentation: Option<&suz::diagnostics::Presentation>) -> Option<String> {
         let source = presentation.and_then(|presentation| presentation.file)?.0;
-        match source {
-            0 => None,
-            1 => Some(format!("{id}.sif")),
-            n => {
-                let module = &self.others[(n - 2) / 2];
-                let extension = if n % 2 == 0 { "sif" } else { "suz" };
-                Some(format!("{}.{extension}", module.path.join("/")))
-            }
-        }
+        (source != 0).then(|| self.names[source].clone())
     }
 }
 
@@ -183,11 +202,13 @@ pub fn compile(
     let own = super::case_directory(directory, id);
     let source = super::source_path(directory, id);
     let c_file = directory.join(format!("{id}-{index}.c"));
-    let modules = own.as_deref().map(|own| Modules::load(own, id, bytes));
+    let modules = own
+        .as_deref()
+        .map(|own| Modules::load(own, id, bytes, &source.display().to_string()));
     let file_of = |presentation: Option<&suz::diagnostics::Presentation>| {
         modules
             .as_ref()
-            .and_then(|modules| modules.file(id, presentation))
+            .and_then(|modules| modules.file(presentation))
     };
     let mode = match run.mode {
         Mode::Default => suz::ArithmeticMode::Default,
@@ -200,12 +221,7 @@ pub fn compile(
     };
     let compiled = timed(&SUZ_TIME, || match &modules {
         Some(modules) => suz::compile_module_in(
-            suz::modules::ModuleFiles {
-                name: Some(id),
-                sif: modules.sif.as_deref(),
-                suz: bytes,
-                others: &modules.others,
-            },
+            modules.files(id),
             &source.display().to_string(),
             &options,
             own.as_deref(),

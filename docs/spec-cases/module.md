@@ -2519,3 +2519,1217 @@ fn a(x: i32) -> i32 {
 }
 fn e(x: i32) -> typeof(x + true) { return 0 }
 ```
+
+### module-096 .sifを分割フォルダにし、.suzをファイルにする
+- 主根拠：`[module.dir]`
+- 補助根拠：`[module.files]`
+- 結果：正常終了 10
+
+`lib.sif` の代わりに `lib.sif/` フォルダを置ける。フォルダの中の構成ファイルは、合わせて1つの `.sif` になる。`api.sif` は、`types.sif` の型を `use` なしで参照する。
+
+```suz
+use lib
+fn main() -> u8 {
+    fix v = lib.make(4)
+    return v.twice() as u8 or 0
+}
+```
+
+**ファイル `lib.sif/api.sif`：**
+
+```suz
+fn make(p: i32) -> Voice
+fn Voice.twice() -> i32
+```
+
+**ファイル `lib.sif/types.sif`：**
+
+```suz
+struct Voice { pitch: i32 }
+```
+
+**ファイル `lib.suz`：**
+
+```suz
+impl fn make(p: i32) -> Voice { return Voice { pitch: p + 1 } }
+impl fn Voice.twice() -> i32 { return self.pitch * 2 }
+```
+
+### module-097 .sifをファイルにし、.suzを分割フォルダにする
+- 主根拠：`[module.dir]`
+- 補助根拠：`[module.dir-scope]`
+- 結果：正常終了 10
+
+`lib.suz/` フォルダの構成ファイルは、ほかの構成ファイルの非公開の関数 `helper` を参照できる。
+
+```suz
+use lib
+fn main() -> u8 {
+    fix v = lib.make(4)
+    return v.twice() as u8 or 0
+}
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+struct Voice { pitch: i32 }
+fn make(p: i32) -> Voice
+fn Voice.twice() -> i32
+```
+
+**ファイル `lib.suz/make.suz`：**
+
+```suz
+impl fn make(p: i32) -> Voice { return Voice { pitch: helper(p) } }
+```
+
+**ファイル `lib.suz/twice.suz`：**
+
+```suz
+fn helper(p: i32) -> i32 { return p + 1 }
+impl fn Voice.twice() -> i32 { return self.pitch * 2 }
+```
+
+### module-098 .sifと.suzの両方を分割フォルダにする
+- 主根拠：`[module.dir]`
+- 結果：正常終了 10
+
+```suz
+use lib
+fn main() -> u8 {
+    fix v = lib.make(4)
+    return v.twice() as u8 or 0
+}
+```
+
+**ファイル `lib.sif/make.sif`：**
+
+```suz
+fn make(p: i32) -> Voice
+```
+
+**ファイル `lib.sif/voice.sif`：**
+
+```suz
+struct Voice { pitch: i32 }
+fn Voice.twice() -> i32
+```
+
+**ファイル `lib.suz/make.suz`：**
+
+```suz
+impl fn make(p: i32) -> Voice { return Voice { pitch: p + 1 } }
+```
+
+**ファイル `lib.suz/voice.suz`：**
+
+```suz
+impl fn Voice.twice() -> i32 { return self.pitch * 2 }
+```
+
+### module-099 .sifの分割フォルダだけで、実装を省略する
+- 主根拠：`[module.dir]`
+- 補助根拠：`[module.files]`
+- 結果：正常終了 6
+
+実装の省略（`.sif` だけのモジュール）にも分割フォルダを使える。`b.sif` の定数は、`a.sif` の定数を参照する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.TWICE as u8 or 0 }
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+fix BASE: i32 = 3
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+fix TWICE: i32 = BASE * 2
+```
+
+### module-100 キーワードと同じ綴りの構成ファイルを読み、サブフォルダを読まない
+- 主根拠：`[module.dir-filename]`
+- 補助根拠：`[module.dir]`
+- 結果：正常終了 5
+
+`loop.suz`・`text.suz` は、キーワードと組み込み型名と同じ綴りでも構成ファイルになる。分割フォルダの中のサブフォルダ `sub` は読まないので、その中の構文の誤りは報告しない。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/loop.suz`：**
+
+```suz
+impl fn value() -> i32 { return base() + 1 }
+```
+
+**ファイル `lib.suz/text.suz`：**
+
+```suz
+fn base() -> i32 { return 4 }
+```
+
+**ファイル `lib.suz/sub/broken.suz`：**
+
+```suz
+fn (
+```
+
+### module-101 大文字で始まる構成ファイルの名前を拒否する
+- 主根拠：`[module.dir-filename]`
+- 補助根拠：`[module.dir-order-diagnostics]`
+- 結果：コンパイルエラー `[module.dir-filename]` 1:5
+
+構成ファイルの名前から拡張子を除いた部分は、モジュールのパスの部分の綴りに従う。`use` したモジュールの分割フォルダの違反は、その `use` のパスの先頭を主位置とする。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/Voice.suz`：**
+
+```suz
+impl fn value() -> i32 { return 1 }
+```
+
+### module-102 ハイフンを含む構成ファイルの名前を拒否する
+- 主根拠：`[module.dir-filename]`
+- 結果：コンパイルエラー `[module.dir-filename]` 1:5
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/voice-mix.suz`：**
+
+```suz
+impl fn value() -> i32 { return 1 }
+```
+
+### module-103 サブフォルダだけを持つ分割フォルダを拒否する
+- 主根拠：`[module.dir-empty]`
+- 補助根拠：`[module.dir-filename]`
+- 結果：コンパイルエラー `[module.dir-empty]` 1:5
+
+サブフォルダは構成ファイルにならないので、`lib.suz/` には読む構成ファイルが1つもない。
+
+```suz
+use lib
+fn main() -> u8 { return lib.ONE as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fix ONE: i32 = 1
+```
+
+**ファイル `lib.suz/sub/a.suz`：**
+
+```suz
+fn f() -> i32 { return 1 }
+```
+
+### module-104 構成ファイルの間で関数を相互再帰させる
+- 主根拠：`[module.dir-scope]`
+- 補助根拠：`[module.dir-cycle]`
+- 結果：正常終了 7
+
+同じ分割フォルダの構成ファイルは、宣言の順やファイルの順によらず、互いの公開・非公開の宣言を参照できる。
+
+```suz
+use lib
+fn main() -> u8 {
+    if lib.even(10) { return 7 }
+    return 1
+}
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn even(n: i32) -> bool
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn even(n: i32) -> bool {
+    if n == 0 { return true }
+    return odd(n - 1)
+}
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn odd(n: i32) -> bool {
+    if n == 0 { return false }
+    return even(n - 1)
+}
+```
+
+### module-105 閉じていない文字列で終わる構成ファイルを拒否する
+- 主根拠：`[module.dir-scope]`
+- 結果：コンパイルエラー `[symbol.template-line]` lib.suz/a.suz:1:32
+
+構成ファイルは、それぞれが独立した終わりを持つ。`a.suz` の閉じていない文字列は、次の構成ファイルの `"` と組にならず、`a.suz` の中の誤りとする。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+fn name() -> text { return "abc
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+"
+impl fn value() -> i32 { return 1 }
+```
+
+### module-106 契約で終わる構成ファイルを拒否する
+- 主根拠：`[module.dir-scope]`
+- 補助根拠：`[contract.decl]`
+- 結果：コンパイルエラー `[contract.decl]` lib.suz/a.suz:2:16
+
+宣言の前に書く `@expects` は、次の構成ファイルの宣言に付かない。`@expects` で終わる構成ファイルはコンパイルエラーとし、主位置はそのファイルの最後のトークンの直後とする。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value(1) as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value(n: i32) -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+fn helper() -> i32 { return 1 }
+@expects(n > 0)
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+impl fn value(n: i32) -> i32 { return n }
+```
+
+### module-107 構成ファイルの間のトップレベルの宣言の重複を拒否する
+- 主根拠：`[module.dir-scope]`
+- 補助根拠：`[decl.duplicate]`・`[module.dir-order-diagnostics]`
+- 結果：コンパイルエラー `[decl.duplicate]` lib.suz/b.suz:1:4
+
+構成ファイル名の順で後の `b.suz` の宣言を主位置とし、先の `lib.suz/a.suz:1:4` の宣言を関連位置とする。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+fn helper() -> i32 { return 1 }
+impl fn value() -> i32 { return helper() }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn helper() -> i32 { return 2 }
+```
+
+### module-108 ほかの構成ファイルのuseを使えない
+- 主根拠：`[module.dir-file-local]`
+- 結果：コンパイルエラー `[decl.local-scope]` lib.suz/b.suz:1:28
+
+`use` は、それを書いた構成ファイルの中だけで有効とする。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `dep.sif`：**
+
+```suz
+fix X: i32 = 3
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+use dep
+impl fn value() -> i32 { return other() + dep.X }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn other() -> i32 { return dep.X }
+```
+
+### module-109 ほかの構成ファイルのexternの関数を使えない
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[ffi.decl]`
+- 結果：コンパイルエラー `[fn.call]` lib.suz/b.suz:1:38
+
+`extern` ブロックの宣言は、それを書いた構成ファイルの中だけで参照できる。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+extern "stdlib.h" { fn abs(v: _int) -> _int }
+impl fn value() -> i32 { return other() }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn other() -> i32 { trusted { return abs(-3) as i32 or 0 } }
+```
+
+### module-110 useの参照名と、ほかの構成ファイルの共有の宣言の衝突を拒否する
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[module.use-unique]`
+- 結果：コンパイルエラー `[module.use-unique]` lib.suz/a.suz:1:12
+
+`use` は構成ファイルの中だけで有効だが、トップレベルの宣言は同じモジュールのすべての構成ファイルから見える。参照名 `d` は、`b.suz` の関数 `d` と重なる。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `dep.sif`：**
+
+```suz
+fix X: i32 = 3
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+use dep as d
+impl fn value() -> i32 { return d.X }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn d() -> i32 { return 1 }
+```
+
+### module-111 ほかの構成ファイルのexternと同じ名前を、仮引数と局所の束縛に使う
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[ffi.duplicate]`・`[decl.shadowing]`
+- 結果：正常終了 9
+
+`a.suz` の `extern` の関数 `abs` と `use` の参照名 `d` は、`b.suz` から見えない。`b.suz` の仮引数と局所の束縛は、それらを隠さない。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `dep.sif`：**
+
+```suz
+fix X: i32 = 3
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+use dep as d
+extern "stdlib.h" { fn abs(v: _int) -> _int }
+impl fn value() -> i32 { trusted { return (abs(-3) as i32 or 0) + d.X + g(2) + h() } }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn g(abs: i32) -> i32 { return abs - 1 }
+fn h() -> i32 {
+    fix d: i32 = 2
+    return d
+}
+```
+
+### module-112 externの関数と、ほかの構成ファイルの共有の関数の重複を拒否する
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[ffi.duplicate]`・`[decl.duplicate]`
+- 結果：コンパイルエラー `[decl.duplicate]` lib.suz/b.suz:1:4
+
+`extern` の関数のSuz名は、書いたファイルから見える宣言と比べる。`b.suz` の関数 `abs` は同じモジュールのすべての構成ファイルから見えるので、`a.suz` の `extern` の `abs` と重なる。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+extern "stdlib.h" { fn abs(v: _int) -> _int }
+impl fn value() -> i32 { trusted { return abs(-3) as i32 or 0 } }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn abs(x: i32) -> i32 { return x }
+```
+
+### module-113 別の構成ファイルで同じC構造体タグを宣言する
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[ffi.duplicate]`・`[module.codegen]`
+- 結果：正常終了 3
+
+別のファイルの `extern` 構造体は、同じC構造体タグ・同じSuz名でも重ならない。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+extern "time.h" { struct timespec as Ts { tv_sec: _long, tv_nsec: _long } }
+impl fn value() -> i32 { return sec(Ts { tv_sec: 1, tv_nsec: 0 }) + other() }
+fn sec(t: Ts) -> i32 { return t.tv_sec as i32 or 0 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+extern "time.h" { struct timespec as Ts { tv_sec: _long, tv_nsec: _long } }
+fn other() -> i32 { return nsec(Ts { tv_sec: 0, tv_nsec: 2 }) }
+fn nsec(t: Ts) -> i32 { return t.tv_nsec as i32 or 0 }
+```
+
+### module-114 契約の名前を、宣言を書いた構成ファイルのuseで解決する
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[contract.decl]`
+- 結果：正常終了 6
+
+`@expects` の `dep.MAX` は、`fn f` を宣言した `a.sif` の `use` で解決する。`b.sif` と `lib.suz` には `use dep` がない。
+
+```suz
+use lib
+fn main() -> u8 { return (lib.f(3) + lib.g()) as u8 or 0 }
+```
+
+**ファイル `dep.sif`：**
+
+```suz
+fix MAX: i32 = 10
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+use dep
+@expects(n < dep.MAX)
+fn f(n: i32) -> i32
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+fn g() -> i32
+```
+
+**ファイル `lib.suz`：**
+
+```suz
+impl fn f(n: i32) -> i32 { return n + 2 }
+impl fn g() -> i32 { return 1 }
+```
+
+### module-115 useのない構成ファイルの契約の名前を拒否する
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[contract.decl]`
+- 結果：コンパイルエラー `[decl.local-scope]` lib.sif/a.sif:1:14
+
+`use dep` は `b.sif` だけにあるので、`a.sif` の契約から `dep` を参照できない。
+
+```suz
+use lib
+fn main() -> u8 { return (lib.f(3) + lib.g()) as u8 or 0 }
+```
+
+**ファイル `dep.sif`：**
+
+```suz
+fix MAX: i32 = 10
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+@expects(n < dep.MAX)
+fn f(n: i32) -> i32
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+use dep
+fn g() -> i32
+```
+
+**ファイル `lib.suz`：**
+
+```suz
+impl fn f(n: i32) -> i32 { return n + 2 }
+impl fn g() -> i32 { return 1 }
+```
+
+### module-116 汎用関数の型引数に依存しない名前を、impl fnを書いた構成ファイルで解決する
+- 主根拠：`[module.dir-file-local]`
+- 補助根拠：`[generic.lookup]`
+- 結果：正常終了 4
+
+汎用関数の本体の `dep.K` は、`impl fn` を書いた `a.suz` の `use` で解決する。呼び出す側のエントリと、`b.suz` には `use dep` がない。
+
+```suz
+use lib
+fn main() -> u8 { return lib.pick(1) as u8 or 0 }
+```
+
+**ファイル `dep.sif`：**
+
+```suz
+fix K: i32 = 3
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn pick[T](value: T) -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+use dep
+impl fn pick[T](value: T) -> i32 { return dep.K + one() }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn one() -> i32 { return 1 }
+```
+
+### module-117 .sifの分割フォルダを含むuseの循環を拒否する
+- 主根拠：`[module.dir-cycle]`
+- 補助根拠：`[module.use-cycle]`
+- 結果：コンパイルエラー `[module.use-cycle]` a.sif/one.sif:1:5
+
+`.sif` 同士の `use` の循環は、分割フォルダのすべての `.sif` の構成ファイルの `use` を合わせて、モジュールの単位で判定する。
+
+```suz
+use a
+fn main() -> u8 { return a.A as u8 or 0 }
+```
+
+**ファイル `a.sif/one.sif`：**
+
+```suz
+use b
+fix A: i32 = 1
+```
+
+**ファイル `a.sif/two.sif`：**
+
+```suz
+fix A2: i32 = 2
+```
+
+**ファイル `b.sif`：**
+
+```suz
+use a
+fix B: i32 = 2
+```
+
+### module-118 .sifの構成ファイルの間で型を互いに参照する
+- 主根拠：`[module.dir-cycle]`
+- 補助根拠：`[module.dir-scope]`
+- 結果：正常終了 5
+
+同じ分割フォルダの構成ファイルの間には、`use` の依存を作らない。`one.sif` と `two.sif` は互いの宣言を参照できる。
+
+```suz
+use lib
+fn main() -> u8 { return lib.total(lib.Pair { a: lib.One { n: 2 }, b: lib.Two { n: 3 } }) as u8 or 0 }
+```
+
+**ファイル `lib.sif/one.sif`：**
+
+```suz
+struct One { n: i32 }
+fn total(p: Pair) -> i32
+```
+
+**ファイル `lib.sif/two.sif`：**
+
+```suz
+struct Two { n: i32 }
+struct Pair { a: One, b: Two }
+```
+
+**ファイル `lib.suz`：**
+
+```suz
+impl fn total(p: Pair) -> i32 { return p.a.n + p.b.n }
+```
+
+### module-119 構成ファイルをまたぐ定数の循環を拒否する
+- 主根拠：`[module.dir-cycle]`
+- 補助根拠：`[const.initializer]`
+- 結果：コンパイルエラー `[const.initializer]` lib.suz/b.suz:1:14
+
+定数の宣言の循環は、構成ファイルをまたいでも拒否する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.value() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn value() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+fix A: i32 = B + 1
+impl fn value() -> i32 { return A }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fix B: i32 = A + 1
+```
+
+### module-120 .sifの分割フォルダで宣言した関数のimpl fnの欠落を拒否する
+- 主根拠：`[module.dir-impl]`
+- 補助根拠：`[module.impl-fn]`
+- 結果：コンパイルエラー `[module.impl-fn]` lib.sif/b.sif:1:4
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+fn g() -> i32
+```
+
+**ファイル `lib.suz`：**
+
+```suz
+impl fn f() -> i32 { return 1 }
+```
+
+### module-121 .suzの構成ファイルの間のimpl fnの重複を拒否する
+- 主根拠：`[module.dir-impl]`
+- 補助根拠：`[module.impl-fn]`
+- 結果：コンパイルエラー `[module.impl-fn]` lib.suz/b.suz:1:1
+
+`.sif` 全体で宣言した関数には、`.suz/` 全体でちょうど1つの `impl fn` が要る。構成ファイル名の順で後の `b.suz` の `impl fn` を報告する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn f() -> i32 { return 1 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+impl fn f() -> i32 { return 2 }
+```
+
+### module-122 .sifの構成ファイルのimpl fnを拒否する
+- 主根拠：`[module.dir-impl]`
+- 補助根拠：`[module.sif-items]`
+- 結果：コンパイルエラー `[module.sif-items]` lib.sif/b.sif:1:1
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+impl fn f() -> i32 { return 1 }
+```
+
+### module-123 .suzの構成ファイルのトップレベルのvarを拒否する
+- 主根拠：`[module.dir-scope]`
+- 補助根拠：`[decl.top-level]`
+- 結果：コンパイルエラー `[decl.top-level]` lib.suz/b.suz:1:1
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn f() -> i32 { return 1 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+var count: i32 = 0
+```
+
+### module-124 .sifの構成ファイルの間の関数の重複は、後のファイルを主位置とする
+- 主根拠：`[module.dir-order-diagnostics]`
+- 補助根拠：`[decl.duplicate]`
+- 結果：コンパイルエラー `[decl.duplicate]` lib.sif/b.sif:1:4
+
+構成ファイル名の順で後の `b.sif` を主位置とし、先の `lib.sif/a.sif:1:4` を関連位置とする。対応する `impl fn` があっても同じである。
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.suz`：**
+
+```suz
+impl fn f() -> i32 { return 1 }
+```
+
+### module-125 構成ファイルの違反を、ファイル名のバイト列の順で報告する
+- 主根拠：`[module.dir-order-diagnostics]`
+- 補助根拠：`[module.diagnostics]`
+- 結果：コンパイルエラー `[type.expected]` lib.suz/a10.suz:1:24
+
+ファイル名のバイト列の辞書順では、`a10.suz` が `a9.suz` より先である。同じ段階の違反は、先のファイルのものを報告する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.suz/a9.suz`：**
+
+```suz
+impl fn f() -> i32 { return true }
+```
+
+**ファイル `lib.suz/a10.suz`：**
+
+```suz
+fn g() -> i32 { return true }
+```
+
+### module-126 ファイル名の順より、診断の段階を先に比べる
+- 主根拠：`[module.dir-order-diagnostics]`
+- 補助根拠：`[module.diagnostics]`・`[diagnostic.stage]`
+- 結果：コンパイルエラー `[src.ident]` lib.suz/b.suz:1:4
+
+`a.suz` の型の誤りより、段階の早い `b.suz` の構文の誤りを先に報告する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn f() -> i32 { return true }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn ) -> i32 { return 1 }
+```
+
+### module-127 異なるモジュールの分割フォルダの違反を、論理パスの順で報告する
+- 主根拠：`[module.dir-order-diagnostics]`
+- 補助根拠：`[module.diagnostics]`
+- 結果：コンパイルエラー `[type.expected]` alpha.suz/b.suz:1:24
+
+エントリ以外のモジュールを論理パスの順に並べ、エントリを最後に置く。`use` の順やファイル名の順によらず、`alpha` の違反を先に報告する。
+
+```suz
+use zeta
+use alpha
+fn main() -> u8 { return true }
+```
+
+**ファイル `alpha.sif`：**
+
+```suz
+fix A: i32 = 1
+```
+
+**ファイル `alpha.suz/b.suz`：**
+
+```suz
+fn g() -> i32 { return true }
+```
+
+**ファイル `zeta.sif`：**
+
+```suz
+fix Z: i32 = 1
+```
+
+**ファイル `zeta.suz/a.suz`：**
+
+```suz
+fn g() -> i32 { return true }
+```
+
+### module-128 .sifの分割フォルダの違反を、.suzの分割フォルダより先に報告する
+- 主根拠：`[module.dir-order-diagnostics]`
+- 補助根拠：`[module.diagnostics]`
+- 結果：コンパイルエラー `[type.expected]` lib.sif/b.sif:1:15
+
+同じモジュールの中では、`.sif` を先、`.suz` を後に置く。分割フォルダでも同じであり、構成ファイル名の順で先の `lib.suz/a.suz` の違反より、`lib.sif/b.sif` の違反を先に報告する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.f() as u8 or 0 }
+```
+
+**ファイル `lib.sif/a.sif`：**
+
+```suz
+fn f() -> i32
+```
+
+**ファイル `lib.sif/b.sif`：**
+
+```suz
+fix B: bool = 1
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn f() -> i32 { return true }
+```
+
+### module-129 構成ファイルの位置で警告と実行時のlog・パニックを表示する
+- 主根拠：`[module.dir-codegen]`
+- 補助根拠：`[module.dir-order-diagnostics]`・`[module.diagnostics]`
+- 結果：パニック `[rt.div-zero]` lib.suz/b.suz:2:16 / 警告：`[diagnostic.constant-comparison]` lib.suz/a.suz:6:48
+
+分割フォルダは、1つのCの出力を変えない。警告、`log`、実行時のパニックの位置には、構成ファイルのパスを表示する。
+
+```suz
+use lib
+fn main() -> u8 { return lib.check(0) as u8 or 0 }
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn check(n: i32) -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn check(n: i32) -> i32 {
+    log info "checking ${n}"
+    if small(7) { return divide(n) }
+    return 0
+}
+fn small(value: u8) -> bool { return value + 1 < 1000 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+fn divide(n: i32) -> i32 {
+    return 100 / n
+}
+```
+
+**パニック前の標準エラー：**
+
+```text
+info lib.suz/a.suz:2: checking 0
+```
+
+### module-130 共有の宣言と同じ名前のexternが2つのファイルにあるとき、externどうしを重複にしない
+- 主根拠：`[ffi.duplicate]`
+- 補助根拠：`[decl.duplicate]`、`[module.dir-order-diagnostics]`
+- 結果：コンパイルエラー `[decl.duplicate]` lib.suz/c.suz:1:4
+
+`lib.suz/` の `a.suz` と `b.suz` が同じ `extern` の `abs` を宣言し、`c.suz` が同じ名前の関数を宣言する。`extern` どうしは重複とせず、最初の `extern` と `c.suz` の関数の組を報告する。主位置は後の宣言である。
+
+```suz
+use lib
+fn main() -> u8 {
+    return lib.one() as u8 or 0
+}
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn one() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+extern "stdlib.h" { fn abs(value: _int) -> _int }
+impl fn one() -> i32 { return 1 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+extern "stdlib.h" { fn abs(value: _int) -> _int }
+```
+
+**ファイル `lib.suz/c.suz`：**
+
+```suz
+fn abs(v: i32) -> i32 { return 7 }
+```
+
+### module-131 共有の宣言と同じ名前のextern構造体が2つのファイルにあるとき、externどうしを重複にしない
+- 主根拠：`[ffi.duplicate]`
+- 補助根拠：`[decl.duplicate]`、`[module.dir-order-diagnostics]`
+- 結果：コンパイルエラー `[decl.duplicate]` lib.suz/c.suz:1:8
+
+`extern` の構造体の別名も、関数と同じく、最初の `extern` と共有の宣言の組を報告する。
+
+```suz
+use lib
+fn main() -> u8 {
+    return lib.one() as u8 or 0
+}
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn one() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+extern "time.h" { struct timespec as Ts { tv_sec: _long, tv_nsec: _long } }
+impl fn one() -> i32 { return 1 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+extern "time.h" { struct timespec as Ts { tv_sec: _long, tv_nsec: _long } }
+```
+
+**ファイル `lib.suz/c.suz`：**
+
+```suz
+struct Ts { v: i32 }
+```
+
+### module-132 共有の宣言があっても、同じファイルの中のexternの重複を報告する
+- 主根拠：`[ffi.duplicate]`
+- 補助根拠：`[decl.duplicate]`、`[module.dir-order-diagnostics]`
+- 結果：コンパイルエラー `[decl.duplicate]` lib.suz/b.suz:2:24
+
+最初の `extern` があるファイルで同じSuz名の `extern` を2回書くと、共有の宣言があっても、そのファイルの中の重複とする。`lib.suz/c.suz` の宣言との組より、主位置が前にある。
+
+```suz
+use lib
+fn main() -> u8 {
+    return lib.one() as u8 or 0
+}
+```
+
+**ファイル `lib.sif`：**
+
+```suz
+fn one() -> i32
+```
+
+**ファイル `lib.suz/a.suz`：**
+
+```suz
+impl fn one() -> i32 { return 1 }
+```
+
+**ファイル `lib.suz/b.suz`：**
+
+```suz
+extern "stdlib.h" { fn abs(value: _int) -> _int }
+extern "stdlib.h" { fn abs(value: _int) -> _int }
+```
+
+**ファイル `lib.suz/c.suz`：**
+
+```suz
+fn abs(v: i32) -> i32 { return 7 }
+```

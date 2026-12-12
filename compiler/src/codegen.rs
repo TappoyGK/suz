@@ -134,15 +134,24 @@ impl ExpressionContext {
     }
     /// `log`・パニックに出すファイル名。エントリのファイルは従来どおり末尾の名前、ほかの
     /// モジュールのファイルは、診断と同じ相対パスにする（[module.diagnostics]）。
+    /// エントリの分割フォルダの構成ファイルは、フォルダの名前から書く（`app.suz/a.suz`。
+    /// [module.dir-entry]）。どのディレクトリから、どの形のパスで渡しても同じにする。
     pub(super) fn log_file_name(&self, line: usize) -> &str {
         let name = self.file_name(line);
-        if name != self.source_name {
+        let source = std::path::Path::new(&self.source_name);
+        let path = std::path::Path::new(name);
+        let entry = name == self.source_name
+            || ["suz", "sif"]
+                .iter()
+                .any(|extension| path.starts_with(source.with_extension(extension)));
+        if !entry {
             return name;
         }
-        std::path::Path::new(name)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(name)
+        let parent = source.parent().unwrap_or(std::path::Path::new(""));
+        path.strip_prefix(parent)
+            .ok()
+            .and_then(|path| path.to_str())
+            .map_or(name, |path| path.trim_start_matches("./"))
     }
     /// つないだソースの行を、そのファイルの中の行へ戻す。
     pub(super) fn file_line(&self, line: usize) -> usize {

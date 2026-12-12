@@ -31,7 +31,7 @@ ClangはHomebrewの `llvm@23` で用意できる。リンカー・SDKはXcodeま
 
 ## 2. コマンド
 
-**[tool.commands]** 次のコマンドを提供する。`INPUT` はSuzソースファイル1つである。
+**[tool.commands]** 次のコマンドを提供する。`INPUT` はSuzソースファイル1つ、またはモジュールの分割フォルダ（`app.suz/`、[module.dir-entry](spec.md)）1つである。`.suz` で終わらない名前のフォルダは分割フォルダとせず、ファイルとして読めない入力の誤り（`check` では [tool.check]、`emit-c` では [tool.emit-c]、ほかは [tool.build]）とする。
 
 ```text
 suz build INPUT -o OUTPUT [OPTIONS]
@@ -68,7 +68,7 @@ suz run program.suz
 
 ### 2.3 check
 
-**[tool.check]** 入力の `.suz` と、同じディレクトリの同じ名前の `.sif`、`use` でたどれるモジュールのファイル（[module.files](spec.md)）を読み、`suz:`・`std:` のモジュール（[module.namespaces](spec.md)）はコンパイラの持つ内容を使い、字句・構文・埋め込むファイル（[tool.embed]）・名前解決・型・定数評価・制御・診断設定の検査を行う。成功時は終了コード0を返す。このコマンドはClangやSDKの用意に依存せず使える。
+**[tool.check]** 入力の `.suz`（または分割エントリの `.suz/`。[module.dir-entry](spec.md)）と、同じディレクトリの同じ名前の `.sif`（または `.sif/`）、`use` でたどれるモジュールのファイル（[module.files](spec.md)）を読み、`suz:`・`std:` のモジュール（[module.namespaces](spec.md)）はコンパイラの持つ内容を使い、字句・構文・埋め込むファイル（[tool.embed]）・名前解決・型・定数評価・制御・診断設定の検査を行う。成功時は終了コード0を返す。このコマンドはClangやSDKの用意に依存せず使える。
 
 ```sh
 suz check program.suz

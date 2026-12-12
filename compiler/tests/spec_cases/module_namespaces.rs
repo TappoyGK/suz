@@ -6,7 +6,10 @@
 
 use crate::test_util::{TemporaryDirectory, build_and_run_c};
 use std::{fs, path::Path};
-use suz::modules::{ModuleFiles, bundled::Bundled};
+use suz::modules::{
+    Module, ModuleFiles,
+    bundled::{Bundled, Source},
+};
 
 const SUZ_DEMO_SIF: &str = "fix SCALE: i32 = 3
 
@@ -54,8 +57,8 @@ impl fn scaled(x: i32) -> i32 {
 const BUNDLE: &[Bundled] = &[
     Bundled {
         path: "suz:demo",
-        sif: Some(SUZ_DEMO_SIF),
-        suz: None,
+        sif: Source::File(SUZ_DEMO_SIF),
+        suz: Source::Absent,
         implementations: &[
             ("triple", "    return suz_local_0 * 3;"),
             ("next", "    return suz_local_0 + 1;"),
@@ -67,50 +70,98 @@ const BUNDLE: &[Bundled] = &[
     },
     Bundled {
         path: "std:demo",
-        sif: Some(STD_DEMO_SIF),
-        suz: Some(STD_DEMO_SUZ),
+        sif: Source::File(STD_DEMO_SIF),
+        suz: Source::File(STD_DEMO_SUZ),
         implementations: &[],
     },
     Bundled {
         path: "std:text/fmt",
-        sif: Some("fn width() -> i32\n"),
-        suz: Some("impl fn width() -> i32 {\n    return 80\n}\n"),
+        sif: Source::File("fn width() -> i32\n"),
+        suz: Source::File("impl fn width() -> i32 {\n    return 80\n}\n"),
         implementations: &[],
     },
     Bundled {
         path: "std:loop_a",
-        sif: Some("use std:loop_b\n"),
-        suz: None,
+        sif: Source::File("use std:loop_b\n"),
+        suz: Source::Absent,
         implementations: &[],
     },
     Bundled {
         path: "std:loop_b",
-        sif: Some("use std:loop_a\n"),
-        suz: None,
+        sif: Source::File("use std:loop_a\n"),
+        suz: Source::Absent,
         implementations: &[],
     },
     Bundled {
         path: "std:bad",
-        sif: Some("fn broken() -> i32\n"),
-        suz: Some("impl fn broken() -> i32 {\n    return true\n}\n"),
+        sif: Source::File("fn broken() -> i32\n"),
+        suz: Source::File("impl fn broken() -> i32 {\n    return true\n}\n"),
         implementations: &[],
     },
     Bundled {
         path: "std:unimplemented",
-        sif: Some("fn absent() -> i32\n"),
-        suz: None,
+        sif: Source::File("fn absent() -> i32\n"),
+        suz: Source::Absent,
         implementations: &[],
     },
     Bundled {
         path: "suz:incomplete",
-        sif: Some("fn absent(x: i32) -> i32\n"),
-        suz: None,
+        sif: Source::File("fn absent(x: i32) -> i32\n"),
+        suz: Source::Absent,
         implementations: &[],
     },
     Bundled {
         path: "std:embedding",
-        sif: Some("fn content() -> text\n"),
-        suz: Some("impl fn content() -> text {\n    return embed_text \"a.txt\"\n}\n"),
+        sif: Source::File("fn content() -> text\n"),
+        suz: Source::File("impl fn content() -> text {\n    return embed_text \"a.txt\"\n}\n"),
+        implementations: &[],
+    },
+    // 分割フォルダの構成で持つモジュール。構成ファイルは、名前の順でない並びで置く。
+    Bundled {
+        path: "std:split",
+        sif: Source::Folder(&[
+            ("types.sif", "struct Point {\n    x: i32,\n    y: i32,\n}\n"),
+            (
+                "api.sif",
+                "use suz:demo as core\n\nfix ORIGIN: i32 = core.SCALE\n\nfn norm(p: Point) -> i32\n",
+            ),
+        ]),
+        suz: Source::Folder(&[
+            (
+                "norm.suz",
+                "use suz:demo\n\nimpl fn norm(p: Point) -> i32 {\n    log info \"norm ${p.x}\"\n    return demo.next(p.x) + helper(p.y)\n}\n",
+            ),
+            (
+                "helper.suz",
+                "fn helper(y: i32) -> i32 {\n    return y + 1\n}\n",
+            ),
+        ]),
+        implementations: &[],
+    },
+    // `use` は、書いた構成ファイルの中だけで有効とする。
+    Bundled {
+        path: "std:split_use",
+        sif: Source::File("fn scale() -> i32\n"),
+        suz: Source::Folder(&[
+            (
+                "a.suz",
+                "use suz:demo\n\nfn first() -> i32 {\n    return demo.SCALE\n}\n",
+            ),
+            (
+                "b.suz",
+                "impl fn scale() -> i32 {\n    return demo.SCALE + first()\n}\n",
+            ),
+        ]),
+        implementations: &[],
+    },
+    // 2つの構成ファイルに違反がある。
+    Bundled {
+        path: "std:split_bad",
+        sif: Source::Absent,
+        suz: Source::Folder(&[
+            ("z.suz", "fn later() -> i32 {\n    return true\n}\n"),
+            ("a.suz", "fn earlier() -> i32 {\n    return false\n}\n"),
+        ]),
         implementations: &[],
     },
 ];
@@ -122,31 +173,12 @@ fn write(directory: &Path, name: &str, text: &str) {
 }
 
 /// 診断の見出しを、コマンドと同じファイル名で作る。
-fn heading(error: &suz::Diagnostic, entry: &str, others: &[suz::modules::Module]) -> String {
-    let here = Path::new(".");
-    let names: Vec<(String, String)> = others
+fn heading(error: &suz::Diagnostic, files: &ModuleFiles<'_>) -> String {
+    let names = suz::modules::sources(files, "main.suz");
+    let sources: Vec<_> = names
         .iter()
-        .map(|module| {
-            (
-                module.file(here, "sif").display().to_string(),
-                module.file(here, "suz").display().to_string(),
-            )
-        })
+        .map(|(name, bytes)| suz::diagnostics::SourceFile::new(name, bytes))
         .collect();
-    let mut sources = vec![
-        suz::diagnostics::SourceFile::new("main.suz", entry.as_bytes()),
-        suz::diagnostics::SourceFile::new("main.sif", &[]),
-    ];
-    for (module, (sif, suz)) in others.iter().zip(&names) {
-        sources.push(suz::diagnostics::SourceFile::new(
-            sif,
-            module.sif.as_deref().unwrap_or(&[]),
-        ));
-        sources.push(suz::diagnostics::SourceFile::new(
-            suz,
-            module.suz.as_deref().unwrap_or(&[]),
-        ));
-    }
     let renderer = suz::diagnostics::Renderer {
         sources: &sources,
         color: false,
@@ -169,28 +201,28 @@ fn check(directory: &Path, entry: &str) -> String {
 
 fn check_kind(directory: &Path, entry: &str) -> Result<(), (suz::ErrorKind, String)> {
     let others = suz::modules::load_from(&[entry.as_bytes()], Some("main"), directory, BUNDLE);
+    let main = Module::single(Some("main"), None, entry.as_bytes());
     let files = ModuleFiles {
         name: Some("main"),
-        sif: None,
-        suz: entry.as_bytes(),
+        entry: &main,
         others: &others,
     };
     suz::check_module_in(files, &Default::default(), Some(directory))
         .map(|_| ())
-        .map_err(|error| (error.kind, heading(&error, entry, &others)))
+        .map_err(|error| (error.kind, heading(&error, &files)))
 }
 
 /// 検査してCを生成し、ビルドして実行する。
 fn run(directory: &Path, entry: &str) -> std::process::Output {
     let others = suz::modules::load_from(&[entry.as_bytes()], Some("main"), directory, BUNDLE);
+    let main = Module::single(Some("main"), None, entry.as_bytes());
     let files = ModuleFiles {
         name: Some("main"),
-        sif: None,
-        suz: entry.as_bytes(),
+        entry: &main,
         others: &others,
     };
     let compiled = suz::compile_module_in(files, "main.suz", &Default::default(), Some(directory))
-        .unwrap_or_else(|error| panic!("{}", heading(&error, entry, &others)));
+        .unwrap_or_else(|error| panic!("{}", heading(&error, &files)));
     let c_file = directory.join("main.c");
     fs::write(&c_file, compiled.c).unwrap();
     build_and_run_c(&c_file, &directory.join("main"))
@@ -458,5 +490,39 @@ fn bundle_defects_are_internal_errors() {
             Err((suz::ErrorKind::Unsupported, expected.to_owned())),
             "{uses}"
         );
+    }
+}
+
+#[test]
+fn bundled_std_modules_can_be_split_folders() {
+    let directory = TemporaryDirectory::new();
+    let entry = "use std:split
+
+fn main() -> u8 {
+    fix p = split.Point { x: 4, y: 6 }
+    return (split.norm(p) + split.ORIGIN) as u8 or 0
+}
+";
+    let output = run(&directory.0, entry);
+    assert_eq!(output.status.code(), Some(15));
+    // 実行時の位置は、構成ファイルのパスで出る。
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "info std:split.suz/norm.suz:4: norm 4\n"
+    );
+    for (uses, expected) in [
+        // `a.suz` の `use` は、`b.suz` では使えない。
+        (
+            "use std:split_use",
+            "std:split_use.suz/b.suz:2:12: binding 'demo' is not in scope [decl.local-scope]",
+        ),
+        // 構成ファイルは、表に置いた順ではなく、ファイル名の順に並べる。
+        (
+            "use std:split_bad",
+            "std:split_bad.suz/a.suz:2:12: expected i32, found bool [type.expected]",
+        ),
+    ] {
+        let entry = format!("{uses}\n\nfn main() -> u8 {{\n    return 0\n}}\n");
+        assert_eq!(check(&directory.0, &entry), expected, "{uses}");
     }
 }

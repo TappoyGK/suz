@@ -317,8 +317,7 @@ pub fn compile_in(
     compile_module_in(
         modules::ModuleFiles {
             name: None,
-            sif: None,
-            suz: bytes,
+            entry: &modules::Module::single(None, None, bytes),
             others: &[],
         },
         source_name,
@@ -328,7 +327,7 @@ pub fn compile_in(
 }
 
 /// 1つのモジュールの `.sif`（省略可）と `.suz` をコンパイルする（[module.files]）。
-/// 診断と警告の表示情報のファイルは、`.suz` が [`modules::SUZ`]、`.sif` が [`modules::SIF`]。
+/// 診断と警告の表示情報のファイルは、[`modules::ordered`] の識別子。
 pub fn compile_module_in(
     files: modules::ModuleFiles<'_>,
     source_name: &str,
@@ -389,8 +388,7 @@ pub fn check_source_in(
     check_module_in(
         modules::ModuleFiles {
             name: None,
-            sif: None,
-            suz: bytes,
+            entry: &modules::Module::single(None, None, bytes),
             others: &[],
         },
         options,
@@ -422,19 +420,23 @@ fn analyze_module(
         && files.others.is_empty()
         && let Some(base) = base
     {
-        let entry: Vec<&[u8]> = files.sif.into_iter().chain([files.suz]).collect();
+        let entry: Vec<&[u8]> = files
+            .entry
+            .sif
+            .iter()
+            .chain(&files.entry.suz)
+            .map(|unit| unit.bytes.as_slice())
+            .collect();
         loaded = modules::load(&entry, files.name, base);
         files.others = &loaded;
     }
     // 最後のファイル以外の字句は、ファイルごとに読み切る。閉じていない字句を次のファイルへ
     // 続けない。
-    let mut separate: Vec<(diagnostics::SourceId, &[u8])> = Vec::new();
-    for (index, module) in files.others.iter().enumerate() {
-        let (sif, suz) = modules::Module::sources(index);
-        separate.extend(module.sif.as_deref().map(|bytes| (sif, bytes)));
-        separate.extend(module.suz.as_deref().map(|bytes| (suz, bytes)));
-    }
-    separate.extend(files.sif.map(|bytes| (modules::SIF, bytes)));
+    let mut separate: Vec<(diagnostics::SourceId, &[u8])> = modules::ordered(&files)
+        .into_iter()
+        .map(|item| (item.source, item.unit.bytes.as_slice()))
+        .collect();
+    separate.pop();
     for (id, bytes) in separate {
         let located = |mut error: Diagnostic| {
             diagnostics::attach(
@@ -470,10 +472,11 @@ fn analyze_module(
                 joined.warning(warning);
             }
             // 実行時の位置は、それぞれのファイルの表示名と行で出す（[module.diagnostics]）。
+            // 分割フォルダの構成ファイルが1つだけでも、構成ファイルのパスで出す（[module.dir-order-diagnostics]）。
             if let Some(source_name) = source_name
-                && joined.parts.len() > 1
+                && (joined.parts.len() > 1 || joined.parts.iter().any(|part| part.unit.is_some()))
             {
-                checked.source_files = joined.file_names(source_name, files.others);
+                checked.source_files = joined.file_names(source_name);
             }
         }
     }
@@ -504,7 +507,14 @@ fn analyze_in(
     // ほかのモジュールの宣言の内部名を、字句解析の結果から作り、同じトークンを付け替える
     // （[module.qualified]）。付け替えた後のトークンは名前の表の文字列を借りる。
     let mut tokens = lexer::lex(&source).map_err(lexical_error)?;
-    let names = if layout.files.len() > 2 || layout.files.iter().any(|file| !file.entry) {
+    // エントリだけのプログラムでは、複数のファイルに `extern` があるときだけ名前の表が要る
+    // （[module.dir-file-local]）。
+    let names = if layout.files.iter().any(|file| !file.entry)
+        || (layout.files.len() > 1
+            && tokens
+                .iter()
+                .any(|token| token.kind == lexer::Kind::Keyword("extern")))
+    {
         modules::qualify::collect(&tokens, layout)
     } else {
         Default::default()
