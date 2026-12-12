@@ -496,7 +496,7 @@ fn generic_struct_in_array_element_checks_needs_and_operator_overlap() {
 
     // 汎用関数の具体化時に本体内の配列要素型で演算子重なりが検出されること（呼び出し元と定義内の両位置）。
     let inst_source = format!(
-        "{overlap_prefix}fn g[A, B](a: .[A], b: .[B]) -> len_t {{\n    fix q: .[Pair[A, B]]? = nil\n    return len a + len b\n}}\nfn use(a: .[i32], b: .[i32]) -> len_t {{ return g(a, b) }}\nfn main() -> u8 {{ return 0 }}\n"
+        "{overlap_prefix}fn g[A, B](a: .[A], b: .[B]) -> len_t {{\n    fix q: .[Pair[A, B]]? = nil\n    return len a + len b\n}}\nfn put(a: .[i32], b: .[i32]) -> len_t {{ return g(a, b) }}\nfn main() -> u8 {{ return 0 }}\n"
     );
     let error = suz::compile(inst_source.as_bytes()).expect_err("generic function instantiation");
     assert_eq!(error.rule(), "generic.check", "{error}");

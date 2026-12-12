@@ -28,8 +28,8 @@ pub(super) fn allocate(
     let value = expression(value, context);
     format!(
         "(suz_cmp_{initial} = {value}, suz_cmp_{pointer} = suz_arena_alloc(sizeof(suz_cmp_{initial}), alignof(typeof(suz_cmp_{initial})), {}, {}, {}), *suz_cmp_{pointer} = suz_cmp_{initial}, suz_cmp_{pointer})",
-        c_string(&context.source_name),
-        location.line,
+        c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column
     )
 }

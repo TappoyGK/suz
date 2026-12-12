@@ -23,7 +23,12 @@ pub(crate) struct Table<T> {
 pub(crate) type Fragments<'s> = Table<Vec<super::Token<'s>>>;
 pub(crate) type Templates<'s> = Table<Vec<super::templates::Segment<'s>>>;
 
-impl Lexed<'_> {
+impl<'s> Lexed<'s> {
+    /// 通常のトークン列と、補間ごとのトークン列。名前の付け替え（[module.qualified]）に使う。
+    pub(crate) fn token_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<super::Token<'s>>> {
+        std::iter::once(&mut self.tokens)
+            .chain(self.fragments.entries.iter_mut().map(|(_, tokens)| tokens))
+    }
     pub(crate) fn visit_tokens(&self, visitor: &mut impl FnMut(&super::Token<'_>)) {
         for token in &self.tokens {
             visitor(token);

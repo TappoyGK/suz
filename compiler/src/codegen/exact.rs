@@ -110,12 +110,13 @@ pub(super) fn tree(e: &Exact, c: &mut ExpressionContext) -> String {
                 Divide | Remainder => format!(
                     "suz_exact_divrem(suz_cmp_{i}, suz_cmp_{j}, {}, {}, {})",
                     matches!(op, Remainder),
-                    e.location.line,
+                    c.file_line(e.location.line),
                     e.location.column
                 ),
                 EuclideanRemainder => format!(
                     "suz_exact_euclid(suz_cmp_{i}, suz_cmp_{j}, {}, {})",
-                    e.location.line, e.location.column
+                    c.file_line(e.location.line),
+                    e.location.column
                 ),
                 _ => unreachable!(),
             };
@@ -265,15 +266,15 @@ pub(super) fn stored(expr: &CheckedExpression, c: &mut ExpressionContext) -> Str
         Some(CheckedHandler::Return { .. }) => unreachable!(),
         None if native => format!(
             "(suz_panic({}, {}, {}, \"integer arithmetic overflow [rt.int-overflow]\"), ({})0)",
-            c_string(&c.source_name),
-            location.line,
+            c_string(c.file_name(location.line)),
+            c.file_line(location.line),
             location.column,
             expr.ty.c_name()
         ),
         None => format!(
             "(suz_panic({}, suz_cmp_{id}.failed ? suz_cmp_{id}.line : {}, suz_cmp_{id}.failed ? suz_cmp_{id}.column : {}, suz_cmp_{id}.failed ? \"integer division by zero [rt.div-zero]\" : \"integer arithmetic overflow [rt.int-overflow]\"), ({})0)",
-            c_string(&c.source_name),
-            location.line,
+            c_string(c.file_name(location.line)),
+            c.file_line(location.line),
             location.column,
             expr.ty.c_name()
         ),

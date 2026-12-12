@@ -25,6 +25,7 @@ fn panic_lines_validate_modes_rules_and_exit_codes() {
     assert_eq!(
         runs[0].panic_diagnostic,
         Some(support::ExpectedDiagnostic {
+            file: None,
             rule: "rt.int-overflow".into(),
             line: 3,
             column: 22,
@@ -131,6 +132,7 @@ fn direct_compilation_rejects_wrong_diagnostics_and_warnings() {
             }
             5 => {
                 run.warnings.push(support::ExpectedDiagnostic {
+                    file: None,
                     rule: "diagnostic.arithmetic".into(),
                     line: 3,
                     column: 22,

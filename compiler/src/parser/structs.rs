@@ -173,6 +173,7 @@ pub(super) fn collect(
     applications: crate::ast::generics::Applications,
     need_groups: std::rc::Rc<super::need_groups::Groups>,
     failures: super::ParseFailures,
+    layout: &crate::modules::Layout,
 ) -> Result<(Vec<StructDeclaration>, super::NameIndex), Diagnostic> {
     let mut p = Parser {
         failures,
@@ -208,6 +209,7 @@ pub(super) fn collect(
         statement_start: None,
         depth: 0,
         limit_location: None,
+        layout: Default::default(),
     };
     let mut headers = Vec::<StructDeclaration>::new();
     let mut header_names = std::collections::BTreeMap::new();
@@ -262,9 +264,11 @@ pub(super) fn collect(
                 p.cursor += 1;
                 let location = p.location();
                 let external = if let Some(header) = &external_header {
+                    // ほかのモジュールのファイルでは、タグのトークンがモジュールの内部名に
+                    // なっていることがある。Cのタグは、修飾を除いた綴りである。
                     let c_name = match p.token().kind {
                         Kind::Ident(name) | Kind::Keyword(name) | Kind::TypeName(name) => {
-                            name.to_owned()
+                            crate::modules::local_name(name).to_owned()
                         }
                         _ => {
                             return Err(p.error(
@@ -282,7 +286,8 @@ pub(super) fn collect(
                             ),
                         ));
                     }
-                    if !c_names.insert(c_name.clone()) {
+                    // タグの重複は、ファイルごとに調べる（[ffi.duplicate]）。
+                    if !c_names.insert((layout.index(p.token().line), c_name.clone())) {
                         p.failures.record(p.error(
                             ErrorKind::InvalidSource,
                             crate::diagnostic!("ffi.duplicate", "duplicate C struct tag"),

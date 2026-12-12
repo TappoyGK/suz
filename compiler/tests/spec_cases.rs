@@ -124,6 +124,10 @@ mod logs;
 mod matches;
 #[path = "spec_cases/methods.rs"]
 mod methods;
+#[path = "spec_cases/module_namespaces.rs"]
+mod module_namespaces;
+#[path = "spec_cases/modules.rs"]
+mod modules;
 #[path = "spec_cases/names.rs"]
 mod names;
 #[path = "spec_cases/native_cli.rs"]
@@ -248,10 +252,17 @@ fn catalog_is_complete_and_sources_round_trip() {
     support::write_sources(&sources, &directory.0).unwrap();
     for (id, input) in &sources {
         assert_eq!(
-            fs::read(directory.0.join(format!("{id}.suz"))).unwrap(),
+            fs::read(support::source_path(&directory.0, id)).unwrap(),
             input.bytes,
             "{id}"
         );
+        for (path, bytes) in &input.files {
+            assert_eq!(
+                &fs::read(directory.0.join(id).join(path)).unwrap(),
+                bytes,
+                "{id}: {path}"
+            );
+        }
     }
     assert!(
         support::write_sources(&sources, &directory.0).is_err(),

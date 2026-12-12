@@ -29,6 +29,9 @@ pub(crate) struct ArenaWarning {
 /// 型・名前を解決した関数、入口の関数番号、文字列定数と診断候補を保持する。
 /// 型宣言はASTの表現を共有し、関数は必要な汎用型の具体化も含めてC生成へ渡す。
 pub(crate) struct CheckedProgram {
+    /// つないだソースの各ファイルの行の範囲（両端を含む）と表示名。実行時の位置に使う
+    /// （[module.diagnostics]）。空ならエントリのファイルだけ。
+    pub source_files: Vec<(usize, usize, String)>,
     pub arrays: crate::ast::arrays::Types,
     pub external_base: usize,
     pub externs: Vec<crate::ast::ExternFunction>,
@@ -79,6 +82,9 @@ pub(crate) struct CheckedFunction {
     pub result: Type,
     pub fallible: bool,
     pub statements: Vec<CheckedStatement>,
+    /// `suz:` のモジュールの関数の、コンパイラの実装（[module.namespaces]）。
+    /// `statements` の代わりに、生成Cの関数の本体に置くCの文の並び。
+    pub builtin: Option<std::rc::Rc<str>>,
 }
 /// [`crate::ast::Statement`] の検査結果。
 /// 束縛と参照を番号へ解決し、束縛・代入の型を確定する。

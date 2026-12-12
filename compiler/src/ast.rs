@@ -106,6 +106,8 @@ pub(crate) struct FnShapeDeclaration {
 /// [`crate::check`] が検査して [`crate::check::ir::CheckedProgram`] へ変換する。
 #[derive(Clone)]
 pub(crate) struct Program {
+    /// ファイルの先頭の `use`（[module.use-syntax]）。
+    pub uses: Vec<UseDeclaration>,
     pub arrays: arrays::Types,
     pub need_groups: Vec<generics::NeedGroup>,
     pub applications: Vec<generics::Application>,
@@ -122,6 +124,54 @@ pub(crate) struct Program {
     pub ranges: Vec<RangeDeclaration>,
     pub bindings: Vec<TopLevelBinding>,
     pub functions: Vec<Function>,
+    /// `use` のモジュールの解決の違反（[module.files]・[module.namespaces]・
+    /// [module.use-cycle]）。[diagnostic.stage] の段階4なので、宣言の段階までの違反がない
+    /// ときに、埋め込みの違反と合わせて報告する。
+    pub resolution: Option<crate::Diagnostic>,
+}
+
+/// `use パス` と `use パス as 別名`（[module.use-syntax]）。
+#[derive(Clone, Debug)]
+pub(crate) struct UseDeclaration {
+    /// 探索先の接頭辞（`suz`・`std`）。
+    pub namespace: Option<String>,
+    /// `/` で区切ったパスの各部分。
+    pub path: Vec<String>,
+    /// モジュールを区別する鍵。パスの各部分で、接頭辞があれば最初の部分に含める
+    /// （`std:text/fmt` なら `["std:text", "fmt"]`。[`crate::modules::Module::path`] と同じ形）。
+    pub key: Vec<String>,
+    pub alias: Option<String>,
+    /// `use` の位置。
+    pub location: Location,
+    /// パスの先頭の位置。
+    pub path_location: Location,
+    /// 参照名（別名、またはパスの末尾）の位置。
+    pub name_location: Location,
+}
+
+impl UseDeclaration {
+    /// 接頭辞とパスの部分から、モジュールを区別する鍵を作る。
+    pub fn module_key(namespace: Option<&str>, path: &[String]) -> Vec<String> {
+        let mut key = path.to_vec();
+        if let (Some(namespace), Some(first)) = (namespace, key.first_mut()) {
+            *first = format!("{namespace}:{first}");
+        }
+        key
+    }
+    /// ファイル内で束縛される参照名（[module.name]）。
+    pub fn name(&self) -> &str {
+        self.alias
+            .as_deref()
+            .unwrap_or_else(|| self.path.last().expect("a use path has a part"))
+    }
+    /// 探索先の接頭辞を含む完全な論理パス（[module.diagnostics]）。
+    pub fn logical_path(&self) -> String {
+        let path = self.path.join("/");
+        match &self.namespace {
+            Some(namespace) => format!("{namespace}:{path}"),
+            None => path,
+        }
+    }
 }
 
 /// 関数の仮引数。ソース上の名前・型注釈・位置を保持する。
@@ -156,6 +206,20 @@ pub(crate) struct Function {
     pub method: Option<Method>,
     /// `interrupt fn` の `interrupt` の位置（[interrupt.decl]）。
     pub interrupt: Option<Location>,
+    /// `impl fn` の `impl` の位置（[module.impl-fn]）。
+    pub implementation: Option<Location>,
+    /// `.sif` に書いた、本体のない宣言（[module.sif-items]）。
+    pub signature: bool,
+    /// `impl fn` に書いた戻り値型。宣言か定義の戻り値型が `typeof(式)` のとき、`result` には
+    /// `.sif` の宣言の型を置き、定義の型は、解決した後で宣言の型と比べる（[module.impl-fn]）。
+    pub implemented_result: Option<Type>,
+    /// `.sif` に宣言していないメソッドを宣言したモジュールの、ファイルの行の範囲（通しの行、
+    /// 両端を含む）と、`.sif` のファイルか。呼べるのは、そのモジュールの `.suz` からだけ
+    /// （[module.qualified]）。`None` ならどこからでも呼べる。
+    pub visible_lines: Option<std::rc::Rc<[(usize, usize, bool)]>>,
+    /// `suz:` のモジュールの関数の、コンパイラの実装（[module.namespaces]）。
+    /// 生成Cの関数の本体に置くCの文の並び。
+    pub builtin: Option<std::rc::Rc<str>>,
     pub keyword_location: Location,
     pub name: String,
     pub location: Location,
@@ -1008,6 +1072,9 @@ pub(crate) struct ExternFunction {
     pub header: String,
     pub c_name: String,
     pub name: String,
+    /// 宣言を書いたファイルの番号（[`crate::modules::Layout::index`]）。Cの名前の重複は、
+    /// ファイルごとに調べる（[ffi.duplicate]）。
+    pub file: Option<usize>,
     pub parameters: Vec<ExternParameter>,
     pub result: Type,
     pub location: Location,

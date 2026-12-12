@@ -156,15 +156,7 @@ pub(super) fn expression(
             })
         }
         ExpressionKind::New(inner) => {
-            if scope.arena_depth == 0 {
-                return Err(expr.location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "arena.new",
-                        "new requires a lexical arena in this function"
-                    ),
-                ));
-            }
+            new_placement(expr, scope)?;
             if let ExpressionKind::ArrayInit { readonly, .. } = &inner.kind {
                 let array_type = expected.and_then(|ty| ty.array_id().map(Type::Array));
                 let value = super::arrays::initializer(inner, array_type, scope)?;
@@ -542,4 +534,15 @@ pub(super) fn check_lifetimes(
         return Ok(None);
     }
     lifetimes::check(scope, function, references, id).map(Some)
+}
+
+/// `new` を書ける位置か（[arena.new]）。要求される型によらない。
+pub(super) fn new_placement(expr: &Expression, scope: &Scope) -> Result<(), Diagnostic> {
+    if scope.arena_depth == 0 {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!("arena.new", "new requires a lexical arena in this function"),
+        ));
+    }
+    Ok(())
 }

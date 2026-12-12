@@ -53,6 +53,7 @@ fn source(lines: &[&str]) -> Result<Source> {
     let mut stderr = None;
     let mut stderr_prefix = None;
     let mut diagram = None;
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut in_meta = true;
     let mut i = 0;
     while i < lines.len() {
@@ -141,6 +142,17 @@ fn source(lines: &[&str]) -> Result<Source> {
                     "input diagram",
                 )?;
             }
+            _ if line.starts_with("**ファイル `") && line.ends_with("`：**") => {
+                let path = &line["**ファイル `".len()..line.len() - "`：**".len()];
+                if !super::expectations::valid_file_path(path) {
+                    return Err("invalid file path".into());
+                }
+                if files.iter().any(|(known, _)| known == path) {
+                    return Err("duplicate file".into());
+                }
+                let code = block(lines, &mut i, "suz")?;
+                files.push((path.to_owned(), code.into_bytes()));
+            }
             _ => {
                 let trimmed = line.trim();
                 if trimmed.starts_with("- 主根拠：")
@@ -189,6 +201,20 @@ fn source(lines: &[&str]) -> Result<Source> {
         }
     }
     let bytes = bytes.ok_or("missing source")?;
+    for run in &runs {
+        for expected in run
+            .diagnostic
+            .iter()
+            .chain(&run.panic_diagnostic)
+            .chain(&run.warnings)
+        {
+            if let Some(file) = &expected.file
+                && !files.iter().any(|(path, _)| path == file)
+            {
+                return Err("diagnostic file is not one of the example files".into());
+            }
+        }
+    }
     if let Some(diagram) = diagram
         && diagram != bytes
     {
@@ -201,6 +227,7 @@ fn source(lines: &[&str]) -> Result<Source> {
     }
     Ok(Source {
         bytes,
+        files,
         rule,
         secondary_rules,
         runs,

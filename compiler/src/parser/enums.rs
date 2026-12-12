@@ -181,6 +181,7 @@ pub(super) fn collect(
         statement_start: None,
         depth: 0,
         limit_location: None,
+        layout: Default::default(),
     };
     let mut enums = Vec::<EnumDeclaration>::new();
     let mut enum_names = std::collections::BTreeMap::new();

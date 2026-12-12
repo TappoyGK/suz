@@ -715,11 +715,11 @@ fn main() -> u8 {
 
 ```suz
 struct Box[T] { value: T }
-fn use(b: Box[mut? i32]) -> void {}
+fn put(b: Box[mut? i32]) -> void {}
 fn main() -> u8 {
     fix p = new (1 as i32)
     fix b = Box[mut i32] { value: p }
-    use(b)
+    put(b)
     return 0
 }
 ```
@@ -2346,4 +2346,49 @@ fn show[T](x: T) -> u8 {
     return 0
 }
 fn main() -> u8 { return 0 }
+```
+
+### generic-103 実引数の違反で型を決められないときは、その違反を報告する
+- 主根拠：`[generic.inference]`
+- 補助根拠：`[diagnostic.dependent]`、`[decl.local-scope]`
+- 結果：コンパイルエラー `[decl.local-scope]` 3:16
+
+`mk` の `T` は実引数 `nope` から決めるが、`nope` は宣言のない名前なので型を決められない。推論の判定は候補にせず、`nope` の違反を報告する。
+
+```suz
+fn mk[T](x: T) -> T { return x }
+fn main() -> u8 {
+    fix k = mk(nope)
+    return 0
+}
+```
+
+### generic-104 要求される型で決まる実引数だけからは推論できない
+- 主根拠：`[generic.inference]`
+- 結果：コンパイルエラー `[generic.inference]` 3:13
+
+要素のない `new #[]` の型は要求される型で決まる。`mk` の `T` からは要求されないので、この実引数を要求される型なしで検査した違反は報告せず、推論できないことの違反を報告する。
+
+```suz
+fn mk[T](x: T) -> T { return x }
+fn main() -> u8 {
+    fix k = mk(new #[])
+    return 0
+}
+```
+
+### generic-105 要求される型で決まる実引数でも、要求される型によらない腕の違反を報告する
+- 主根拠：`[generic.inference]`
+- 補助根拠：`[diagnostic.dependent]`、`[expr.operator-types]`
+- 結果：コンパイルエラー `[expr.operator-types]` 4:78
+
+2 つ目の実引数は `ifexpr` で、`nil` の腕の型は要求される型で決まる。内側の `ifexpr` の `1 + true` の腕は要求される型によらず違反なので、`T` を決められないことの違反より、この違反を報告する。
+
+```suz
+fn pr2[T](x: T, y: T) -> T { return x }
+fn g() -> i32 { return 1 }
+fn main() -> u8 {
+    fix y = pr2(g(), ifexpr true { nil } else { ifexpr true { nil } else { 1 + true } })
+    return 0
+}
 ```

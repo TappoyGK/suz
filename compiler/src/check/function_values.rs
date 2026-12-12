@@ -37,6 +37,12 @@ pub(super) fn value(
             ),
         )
     };
+    // 戻り値型を決められなかった関数は、その違反を報告する（呼び出しと同じ）。
+    if let Some(invalid) = scope.invalid_constants.get(name)
+        && scope.functions.contains_key(name)
+    {
+        return Err(invalid.clone());
+    }
     let signature = scope
         .functions
         .get(name)

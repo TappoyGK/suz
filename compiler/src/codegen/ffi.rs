@@ -439,8 +439,8 @@ pub(super) fn literal(
     };
     let message = super::expressions::c_string(&format!(
         "{}:{}:{}: integer literal is outside {} [ffi.literal-range]",
-        context.source_name,
-        location.line,
+        context.file_name(location.line),
+        context.file_line(location.line),
         location.column,
         ty.name()
     ));
@@ -519,8 +519,8 @@ pub(super) fn byte_len(
     };
     format!(
         "suz_ffi_byte_len({length}, {}, {}, {})",
-        super::expressions::c_string(&context.source_name),
-        location.line,
+        super::expressions::c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column
     )
 }

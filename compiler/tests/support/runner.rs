@@ -116,7 +116,7 @@ pub fn build_and_run_c(c_file: &Path, executable: &Path) -> Result<Output> {
 }
 
 pub fn execute(directory: &Path, id: &str, index: usize, run: &Run) -> Result<()> {
-    let bytes = std::fs::read(directory.join(format!("{id}.suz")))
+    let bytes = std::fs::read(super::source_path(directory, id))
         .map_err(|e| format!("could not read source: {e}"))?;
     let Some(c_file) = compile(directory, id, index, run, &bytes)? else {
         return Ok(());
@@ -127,8 +127,41 @@ pub fn execute(directory: &Path, id: &str, index: usize, run: &Run) -> Result<()
         output.status.code(),
         &output.stdout,
         &output.stderr,
-        &directory.join(format!("{id}.suz")),
+        &super::source_path(directory, id),
     )
+}
+
+/// ほかのファイルを持つ例の、エントリ以外のモジュール。
+struct Modules {
+    sif: Option<Vec<u8>>,
+    others: Vec<suz::modules::Module>,
+}
+
+impl Modules {
+    fn load(own: &Path, id: &str, bytes: &[u8]) -> Self {
+        let sif = std::fs::read(own.join(format!("{id}.sif"))).ok();
+        let entry: Vec<&[u8]> = sif.as_deref().into_iter().chain([bytes]).collect();
+        let others = suz::modules::load(&entry, Some(id), own);
+        Self { sif, others }
+    }
+
+    /// 診断の表示情報のファイルの、例のディレクトリからのパス。エントリの `.suz` は `None`。
+    fn file(
+        &self,
+        id: &str,
+        presentation: Option<&suz::diagnostics::Presentation>,
+    ) -> Option<String> {
+        let source = presentation.and_then(|presentation| presentation.file)?.0;
+        match source {
+            0 => None,
+            1 => Some(format!("{id}.sif")),
+            n => {
+                let module = &self.others[(n - 2) / 2];
+                let extension = if n % 2 == 0 { "sif" } else { "suz" };
+                Some(format!("{}.{extension}", module.path.join("/")))
+            }
+        }
+    }
 }
 
 pub fn compile(
@@ -147,23 +180,42 @@ pub fn compile(
     if run.result == Outcome::CompileError && run.diagnostic.is_none() {
         return Err("missing diagnostic expectation".into());
     }
-    let source = directory.join(format!("{id}.suz"));
+    let own = super::case_directory(directory, id);
+    let source = super::source_path(directory, id);
     let c_file = directory.join(format!("{id}-{index}.c"));
+    let modules = own.as_deref().map(|own| Modules::load(own, id, bytes));
+    let file_of = |presentation: Option<&suz::diagnostics::Presentation>| {
+        modules
+            .as_ref()
+            .and_then(|modules| modules.file(id, presentation))
+    };
     let mode = match run.mode {
         Mode::Default => suz::ArithmeticMode::Default,
         Mode::Warn => suz::ArithmeticMode::Warn,
         Mode::Deny => suz::ArithmeticMode::Deny,
     };
-    let compiled = timed(&SUZ_TIME, || {
-        suz::compile_in(
+    let options = suz::CompilationOptions {
+        arithmetic_mode: mode,
+        ..suz::CompilationOptions::default()
+    };
+    let compiled = timed(&SUZ_TIME, || match &modules {
+        Some(modules) => suz::compile_module_in(
+            suz::modules::ModuleFiles {
+                name: Some(id),
+                sif: modules.sif.as_deref(),
+                suz: bytes,
+                others: &modules.others,
+            },
+            &source.display().to_string(),
+            &options,
+            own.as_deref(),
+        ),
+        None => suz::compile_in(
             bytes,
             &source.display().to_string(),
-            &suz::CompilationOptions {
-                arithmetic_mode: mode,
-                ..suz::CompilationOptions::default()
-            },
+            &options,
             Some(directory),
-        )
+        ),
     });
     let compilation = match compiled {
         Err(error) => {
@@ -172,6 +224,7 @@ pub fn compile(
             }
             let expected = run.diagnostic.as_ref().unwrap();
             if error.kind != suz::ErrorKind::InvalidSource
+                || expected.file != file_of(error.presentation.as_deref())
                 || !expected.matches_parts(error.line, error.column, error.message())
             {
                 return Err(format!("expected {expected:?}, got {error:?}"));
@@ -191,7 +244,8 @@ pub fn compile(
     let mut remaining: Vec<_> = compilation.warnings.iter().collect();
     for expected in &run.warnings {
         let Some(index) = remaining.iter().position(|warning| {
-            expected.matches_parts(warning.line, warning.column, warning.message())
+            expected.file == file_of(warning.presentation.as_deref())
+                && expected.matches_parts(warning.line, warning.column, warning.message())
         }) else {
             return Err(format!(
                 "expected warnings {:?}, got {:?}",
@@ -257,7 +311,9 @@ pub fn check_output(
             .ok_or("panic stderr prefix mismatch")?;
         let diagnostic = std::str::from_utf8(diagnostic)
             .map_err(|e| format!("panic diagnostic is not UTF-8: {e}"))?;
-        if !expected.matches_panic(diagnostic, source) {
+        // ほかのモジュールのファイルの位置は、起点からの相対パスで出る（[module.diagnostics]）。
+        let path = expected.file.as_deref().map_or(source, Path::new);
+        if !expected.matches_panic(diagnostic, path) {
             return Err(format!("expected panic {expected:?}, got {diagnostic:?}"));
         }
     } else if run.result == Outcome::Exit {

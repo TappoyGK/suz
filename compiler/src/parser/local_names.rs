@@ -18,13 +18,26 @@ struct Declaration {
 
 struct Names<'a, 'ast> {
     failures: &'a ParseFailures,
-    globals: HashMap<&'ast str, Location>,
+    /// トップレベルの名前。モジュールごとに、修飾を除いた綴りで持つ（[module.qualified]）。
+    globals: HashMap<(Vec<String>, &'ast str), Location>,
+    /// 検査中の宣言のモジュール。
+    module: Vec<String>,
+    /// ファイルごとの `use` の参照名と、その位置（[module.use-unique]）。
+    uses: HashMap<(usize, &'ast str), Location>,
+    /// 検査中の宣言のファイル。
+    file: usize,
     locals: HashMap<&'ast str, Declaration>,
     introduced: Vec<&'ast str>,
     depth: usize,
 }
 
-pub(super) fn check(program: &Program, failures: &ParseFailures) {
+pub(super) fn check(program: &Program, failures: &ParseFailures, layout: &crate::modules::Layout) {
+    let module_of = |location: Location| {
+        layout
+            .at(location.line)
+            .map(|file| file.module.clone())
+            .unwrap_or_default()
+    };
     let globals = program
         .functions
         .iter()
@@ -38,10 +51,10 @@ pub(super) fn check(program: &Program, failures: &ParseFailures) {
         .chain(program.fnshapes.iter().map(|d| (&d.name, d.location)))
         .chain(program.need_groups.iter().map(|d| (&d.name, d.location)))
         .fold(
-            HashMap::<&str, Location>::new(),
+            HashMap::<(Vec<String>, &str), Location>::new(),
             |mut names, (name, location)| {
                 names
-                    .entry(name.as_str())
+                    .entry((module_of(location), crate::modules::local_name(name)))
                     .and_modify(|first| *first = (*first).min(location))
                     .or_insert(location);
                 names
@@ -50,16 +63,32 @@ pub(super) fn check(program: &Program, failures: &ParseFailures) {
     let mut names = Names {
         failures,
         globals,
+        module: Vec::new(),
+        uses: program
+            .uses
+            .iter()
+            .map(|d| {
+                (
+                    (layout.index(d.location.line).unwrap_or(0), d.name()),
+                    d.name_location,
+                )
+            })
+            .collect(),
+        file: 0,
         locals: HashMap::new(),
         introduced: Vec::new(),
         depth: 0,
     };
     for function in &program.functions {
+        names.module = module_of(function.location);
+        names.file = layout.index(function.location.line).unwrap_or(0);
         names
             .function(function, &[])
             .expect("name diagnostics are accumulated");
     }
     for binding in &program.bindings {
+        names.module = module_of(binding.location);
+        names.file = layout.index(binding.location.line).unwrap_or(0);
         names
             .expression(&binding.initializer)
             .expect("name diagnostics are accumulated");
@@ -101,9 +130,31 @@ impl<'ast> Names<'_, 'ast> {
             Some((rule, previous.location))
         } else {
             self.globals
-                .get(name)
+                .get(&(self.module.clone(), name))
                 .map(|&previous| (fixed_rule.unwrap_or("decl.shadowing"), previous))
         };
+        // 局所の名前が、同じファイルの `use` の参照名と同じであってはならない。仮引数は
+        // `use` の検査で報告する（[module.use-unique]）。
+        if conflict.is_none()
+            && !parameter
+            && let Some(&at) = self
+                .uses
+                .get(&(self.file, crate::modules::local_name(name)))
+        {
+            let mut error = at.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "module.use-unique",
+                    "module name '{name}' conflicts with a declaration of the same name; give it an alias with as"
+                ),
+            );
+            error.related.push(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("module.use-unique", "declared here"),
+            ));
+            self.failures
+                .record_ranked(error, super::DeclarationPriority::Duplicate);
+        }
         if let Some((rule, previous)) = conflict {
             let mut error = location.error(
                 ErrorKind::InvalidSource,

@@ -26,6 +26,9 @@ pub(in crate::check) fn operand_type(expr: &Expression, bindings: &Scope) -> Opt
     if bindings.hint_depth.get() > 0 {
         bindings.type_hints.borrow_mut().insert(key, ty);
     }
+    if let Some(Type::StaticOf(id)) = ty {
+        bindings.structs.typeof_unresolved.borrow_mut().push(id);
+    }
     ty
 }
 

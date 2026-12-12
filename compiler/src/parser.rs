@@ -23,6 +23,7 @@ mod functions;
 mod generics;
 mod local_names;
 mod logs;
+mod modules;
 pub(crate) mod names;
 mod need_groups;
 pub(crate) mod nesting;
@@ -63,6 +64,8 @@ struct ParseFailures {
     skipped: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<usize, usize>>>,
     invalid_types: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<String, bool>>>,
     declaration_abort: std::rc::Rc<std::cell::Cell<bool>>,
+    /// `use` のモジュールの解決の違反（段階4）。宣言の違反とは別に持つ。
+    resolution: std::rc::Rc<std::cell::RefCell<Option<Diagnostic>>>,
 }
 
 impl ParseFailures {
@@ -99,6 +102,8 @@ impl ParseFailures {
 }
 
 struct Parser<'a, 's> {
+    /// つないだソースのファイルの配置（[module.sif-items]）。
+    layout: std::rc::Rc<crate::modules::Layout>,
     failures: ParseFailures,
     applications: crate::ast::generics::Applications,
     type_parameters: Vec<crate::ast::generics::TypeParameter>,
@@ -169,6 +174,11 @@ impl<'a, 's> Parser<'a, 's> {
             )),
             _ => None,
         }
+    }
+
+    /// 現在のトークンが `.sif` の本文にあるか（[module.sif-items]）。
+    fn in_sif(&self) -> bool {
+        self.layout.in_sif(self.token().line)
     }
 
     fn token(&self) -> &'a Token<'s> {
@@ -272,9 +282,24 @@ impl<'a, 's> Parser<'a, 's> {
     }
 }
 
+pub(crate) use modules::leading_uses;
+
+/// 単一ファイルのソースを読む。テストから使う。
+#[cfg(test)]
 pub(crate) fn parse(tokens: &crate::lexer::source::Lexed<'_>) -> Result<Program, Diagnostic> {
+    parse_module(tokens, &Default::default(), &Default::default())
+}
+
+/// 複数のファイルをつないだソースを、ファイルの配置 `layout` に従って読む。
+/// `unreadable` は、読めないモジュールを指す修飾名を置き換えた位置。その位置の宣言の段階の
+/// 違反は、その `use` の解決の違反として報告する（[module.qualified]）。
+pub(crate) fn parse_module(
+    tokens: &crate::lexer::source::Lexed<'_>,
+    layout: &crate::modules::Layout,
+    unreadable: &std::collections::BTreeSet<(usize, usize)>,
+) -> Result<Program, Diagnostic> {
     let failures = ParseFailures::default();
-    let program = match parse_program(tokens, failures.clone()) {
+    let program = match parse_program(tokens, failures.clone(), layout) {
         Ok(program) => Some(program),
         Err(error) => {
             if error.rule() == "src.nesting-limit" {
@@ -287,20 +312,27 @@ pub(crate) fn parse(tokens: &crate::lexer::source::Lexed<'_>) -> Result<Program,
     if let Some(error) = failures.syntax.borrow_mut().take() {
         return Err(error);
     }
+    let resolution = failures.resolution.borrow_mut().take();
     if let Some((_, error)) = failures.declarations.borrow_mut().take() {
-        return Err(error);
+        return Err(match resolution {
+            Some(resolution) if unreadable.contains(&(error.line, error.column)) => resolution,
+            _ => error,
+        });
     }
-    Ok(program.expect("a failed parse records a diagnostic"))
+    let mut program = program.expect("a failed parse records a diagnostic");
+    program.resolution = resolution;
+    Ok(program)
 }
 
 fn parse_program(
     tokens: &crate::lexer::source::Lexed<'_>,
     failures: ParseFailures,
+    layout: &crate::modules::Layout,
 ) -> Result<Program, Diagnostic> {
     let need_groups = need_groups::collect(tokens, failures.clone())?;
     let (enums, enum_names) = enums::collect(tokens, failures.clone())?;
     let (ranges, range_names, range_embeds) =
-        ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
+        ranges::collect(tokens, &enums, &enum_names, failures.clone(), layout)?;
     let mut fnshapes = function_types::headers(tokens, failures.clone())?;
     let fnshape_names = function_types::name_index(&fnshapes);
     let applications = crate::ast::generics::Applications::default();
@@ -327,6 +359,7 @@ fn parse_program(
         applications.clone(),
         need_groups.clone(),
         failures.clone(),
+        layout,
     )?;
     let function_types = function_types::resolve(
         tokens,
@@ -376,6 +409,7 @@ fn parse_program(
         statement_start: None,
         depth: 0,
         limit_location: None,
+        layout: std::rc::Rc::new(layout.clone()),
     };
     let groups = p.validate_need_groups()?;
     let mut externs = Vec::new();
@@ -383,7 +417,49 @@ fn parse_program(
     let mut functions = Vec::new();
     let mut main = false;
     p.newlines();
+    // `use` は、それを書いたファイルのすべての宣言より前に置く（[module.use-syntax]）。
+    // `.sif` と `.suz` をつないだソースでは、ファイルごとに宣言が始まったかを覚える。
+    let mut uses = Vec::new();
+    let mut declared = vec![false; layout.files.len().max(1)];
     while p.token().kind != Kind::End {
+        let file = layout.index(p.token().line).unwrap_or(0);
+        if p.token().kind == Kind::Keyword("use") && !declared[file] {
+            uses.push(p.use_declaration()?);
+            // `use audio/synth.sif`・`as x.y` の `.` は、修飾名ではなく `use` の形の誤り。
+            if p.token().kind == Kind::Symbol(".") {
+                return Err(p.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "module.use-syntax",
+                        "a use path and its alias cannot contain '.'; write the module path without the extension"
+                    ),
+                ));
+            }
+            if !matches!(p.token().kind, Kind::Newline | Kind::BlankLine | Kind::End) {
+                return Err(p.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "src.statement-end",
+                        "declarations must be separated by a newline"
+                    ),
+                ));
+            }
+            p.newlines();
+            continue;
+        }
+        declared[file] = true;
+        // `.sif` に書けるのは公開宣言だけ（[module.sif-items]）。
+        if p.in_sif()
+            && let Kind::Keyword(keyword @ ("var" | "extern" | "impl")) = p.token().kind
+        {
+            return Err(p.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "module.sif-items",
+                    "{keyword} declarations are not allowed in a .sif file"
+                ),
+            ));
+        }
         if p.skip_rejected_declaration() {
             p.pending_needs.clear();
             p.pending_contracts.clear();
@@ -393,7 +469,7 @@ fn parse_program(
         if !p.pending_needs.is_empty()
             && !matches!(
                 p.token().kind,
-                Kind::Symbol("@") | Kind::Keyword("fn" | "arena" | "struct" | "fnshape")
+                Kind::Symbol("@") | Kind::Keyword("fn" | "impl" | "arena" | "struct" | "fnshape")
             )
         {
             return Err(p.error(
@@ -407,7 +483,7 @@ fn parse_program(
         if !p.pending_contracts.is_empty()
             && !matches!(
                 p.token().kind,
-                Kind::Symbol("@") | Kind::Keyword("fn" | "interrupt")
+                Kind::Symbol("@") | Kind::Keyword("fn" | "impl" | "interrupt")
             )
         {
             return Err(p.error(
@@ -467,7 +543,39 @@ fn parse_program(
             }
             Kind::Keyword("fn") => {
                 let function = p.function()?;
+                if function.signature && function.name == "main" {
+                    return Err(function.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "module.entry",
+                            "fn main cannot be declared in a .sif file"
+                        ),
+                    ));
+                }
                 main |= function.name == "main";
+                functions.push(function);
+            }
+            Kind::Keyword("use") => {
+                return Err(p.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "module.use-syntax",
+                        "use must precede all declarations in a file"
+                    ),
+                ));
+            }
+            Kind::Keyword("impl") => {
+                let implementation = p.location();
+                p.cursor += 1;
+                if p.token().kind != Kind::Keyword("fn") {
+                    return Err(implementation.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("module.impl-fn", "impl must be followed by fn"),
+                    ));
+                }
+                let mut function = p.function()?;
+                main |= function.name == "main";
+                function.implementation = Some(implementation);
                 functions.push(function);
             }
             Kind::Keyword("interrupt") => {
@@ -522,7 +630,13 @@ fn parse_program(
         p.newlines();
     }
     let end = p.location();
+    // 宣言の段階の違反として記録し、ほかの宣言の違反と位置の順で選ぶ（[diagnostic.stage]）。
+    if let Err(error) = modules::pair_implementations(&mut functions, layout) {
+        failures.record(error);
+    }
+    modules::private_methods(&mut functions, layout);
     let program = Program {
+        uses,
         need_groups: groups,
         arrays: applications.borrow().arrays.clone(),
         applications: applications.borrow().entries.clone(),
@@ -537,9 +651,35 @@ fn parse_program(
         ranges,
         bindings,
         functions,
+        resolution: None,
     };
     declarations::names(&program, &failures);
-    local_names::check(&program, &failures);
+    if let Err(error) = modules::check_uses(&program, layout) {
+        failures.record(error);
+    }
+    if let Err(error) = modules::sif_bindings(&program, layout) {
+        failures.record(error);
+    }
+    // `use` の解決の誤りは、宣言の段階より後の段階4とする（[diagnostic.stage]）。
+    if let Err(error) = crate::modules::resolve(&program.uses, layout) {
+        *failures.resolution.borrow_mut() = Some(error);
+    }
+    // `fn main` はエントリのモジュールにだけ書ける（[module.entry]）。
+    for function in &program.functions {
+        if crate::modules::local_name(&function.name) == "main"
+            && function.method.is_none()
+            && !layout.in_entry(function.location.line)
+        {
+            failures.record(function.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "module.entry",
+                    "fn main can only be declared in the entry module"
+                ),
+            ));
+        }
+    }
+    local_names::check(&program, &failures, layout);
     if let Err(error) = crate::check::validate_declarations(&program) {
         failures.record(error);
     }

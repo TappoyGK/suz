@@ -856,6 +856,10 @@ pub(super) fn check_call(
         .iter()
         .filter(|c| c.kind == ContractKind::Expects)
     {
+        // 戻り値型を決められなかった関数を条件から呼ぶ契約は、その違反を報告する。
+        if let Some(error) = invalid_call(&contract.condition, scope) {
+            return Err(error);
+        }
         if !prove_condition(&contract.condition, &env, scope) {
             let mut diag = call_location.error(
                 ErrorKind::InvalidSource,
@@ -911,6 +915,44 @@ pub(super) fn check_call(
         }
     }
     Ok(())
+}
+
+/// 式の中で、戻り値型を決められなかった関数（[`Scope::invalid_constants`]）を呼ぶか関数値に
+/// する最初の違反。
+pub(super) fn invalid_call(expr: &Expression, scope: &Scope) -> Option<Diagnostic> {
+    struct Calls<'a> {
+        scope: &'a Scope,
+        found: Option<Diagnostic>,
+    }
+    impl<'ast> crate::ast::visit::Visitor<'ast> for Calls<'_> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
+            if self.found.is_some() {
+                return Ok(());
+            }
+            // 呼び出しのほか、関数値として名前を書いた形も含める。
+            let name = match &expr.kind {
+                ExpressionKind::Call { name, .. } | ExpressionKind::FunctionValue { name, .. } => {
+                    Some(name)
+                }
+                ExpressionKind::Name(name) if !self.scope.contains_key(name) => Some(name),
+                _ => None,
+            };
+            if let Some(name) = name
+                && self.scope.functions.contains_key(name)
+                && let Some(error) = self.scope.invalid_constants.get(name)
+            {
+                self.found = Some(error.clone());
+                return Ok(());
+            }
+            crate::ast::visit::walk_expression(self, expr)
+        }
+    }
+    if scope.invalid_constants.is_empty() {
+        return None;
+    }
+    let mut calls = Calls { scope, found: None };
+    let _ = crate::ast::visit::Visitor::expression(&mut calls, expr);
+    calls.found
 }
 
 /// `return` 位置で現在の関数の `@ensures` をすべて静的に証明する。

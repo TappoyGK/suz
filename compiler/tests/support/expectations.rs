@@ -82,18 +82,40 @@ pub(super) fn parse_rule_token(token: &str) -> Result<String> {
         .ok_or_else(|| "invalid diagnostic rule".into())
 }
 
+/// ほかのファイルを持つ例で、位置の前に書くファイルのパスの綴り。
+pub(super) fn valid_file_path(path: &str) -> bool {
+    (path.ends_with(".sif") || path.ends_with(".suz"))
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        })
+}
+
 fn parse_rule_position(text: &str) -> Result<ExpectedDiagnostic> {
     let (rule_part, pos_part) = text.split_once(' ').ok_or("missing diagnostic position")?;
     let rule = parse_rule_token(rule_part)?;
-    let (line_str, col_str) = pos_part
-        .split_once(':')
-        .ok_or("invalid diagnostic position")?;
+    let mut parts = pos_part.rsplitn(3, ':');
+    let col_str = parts.next().ok_or("invalid diagnostic position")?;
+    let line_str = parts.next().ok_or("invalid diagnostic position")?;
+    let file = match parts.next() {
+        Some(path) if valid_file_path(path) => Some(path.to_owned()),
+        Some(_) => return Err("invalid diagnostic file".into()),
+        None => None,
+    };
     let line = number::<usize>(line_str)?;
     let column = number::<usize>(col_str)?;
     if line == 0 || column == 0 {
         return Err("diagnostic positions must be positive".into());
     }
-    Ok(ExpectedDiagnostic { rule, line, column })
+    Ok(ExpectedDiagnostic {
+        file,
+        rule,
+        line,
+        column,
+    })
 }
 
 pub(super) fn parse_result_line(line: &str) -> Result<Run> {

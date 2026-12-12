@@ -26,6 +26,8 @@ pub(super) struct Signature {
     pub parameters: Vec<Type>,
     pub result: Type,
     pub errors: Vec<crate::ast::ErrorVariant>,
+    /// `.sif` に宣言していないメソッドを呼べる範囲（[`crate::ast::Function::visible_lines`]）。
+    pub visible_lines: Option<Rc<[(usize, usize, bool)]>>,
 }
 
 impl Signature {
@@ -419,7 +421,7 @@ impl Scope {
     ) -> Result<Type, crate::Diagnostic> {
         let expression = self.structs.typeof_expression(id).clone();
         if self.structs.typeof_active.borrow().contains(&id) {
-            return Err(expression.location.error(
+            return Err(expression.start_location().error(
                 crate::ErrorKind::InvalidSource,
                 crate::diagnostic!("type.typeof", "typeof depends on its own type"),
             ));

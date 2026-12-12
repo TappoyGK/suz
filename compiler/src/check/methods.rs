@@ -357,3 +357,8 @@ fn element_receiver(
         },
     })
 }
+
+/// 受け手の型とメンバーの名前から、メソッドの内部名を決める（[`call`] と同じ）。
+pub(super) fn resolved_name(ty: Type, member: &str, scope: &Scope) -> Option<String> {
+    name(ty, member, scope)
+}

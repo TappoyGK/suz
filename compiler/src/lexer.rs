@@ -20,6 +20,8 @@ const KEYWORDS: &[&str] = &[
     "interrupt",
     "atomic",
     "knob",
+    "use",
+    "impl",
     "objection",
     "new",
     "textbuf",
@@ -117,7 +119,7 @@ impl Kind<'_> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Token<'a> {
     pub kind: Kind<'a>,
     pub line: usize,

@@ -201,15 +201,15 @@ fn generic_requirements_compare_function_shapes_after_resolving_aliases() {
 fnshape First[T](T) -> T
 fnshape Same[T](T) -> T
 struct Worker { n: i32 }
-fn Worker.use(f: static fn First[i32]) -> i32 { return f(self.n) }
+fn Worker.put(f: static fn First[i32]) -> i32 { return f(self.n) }
 fn identity[T](x: T) -> T { return x }
-@needs T: .use(static fn First[U]) -> U
-@needs T: .use(static fn Same[U]) -> U
-fn invoke[T, U](x: T, f: static fn Same[U]) -> U { return x.use(f) }
-@needs T: .use(static fn First[i32]) -> i32
+@needs T: .put(static fn First[U]) -> U
+@needs T: .put(static fn Same[U]) -> U
+fn invoke[T, U](x: T, f: static fn Same[U]) -> U { return x.put(f) }
+@needs T: .put(static fn First[i32]) -> i32
 struct Holder[T] { value: T }
-@needs T: .use(static fn Same[i32]) -> i32
-fn Holder[T].apply(f: static fn Same[i32]) -> i32 { return self.value.use(f) }
+@needs T: .put(static fn Same[i32]) -> i32
+fn Holder[T].apply(f: static fn Same[i32]) -> i32 { return self.value.put(f) }
 fn main() -> u8 {
     fix w = Worker { n: 7 }
     fix h = Holder[Worker] { value: w }

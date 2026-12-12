@@ -119,6 +119,7 @@ fn generated_bool_values_preserve_negation_and_copies() {
     .enumerate()
     {
         let program = CheckedProgram {
+            source_files: Vec::new(),
             arrays: Default::default(),
             arena_warnings: Vec::new(),
             array_handler_warnings: Vec::new(),
@@ -144,6 +145,7 @@ fn generated_bool_values_preserve_negation_and_copies() {
                 lifetime: None,
                 mutable_receiver: false,
                 fallible: false,
+                builtin: None,
                 id: 0,
                 parameters: Vec::new(),
                 result: Type::Bool,
@@ -325,6 +327,7 @@ fn comparison_codegen_sequences_and_reuses_operands() {
             });
         }
         let program = CheckedProgram {
+            source_files: Vec::new(),
             arrays: Default::default(),
             arena_warnings: Vec::new(),
             array_handler_warnings: Vec::new(),
@@ -350,6 +353,7 @@ fn comparison_codegen_sequences_and_reuses_operands() {
                 lifetime: None,
                 mutable_receiver: false,
                 fallible: false,
+                builtin: None,
                 id: 0,
                 parameters: Vec::new(),
                 result: Type::Bool,

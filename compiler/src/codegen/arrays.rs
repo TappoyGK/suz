@@ -245,8 +245,8 @@ pub(super) fn panic_call(location: Location, reason: &str, context: &ExpressionC
 fn panic(location: Location, reason: &str, context: &ExpressionContext) -> String {
     format!(
         "suz_panic({}, {}, {}, {})",
-        c_string(&context.source_name),
-        location.line,
+        c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column,
         c_string(reason)
     )
@@ -330,7 +330,7 @@ pub(super) fn allocate(
         };
         write!(c, "if ({dim_expr} != 0 && suz_count > SIZE_MAX / (size_t){dim_expr}) {overflow}; suz_count *= (size_t){dim_expr}; if (suz_count > SIZE_MAX / sizeof({element})) {overflow}; ").unwrap();
     }
-    write!(c, "size_t suz_bytes = suz_count * sizeof({element}); void *suz_data = suz_arena_alloc(suz_bytes ? suz_bytes : 1, alignof({element}), {}, {}, {}); ", c_string(&context.source_name), location.line, location.column).unwrap();
+    write!(c, "size_t suz_bytes = suz_count * sizeof({element}); void *suz_data = suz_arena_alloc(suz_bytes ? suz_bytes : 1, alignof({element}), {}, {}, {}); ", c_string(context.file_name(location.line)), context.file_line(location.line), location.column).unwrap();
     if *repeated && zero_bits(&values[0]) {
         c.push_str("(void)suz_initial_0; memset(suz_data, 0, suz_bytes); ");
     } else if *repeated {
@@ -407,8 +407,8 @@ pub(super) fn element_offset_parts(
             };
             let fail = format!(
                 "suz_array_bounds({}, {}, {}, {}, (uint64_t){local}, {negative}, {length})",
-                c_string(&context.source_name),
-                location.line,
+                c_string(context.file_name(location.line)),
+                context.file_line(location.line),
                 location.column,
                 dimension + 1
             );
@@ -570,10 +570,10 @@ fn access_parts(
         };
         let fail = if *index {
             format!("suz_array_bounds({}, {}, {}, 1, (uint64_t){first}, {}, {first_len})",
-                c_string(&context.source_name), location.line, location.column, negative(start, &first))
+                c_string(context.file_name(location.line)), context.file_line(location.line), location.column, negative(start, &first))
         } else {
             format!("suz_array_slice_bounds({}, {}, {}, (uint64_t){first}, {}, (uint64_t){last}, {}, {first_len})",
-                c_string(&context.source_name), location.line, location.column, negative(start, &first), negative(end, &last))
+                c_string(context.file_name(location.line)), context.file_line(location.line), location.column, negative(start, &first), negative(end, &last))
         };
         format!("({test} || ({fail}, false))")
     } else {

@@ -111,6 +111,7 @@ pub(super) fn collect(
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     failures: super::ParseFailures,
+    layout: &crate::modules::Layout,
 ) -> Result<
     (
         Vec<RangeDeclaration>,
@@ -153,6 +154,7 @@ pub(super) fn collect(
         statement_start: None,
         depth: 0,
         limit_location: None,
+        layout: std::rc::Rc::new(layout.clone()),
     };
     let mut ranges = Vec::<RangeDeclaration>::new();
     let mut range_names = std::collections::BTreeMap::new();

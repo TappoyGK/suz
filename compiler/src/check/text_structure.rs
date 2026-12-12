@@ -102,7 +102,8 @@ impl Schema {
             Type::Enum(ty) => {
                 entry.kind = 4;
                 let declaration = &scope.enums[ty.id];
-                entry.name = self.name(&declaration.name);
+                // 入力に書く型名は、モジュールの修飾のない宣言の名前（[module.cast-struct-name]）。
+                entry.name = self.name(&crate::modules::type_name(&declaration.name));
                 let fields: Box<[_]> = declaration
                     .variants
                     .iter()
@@ -120,7 +121,7 @@ impl Schema {
                 entry.kind = 5;
                 entry.slots = 0;
                 let declaration = &scope.structs.get(id);
-                entry.name = self.name(&declaration.name);
+                entry.name = self.name(&crate::modules::type_name(&declaration.name));
                 let mut fields = Vec::new();
                 for field in &declaration.fields {
                     let (child, slots) = self.build(field.ty, scope);

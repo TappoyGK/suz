@@ -727,6 +727,7 @@ fn run(
             result: Type::Void,
             fallible: false,
             statements: vec![],
+            builtin: None,
         });
     }
     for function in functions.iter_mut() {
@@ -746,6 +747,7 @@ fn run(
                         result: Type::Void,
                         fallible: false,
                         statements: vec![],
+                        builtin: None,
                     };
                     function.lifetime = Some(Body::Pending(Rc::new(analysis)));
                     checked.push(function);
@@ -763,6 +765,7 @@ fn run(
                     result: Type::Void,
                     fallible: false,
                     statements: vec![],
+                    builtin: None,
                 });
             }
         }
@@ -840,6 +843,7 @@ fn run(
             result: Type::Void,
             fallible: false,
             statements: vec![],
+            builtin: None,
         });
     }
     warnings.extend(summaries::check_program(&mut checked)?);

@@ -208,8 +208,8 @@ pub(in crate::codegen) fn emit_bulk_write(
         writeln!(
             c,
             "{inner}if (!({cond})) suz_array_slice_bounds({}, {}, {}, (uint64_t){start_var}, {s_neg}, (uint64_t){end_var}, {e_neg}, suz_bulk_out_{bid}.lengths[0]);",
-            c_string(&context.source_name),
-            bulk.slice_location.line,
+            c_string(context.file_name(bulk.slice_location.line)),
+            context.file_line(bulk.slice_location.line),
             bulk.slice_location.column,
         )
         .unwrap();

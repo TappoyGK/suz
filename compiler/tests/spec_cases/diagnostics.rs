@@ -59,11 +59,13 @@ fn main() -> u8 {
         runs[0].warnings,
         [
             support::ExpectedDiagnostic {
+                file: None,
                 rule: "diagnostic.arithmetic".into(),
                 line: 2,
                 column: 21,
             },
             support::ExpectedDiagnostic {
+                file: None,
                 rule: "diagnostic.arithmetic".into(),
                 line: 4,
                 column: 17,
@@ -84,11 +86,13 @@ fn main() -> u8 {
 fn warning_diagnostics_match_locations_and_counts() {
     let warnings = &[
         support::ExpectedDiagnostic {
+            file: None,
             rule: "diagnostic.arithmetic".into(),
             line: 2,
             column: 21,
         },
         support::ExpectedDiagnostic {
+            file: None,
             rule: "diagnostic.arithmetic".into(),
             line: 4,
             column: 17,

@@ -73,7 +73,17 @@ pub(super) fn call(
             expr.location,
             true,
             &receiver_arguments,
-        )?;
+        )
+        .map_err(|error| {
+            failed_result_argument(
+                error,
+                signature,
+                arguments,
+                &receiver_arguments,
+                scope,
+                expr.location,
+            )
+        })?;
         template_only = inferred.template_only;
         inferred.types
     } else if signature.method.is_some() {
@@ -88,6 +98,18 @@ pub(super) fn call(
             .map(|t| scope.resolve_type_at(*t, expr.location))
             .collect::<Result<_, _>>()?
     };
+    // 戻り値型の `typeof` を決めている途中で、型引数がまだ決まっていない戻り値型（`StaticOf`）に
+    // なる呼び出しは、具体化（関数と構造体）を作らずに待つ。作ると、決まる前の型の具体化が
+    // 生成まで残る。依存先が決まった後に検査し直す（[type.typeof]）。
+    if undetermined_arguments(&types, scope) {
+        return Err(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "generic.inference",
+                "type arguments depend on a return type that is not determined yet"
+            ),
+        ));
+    }
     check_requirements(signature, &types, scope, expr.location)?;
     let result = scope.substitute(signature.result, &types, expr.location)?;
     if matches!(result, Type::Function(_)) {
@@ -428,7 +450,141 @@ pub(super) fn struct_requirements(
     Ok(())
 }
 
-/// 呼び出し結果の型ヒントも、実際の呼び出しと同じ引数推論を使う。
+/// 戻り値型の `typeof` を決めている途中で、型引数がまだ決まっていない戻り値型（`StaticOf`）を
+/// 含むか。含めば、その番号を待ちの記録に入れる。
+fn undetermined_arguments(types: &[Type], scope: &Scope) -> bool {
+    if scope.structs.typeof_active.borrow().is_empty() {
+        return false;
+    }
+    let undetermined: Vec<usize> = types
+        .iter()
+        .filter_map(|ty| match ty.leaf() {
+            Type::StaticOf(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    if undetermined.is_empty() {
+        return false;
+    }
+    scope
+        .structs
+        .typeof_unresolved
+        .borrow_mut()
+        .extend(undetermined);
+    true
+}
+
+/// 推論の違反（[generic.type-arguments]・[generic.inference]）が、型引数を含む仮引数への実引数の
+/// 違反によって型が決まらないことによるなら、その推論の判定は候補にしない（[diagnostic.dependent]）。
+/// 戻り値型を決められなかった関数（[`Scope::invalid_constants`]）の呼び出しを実引数に書く場合も
+/// 同じく、その型は決まらない（[type.typeof]）。代わりに、その型によらず成り立つ違反（実引数自身の
+/// 違反、型引数を含まない仮引数への実引数の違反、どの仮引数にも現れない型引数の推論の違反）と、
+/// その関数の元の違反のうち、主位置が先のものを返す。実引数に違反がなく、決まらない呼び出しも
+/// なければ、推論の違反をそのまま返す。
+fn failed_result_argument(
+    error: Diagnostic,
+    signature: &Signature,
+    arguments: &[Expression],
+    receiver: &[Type],
+    scope: &Scope,
+    location: Location,
+) -> Diagnostic {
+    if !matches!(error.rule(), "generic.type-arguments" | "generic.inference") {
+        return error;
+    }
+    let invalid = arguments
+        .iter()
+        .find_map(|argument| super::contracts::invalid_call(argument, scope));
+    // 型引数を含む仮引数への実引数を、単独で検査する。
+    let mut dependent = super::failures::Failures::default();
+    for (argument, parameter) in arguments.iter().zip(&signature.parameters) {
+        if !(0..signature.type_parameters).any(|index| mentions(*parameter, index, scope)) {
+            continue;
+        }
+        if super::expression::needs_context(argument) {
+            dependent.accept(super::expression::context_free(argument, scope));
+        } else {
+            dependent.accept(super::expression::coerced(argument, None, scope).map(|_| ()));
+        }
+    }
+    let dependent = dependent.finish().err();
+    if invalid.is_none() && dependent.is_none() {
+        return error;
+    }
+    let mut failures = super::failures::Failures::default();
+    let names = signature
+        .type_parameter_names
+        .as_deref()
+        .map_or(&[][..], Vec::as_slice);
+    for (index, name) in names.iter().enumerate().skip(receiver.len()) {
+        if !signature
+            .parameters
+            .iter()
+            .any(|parameter| mentions(*parameter, index, scope))
+        {
+            failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.inference",
+                    "cannot infer type parameter {}; specify all type arguments explicitly",
+                    name
+                ),
+            ));
+        }
+    }
+    if let Some(invalid) = invalid {
+        failures.record(invalid);
+    }
+    if let Some(dependent) = dependent {
+        failures.record(dependent);
+    }
+    for (argument, parameter) in arguments.iter().zip(&signature.parameters) {
+        if !(0..signature.type_parameters).any(|index| mentions(*parameter, index, scope)) {
+            failures.accept(super::function_values::argument(
+                argument, *parameter, scope,
+            ));
+        }
+    }
+    failures.finish().err().unwrap_or(error)
+}
+
+/// 型が型引数 `index` を含むか。推論が型構造をたどる範囲（[`inference`] の `Constraints`）と同じ。
+fn mentions(ty: Type, index: usize, scope: &Scope) -> bool {
+    if let Type::Parameter(id) = ty {
+        return id == index;
+    }
+    if let Some(pointee) = ty.pointee() {
+        return mentions(pointee, index, scope);
+    }
+    match ty {
+        Type::Array(id) | Type::ArrayRef { id, .. } => {
+            let element = scope.structs.arrays.borrow().get(id).element;
+            mentions(element, index, scope)
+        }
+        Type::StaticFunction(id) | Type::Function(id) => {
+            let function = scope.function_types.borrow()[id].clone();
+            function
+                .parameters
+                .iter()
+                .chain([&function.result])
+                .any(|t| mentions(*t, index, scope))
+        }
+        Type::Knob(knob) => mentions(knob.ty(), index, scope),
+        Type::Struct(id) => scope
+            .structs
+            .get(id)
+            .application
+            .as_ref()
+            .is_some_and(|application| {
+                application
+                    .arguments
+                    .iter()
+                    .any(|t| mentions(*t, index, scope))
+            }),
+        _ => false,
+    }
+}
+
 pub(super) fn call_hint(
     signature: &Signature,
     explicit: &[Type],
@@ -449,6 +605,10 @@ pub(super) fn call_hint(
             .map(|ty| scope.resolve_type_at(*ty, location).ok())
             .collect::<Option<Vec<_>>>()?
     };
+    // まだ決まっていない戻り値型を型引数にする具体化は作らない（[type.typeof]。`call` と同じ）。
+    if undetermined_arguments(&types, scope) {
+        return None;
+    }
     scope.substitute(signature.result, &types, location).ok()
 }
 
