@@ -656,6 +656,7 @@ fn zero_bits(value: &CheckedExpression) -> bool {
 pub(super) fn emit_loop(
     c: &mut String,
     index: Option<(usize, Type)>,
+    discard_value: bool,
     id: usize,
     item: Type,
     source: &CheckedExpression,
@@ -719,6 +720,24 @@ pub(super) fn emit_loop(
         )
         .unwrap();
         context.immutable_locals.insert(index_id);
+    }
+    if discard_value {
+        // 要素を読まないので、入口で取り出したデータ・寸法・位置を使わない場合がある。
+        let mut unused = vec![format!("suz_pos_{id}")];
+        if !array.soa {
+            unused.push(format!("suz_iter_data_{id}"));
+        }
+        unused.extend(
+            (0..array.rank())
+                .filter(|&dimension| array.runtime_dim_index(dimension).is_some())
+                .map(|dimension| format!("suz_iter_length_{id}_{dimension}")),
+        );
+        for name in unused {
+            writeln!(c, "{indent}        (void){name};").unwrap();
+        }
+        super::statements::emit_block(c, body, depth + 2, next_assignment, context);
+        writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
+        return;
     }
     let value = if array.soa {
         let Type::Struct(struct_id) = array.element else {
