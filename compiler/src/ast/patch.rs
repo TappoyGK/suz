@@ -75,6 +75,21 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
                 patch_statements(body, ranges);
                 patch_statements(otherwise, ranges);
             }
+            Statement::BinaryLet(binary) => {
+                patch_expr(&mut binary.value, ranges);
+                for element in &mut binary.elements {
+                    if let crate::ast::BinaryElement::Field { target, format, .. } = element {
+                        if let crate::ast::BinaryTarget::Value(value) = target {
+                            patch_expr(value, ranges);
+                        }
+                        if let Some(length) = format.as_mut().and_then(|f| f.length.as_mut()) {
+                            patch_expr(length, ranges);
+                        }
+                    }
+                }
+                patch_statements(&mut binary.body, ranges);
+                patch_statements(&mut binary.otherwise, ranges);
+            }
             Statement::Store { target, value, .. } => {
                 patch_expr(target, ranges);
                 patch_expr(value, ranges);

@@ -106,6 +106,8 @@ impl Analysis {
             Value::Cast(inner) if super::reference_target(value.ty).is_some() => {
                 self.expr(inner, region, arena)
             }
+            // 照合で束縛する切り出しは、対象と同じ配列を指す。
+            Value::BinaryView(inner) => self.expr(inner, region, arena),
             Value::TextAppend {
                 left,
                 right,
@@ -340,6 +342,14 @@ impl Analysis {
                 } else {
                     self.alternatives(value.ty, vec![source])
                 }
+            }
+            Value::BinaryMatch(binary) => {
+                for element in &binary.elements {
+                    if let crate::check::ir::BinaryRead::Slice(length) = &element.read {
+                        self.expr(length, region, arena);
+                    }
+                }
+                Shape::new()
             }
             Value::Cast(v)
             | Value::NonNil(v)

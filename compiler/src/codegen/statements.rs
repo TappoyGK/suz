@@ -458,6 +458,27 @@ fn emit_statement(
         CheckedStatement::If {
             branches,
             otherwise,
+        } if matches!(branches.as_slice(), [(condition, _)] if matches!(condition.value, crate::check::ir::Value::BinaryMatch(_))) =>
+        {
+            let [(condition, body)] = branches.as_slice() else {
+                unreachable!()
+            };
+            let crate::check::ir::Value::BinaryMatch(binary) = &condition.value else {
+                unreachable!()
+            };
+            let ok = super::binary::emit(c, binary, &indent, context);
+            writeln!(c, "{indent}if ({ok}) {{").unwrap();
+            emit_block(c, body, depth + 1, next_assignment, context);
+            writeln!(c, "{indent}}}").unwrap();
+            if let Some(body) = otherwise {
+                writeln!(c, "{indent}else {{").unwrap();
+                emit_block(c, body, depth + 1, next_assignment, context);
+                writeln!(c, "{indent}}}").unwrap();
+            }
+        }
+        CheckedStatement::If {
+            branches,
+            otherwise,
         } => {
             for (index, (condition, body)) in branches.iter().enumerate() {
                 writeln!(

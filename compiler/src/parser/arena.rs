@@ -9,6 +9,9 @@ use crate::{
 impl Parser<'_, '_> {
     pub(super) fn let_statement(&mut self) -> Result<Statement, Diagnostic> {
         self.cursor += 1;
+        if self.token().kind == Kind::Symbol("[") {
+            return self.binary_let();
+        }
         let location = self.location();
         let Kind::Ident(name) = self.token().kind else {
             return Err(self.error(
@@ -37,6 +40,118 @@ impl Parser<'_, '_> {
             value: Box::new(value),
             body,
             otherwise,
+        })
+    }
+
+    /// `let [要素, ...] = 式 { ... } else { ... }`。要素の並びだけを読み、書式は検査で解釈する。
+    fn binary_let(&mut self) -> Result<Statement, Diagnostic> {
+        let location = self.location();
+        let elements = self.delimited_list(
+            "[",
+            "]",
+            super::diagnostic_help::Start::Expression,
+            Self::binary_element,
+        )?;
+        self.expect(FixedToken::Symbol("="))?;
+        let value = self.condition()?;
+        let (body, _) = self.block()?;
+        let saved = self.cursor;
+        self.newlines();
+        let otherwise = if self.token().kind == Kind::Keyword("else") {
+            self.cursor += 1;
+            self.block()?.0
+        } else {
+            self.cursor = saved;
+            Vec::new()
+        };
+        Ok(Statement::BinaryLet(Box::new(crate::ast::BinaryLet {
+            location,
+            elements,
+            value,
+            body,
+            otherwise,
+        })))
+    }
+
+    fn binary_element(&mut self) -> Result<crate::ast::BinaryElement, Diagnostic> {
+        use crate::ast::{BinaryElement, BinaryTarget};
+        let location = self.location();
+        // `..` は隣接した2つの `.` である。
+        if self.token().kind == Kind::Symbol(".") && self.peek_kind(1) == Some(Kind::Symbol(".")) {
+            self.cursor += 2;
+            let name = if let Kind::Ident(name) = self.token().kind {
+                let name = name.to_owned();
+                self.check_name(super::names::Shape::Value, &name, self.location());
+                self.cursor += 1;
+                Some(name)
+            } else {
+                None
+            };
+            return Ok(BinaryElement::Rest { name, location });
+        }
+        let target = match self.token().kind {
+            Kind::Ident(name)
+                if self.peek_kind(1) == Some(Kind::Symbol(":"))
+                    && name.starts_with(|c: char| c.is_ascii_lowercase()) =>
+            {
+                let name = name.to_owned();
+                self.check_name(super::names::Shape::Value, &name, location);
+                self.cursor += 1;
+                BinaryTarget::Bind(name)
+            }
+            Kind::Wildcard if self.peek_kind(1) == Some(Kind::Symbol(":")) => {
+                self.cursor += 1;
+                BinaryTarget::Skip
+            }
+            _ => BinaryTarget::Value(Box::new(self.expression()?)),
+        };
+        let format = if self.token().kind == Kind::Symbol(":") {
+            self.cursor += 1;
+            Some(self.binary_format()?)
+        } else {
+            None
+        };
+        if format.is_none() && !matches!(target, BinaryTarget::Value(_)) {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "binary.decl",
+                    "a binding in a binary pattern requires a format"
+                ),
+            ));
+        }
+        Ok(BinaryElement::Field {
+            target,
+            format,
+            location,
+        })
+    }
+
+    fn binary_format(&mut self) -> Result<crate::ast::BinaryFormat, Diagnostic> {
+        let location = self.location();
+        let (Kind::Ident(name) | Kind::TypeName(name)) = self.token().kind else {
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "binary.decl",
+                    "expected a binary format such as u8, u16be or bytes(n)"
+                ),
+            ));
+        };
+        let name = name.to_owned();
+        self.cursor += 1;
+        let length = if name == "bytes" {
+            self.expect(FixedToken::Symbol("("))?;
+            let length = self.expression()?;
+            self.expect(FixedToken::Symbol(")"))?;
+            Some(Box::new(length))
+        } else {
+            None
+        };
+        Ok(crate::ast::BinaryFormat {
+            name,
+            location,
+            length,
         })
     }
 
