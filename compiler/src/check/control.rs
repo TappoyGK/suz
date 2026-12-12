@@ -377,7 +377,12 @@ fn call_statement(expr: &Expression) -> bool {
         expr
     }
     matches!(&ungroup(expr).kind, ExpressionKind::ArithmeticHandler { operand, .. }
-        if matches!(ungroup(operand).kind, ExpressionKind::Call { .. } | ExpressionKind::Invoke { .. }))
+    if matches!(
+        ungroup(operand).kind,
+        ExpressionKind::Call { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::MethodCall { .. }
+    ))
 }
 
 fn has_return_handler(expr: &CheckedExpression) -> bool {
