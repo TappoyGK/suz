@@ -267,7 +267,10 @@ fn declaration_scope(
     })
 }
 
-pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
+pub(super) fn check(
+    program: &Program,
+    embeds: &Rc<crate::embed::Embeds>,
+) -> Result<CheckedProgram, Diagnostic> {
     let binding_names: BTreeSet<&str> = program.bindings.iter().map(|b| b.name.as_str()).collect();
     let enum_names: Rc<BTreeMap<String, usize>> = Rc::new(
         program
@@ -285,7 +288,8 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
             .map(|(id, r)| (r.name.clone(), id))
             .collect(),
     );
-    let scope = declaration_scope(program, &enum_names, &range_names, &binding_names)?;
+    let mut scope = declaration_scope(program, &enum_names, &range_names, &binding_names)?;
+    scope.outputs.embeds = embeds.clone();
     let main_id = scope.functions["main"].id;
     let patched_program;
     let (program, scope) = if !program.ranges.is_empty() {
@@ -332,7 +336,8 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
         }
         // 定数評価が追加した配列・構造体・関数型の番号は、元の型表に属する。
         // 値域を確定した型表と同じスコープで定数を再評価し、古い番号を持ち越さない。
-        let scope = declaration_scope(&cloned, &enum_names, &range_names, &binding_names)?;
+        let mut scope = declaration_scope(&cloned, &enum_names, &range_names, &binding_names)?;
+        scope.outputs.embeds = embeds.clone();
         patched_program = cloned;
         (&patched_program, scope)
     } else {
@@ -530,6 +535,7 @@ pub(super) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
             .collect(),
         constant_texts: globals.outputs.constant_texts.borrow().clone(),
         c_integer_constants: globals.outputs.c_integer_constants.borrow().clone(),
+        embeds: globals.outputs.embeds.files.clone(),
         main_location: program.functions[main_id].keyword_location,
         structs: globals.structs.snapshot(),
         enums: program.enums.clone(),

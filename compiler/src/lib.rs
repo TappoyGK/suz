@@ -20,6 +20,7 @@ mod ast;
 mod check;
 mod codegen;
 pub mod diagnostics;
+mod embed;
 mod lexer;
 mod parser;
 mod warnings;
@@ -243,6 +244,23 @@ pub struct Warning {
 pub struct Compilation {
     pub c: String,
     pub warnings: Vec<Warning>,
+    /// 生成Cが `#embed` で読むファイル。出力ディレクトリからの相対パスと内容。
+    pub embedded_files: Vec<EmbeddedFile>,
+}
+
+/// 生成Cと一緒に出力ディレクトリへ置く、埋め込みのデータ。
+pub struct EmbeddedFile {
+    pub path: String,
+    /// 読み取った元のファイル。出力で上書きしないために使う。
+    pub source: std::path::PathBuf,
+    file: std::rc::Rc<embed::File>,
+}
+
+impl EmbeddedFile {
+    /// ファイルの内容。検査で読んだ内容を複製せずに返す。
+    pub fn bytes(&self) -> &[u8] {
+        self.file.bytes()
+    }
 }
 
 /// SuzのソースをC23へコンパイルする。
@@ -276,8 +294,30 @@ pub fn compile_with_options(
     source_name: &str,
     options: &CompilationOptions,
 ) -> Result<Compilation, Diagnostic> {
-    let (checked, warnings) = analyze(bytes, options)?;
+    compile_in(bytes, source_name, options, None)
+}
+
+/// 埋め込みのパスの基準になる、ソースファイルのディレクトリを指定してコンパイルする。
+/// `base` が `None` の場合、埋め込みはコンパイルエラーとなる。
+pub fn compile_in(
+    bytes: &[u8],
+    source_name: &str,
+    options: &CompilationOptions,
+    base: Option<&std::path::Path>,
+) -> Result<Compilation, Diagnostic> {
+    let (checked, warnings) = analyze_in(bytes, options, base)?;
+    embed::assign_names(&checked.embeds);
+    let embedded_files = checked
+        .embeds
+        .iter()
+        .map(|file| EmbeddedFile {
+            path: file.name().to_owned(),
+            source: file.source.clone(),
+            file: file.clone(),
+        })
+        .collect();
     Ok(Compilation {
+        embedded_files,
         c: codegen::generate(
             &checked,
             source_name,
@@ -306,12 +346,30 @@ pub fn check_source_with_options(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<Vec<Warning>, Diagnostic> {
-    analyze(bytes, options).map(|(_, warnings)| warnings)
+    check_source_in(bytes, options, None)
 }
 
+/// 埋め込みのパスの基準ディレクトリを指定して検査する。
+pub fn check_source_in(
+    bytes: &[u8],
+    options: &CompilationOptions,
+    base: Option<&std::path::Path>,
+) -> Result<Vec<Warning>, Diagnostic> {
+    analyze_in(bytes, options, base).map(|(_, warnings)| warnings)
+}
+
+#[cfg(test)]
 fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
+) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
+    analyze_in(bytes, options, None)
+}
+
+fn analyze_in(
+    bytes: &[u8],
+    options: &CompilationOptions,
+    base: Option<&std::path::Path>,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
     use diagnostics::TokenSource;
     let lexical_error = |mut error| {
@@ -334,7 +392,8 @@ fn analyze(
     drop(tokens);
     drop(source);
     let mut result = (|| {
-        let checked = check::check(&program)?;
+        let embeds = embed::resolve(&program.embeds, base, embed::LIMIT)?;
+        let checked = check::check_with_embeds(&program, embeds)?;
         let warnings = warnings::collect(&checked, &program.allows, options)?;
         Ok((checked, warnings))
     })();

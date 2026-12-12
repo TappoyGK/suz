@@ -301,6 +301,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
             bindings,
         ),
         ExpressionKind::Char(_) => Some(Type::Char),
+        ExpressionKind::Embed { text, .. } => Some(super::super::embed::ty(*text, bindings)),
         ExpressionKind::Integer { .. } | ExpressionKind::Float(_) => None,
         ExpressionKind::Name(name) => bindings.get_type(name),
         ExpressionKind::Negate(inner)

@@ -68,6 +68,8 @@ pub(crate) struct ApplicationTable {
     pub entries: Vec<Application>,
     /// `typeof(式)` の式。`Type::StaticOf` の番号で参照する。
     pub typeofs: Vec<super::Expression>,
+    /// 見つけた埋め込み。補助の構文解析で見つけたものも含め、検査の前にファイルを読む。
+    pub embeds: Vec<crate::embed::Use>,
     ids: std::collections::BTreeMap<Application, usize>,
 }
 impl ApplicationTable {

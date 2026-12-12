@@ -241,6 +241,10 @@ pub(super) fn constant_integer_raw(expr: &CheckedExpression) -> Option<i128> {
         }
         Value::Len(inner) => match evaluate_raw(inner)?.value {
             Value::Text { text } => Some(text.chars().count() as i128),
+            Value::Embed {
+                text: true, file, ..
+            } => file.chars().map(i128::from),
+            Value::Embed { start, end, .. } => Some(i128::from(end - start)),
             Value::Array { lengths, .. } => constant_integer_raw(&lengths[0]),
             _ => None,
         },
@@ -524,12 +528,9 @@ pub(super) fn constant_bool_raw(expr: &CheckedExpression) -> Option<bool> {
                         | Type::GenericFloat
                         | Type::Numeric(_) => return None,
                         Type::Symbol | Type::Text => {
-                            let (Value::Text { text: a, .. }, Value::Text { text: b, .. }) =
-                                (&left.value, &right.value)
-                            else {
-                                return None;
-                            };
-                            Some(a.cmp(b))
+                            let a = left.value.constant_text()?;
+                            let b = right.value.constant_text()?;
+                            Some(a.cmp(&b))
                         }
                         Type::Struct(_) => {
                             let equal = equal_structs(&left, &right)?;
@@ -668,6 +669,9 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
             };
             &owned
         };
+        if let Value::Embed { .. } = &array.value {
+            return embed_view(array, expr.ty, start, end, *index, *location, handler);
+        }
         let Value::Array {
             metadata,
             values,
@@ -770,6 +774,26 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
             };
             &owned
         };
+        if let Value::Embed {
+            file, start, end, ..
+        } = &array.value
+        {
+            let [(index, _, _)] = indices.as_slice() else {
+                return None;
+            };
+            let index = constant_integer_raw(index)?;
+            if !(0..i128::from(end - start)).contains(&index) {
+                return chain_fallback(handler);
+            }
+            return Some(ArrayStep::Value(CheckedExpression {
+                proof: 0,
+                ty: expr.ty,
+                value: Value::Integer {
+                    value: i128::from(file.bytes()[(*start + index as u64) as usize]),
+                    minus: None,
+                },
+            }));
+        }
         let Value::Array {
             metadata,
             values,
@@ -797,4 +821,60 @@ fn array_step(expr: &CheckedExpression) -> Option<ArrayStep> {
             .map(ArrayStep::Value);
     }
     None
+}
+
+/// 埋め込んだバイト列の切り出しは、内容を複製せず範囲だけを狭める。
+fn embed_view(
+    array: &CheckedExpression,
+    ty: Type,
+    start: &Option<Box<CheckedExpression>>,
+    end: &Option<Box<CheckedExpression>>,
+    index: bool,
+    location: crate::ast::Location,
+    handler: &Option<CheckedHandler>,
+) -> Option<ArrayStep> {
+    let Value::Embed {
+        file,
+        text,
+        start: from,
+        end: to,
+        ..
+    } = &array.value
+    else {
+        return None;
+    };
+    let length = i128::from(to - from);
+    let first = start
+        .as_ref()
+        .map_or(Some(0), |v| constant_integer_raw(v))?;
+    if index {
+        if !(0..length).contains(&first) {
+            return chain_fallback(handler);
+        }
+        return Some(ArrayStep::Value(CheckedExpression {
+            proof: 0,
+            ty,
+            value: Value::Integer {
+                value: i128::from(file.bytes()[(*from + first as u64) as usize]),
+                minus: None,
+            },
+        }));
+    }
+    let last = end
+        .as_ref()
+        .map_or(Some(length), |v| constant_integer_raw(v))?;
+    if first < 0 || last < first || last > length {
+        return chain_fallback(handler);
+    }
+    Some(ArrayStep::Value(CheckedExpression {
+        proof: 0,
+        ty,
+        value: Value::Embed {
+            file: file.clone(),
+            text: *text,
+            location,
+            start: from + first as u64,
+            end: from + last as u64,
+        },
+    }))
 }

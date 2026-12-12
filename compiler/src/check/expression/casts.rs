@@ -111,13 +111,7 @@ pub(in crate::check) fn check(
                 let constant = super::super::constants::evaluate(&operand)
                     .ok()
                     .flatten()
-                    .and_then(|value| {
-                        if let Value::Text { text } = value.value {
-                            Some(text)
-                        } else {
-                            None
-                        }
-                    });
+                    .and_then(|value| value.value.shared_text());
                 return Ok(CheckedExpression {
                     proof: 0,
                     ty: Type::Symbol,
@@ -365,9 +359,7 @@ pub(in crate::check) fn check(
                         .ok()
                         .flatten()
                         .and_then(|value| {
-                            let Value::Text { text, .. } = value.value else {
-                                return None;
-                            };
+                            let text = value.value.constant_text()?;
                             super::super::text_structure::parse(&text, id, bindings).map(Box::new)
                         })
                 } else {
