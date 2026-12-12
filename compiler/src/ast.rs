@@ -348,6 +348,11 @@ pub(crate) enum Statement {
         location: Location,
         spawns: Vec<Spawn>,
     },
+    /// `parallel for x in a { ... }`・`parallel for i, x in a { ... }`（[parallel.for]）。
+    ParallelFor {
+        location: Location,
+        body: Box<ForStatement>,
+    },
     Log {
         level: LogLevel,
         body: Expression,
@@ -894,6 +899,8 @@ pub(crate) enum ExpressionKind {
         path: String,
     },
     Len(Box<Expression>),
+    /// `disjoint(a, b)`。2つの配列のビューの格納範囲が重ならないか（[array.disjoint]）。
+    Disjoint(Box<Expression>, Box<Expression>),
     Negate(Box<Expression>),
     Float(String),
     If {

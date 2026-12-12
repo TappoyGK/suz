@@ -32,9 +32,18 @@ pub(in crate::check) enum PredExpr {
     And(Box<PredExpr>, Box<PredExpr>),
     Or(Box<PredExpr>, Box<PredExpr>),
     Cast(Box<PredExpr>, Type),
+    /// `disjoint(a, b)`。対称なので小さい方を左に置く（[array.disjoint-proof]）。
+    Disjoint(Box<PredExpr>, Box<PredExpr>),
 }
 
 impl PredExpr {
+    pub fn disjoint(left: PredExpr, right: PredExpr) -> Self {
+        if left <= right {
+            Self::Disjoint(Box::new(left), Box::new(right))
+        } else {
+            Self::Disjoint(Box::new(right), Box::new(left))
+        }
+    }
     pub fn compare(
         op: ComparisonOperator,
         left: PredExpr,
@@ -147,6 +156,21 @@ impl PredExpr {
                 left.collect_deps(locals, shared);
                 right.collect_deps(locals, shared);
             }
+            Self::Disjoint(left, right) => {
+                // 保存場所（フィールド）から読み直す配列は、その保存場所の更新や
+                // 更新しうる呼び出しで変わるため、共有の事実として扱う（[array.disjoint-proof]）。
+                *shared |= left.reads_storage() || right.reads_storage();
+                left.collect_deps(locals, shared);
+                right.collect_deps(locals, shared);
+            }
+        }
+    }
+
+    fn reads_storage(&self) -> bool {
+        match self {
+            Self::Field(..) | Self::Deref(_) | Self::Index(..) => true,
+            Self::Cast(target, _) => target.reads_storage(),
+            _ => false,
         }
     }
 
@@ -185,6 +209,7 @@ impl PredExpr {
             Self::And(l, r) => Self::And(Box::new(l.map_locals(f)?), Box::new(r.map_locals(f)?)),
             Self::Or(l, r) => Self::Or(Box::new(l.map_locals(f)?), Box::new(r.map_locals(f)?)),
             Self::Cast(t, ty) => Self::Cast(Box::new(t.map_locals(f)?), *ty),
+            Self::Disjoint(l, r) => Self::disjoint(l.map_locals(f)?, r.map_locals(f)?),
         })
     }
 }

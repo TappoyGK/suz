@@ -478,6 +478,10 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
                 format!("((int32_t)({value}).scalars)")
             }
         }
+        Value::Disjoint {
+            ref left,
+            ref right,
+        } => super::arrays::disjoint(left, right, context),
         Value::Negate(ref inner) => format!("(-({}))", expression(inner, context)),
         Value::Float(bits) => {
             let crate::ast::Type::Float(ty) = expr.ty else {

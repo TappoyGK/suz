@@ -265,7 +265,7 @@ fn validate_statements(statements: &[Statement], in_value: bool) -> Result<(), D
                     validate_statements(&arm.body, in_value)?;
                 }
             }
-            Statement::For(for_stmt) => {
+            Statement::For(for_stmt) | Statement::ParallelFor { body: for_stmt, .. } => {
                 match &for_stmt.target {
                     crate::ast::ForTarget::Range { start, end, .. } => {
                         visit(start, false, in_value)?;
@@ -620,7 +620,9 @@ fn contains_break(statements: &[Statement]) -> bool {
             match statement {
                 Statement::Break(_) => self.0 = true,
                 // 入れ子のループ内のbreakは、その内側のループに属する。
-                Statement::For(_) | Statement::Loop { .. } => return Ok(()),
+                Statement::For(_) | Statement::ParallelFor { .. } | Statement::Loop { .. } => {
+                    return Ok(());
+                }
                 _ => {}
             }
             visit::walk_statement(self, statement)

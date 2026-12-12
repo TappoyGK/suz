@@ -165,12 +165,14 @@ fn statement_height(statement: &Statement) -> usize {
             .as_ref()
             .map_or(0, |v| v.height)
             .max(block_height(body)),
-        Statement::For(for_stmt) => match &for_stmt.target {
-            crate::ast::ForTarget::Range { start, end, .. } => start.height.max(end.height),
-            crate::ast::ForTarget::Expression(expr) => expr.height,
-            crate::ast::ForTarget::Type { .. } => 0,
+        Statement::For(for_stmt) | Statement::ParallelFor { body: for_stmt, .. } => {
+            match &for_stmt.target {
+                crate::ast::ForTarget::Range { start, end, .. } => start.height.max(end.height),
+                crate::ast::ForTarget::Expression(expr) => expr.height,
+                crate::ast::ForTarget::Type { .. } => 0,
+            }
+            .max(block_height(&for_stmt.body))
         }
-        .max(block_height(&for_stmt.body)),
         Statement::If {
             branches,
             otherwise,
@@ -295,9 +297,10 @@ fn kind_height(kind: &ExpressionKind) -> usize {
                 .max()
                 .unwrap_or(0),
         ),
-        TextAppend { left, right } | Binary { left, right, .. } | Logical { left, right, .. } => {
-            left.height.max(right.height)
-        }
+        TextAppend { left, right }
+        | Disjoint(left, right)
+        | Binary { left, right, .. }
+        | Logical { left, right, .. } => left.height.max(right.height),
         Comparison { operands, .. } => operands.iter().map(|v| v.height).max().unwrap_or(0),
         Integer { negative: true, .. } => 1,
         Float(value) if value.starts_with('-') => 1,

@@ -185,9 +185,9 @@ SIZEは [tool.size] に従う。initialとgrowでは単独の `0` も許す。in
 
 設定は生成Cに埋め込み、入れ子を含む全作業領域で使用する。`emit-c`後も同じ設定を使う。作業領域未使用なら、この設定によるメモリ確保は行わない。`check`は3つのオプションを受け付けない。失敗時の診断は [rt.arena-storage]・[rt.arena-allocation] に従う。
 
-**[tool.parallel]** `--parallel COUNT` は、`parallel`（[parallel.decl](spec.md)）の子を同時に実行する上限を、呼び出し元のスレッドを含めて指定する。値はASCIIの10進整数の1〜1024か `auto` とし、既定は `auto` である。`auto` は実行時にOSが報告するオンラインのCPU数（取得できなければ1）を使う。`1` ではワーカースレッドを起動せず、各 `parallel` の子を呼び出し元のスレッドで記述順に実行する。並列度によらず、同じソースを受理・拒否し、子の確保先と追記の規則（[parallel.arena](spec.md)）も変えない。`--parallel-prestart` を指定し、並列度が2以上なら、すべてのワーカーを起動して仕事を受け付けられる状態にしてから `main` に入る。指定しなければ、最初に `parallel` を実行するときにワーカーを起動する。`parallel` を1度も実行しないプログラムでは、ワーカーを起動しない。`build`・`run`・`emit-c`で受け付け、設定は生成Cに埋め込む。値の欠落・不正な値・重複指定と、`check`での指定は終了コード2のツールエラーとする。
+**[tool.parallel]** `--parallel COUNT` は、`parallel`（[parallel.decl](spec.md)）の子を同時に実行する上限を、呼び出し元のスレッドを含めて指定する。値はASCIIの10進整数の1〜1024か `auto` とし、既定は `auto` である。`auto` は実行時にOSが報告するオンラインのCPU数（取得できなければ1）を使う。`1` ではワーカースレッドを起動せず、各 `parallel` の子を呼び出し元のスレッドで記述順に、`parallel for` の反復を反復の順に実行する。並列度によらず、同じソースを受理・拒否し、子の確保先と追記の規則（[parallel.arena](spec.md)）も変えない。`--parallel-prestart` を指定し、並列度が2以上なら、すべてのワーカーを起動して仕事を受け付けられる状態にしてから `main` に入る。指定しなければ、最初に `parallel` を実行するときにワーカーを起動する。`parallel` を1度も実行しないプログラムでは、ワーカーを起動しない。`build`・`run`・`emit-c`で受け付け、設定は生成Cに埋め込む。値の欠落・不正な値・重複指定と、`check`での指定は終了コード2のツールエラーとする。
 
-**[tool.parallel-arena]** 子の確保は、子ごとに別のブロックの列に置く（[runtime.parallel-arena]）。子の最初の確保で、回収済みのブロックのうち収まるものを使い、なければ [tool.arena-capacity] の追加確保の規則で新しいブロックを確保する。このため、`--arena-grow 0` では、回収済みのブロックがない限り子は確保できず、[rt.arena-allocation] でパニックする。`--arena-limit` は、親・実行中の子・完了後に引き継いだブロックを重複なく合計した容量に適用し、ブロックを確保するたびに排他して検査する。子はそれぞれ自分のブロックを持ちながら確保するため、上限に達するかどうかは、並列度と子の実行の重なり方によって変わりうる。
+**[tool.parallel-arena]** 子の確保は、子ごとに別のブロックの列に置く（[runtime.parallel-arena]）。`parallel for` では、反復ごとではなく、まとまりごとに1つのブロックの列に置く（[runtime.parallel-for]）。子の最初の確保で、回収済みのブロックのうち収まるものを使い、なければ [tool.arena-capacity] の追加確保の規則で新しいブロックを確保する。このため、`--arena-grow 0` では、回収済みのブロックがない限り子は確保できず、[rt.arena-allocation] でパニックする。`--arena-limit` は、親・実行中の子・完了後に引き継いだブロックを重複なく合計した容量に適用し、ブロックを確保するたびに排他して検査する。子（`parallel for` ではまとまり）はそれぞれ自分のブロックを持ちながら確保するため、上限に達するかどうかは、並列度と子の実行の重なり方によって変わりうる。
 
 ### 3.3 作業領域の使用量の計測
 
@@ -230,7 +230,7 @@ reserved=128 blocks=1 expansions=0
 
 `peak`は、同じ実行の経路で追加確保なしに実体を置くために必要な最小の初期容量を表す。実際のブロック境界で残る未使用部分とブロックの管理情報は含まない。`reserved`は確保したブロックのデータ容量の合計の最大値、`blocks`は確保したブロック数、`expansions`は起動時の初期確保の後に追加したブロック数とする。初期容量0の場合、最初の実体のためのブロック確保もexpansionsに含む。回収したブロックの再利用ではblocks・expansionsを増やさない。
 
-**[tool.arena-parallel]** `spawn`（[parallel.decl](spec.md)）の子の中の確保は、`peak` と各行の使用量に含めない。子の中で開いた作業領域は、`tree`・`tree-bytes`・`csv` の行にしない。`reserved`・`blocks`・`expansions` には、子が確保したブロックを含める。子の確保は子専用のブロックに置く（[tool.parallel-arena]）ため、`parallel` を含むプログラムでは、`peak` を初期容量に指定しても追加確保なしで実行できるとは限らない。
+**[tool.arena-parallel]** `spawn`（[parallel.decl](spec.md)）の子と `parallel for`（[parallel.for](spec.md)）の反復の中の確保は、`peak` と各行の使用量に含めない。子の中で開いた作業領域は、`tree`・`tree-bytes`・`csv` の行にしない。`reserved`・`blocks`・`expansions` には、子と反復が確保したブロックを含める。`parallel for` では反復を分けたまとまりごとにブロックを使うので、これらの値は並列度で変わる。子の確保は子専用のブロックに置く（[tool.parallel-arena]）ため、`parallel` を含むプログラムでは、`peak` を初期容量に指定しても追加確保なしで実行できるとは限らない。
 
 **[tool.arena-report-output]** 計測結果は標準エラーへ出力し、各行の末尾にLFを付ける。ソース位置や通常ログの接頭辞は付けない。1回の計測結果の途中に別のログ出力を挟まない。
 

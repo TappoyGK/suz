@@ -192,6 +192,7 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
         ExpressionKind::Deref(value) => operand_type(value, bindings).and_then(Type::pointee),
         ExpressionKind::Nil => None,
         ExpressionKind::CBytes(_) => Some(Type::CPointer),
+        ExpressionKind::Disjoint(..) => Some(Type::Bool),
         ExpressionKind::CByteLen(_) => Some(Type::CInteger(crate::ast::CIntegerType::Size)),
         ExpressionKind::Len(inner) => {
             if bindings.has_operator_methods

@@ -668,35 +668,16 @@ pub(super) fn emit_loop(
 ) {
     let indent = "    ".repeat(depth);
     let array = context.arrays.get(source.ty.array_id().unwrap()).clone();
-    let element = element_type(array.element, source.ty);
     let ty = source.ty.c_name();
+    let source_ty = source.ty;
     let source = expression(source, context);
     writeln!(
         c,
         "{indent}{{\n{indent}    const {ty} suz_iter_{id} = {source};"
     )
     .unwrap();
-    // データと各寸法は反復中に変わらない。構造体からの読み取りを入口で済ませる。
-    if !array.soa {
-        writeln!(
-            c,
-            "{indent}    {} *const suz_iter_data_{id} = suz_iter_{id}.data;",
-            element
-        )
-        .unwrap();
-    }
-    for dimension in 0..array.rank() {
-        if let Some(ridx) = array.runtime_dim_index(dimension) {
-            writeln!(c, "{indent}    const int32_t suz_iter_length_{id}_{dimension} = suz_iter_{id}.lengths[{ridx}];").unwrap();
-        }
-    }
-    let iter_len = |dimension: usize| -> String {
-        if let Some(dim_ty) = array.dims[dimension] {
-            dim_ty.count_i128().to_string()
-        } else {
-            format!("suz_iter_length_{id}_{dimension}")
-        }
-    };
+    iteration_prologue(c, &format!("{indent}    "), id, &array, source_ty);
+    let iter_len = |dimension: usize| iteration_length(&array, id, dimension);
     let (initial, condition, position) = if reverse {
         (
             iter_len(0),
@@ -711,12 +692,80 @@ pub(super) fn emit_loop(
         )
     };
     writeln!(c, "{indent}    int32_t suz_cursor_{id} = {initial};\n{indent}    while ({condition}) {{\n{indent}        const size_t suz_pos_{id} = {position};").unwrap();
+    iteration_locals(
+        c,
+        &format!("{indent}        "),
+        index,
+        discard_value,
+        id,
+        item,
+        &array,
+        context,
+    );
+    super::statements::emit_block(c, body, depth + 2, next_assignment, context);
+    writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
+}
+
+/// 反復の入口で、データの先頭と各寸法を `suz_iter_{id}` から読み出す。
+pub(super) fn iteration_prologue(
+    c: &mut String,
+    indent: &str,
+    id: usize,
+    array: &crate::ast::arrays::ArrayType,
+    source: Type,
+) {
+    // データと各寸法は反復中に変わらない。構造体からの読み取りを入口で済ませる。
+    if !array.soa {
+        writeln!(
+            c,
+            "{indent}{} *const suz_iter_data_{id} = suz_iter_{id}.data;",
+            element_type(array.element, source)
+        )
+        .unwrap();
+    }
+    for dimension in 0..array.rank() {
+        if let Some(ridx) = array.runtime_dim_index(dimension) {
+            writeln!(
+                c,
+                "{indent}const int32_t suz_iter_length_{id}_{dimension} = suz_iter_{id}.lengths[{ridx}];"
+            )
+            .unwrap();
+        }
+    }
+}
+
+/// 反復する次元の長さ（C の式）。
+pub(super) fn iteration_length(
+    array: &crate::ast::arrays::ArrayType,
+    id: usize,
+    dimension: usize,
+) -> String {
+    if let Some(dim_ty) = array.dims[dimension] {
+        dim_ty.count_i128().to_string()
+    } else {
+        format!("suz_iter_length_{id}_{dimension}")
+    }
+}
+
+/// 位置 `suz_pos_{id}` の反復の添字と要素の局所変数を宣言する。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn iteration_locals(
+    c: &mut String,
+    indent: &str,
+    index: Option<(usize, Type)>,
+    discard_value: bool,
+    id: usize,
+    item: Type,
+    array: &crate::ast::arrays::ArrayType,
+    context: &mut ExpressionContext,
+) {
+    let iter_len = |dimension: usize| iteration_length(array, id, dimension);
     if let Some((index_id, index_ty)) = index {
         let index_c_ty = index_ty.c_name();
         let index_val = dim_value_from_pos_expr(index_ty, &format!("suz_pos_{id}"));
         writeln!(
             c,
-            "{indent}        const {index_c_ty} suz_local_{index_id} = {index_val};\n{indent}        (void)suz_local_{index_id};"
+            "{indent}const {index_c_ty} suz_local_{index_id} = {index_val};\n{indent}(void)suz_local_{index_id};"
         )
         .unwrap();
         context.immutable_locals.insert(index_id);
@@ -733,10 +782,8 @@ pub(super) fn emit_loop(
                 .map(|dimension| format!("suz_iter_length_{id}_{dimension}")),
         );
         for name in unused {
-            writeln!(c, "{indent}        (void){name};").unwrap();
+            writeln!(c, "{indent}(void){name};").unwrap();
         }
-        super::statements::emit_block(c, body, depth + 2, next_assignment, context);
-        writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
         return;
     }
     let value = if array.soa {
@@ -798,16 +845,14 @@ pub(super) fn emit_loop(
     };
     writeln!(
         c,
-        "{indent}        typeof({}) const suz_local_{id} = {value};\n{indent}        (void)suz_local_{id};",
+        "{indent}typeof({}) const suz_local_{id} = {value};\n{indent}(void)suz_local_{id};",
         item.c_name()
     )
     .unwrap();
     context.immutable_locals.insert(id);
     if item.array_id().is_some() {
-        cache(c, id, item, &format!("{indent}        "), context);
+        cache(c, id, item, indent, context);
     }
-    super::statements::emit_block(c, body, depth + 2, next_assignment, context);
-    writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
 }
 
 fn element_type(element: Type, reference: Type) -> String {
@@ -815,5 +860,68 @@ fn element_type(element: Type, reference: Type) -> String {
         format!("{} const", element.c_name())
     } else {
         element.c_name()
+    }
+}
+
+/// `disjoint(a, b)`（[array.disjoint]）。オペランドを左から右へ1回ずつ評価し、
+/// 通常配列は全次元の連続した格納範囲、SoA は葉列ごとの格納範囲を比べる。
+pub(super) fn disjoint(
+    left: &CheckedExpression,
+    right: &CheckedExpression,
+    context: &mut ExpressionContext,
+) -> String {
+    let left_value = expression(left, context);
+    let left_temp = temporary(left.ty, context);
+    let right_value = expression(right, context);
+    let right_temp = temporary(right.ty, context);
+    let left_ranges = storage_ranges(&left_temp, left.ty, context);
+    let right_ranges = storage_ranges(&right_temp, right.ty, context);
+    let mut pairs = Vec::new();
+    for (lb, ln) in &left_ranges {
+        for (rb, rn) in &right_ranges {
+            pairs.push(format!("suz_disjoint_range({lb}, {ln}, {rb}, {rn})"));
+        }
+    }
+    let test = if pairs.is_empty() {
+        "true".to_string()
+    } else {
+        pairs.join(" && ")
+    };
+    format!("({left_temp} = {left_value}, {right_temp} = {right_value}, ({test}))")
+}
+
+/// 配列のビューが表す格納範囲（先頭とバイト数）の一覧。
+fn storage_ranges(value: &str, ty: Type, context: &ExpressionContext) -> Vec<(String, String)> {
+    let id = ty.array_id().expect("disjoint のオペランドは配列");
+    let array = context.arrays.get(id);
+    let count = (0..array.dims.len())
+        .map(|axis| match array.dims[axis] {
+            Some(dim) => format!("(size_t){}", dim.count_i128()),
+            None => format!(
+                "(size_t)({value}).lengths[{}]",
+                array.runtime_dim_index(axis).expect("実行時の寸法")
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join(" * ");
+    if array.soa {
+        let Type::Struct(struct_id) = array.element else {
+            unreachable!("SoA の要素は構造体")
+        };
+        super::soa::leaves(struct_id, context)
+            .iter()
+            .enumerate()
+            .map(|(column, leaf)| {
+                (
+                    format!("(const void *)({value}).cols[{column}]"),
+                    format!("({count}) * sizeof({})", leaf.ty.c_name()),
+                )
+            })
+            .collect()
+    } else {
+        vec![(
+            format!("(const void *)({value}).data"),
+            format!("({count}) * sizeof({})", array.element.c_name()),
+        )]
     }
 }

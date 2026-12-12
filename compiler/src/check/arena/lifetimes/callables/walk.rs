@@ -724,7 +724,8 @@ impl Walk<'_> {
                     }
                     self.statements(body);
                 }
-                CheckedStatement::For(for_stmt) => {
+                CheckedStatement::For(for_stmt)
+                | CheckedStatement::ParallelFor { body: for_stmt, .. } => {
                     let crate::check::ir::CheckedFor {
                         id, target, body, ..
                     } = for_stmt.as_mut();

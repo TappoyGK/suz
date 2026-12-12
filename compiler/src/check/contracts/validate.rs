@@ -96,7 +96,7 @@ fn validate_ast(expr: &Expression, allow_return: bool, scope: &Scope) -> Result<
             validate_ast(left, allow_return, scope)?;
             validate_ast(right, allow_return, scope)
         }
-        ExpressionKind::Logical { left, right, .. } => {
+        ExpressionKind::Disjoint(left, right) | ExpressionKind::Logical { left, right, .. } => {
             validate_ast(left, allow_return, scope)?;
             validate_ast(right, allow_return, scope)
         }
@@ -228,6 +228,10 @@ fn validate_checked(
                 ));
             }
             validate_checked(target, location, scope)
+        }
+        Value::Disjoint { left, right } => {
+            validate_checked(left, location, scope)?;
+            validate_checked(right, location, scope)
         }
         Value::Exact(e) => validate_exact(e, location, scope),
         Value::IntegerArithmetic {
