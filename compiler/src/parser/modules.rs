@@ -436,6 +436,8 @@ pub(crate) fn leading_uses(
         c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
+        index_parameters: Vec::new(),
+        index_bindings: Vec::new(),
         tokens,
         fragments: &tokens.fragments,
         templates: &tokens.templates,
