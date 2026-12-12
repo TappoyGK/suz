@@ -1,7 +1,8 @@
 //! 構造化並行の実行時の動作と設定。子の確保先の引き継ぎ、事前起動、並行の `log` と `symbol`、作業領域の上限と計測、
-//! 並列度の設定と生成Cへの埋め込み。
+//! 並列度の設定と生成Cへの埋め込み、入れ子・同時の集まりの進行。
 //! 主な対象規則: `[runtime.parallel]`、`[runtime.parallel-arena]`、`[runtime.parallel-shared]`、
-//! `[tool.parallel]`、`[tool.parallel-arena]`、`[tool.arena-parallel]`、`[parallel.order]`、`[runtime.parallel-for]`。
+//! `[tool.parallel]`、`[tool.parallel-arena]`、`[tool.arena-parallel]`、`[parallel.order]`、`[runtime.parallel-for]`、
+//! `[runtime.parallel-schedule]`。
 
 use crate::test_util::TemporaryDirectory;
 use std::{
@@ -494,4 +495,132 @@ fn main() -> u8 {
         "{}",
         outputs[0]
     );
+}
+
+/// すべてのワーカーが入れ子の `parallel` に入る形、同時に動く複数の集まり、スタックを使い回す短い集まりの列、
+/// 早い失敗と遅い成功を混ぜる（[runtime.parallel-schedule]）。
+const NESTED_GROUPS: &str = r#"error Job { Early, Late }
+fn leaf(n: i64) -> i64 {
+    var x: i64 = n % 1000003 + 1
+    for j in 0..<(n % 40) { x = (x * 31 + 7) % 1000003 }
+    return x
+}
+fn check(seed: i64, at: i64) -> void or Job {
+    if seed == at { fail Job.Late }
+}
+fn inner(seed: i64, early: i64, late: i64) -> i64 or Job {
+    var a: i64 = 0
+    var b: i64 = 0
+    var c: i64 = 0
+    parallel {
+        spawn { a = leaf(seed) }
+        spawn {
+            if seed == early { fail Job.Early }
+            b = leaf(seed + 1)
+        }
+        spawn {
+            parallel {
+                spawn { c = leaf(seed + 2) }
+                spawn { check(seed, late) or fail }
+            }
+        }
+    }
+    return a + b + c
+}
+fn round(out: #[i64], early: i64, late: i64) -> void or Job {
+    parallel for i, x in out {
+        fix v = inner(i as i64 * 7 + x % 5, early, late) or fail
+        out#[i] = v % 1000
+    }
+}
+fn run(n: i32, early: i64, late: i64) -> i64 {
+    fix out = new #[0 as i64; n]
+    var code: i64 = 0
+    for k in 0..<20 {
+        round(out, early, late) or error {
+            Job.Early => { code = code + 1 }
+            Job.Late => { code = code + 100 }
+        }
+    }
+    var total: i64 = 0
+    for x in out { total = total + x }
+    return total * 100000 + code
+}
+fn main() -> u8 {
+    log info "${run(0, -1, -1)} ${run(1, -1, -1)} ${run(64, -1, -1)} ${run(64, 21, 14)} ${run(64, 14, 21)} ${run(300, 2000, 70)}"
+    return 0
+}
+"#;
+
+/// 入れ子・同時の集まりの結果とエラーの選び方が、並列度によらない（[runtime.parallel-schedule]・[parallel.for-fail]）。
+#[test]
+fn nested_and_concurrent_groups_give_the_same_result_at_every_degree() {
+    let directory = TemporaryDirectory::new();
+    fs::write(directory.0.join("main.suz"), NESTED_GROUPS).unwrap();
+    for degree in ["1", "2", "3", "8", "auto"] {
+        let run = suz(
+            &directory.0,
+            &["run", "-O2", "--parallel", degree, "main.suz"],
+        );
+        assert!(run.status.success(), "{degree}: {run:?}");
+        assert_eq!(
+            String::from_utf8(run.stderr).unwrap(),
+            "info main.suz:49: 0 70300000 3058600000 2927702000 2927700020 15314402000\n",
+            "{degree}"
+        );
+    }
+}
+
+/// 同じ実行を、同期の境界でほかのスレッドへ譲る試験用のランタイム（`SUZ_PARALLEL_STRESS`）と
+/// ThreadSanitizer で検査する。取得・完了・離脱・睡眠の競合でも、止まらず、データ競合がなく、結果が同じになる。
+#[test]
+fn group_scheduling_has_no_data_race_or_deadlock_under_stress() {
+    let directory = TemporaryDirectory::new();
+    fs::write(directory.0.join("main.suz"), NESTED_GROUPS).unwrap();
+    let compiler = directory.0.join("cc-tsan");
+    fs::write(
+        &compiler,
+        "#!/bin/sh\nexec clang -fsanitize=thread -DSUZ_PARALLEL_STRESS \"$@\"\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&compiler).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    fs::set_permissions(&compiler, permissions).unwrap();
+    for degree in ["2", "5"] {
+        let emitted = directory.0.join(format!("out-{degree}"));
+        let output = suz(
+            &directory.0,
+            &[
+                "emit-c",
+                "--parallel",
+                degree,
+                "main.suz",
+                "-o",
+                emitted.to_str().unwrap(),
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let binary = directory.0.join(format!("tsan-{degree}"));
+        let output = Command::new("bash")
+            .arg(emitted.join("scripts/build-c.sh"))
+            .arg(emitted.join("program.c"))
+            .arg("-o")
+            .arg(&binary)
+            .arg("-O2")
+            .env("CC", &compiler)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let output = Command::new(&binary)
+            .env("TSAN_OPTIONS", "halt_on_error=1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{degree}: {stderr}");
+        assert!(!stderr.contains("ThreadSanitizer"), "{degree}: {stderr}");
+        assert_eq!(
+            stderr, "info main.suz:49: 0 70300000 3058600000 2927702000 2927700020 15314402000\n",
+            "{degree}"
+        );
+    }
 }

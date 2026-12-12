@@ -1,56 +1,147 @@
 #include "suz_parallel.h"
 #include "suz_runtime.h"
 #include <pthread.h>
+#include <sched.h>
+#include <time.h>
 #include <unistd.h>
 
-/* 待ち行列・完了の通知・ワーカーの起動は、すべてこのミューテックスで保護する
-   （[runtime.parallel-schedule]）。 */
+/* 試験用：同期の境界でほかのスレッドへ譲り、取得・完了・睡眠の競合を起こしやすくする。
+   通常のビルドでは何もしない。 */
+#ifdef SUZ_PARALLEL_STRESS
+#define STRESS_POINT() sched_yield()
+#else
+#define STRESS_POINT() ((void)0)
+#endif
+
+/* 1回の `parallel`・`parallel for` の子の集まり（[runtime.parallel-schedule]）。呼び出し元のスタックに置く。 */
+typedef struct group group;
+struct group {
+    suz_parallel_task *tasks;
+    size_t count;
+    /* 次に取る子の位置。原子的な加算で取り、1つの子を1回だけ割り当てる。
+       count 以上なら、取れる子はもう残っていない（実行中の子は残りうる）。 */
+    atomic_size_t next;
+    /* 以下は mutex で保護する。 */
+    group *previous;
+    group *following;
+    /* 公開中の一覧にあるか。外した後は、ワーカーが新しく参加しない。 */
+    bool listed;
+    /* 参加中のワーカーの数。参加したワーカーは、取った子をすべて終えてから抜ける。 */
+    size_t participants;
+    /* 呼び出し元が、参加中のワーカーが抜けるのを待って眠っているか。 */
+    bool waiting;
+    pthread_cond_t finished;
+};
+
+/* 公開中の一覧・参加と離脱・睡眠と起床・ワーカーの起動は、このミューテックスで保護する。
+   子の取得と実行では取らない（[runtime.parallel-schedule]）。 */
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t finished = PTHREAD_COND_INITIALIZER;
-static suz_parallel_task *head;
-static suz_parallel_task *tail;
+static group *head;
+static group *tail;
 static size_t degree = 1;
 static bool started;
-/* 完了を待って眠っているスレッドの数。0なら完了の通知を省く。 */
-static size_t waiting;
-/* 仕事を待って眠っているワーカーの数。 */
-static size_t idle;
+/* 仕事を待って眠っているワーカーの数と、そのうち起こしたがまだ起きていないものの数。
+   起こしたワーカーを数えておき、同じワーカーを別の集まりのために重ねて起こさない。 */
+static size_t sleeping;
+static size_t wakeups;
+/* 公開中の集まりの数。眠る前に待つワーカーが、mutexを取らずに読む。 */
+static atomic_size_t listed;
+/* 眠る前に短く待っているワーカーがいるか。待つワーカーは多くても1つに限る。mutexを保持して読み書きする。 */
+static bool spinning;
+/* 眠る前に新しい公開を待つ時間の上限（ナノ秒）。 */
+#define SPIN_NANOSECONDS 50000
+
+static inline void relax(void) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+    __asm__ __volatile__("pause");
+#endif
+}
+
+static uint64_t now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
 
 /* 子の本体は通常のC関数として再帰や外部関数を呼ぶため、主スレッドに近い大きさのスタックを使う。 */
 #define STACK_SIZE ((size_t)8 * 1024 * 1024)
 
-static void unlink_task(suz_parallel_task *task) {
-    if (task->previous) task->previous->next = task->next;
-    else head = task->next;
-    if (task->next) task->next->previous = task->previous;
-    else tail = task->previous;
-    task->previous = task->next = NULL;
-    task->queued = false;
+static inline size_t claim(group *g) {
+    /* 子の記録と環境は、公開（mutex）の前に書いてあり、参加（mutex）で見える。
+       番号の取得そのものには順序の制約が要らない。 */
+    return atomic_fetch_add_explicit(&g->next, 1, memory_order_relaxed);
 }
 
-/* 呼び出し時にmutexを保持し、戻るときも保持している。取得できなければ何もしない。 */
-static void execute(suz_parallel_task *task) {
-    if (task->queued) unlink_task(task);
-    bool expected = false;
-    if (!atomic_compare_exchange_strong(&task->claimed, &expected, true)) return;
-    pthread_mutex_unlock(&mutex);
-    task->invoke(task);
-    pthread_mutex_lock(&mutex);
-    task->done = true;
-    if (waiting > 0) pthread_cond_broadcast(&finished);
+/* mutexを保持して呼ぶ。眠っていて、まだ起こしていないワーカーがいれば1つだけ起こす。 */
+static void wake_one(void) {
+    /* 短く待っているワーカーがいれば、そのワーカーが公開を見つけるので起こさない。 */
+    if (spinning || sleeping <= wakeups) return;
+    ++wakeups;
+    pthread_cond_signal(&work);
+}
+
+/* mutexを保持して呼ぶ。 */
+static void unlist(group *g) {
+    if (!g->listed) return;
+    if (g->previous) g->previous->following = g->following;
+    else head = g->following;
+    if (g->following) g->following->previous = g->previous;
+    else tail = g->previous;
+    g->previous = g->following = NULL;
+    g->listed = false;
+    atomic_fetch_sub_explicit(&listed, 1, memory_order_relaxed);
 }
 
 static void *worker(void *unused) {
     (void)unused;
     pthread_mutex_lock(&mutex);
     for (;;) {
-        while (head == NULL) {
-            ++idle;
-            pthread_cond_wait(&work, &mutex);
-            --idle;
+        group *g = head;
+        if (g == NULL && !spinning) {
+            /* 眠る前に、上限の時間まで、mutexを取らずに新しい公開を待つ。待つのは1つのワーカーだけで、
+               上限を過ぎたら眠る。待ち終えたら、mutexの下で一覧を確かめ直す。 */
+            spinning = true;
+            pthread_mutex_unlock(&mutex);
+            uint64_t deadline = now() + SPIN_NANOSECONDS;
+            for (unsigned n = 1; atomic_load_explicit(&listed, memory_order_relaxed) == 0; ++n) {
+                relax();
+                if (n % 64 == 0 && now() >= deadline) break;
+            }
+            pthread_mutex_lock(&mutex);
+            spinning = false;
+            continue;
         }
-        execute(head);
+        if (g == NULL) {
+            ++sleeping;
+            pthread_cond_wait(&work, &mutex);
+            --sleeping;
+            /* 擬似的な起床でも、起こした数の見込みを減らす。多めに起こすことはあっても、取りこぼしはない
+               （子は呼び出し元が自分で進めるので、起床は進行に要らない）。 */
+            if (wakeups > 0) --wakeups;
+            continue;
+        }
+        size_t i = claim(g);
+        if (i >= g->count) {
+            /* 取れる子が残っていない。一覧から外し、次の集まりを探す。 */
+            unlist(g);
+            continue;
+        }
+        ++g->participants;
+        /* 取れる子がまだ残っていれば、本体を実行する前に、次のワーカーを1つ起こす（連鎖の起床）。 */
+        if (i + 1 < g->count) wake_one();
+        pthread_mutex_unlock(&mutex);
+        STRESS_POINT();
+        do {
+            g->tasks[i].invoke(&g->tasks[i]);
+            STRESS_POINT();
+        } while ((i = claim(g)) < g->count);
+        pthread_mutex_lock(&mutex);
+        unlist(g);
+        /* 子の結果・エラー・確保先は、このmutexの解放で呼び出し元へ見える。 */
+        if (--g->participants == 0 && g->waiting) pthread_cond_signal(&g->finished);
     }
     return NULL;
 }
@@ -97,34 +188,45 @@ size_t suz_parallel_chunks(size_t count) {
 
 void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *source, uint32_t line,
                           uint32_t column) {
-    pthread_mutex_lock(&mutex);
-    if (degree > 1 && count > 1) {
+    /* 子が1つか並列度が1なら、公開も起床も待機もせず、呼び出し元だけで実行する。 */
+    bool published = degree > 1 && count > 1;
+    group g = {.tasks = tasks, .count = count};
+    /* 公開する前に、呼び出し元が最初の子を自分の分として取っておく。 */
+    atomic_init(&g.next, published ? 1 : 0);
+    if (published) {
+        pthread_mutex_lock(&mutex);
         start(source, line, column);
-        for (size_t i = 1; i < count; ++i) {
-            tasks[i].previous = tail;
-            tasks[i].next = NULL;
-            if (tail) tail->next = &tasks[i];
-            else head = &tasks[i];
-            tail = &tasks[i];
-            tasks[i].queued = true;
-        }
-        /* 積んだ子の数と眠っているワーカーの数の小さい方だけ起こす。全員を起こすなら1回で済ませる。 */
-        size_t wake = count - 1 < degree - 1 ? count - 1 : degree - 1;
-        if (wake >= idle) {
-            if (idle > 0) pthread_cond_broadcast(&work);
-        } else {
-            for (size_t i = 0; i < wake; ++i) pthread_cond_signal(&work);
-        }
+        g.previous = tail;
+        if (tail) tail->following = &g;
+        else head = &g;
+        tail = &g;
+        g.listed = true;
+        atomic_fetch_add_explicit(&listed, 1, memory_order_relaxed);
+        /* 起こすのは1つだけにする。起きたワーカーは、子が残っていれば次の1つを起こす。
+           小さい仕事は、起きたワーカーが参加する前に呼び出し元が終えることが多い。 */
+        wake_one();
+        pthread_mutex_unlock(&mutex);
     }
-    /* 自分の子のうち、まだ誰も取っていないものを記述順に実行する。 */
-    for (size_t i = 0; i < count; ++i) execute(&tasks[i]);
-    /* ほかのスレッドが実行中の子だけを待つ。 */
-    for (size_t i = 0; i < count; ++i) {
-        while (!tasks[i].done) {
-            ++waiting;
-            pthread_cond_wait(&finished, &mutex);
-            --waiting;
-        }
+    /* ワーカーを待たずに、最初の子と、まだ取られていない子を取って実行する。入れ子の `parallel` で待つ
+       スレッドも、自分が待つ集まりの子をここで進めるので、ワーカーが足りなくても止まらない。 */
+    if (published) {
+        tasks[0].invoke(&tasks[0]);
+        STRESS_POINT();
+    }
+    for (size_t i; (i = claim(&g)) < count;) {
+        tasks[i].invoke(&tasks[i]);
+        STRESS_POINT();
+    }
+    if (!published) return;
+    pthread_mutex_lock(&mutex);
+    /* 新しい参加を止めてから、参加中のワーカーが取った子を終えて抜けるのを待つ。
+       抜けた後は、どのワーカーもこの集まりを指さないので、スタックから外してよい。 */
+    unlist(&g);
+    if (g.participants > 0) {
+        pthread_cond_init(&g.finished, NULL);
+        g.waiting = true;
+        while (g.participants > 0) pthread_cond_wait(&g.finished, &mutex);
+        pthread_cond_destroy(&g.finished);
     }
     pthread_mutex_unlock(&mutex);
 }
