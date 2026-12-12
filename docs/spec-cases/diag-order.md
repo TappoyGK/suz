@@ -706,3 +706,540 @@ fn main() -> u8 {
 struct Item { value: u8, value: void }
 fn main() -> u8 { return 0 }
 ```
+
+### diag-093 nil許容でないポインタとnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+`r` の比較禁止の主位置（比較演算子）が、`nil` の [arena.nil] より前にある。
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if r == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-094 先にあるnilの違反をポインタの比較禁止より先に報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:8
+
+`nil` の位置が、右の `r` の比較禁止の主位置（比較演算子）より前にある。
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if nil == r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-095 refポインタとnilの不等比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+```suz
+fn f(r: ref i32) -> i32 {
+    if r != nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-096 ポインタとnilの順序比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if r < nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-097 左のnilとポインタの順序比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:8
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if nil < r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-098 nil許容のポインタとnilの比較ではnilを正しく型付けする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:12
+
+`nil` は `ref? i32` を要求されるので違反ではない。比較の禁止だけが残る。
+
+```suz
+fn f(r: ref? i32) -> i32 {
+    if nil != r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-099 nil許容のmutポインタとnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+```suz
+fn f(r: mut? i32) -> i32 {
+    if r == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-100 丸括弧で囲んだ左のnilの違反を報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:9
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if (nil) == r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-101 丸括弧で囲んだ右のnilより比較演算子の違反を先に報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if r == (nil) { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-102 比較の連鎖の後ろのnilより先頭のポインタの比較禁止を報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+先頭のオペランドの比較禁止の主位置は、最初の比較演算子とする。
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if r == r == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-103 比較の連鎖の先頭のnilの違反を報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:8
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if nil == r == r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-104 比較演算子より前の未定義名を、ポインタの比較禁止より先に報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[decl.local-scope]`
+- 結果：コンパイルエラー `[decl.local-scope]` 2:8
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if missing == nil == r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-105 後ろの未定義名があってもポインタの比較禁止を報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 2:10
+
+`r` だけで比較の禁止が成立する。
+
+```suz
+fn f(r: mut i32) -> i32 {
+    if r == nil == missing { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-106 左のnilと配列参照の比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:8
+
+`#[i32]` は nil 許容でないので、`nil` の違反が配列の比較禁止より前に成立する。
+
+```suz
+fn f(a: #[i32]) -> i32 {
+    if nil == a { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-107 左のnilと読み取り専用の配列参照の比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:8
+
+```suz
+fn f(a: .[i32]) -> i32 {
+    if nil == a { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-108 nil許容の配列参照と左のnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[array.value]`
+- 結果：コンパイルエラー `[array.value]` 2:12
+
+`nil` は `.[i32]?` を要求されるので違反ではない。
+
+```suz
+fn f(a: .[i32]?) -> i32 {
+    if nil == a { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-109 左のnilとSoA配列参照の比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 3:8
+
+```suz
+struct Point { x: i32 }
+fn f(a: soa #[Point]) -> i32 {
+    if nil == a { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-110 nil許容のSoA配列参照と左のnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[array.value]`
+- 結果：コンパイルエラー `[array.value]` 3:12
+
+```suz
+struct Point { x: i32 }
+fn f(a: soa .[Point]?) -> i32 {
+    if nil == a { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-111 空の配列リテラルと左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:13
+
+空の配列リテラルは nil 許容の参照型にならないので、要素型が決まらなくても `nil` の違反が成立する。
+
+```suz
+fn main() -> u8 {
+    fix m = nil == .[]
+    return 0
+}
+```
+
+### diag-112 空の配列リテラルと右のnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[array.value]`
+- 結果：コンパイルエラー `[array.value]` 2:17
+
+```suz
+fn main() -> u8 {
+    fix m = .[] == nil
+    return 0
+}
+```
+
+### diag-113 関数値とnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[fn.value-compare]`
+- 結果：コンパイルエラー `[fn.value-compare]` 3:10
+
+```suz
+fnshape Fs() -> i32
+fn f(g: static fn Fs) -> i32 {
+    if g == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-114 左のnilと関数値の比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 3:8
+
+```suz
+fnshape Fs() -> i32
+fn f(g: static fn Fs) -> i32 {
+    if nil == g { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-115 関数値を含む構造体と左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 4:8
+
+```suz
+fnshape Fs() -> i32
+struct Holder { g: static fn Fs }
+fn f(h: Holder) -> i32 {
+    if nil == h { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-116 関数値を含む構造体とnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[fn.value-compare]`
+- 結果：コンパイルエラー `[fn.value-compare]` 4:10
+
+```suz
+fnshape Fs() -> i32
+struct Holder { g: static fn Fs }
+fn f(h: Holder) -> i32 {
+    if h == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-117 ポインタを含む構造体と左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 3:8
+
+```suz
+struct Holder { p: mut i32 }
+fn f(h: Holder) -> i32 {
+    if nil == h { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-118 ポインタを含む構造体とnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[arena.ptr-operations]` 3:10
+
+```suz
+struct Holder { p: mut i32 }
+fn f(h: Holder) -> i32 {
+    if h == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-119 nil許容のinterrupt fn型の値と左のnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[fn.value-compare]`
+- 結果：コンパイルエラー `[fn.value-compare]` 6:12
+
+`nil` は `interrupt fn Tick?` を要求されるので違反ではない。
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" { struct hk as Hk { tick: interrupt fn Tick? } }
+interrupt fn tick(n: _int) -> void { }
+fn main() -> u8 {
+    fix a = Hk { tick: fn tick }
+    if nil == a.tick { return 2 }
+    return 0
+}
+```
+
+### diag-120 ?のないinterrupt fn型の値と左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 6:8
+
+```suz
+fnshape Tick(_int) -> void
+extern "x.h" { struct hk as Hk { tick: interrupt fn Tick } }
+interrupt fn tick(n: _int) -> void { }
+fn main() -> u8 {
+    fix a = Hk { tick: fn tick }
+    if nil == a.tick { return 2 }
+    return 0
+}
+```
+
+### diag-121 ?のないデータポインタと左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:8
+
+右の `q == nil` の形は、比較演算子の [interrupt.pointer]（ffi-164）。
+
+```suz
+interrupt fn f(q: *i32) -> i32 {
+    if nil == q { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-122 ?付きのデータポインタと左のnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 2:12
+
+`nil` は `*i32?` を要求されるので違反ではない。
+
+```suz
+interrupt fn f(q: *i32?) -> i32 {
+    if nil == q { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-123 externの構造体の*const voidのフィールドと左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 3:8
+
+`?` のない `*const void` のフィールドには `nil` を書けない。
+
+```suz
+extern "x.h" { struct hd as Hd { p: *const void } }
+fn f(h: Hd) -> i32 {
+    if nil == h.p { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-124 externの構造体の*const voidのフィールドとnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[interrupt.pointer]`
+- 結果：コンパイルエラー `[interrupt.pointer]` 3:12
+
+```suz
+extern "x.h" { struct hd as Hd { p: *const void } }
+fn f(h: Hd) -> i32 {
+    if h.p == nil { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-125 c_bytesのポインタと左のnilの比較はnilの違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 3:21
+
+```suz
+fn main() -> u8 {
+    trusted { fix p = c_bytes "hello"
+        fix equal = nil == p }
+    return 0
+}
+```
+
+### diag-126 c_bytesのポインタとnilの比較は比較演算子の違反にする
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[ffi.pointer-operations]`
+- 結果：コンパイルエラー `[ffi.pointer-operations]` 3:23
+
+```suz
+fn main() -> u8 {
+    trusted { fix p = c_bytes "hello"
+        fix equal = p == nil }
+    return 0
+}
+```
+
+### diag-127 nil同士の比較では比較禁止を作らない
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[arena.nil]`
+- 結果：コンパイルエラー `[arena.nil]` 2:13
+
+比較禁止の型の根拠がないので、先頭の `nil` の違反だけが残る。
+
+```suz
+fn main() -> u8 {
+    fix m = nil == nil
+    return 0
+}
+```
+
+### diag-128 同じ比較演算子の位置では型の組み合わせの違反を報告する
+- 主根拠：`[diagnostic.independent]`
+- 補助根拠：`[expr.operator-types]`
+- 結果：コンパイルエラー `[expr.operator-types]` 2:14
+
+2 つ目の比較演算子の位置に、`1` と `r` の型の組み合わせの違反と、`r` の比較禁止が成立する。この PR の前と同じく、型の組み合わせの違反を報告する。
+
+```suz
+fn f(r: mut i32, x: i32) -> i32 {
+    if x < 1 < r { return 0 }
+    return 1
+}
+fn main() -> u8 { return 0 }
+```
+
+### diag-129 nilと比較しない通常の比較と演算子メソッドの比較を受理する
+- 主根拠：`[diagnostic.independent]`
+- 結果：正常終了
+
+数値・text・列挙型・構造体の等値比較と、演算子メソッドの比較は変わらない。
+
+```suz
+enum Color: u8 { Red, Blue }
+struct Pair { a: i32, b: i32 }
+struct Vec2 { x: i32, y: i32 }
+fn Vec2.<(other: Vec2) -> bool { return self.x < other.x }
+fn main() -> u8 {
+    fix x = 1
+    fix t = "a"
+    fix c = Color.Red
+    fix p = Pair { a: 1, b: 2 }
+    fix v = Vec2 { x: 1, y: 2 }
+    fix q = Pair { a: 1, b: 2 }
+    fix w = Vec2 { x: 2, y: 2 }
+    if x == 1 && 0 < x < 2 && t == "a" && c == Color.Red && p == q && v < w {
+        return 0
+    }
+    return 1
+}
+```
