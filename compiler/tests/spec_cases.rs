@@ -56,6 +56,8 @@ mod cli;
 mod closures;
 #[path = "spec_cases/constants.rs"]
 mod constants;
+#[path = "spec_cases/defers.rs"]
+mod defers;
 #[path = "spec_cases/diagnostic_rendering.rs"]
 mod diagnostic_rendering;
 #[path = "spec_cases/diagnostics.rs"]

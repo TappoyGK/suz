@@ -798,7 +798,10 @@ impl AxisInitLowerer<'_, '_> {
             Statement::Expression(expr) => {
                 Ok(Statement::Expression(self.rewrite_expr(expr, false)?))
             }
-            Statement::Return(value) => Ok(Statement::Return(self.rewrite_expr(value, false)?)),
+            Statement::Return(value, keyword) => Ok(Statement::Return(
+                self.rewrite_expr(value, false)?,
+                *keyword,
+            )),
             Statement::If {
                 branches,
                 otherwise,
@@ -835,8 +838,12 @@ impl AxisInitLowerer<'_, '_> {
                     .map(|s| self.rewrite_statement(s))
                     .collect::<Result<Vec<_>, _>>()?,
             )),
-            Statement::Fail(e) => Ok(Statement::Fail(self.rewrite_expr(e, false)?)),
-            Statement::Recover(e) => Ok(Statement::Recover(self.rewrite_expr(e, false)?)),
+            Statement::Fail(e, keyword) => {
+                Ok(Statement::Fail(self.rewrite_expr(e, false)?, *keyword))
+            }
+            Statement::Recover(e, keyword) => {
+                Ok(Statement::Recover(self.rewrite_expr(e, false)?, *keyword))
+            }
             Statement::Log {
                 level,
                 body,

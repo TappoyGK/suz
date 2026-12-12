@@ -233,9 +233,9 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         }
         Statement::Binding { initializer, .. } => visitor.expression(initializer)?,
         Statement::Assign { value, .. }
-        | Statement::Return(value)
-        | Statement::Fail(value)
-        | Statement::Recover(value)
+        | Statement::Return(value, _)
+        | Statement::Fail(value, _)
+        | Statement::Recover(value, _)
         | Statement::Expression(value) => visitor.expression(value)?,
         Statement::Log { body, .. } => {
             visitor.expression(body)?;
@@ -243,7 +243,8 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         Statement::Arena { body, .. }
         | Statement::Block(body)
         | Statement::Trusted(body)
-        | Statement::Objection(body) => visitor.scope(body, None)?,
+        | Statement::Objection(body)
+        | Statement::Defer { body, .. } => visitor.scope(body, None)?,
         Statement::Loop {
             condition, body, ..
         } => {

@@ -70,7 +70,9 @@ pub(super) fn emit(closure: &CheckedClosure, ty: Type, context: &mut ExpressionC
     } else {
         String::new()
     };
+    let saved_cleanups = super::cleanups::enter_function(&function.statements, context);
     emit_block(&mut body, &function.statements, 1, &mut 0, context);
+    super::cleanups::leave_function(saved_cleanups, context);
     let mut definition = String::new();
     if !closure.captures.is_empty() {
         writeln!(definition, "typedef struct {{").unwrap();
