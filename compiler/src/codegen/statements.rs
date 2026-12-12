@@ -266,13 +266,18 @@ fn emit_statement(
                 target,
                 reverse,
                 body,
+                discard_index,
+                discard_value,
                 ..
             } = for_stmt.as_ref();
+            // `_` の位置の値は本体から参照できないので、ローカル変数を作らない。
+            let index = if *discard_index { None } else { *index };
             match target {
                 crate::check::ir::CheckedForTarget::Array(start) => {
                     super::arrays::emit_loop(
                         c,
-                        *index,
+                        index,
+                        *discard_value,
                         *id,
                         *variable_type,
                         start,
@@ -287,6 +292,7 @@ fn emit_statement(
                     super::characters::emit_text_loop(
                         c,
                         *id,
+                        *discard_value,
                         start,
                         *reverse,
                         body,
@@ -320,12 +326,14 @@ fn emit_statement(
                             )
                             .unwrap();
                     }
-                    writeln!(
-                        c,
-                        "{indent}        const {c_ty} suz_local_{id} = suz_cursor_{id};"
-                    )
-                    .unwrap();
-                    writeln!(c, "{indent}        (void)suz_local_{id};").unwrap();
+                    if !*discard_value {
+                        writeln!(
+                            c,
+                            "{indent}        const {c_ty} suz_local_{id} = suz_cursor_{id};"
+                        )
+                        .unwrap();
+                        writeln!(c, "{indent}        (void)suz_local_{id};").unwrap();
+                    }
                     context.immutable_locals.insert(*id);
                     emit_block(c, body, depth + 2, next_assignment, context);
                     writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
@@ -383,12 +391,14 @@ fn emit_statement(
                         };
                         writeln!(c, "{indent}    for (; suz_more_{id} && suz_cursor_{id} {comparison} suz_end_{id}; suz_more_{id} = suz_cursor_{id} < suz_end_{id}, {step}) {{").unwrap();
                     }
-                    writeln!(
-                        c,
-                        "{indent}        const {ty} suz_local_{id} = suz_cursor_{id};"
-                    )
-                    .unwrap();
-                    writeln!(c, "{indent}        (void)suz_local_{id};").unwrap();
+                    if !*discard_value {
+                        writeln!(
+                            c,
+                            "{indent}        const {ty} suz_local_{id} = suz_cursor_{id};"
+                        )
+                        .unwrap();
+                        writeln!(c, "{indent}        (void)suz_local_{id};").unwrap();
+                    }
                     context.immutable_locals.insert(*id);
                     emit_block(c, body, depth + 2, next_assignment, context);
                     writeln!(c, "{indent}    }}\n{indent}}}").unwrap();

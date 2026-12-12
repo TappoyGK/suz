@@ -100,6 +100,9 @@ pub(crate) struct CheckedFor {
     pub index: Option<(usize, Type)>,
     pub id: usize,
     pub variable_type: Type,
+    /// `_` と書いた添字・値。名前を束縛しないので、生成Cでローカル変数を作らない（[for.variable]）。
+    pub discard_index: bool,
+    pub discard_value: bool,
     pub target: CheckedForTarget,
     pub reverse: bool,
     pub body: Vec<CheckedStatement>,

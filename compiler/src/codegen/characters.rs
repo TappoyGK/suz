@@ -10,6 +10,7 @@ use std::fmt::Write;
 pub(super) fn emit_text_loop(
     c: &mut String,
     id: usize,
+    discard_value: bool,
     source: &CheckedExpression,
     reverse: bool,
     body: &[CheckedStatement],
@@ -47,13 +48,18 @@ pub(super) fn emit_text_loop(
     if reverse {
         writeln!(c, "{indent}        do {{ --suz_pos_{id}; }} while (suz_pos_{id} > 0 && ((unsigned char)suz_bytes_{id}[suz_pos_{id}] & 0xc0) == 0x80);").unwrap();
     }
-    writeln!(c, "{indent}        uint32_t suz_scalar_{id} = 0;\n{indent}        uint64_t suz_width_{id} = 0;").unwrap();
-    // 文字列の不変条件によりUTF-8は有効。本体より前に移動し、continueでも次の文字へ進む。
-    writeln!(c, "{indent}        (void)suz_char_decode(suz_bytes_{id} + suz_pos_{id}, suz_length_{id} - suz_pos_{id}, &suz_scalar_{id}, &suz_width_{id});").unwrap();
+    // 逆順の`_`では、位置を戻すだけで文字を使わないため復号しない。
+    if !(reverse && discard_value) {
+        writeln!(c, "{indent}        uint32_t suz_scalar_{id} = 0;\n{indent}        uint64_t suz_width_{id} = 0;").unwrap();
+        // 文字列の不変条件によりUTF-8は有効。本体より前に移動し、continueでも次の文字へ進む。
+        writeln!(c, "{indent}        (void)suz_char_decode(suz_bytes_{id} + suz_pos_{id}, suz_length_{id} - suz_pos_{id}, &suz_scalar_{id}, &suz_width_{id});").unwrap();
+    }
     if !reverse {
         writeln!(c, "{indent}        suz_pos_{id} += suz_width_{id};").unwrap();
     }
-    writeln!(c, "{indent}        const uint32_t suz_local_{id} = suz_scalar_{id};\n{indent}        (void)suz_local_{id};").unwrap();
+    if !discard_value {
+        writeln!(c, "{indent}        const uint32_t suz_local_{id} = suz_scalar_{id};\n{indent}        (void)suz_local_{id};").unwrap();
+    }
     emit_block(c, body, depth + 2, next_assignment, context);
     writeln!(c, "{indent}    }}\n{indent}}}").unwrap();
 }
