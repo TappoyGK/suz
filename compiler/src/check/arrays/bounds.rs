@@ -149,6 +149,16 @@ pub(in crate::check) fn shape(v: &CheckedExpression, scope: &Scope) -> Vec<Optio
             .get(id)
             .cloned()
             .unwrap_or_else(unknown),
+        Value::Embed {
+            location,
+            start,
+            end,
+            ..
+        } => vec![Some(Dimension::Static(
+            *location,
+            0,
+            i128::from(end - start),
+        ))],
         Value::Cast(inner) | Value::SoaColumn { target: inner, .. } => shape(inner, scope),
         Value::New { value, .. } => {
             let Value::Array { lengths, .. } = &value.value else {

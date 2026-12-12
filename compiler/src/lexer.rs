@@ -1,6 +1,6 @@
 //! 改行を正規化したソースを、位置付きのトークンへ分解する。数値・文字・テンプレートの字句形式を検査する。
 //!
-//! 利用元: [`crate::analyze`]、[`crate::parser`]。
+//! 利用元: [`crate::analyze_in`]、[`crate::parser`]。
 //! 主な対象規則: `[char.literal]`、`[for.range-spacing]`、`[lit.float]`、`[lit.integer]`、`[syntax.grammar]`。
 
 use crate::{Diagnostic, ErrorKind};
@@ -25,6 +25,8 @@ const KEYWORDS: &[&str] = &[
     "extern",
     "c_bytes",
     "c_byte_len",
+    "embed_text",
+    "embed_bytes",
     "trusted",
     "allow",
     "fix",
@@ -424,16 +426,25 @@ fn lex_part<'a>(
                 continuation = false;
                 continue;
             }
-            '"' if tokens
-                .last()
-                .is_some_and(|t| t.kind == Kind::Keyword("extern")) =>
+            '"' if tokens.last().is_some_and(|t| {
+                matches!(
+                    t.kind,
+                    Kind::Keyword("extern" | "embed_text" | "embed_bytes")
+                )
+            }) =>
             {
+                // 埋め込みのパスも、Cのヘッダー名と同じ綴りの制約を持つ専用の字句である。
+                let (rule, what) = if tokens.last().unwrap().kind == Kind::Keyword("extern") {
+                    ("ffi.header", "C header name")
+                } else {
+                    ("embed.path", "path")
+                };
                 let Some(end) = rest[1..].find('"') else {
                     return Err(error(
                         line,
                         column,
                         ErrorKind::InvalidSource,
-                        crate::diagnostic!("ffi.header", "unterminated header name"),
+                        crate::diagnostic!(rule, "unterminated {}", what.trim_start_matches("C ")),
                     )
                     .incomplete(true));
                 };
@@ -451,7 +462,7 @@ fn lex_part<'a>(
                         line,
                         column,
                         ErrorKind::InvalidSource,
-                        crate::diagnostic!("ffi.header", "expected a relative C header name"),
+                        crate::diagnostic!(rule, "expected a relative {what}"),
                     ));
                 }
                 let length = end + 2;

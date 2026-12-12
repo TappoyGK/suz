@@ -47,10 +47,12 @@ pub(super) struct Outputs {
     pub divisions: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub float_sat_nans: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub comparisons: Rc<std::cell::RefCell<BTreeMap<(usize, usize), bool>>>,
-    pub constant_texts: Rc<std::cell::RefCell<std::collections::BTreeSet<String>>>,
+    pub constant_texts: Rc<std::cell::RefCell<std::collections::BTreeSet<super::ir::SharedText>>>,
     pub redundant_array_handlers: Rc<std::cell::RefCell<RedundantHandlers>>,
     /// C固有整数型のトップレベルfixの初期値。未使用でも生成Cで範囲を検査する。
     pub c_integer_constants: Rc<std::cell::RefCell<Vec<super::ir::CheckedExpression>>>,
+    /// 検査の前に読んだ埋め込みのファイル。
+    pub embeds: Rc<crate::embed::Embeds>,
 }
 
 #[derive(Clone, Copy, Default)]

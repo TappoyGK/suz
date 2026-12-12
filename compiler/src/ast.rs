@@ -111,6 +111,8 @@ pub(crate) struct Program {
     pub applications: Vec<generics::Application>,
     /// `typeof(式)` の式。`Type::StaticOf` の番号で参照する。
     pub typeofs: Vec<Expression>,
+    /// `embed_text`・`embed_bytes` の式。
+    pub embeds: Vec<crate::embed::Use>,
     pub externs: Vec<ExternFunction>,
     pub fnshapes: Vec<FnShapeDeclaration>,
     pub function_types: Vec<FunctionType>,
@@ -832,6 +834,11 @@ pub(crate) enum ExpressionKind {
     },
     CBytes(Box<Expression>),
     CByteLen(Box<Expression>),
+    /// `embed_text`・`embed_bytes` とパス。内容はコンパイル時に読み、[`Program::embeds`] に置く。
+    Embed {
+        text: bool,
+        path: String,
+    },
     Len(Box<Expression>),
     Negate(Box<Expression>),
     Float(String),

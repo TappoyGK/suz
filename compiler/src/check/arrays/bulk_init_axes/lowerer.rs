@@ -745,6 +745,7 @@ impl AxisInitLowerer<'_, '_> {
             | ExpressionKind::Float(_)
             | ExpressionKind::Integer { .. }
             | ExpressionKind::Bool(_)
+            | ExpressionKind::Embed { .. }
             | ExpressionKind::Name(_) => expr.kind.clone(),
         };
         Ok(Expression {

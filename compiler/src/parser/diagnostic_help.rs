@@ -41,6 +41,8 @@ impl Start {
                                 | "not"
                                 | "c_bytes"
                                 | "c_byte_len"
+                                | "embed_text"
+                                | "embed_bytes"
                                 | "self"
                         )
                 ) || in_ensures && kind == Kind::Keyword("return")

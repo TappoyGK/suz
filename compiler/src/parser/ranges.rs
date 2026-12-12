@@ -111,7 +111,14 @@ pub(super) fn collect(
     enums: &[EnumDeclaration],
     enum_names: &super::NameIndex,
     failures: super::ParseFailures,
-) -> Result<(Vec<RangeDeclaration>, super::NameIndex), Diagnostic> {
+) -> Result<
+    (
+        Vec<RangeDeclaration>,
+        super::NameIndex,
+        Vec<crate::embed::Use>,
+    ),
+    Diagnostic,
+> {
     let mut p = Parser {
         failures,
         applications: Default::default(),
@@ -169,5 +176,6 @@ pub(super) fn collect(
         }
         p.cursor += 1;
     }
-    Ok((ranges, std::rc::Rc::new(range_names)))
+    let embeds = std::mem::take(&mut p.applications.borrow_mut().embeds);
+    Ok((ranges, std::rc::Rc::new(range_names), embeds))
 }
