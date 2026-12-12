@@ -239,7 +239,9 @@ pub(super) fn check(
     drop(guard);
 
     let element_value = element_result?;
-    if element_value.ty == Type::Void {
+    if element_value.ty == Type::Void
+        || matches!(element_value.ty, Type::Interrupt(..) | Type::CData(_))
+    {
         return Err(location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!("array.type", "array elements require a stored value type"),

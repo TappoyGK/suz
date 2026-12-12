@@ -26,6 +26,16 @@ pub(in crate::check) fn check(
         } => {
             use crate::ast::CastKind;
             let target = bindings.resolve_type_at(*annotation, expr.location)?;
+            if let Some(checked) = crate::check::c_data::cast(
+                expr,
+                operand,
+                *kind,
+                target,
+                fallback.as_ref(),
+                bindings,
+            )? {
+                return Ok(checked);
+            }
             if matches!(*kind, CastKind::Wrap | CastKind::Saturating) {
                 let allowed = |ty| match *kind {
                     CastKind::Wrap => !matches!(

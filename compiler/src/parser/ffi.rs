@@ -27,16 +27,33 @@ impl Parser<'_, '_> {
                 self.cursor += 1;
             }
             let target = self.parse_type()?;
+            // `?` を付けると `nil`（CのNULL）も渡せる（[ffi.nil-pointer]）。
+            let nilable = self.token().kind == Kind::Symbol("?");
+            if nilable {
+                self.cursor += 1;
+            }
             if read_only && target == Type::Void {
+                if nilable {
+                    self.failures.record(location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "ffi.nil-pointer",
+                            "*const void parameters cannot be nil-able"
+                        ),
+                    ));
+                }
                 Type::CPointer // 文字列のバイト列を渡す既存の契約を維持する。
             } else if target == Type::Void {
-                // `*void` は書き込み可能な非nil配列だけを受け取る（[ffi.arena-pointer]）。
-                target.pointer()
+                // `*void` は書き込み可能な配列と、Suzの構造体の実体を受け取る（[ffi.arena-pointer]）。
+                target.pointer().with_nilable(nilable)
             } else if target == Type::Unresolved
                 || numeric_type(target)
                 || matches!(target, Type::Struct(id) if self.structs[id].external.is_some())
             {
-                target.pointer().with_readonly(read_only)
+                target
+                    .pointer()
+                    .with_readonly(read_only)
+                    .with_nilable(nilable)
             } else {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
@@ -48,7 +65,10 @@ impl Parser<'_, '_> {
                 Type::Unresolved
             }
         } else {
-            let ty = self.function_parameter_type()?;
+            self.interrupt_type_allowed = true;
+            let ty = self.function_parameter_type();
+            self.interrupt_type_allowed = false;
+            let ty = ty?;
             if ty.pointee().is_some() {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
@@ -95,9 +115,46 @@ impl Parser<'_, '_> {
         self.expect(FixedToken::Symbol("{"))?;
         self.newlines();
         let mut functions = Vec::new();
+        let mut interrupt_safe = None;
         while self.token().kind != Kind::Symbol("}") {
             if self.skip_rejected_declaration() {
                 self.newlines();
+                continue;
+            }
+            // `@interrupt_safe` は直後の extern 関数の作用契約（[interrupt.safe]）。
+            if self.token().kind == Kind::Symbol("@") && interrupt_safe.is_none() {
+                let at = self.location();
+                self.cursor += 1;
+                if self.token().kind != Kind::Ident("interrupt_safe") {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "only @interrupt_safe can precede an extern function"
+                        ),
+                    ));
+                }
+                self.cursor += 1;
+                if !matches!(self.token().kind, Kind::Newline) {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "@interrupt_safe must be on its own line before an extern function"
+                        ),
+                    ));
+                }
+                self.cursor += 1;
+                if self.token().kind != Kind::Keyword("fn") {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "interrupt.safe",
+                            "@interrupt_safe must directly precede an extern function"
+                        ),
+                    ));
+                }
+                interrupt_safe = Some(at);
                 continue;
             }
             if self.token().kind == Kind::Keyword("struct") {
@@ -165,10 +222,12 @@ impl Parser<'_, '_> {
             self.expect(FixedToken::Symbol("->"))?;
             let result = self.parse_type()?;
             let supported = |ty| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);
-            if !parameters
-                .iter()
-                .all(|p| p.ty == Type::CPointer || p.ty.pointee().is_some() || supported(p.ty))
-                || !(result == Type::Void || supported(result))
+            if !parameters.iter().all(|p| {
+                p.ty == Type::CPointer
+                    || p.ty.pointee().is_some()
+                    || matches!(p.ty, Type::InterruptShape(..))
+                    || supported(p.ty)
+            }) || !(result == Type::Void || supported(result))
             {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
@@ -199,6 +258,7 @@ impl Parser<'_, '_> {
                 parameters,
                 result,
                 location,
+                interrupt_safe: interrupt_safe.take(),
             });
             self.newlines();
         }
@@ -224,4 +284,35 @@ pub(crate) fn numeric_type(ty: Type) -> bool {
                     | crate::ast::IntegerType::U64
             )
     )
+}
+
+/// `interrupt fn 名前` の `fnshape` は、Cから呼べる型だけを使い、失敗しない（[interrupt.pass]）。
+/// 宣言の違反として、ほかの宣言の違反と位置で選ぶ。主位置は仮引数の名前とする。
+pub(super) fn interrupt_shapes(program: &crate::ast::Program, failures: &super::ParseFailures) {
+    let scalar = |ty: Type| numeric_type(ty) || matches!(ty, Type::Bool | Type::Unresolved);
+    for function in &program.externs {
+        for parameter in &function.parameters {
+            let Type::InterruptShape(application, _) = parameter.ty else {
+                continue;
+            };
+            let declaration = program.applications[application].declaration;
+            let shape = &program.function_types[program.fnshapes[declaration].type_id];
+            // 仮引数には [interrupt.pointer] のデータポインタも使える。
+            if !shape.errors.is_empty()
+                || !shape
+                    .parameters
+                    .iter()
+                    .all(|&ty| scalar(ty) || matches!(ty, Type::CData(_)))
+                || !(shape.result == Type::Void || scalar(shape.result))
+            {
+                failures.record(parameter.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "interrupt.pass",
+                        "interrupt fn types passed to C must use C interface types and cannot fail"
+                    ),
+                ));
+            }
+        }
+    }
 }

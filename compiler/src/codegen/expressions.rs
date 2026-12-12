@@ -155,6 +155,9 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             ref handler,
         } => super::errors::expression(call, handler, context),
         Value::Closure(ref closure) => super::closures::emit(closure, expr.ty, context),
+        Value::Function { id, .. } if matches!(expr.ty, crate::ast::Type::Interrupt(..)) => {
+            format!("suz_interrupt_{id}")
+        }
         Value::Function { id, .. } => format!("suz_fn_{id}"),
         Value::FunctionBorrow(ref value) => super::functions::borrow(value, context),
         Value::Invoke {
@@ -356,6 +359,7 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             format!("({setup}, {condition} ? {converted} : ({fallback}))")
         }
         Value::CastReturn { .. } => unreachable!("cast returns must be lowered to statements"),
+        Value::CArray { .. } => unreachable!("c_array appears only as a cast operand"),
         Value::CheckedCast {
             ref constant_struct,
             location,

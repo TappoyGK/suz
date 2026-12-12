@@ -114,7 +114,14 @@ impl Parser<'_, '_> {
             ));
         }
         self.cursor += 1;
-        let ty = self.stored_type()?;
+        let ty = if self.c_data_allowed {
+            self.interrupt_type_allowed = true;
+            let ty = self.function_parameter_type();
+            self.interrupt_type_allowed = false;
+            ty?
+        } else {
+            self.stored_type()?
+        };
         if ty == Type::Void {
             self.failures.record(location.error(
                 ErrorKind::InvalidSource,
@@ -171,6 +178,8 @@ pub(super) fn collect(
         in_ensures: false,
         generic_functions: Default::default(),
         typeof_allowed: false,
+        interrupt_type_allowed: false,
+        c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
         tokens,
@@ -372,12 +381,16 @@ pub(super) fn collect(
         };
         p.pending_needs = ranges;
         decl.needs = p.declaration_needs()?;
-        decl.fields = match p.delimited_list(
+        // extern 構造体のフィールドには、Cのデータポインタと関数ポインタを書ける（[ffi.struct]）。
+        p.c_data_allowed = decl.external.is_some();
+        let fields = p.delimited_list(
             "{",
             "}",
             super::diagnostic_help::Start::Name,
             Parser::field_declaration,
-        ) {
+        );
+        p.c_data_allowed = false;
+        decl.fields = match fields {
             Ok(fields) => fields,
             Err(error) => {
                 p.recover_type_declaration(decl.start, error)?;
@@ -394,6 +407,7 @@ pub(super) fn collect(
             if decl.external.is_some()
                 && field.ty != Type::Unresolved
                 && !super::ffi::numeric_type(field.ty)
+                && !matches!(field.ty, Type::CData(_) | Type::InterruptShape(..))
             {
                 p.failures.record(field.location.error(
                     ErrorKind::InvalidSource,

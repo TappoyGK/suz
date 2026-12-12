@@ -26,7 +26,7 @@ fn contains_in(ty: Type, structs: &super::type_parameters::structs::Structs) -> 
 fn reference_target(ty: Type) -> Option<Type> {
     match ty {
         Type::ArrayRef { id, .. } => Some(Type::Array(id)),
-        Type::Text | Type::CPointer => Some(Type::Void),
+        Type::Text | Type::CPointer | Type::CData(_) => Some(Type::Void),
         _ => ty.pointee(),
     }
 }
@@ -61,6 +61,7 @@ pub(super) fn observe_type(ty: Type, scope: &Scope) {
             | Type::ArrayRef { .. }
             | Type::Text
             | Type::CPointer
+            | Type::CData(_)
             | Type::Struct(_)
             | Type::Function(_)
             | Type::StaticFunction(_)
@@ -121,6 +122,18 @@ pub(super) fn expression(
 ) -> Result<CheckedExpression, Diagnostic> {
     match &expr.kind {
         ExpressionKind::Nil => {
+            // Cへ渡す関数ポインタのnil許容型は、参照ではないが nil を渡せる（[interrupt.pass]）。
+            // Cのデータポインタの `?` 付きの型も同じ（[interrupt.pointer]）。
+            if let Some(ty) = expected.filter(|ty| {
+                matches!(ty, Type::Interrupt(_, true))
+                    || matches!(ty, Type::CData(leaf) if leaf.nilable)
+            }) {
+                return Ok(CheckedExpression {
+                    proof: 0,
+                    ty,
+                    value: Value::Nil,
+                });
+            }
             let Some(ty) = expected.filter(|ty| ty.is_reference()) else {
                 return Err(expr.location.error(
                     ErrorKind::InvalidSource,
@@ -456,7 +469,16 @@ fn store(
             value.clone(),
         ),
     });
-    let result = if let Some(compound) = &compound {
+    // 参照の先のフィールドへの代入の右辺も、Cへ渡す関数ポインタの置き場に当たる
+    // （[interrupt.pass]）。
+    let destination = if matches!(target.value, Value::Field { .. }) {
+        expression::interrupt_destination(value, target.ty)
+    } else {
+        Ok(())
+    };
+    let result = if let Err(error) = destination {
+        Err(error)
+    } else if let Some(compound) = &compound {
         super::operator_methods::compound(compound, target.ty, context.bindings)
     } else {
         expression::coerced(value, Some(target.ty), context.bindings)

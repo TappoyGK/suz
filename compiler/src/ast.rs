@@ -154,6 +154,8 @@ pub(crate) struct Function {
     pub needs: Vec<generics::Need>,
     pub contracts: Vec<Contract>,
     pub method: Option<Method>,
+    /// `interrupt fn` の `interrupt` の位置（[interrupt.decl]）。
+    pub interrupt: Option<Location>,
     pub keyword_location: Location,
     pub name: String,
     pub location: Location,
@@ -763,6 +765,8 @@ pub(crate) struct Capture {
     pub by_reference: bool,
     pub name: String,
     pub location: Location,
+    /// 名前の位置（`var h` では `h`）。
+    pub name_location: Location,
 }
 
 /// 型変換の種別（検査あり `as`・ラップ `as%`・飽和 `as|`）。
@@ -1003,6 +1007,8 @@ pub(crate) struct ExternFunction {
     pub parameters: Vec<ExternParameter>,
     pub result: Type,
     pub location: Location,
+    /// `@interrupt_safe` の位置（[interrupt.safe]）。
+    pub interrupt_safe: Option<Location>,
 }
 
 /// 外部関数の仮引数。型付きCポインタはSuz側では非nilのptr Tとして検査する。

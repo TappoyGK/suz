@@ -26,6 +26,7 @@ pub(super) fn statement(
     spawns: &[Spawn],
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
+    // 違反は [parallel.selection] の検査の順に判定し、最初に見つかったものを報告する。
     if context.bindings.in_cleanup {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -35,6 +36,7 @@ pub(super) fn statement(
             ),
         ));
     }
+    // 1. 子ごとに、脱出・読み書きの集め方・`interrupt fn` 型の束縛の使用。
     let mut accesses = Vec::with_capacity(spawns.len());
     for spawn in spawns {
         escapes(&spawn.body, "a spawn body")?;
@@ -45,15 +47,19 @@ pub(super) fn statement(
             writes: BTreeMap::new(),
             error: None,
             what: "a spawn",
+            visible: None,
         };
         access.scope(&spawn.body, None)?;
         if let Some(error) = access.error {
             return Err(error);
         }
+        interrupt_uses(&access.reads, &access.writes, context.bindings, "a spawn")?;
         accesses.push((access.reads, access.writes));
     }
+    // 2. 子どうしの読み書きの衝突。
     conflicts(&accesses)?;
 
+    // 3. 子ごとに、外の束縛の共有と、本体の検査。
     let saved_facts = context.bindings.array_bounds.facts.borrow().clone();
     let mut checked = Vec::with_capacity(spawns.len());
     let mut written = BTreeSet::new();
@@ -62,20 +68,20 @@ pub(super) fn statement(
         *context.bindings.array_bounds.facts.borrow_mut() = saved_facts.clone();
         let mut replaced = Vec::new();
         let mut captures = BTreeMap::new();
-        for (name, &read) in reads.iter().chain(writes.iter()) {
+        for (name, read) in by_first_use(reads, writes) {
             let binding = context.bindings.locals[name.as_str()].clone();
             if binding.constant.is_some() {
                 continue;
             }
             captures.insert(binding.id, (binding.ty, binding.ty));
-            if writes.contains_key(name) {
+            if writes.contains_key(name.as_str()) {
                 written.insert(binding.id);
                 // 書き換え可能な実体に届く外のvarは、代入の左辺以外で読めない。
                 // 読めると、親の実体を書き換え可能な仮引数へ渡せてしまう。
-                if reads.contains_key(name)
+                if reads.contains_key(name.as_str())
                     && reaches_writable(binding.ty, context.bindings, &mut BTreeSet::new())
                 {
-                    return Err(reads[name].error(
+                    return Err(reads[name.as_str()].error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "parallel.write",
@@ -85,7 +91,7 @@ pub(super) fn statement(
                 }
                 continue;
             }
-            share(name, binding.ty, read, context.bindings)?;
+            share(&name, binding.ty, read, context.bindings)?;
             if writable_reference(binding.ty) {
                 // 子の中では読み取り専用の参照として扱う（[parallel.share]）。
                 let readonly = match binding.ty {
@@ -140,6 +146,27 @@ pub(super) fn statement(
         spawns: checked,
     });
     Ok(())
+}
+
+/// 子の本体が使う外の束縛を、本体の中で最初に現れた位置の順に並べる。位置は、読む・書くの
+/// うち前のもの。
+fn by_first_use(reads: &Names, writes: &Names) -> Vec<(String, Location)> {
+    let mut uses: BTreeMap<&str, Location> = BTreeMap::new();
+    for (name, &at) in reads.iter().chain(writes.iter()) {
+        uses.entry(name.as_str())
+            .and_modify(|first| {
+                if (at.line, at.column) < (first.line, first.column) {
+                    *first = at;
+                }
+            })
+            .or_insert(at);
+    }
+    let mut uses: Vec<(String, Location)> = uses
+        .into_iter()
+        .map(|(name, at)| (name.to_string(), at))
+        .collect();
+    uses.sort_by_key(|(_, at)| (at.line, at.column));
+    uses
 }
 
 fn writable_reference(ty: Type) -> bool {
@@ -212,24 +239,64 @@ fn reaches_writable(ty: Type, scope: &Scope, seen: &mut BTreeSet<usize>) -> bool
     }
 }
 
+/// 子の本体が外の `interrupt fn` 型の束縛を読む・書くことは、その値をSuzの側の環境に
+/// 保持するので [interrupt.pass] の違反とする。主位置は、本体の中で最初にその名前を
+/// 書いた位置。複数あれば、その位置が前のもの。
+fn interrupt_uses(
+    reads: &Names,
+    writes: &Names,
+    scope: &Scope,
+    what: &str,
+) -> Result<(), Diagnostic> {
+    for (name, first) in by_first_use(reads, writes) {
+        let Some(binding) = scope.locals.get(name.as_str()) else {
+            continue;
+        };
+        if matches!(binding.ty.leaf(), Type::Interrupt(..)) {
+            return Err(first.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pass",
+                    "'{name}' is an interrupt fn value of the enclosing function and cannot be used in {what}"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 外の束縛の書き込みは、ほかの子が読みも書きもしないものに限る（[parallel.write]）。
+/// 後の子をソースの順にたどり、その子の中で、前の子と衝突する使用のうち位置が前のものを報告する。
 fn conflicts(accesses: &[(Names, Names)]) -> Result<(), Diagnostic> {
-    let mut failures = super::failures::Failures::default();
     for (later, (reads, writes)) in accesses.iter().enumerate() {
+        let mut found: Option<(&String, Location)> = None;
         for (earlier_reads, earlier_writes) in &accesses[..later] {
-            for (name, location) in writes {
+            for (name, &location) in writes {
                 if earlier_reads.contains_key(name) || earlier_writes.contains_key(name) {
-                    failures.record(conflict(name, *location));
+                    found = earliest(found, (name, location));
                 }
             }
-            for (name, location) in reads {
+            for (name, &location) in reads {
                 if earlier_writes.contains_key(name) && !writes.contains_key(name) {
-                    failures.record(conflict(name, *location));
+                    found = earliest(found, (name, location));
                 }
             }
         }
+        if let Some((name, location)) = found {
+            return Err(conflict(name, location));
+        }
     }
-    failures.finish()
+    Ok(())
+}
+
+fn earliest<'a>(
+    found: Option<(&'a String, Location)>,
+    next: (&'a String, Location),
+) -> Option<(&'a String, Location)> {
+    match found {
+        Some(old) if (old.1.line, old.1.column) <= (next.1.line, next.1.column) => Some(old),
+        _ => Some(next),
+    }
 }
 
 fn conflict(name: &str, location: Location) -> Diagnostic {
@@ -251,11 +318,25 @@ struct Access<'a> {
     error: Option<Diagnostic>,
     /// 診断で使う、本体の呼び名（`a spawn`・`a parallel for`）。
     what: &'static str,
+    /// 歩いているクロージャの中で外の束縛を指せる名前（参照キャプチャーした名前）。クロージャの
+    /// 外では `None`。クロージャの中では、値で捕捉した名前はクロージャが保持する値
+    /// （[closure.capture-value]）を、仮引数と本体で宣言した名前はクロージャの束縛を指し、
+    /// どれも外の束縛ではない。
+    visible: Option<Vec<String>>,
 }
 
 impl Access<'_> {
+    /// 本体の中のこの位置で、名前が指す外の束縛。クロージャの中では、参照キャプチャーした名前だけ。
+    fn binding(&self, name: &str) -> Option<&Binding> {
+        if let Some(visible) = &self.visible
+            && !visible.iter().any(|visible| visible == name)
+        {
+            return None;
+        }
+        self.outer.get(name)
+    }
     fn outer(&self, name: &str) -> bool {
-        self.outer.contains_key(name)
+        self.binding(name).is_some()
     }
     fn read(&mut self, name: &str, location: Location) {
         if self.outer(name) {
@@ -269,7 +350,7 @@ impl Access<'_> {
     }
     /// `name.f.g = v` の代入。途中で参照を通るなら、外の束縛が指す実体の書き換えになる。
     fn assign(&mut self, name: &str, fields: &[String], location: Location) {
-        let Some(binding) = self.outer.get(name) else {
+        let Some(binding) = self.binding(name) else {
             return;
         };
         let mut ty = binding.ty;
@@ -374,7 +455,7 @@ impl<'ast> Visitor<'ast> for Access<'_> {
                 ..
             } => {
                 if let Some(name) = root(target)
-                    && let Some(binding) = self.outer.get(name)
+                    && let Some(binding) = self.binding(name)
                 {
                     if binding.ty.is_reference() {
                         self.entity(target, expr.location, false);
@@ -386,11 +467,24 @@ impl<'ast> Visitor<'ast> for Access<'_> {
             ExpressionKind::Closure(closure) => {
                 for capture in &closure.captures {
                     if capture.by_reference {
-                        self.write(&capture.name, capture.location);
+                        self.write(&capture.name, capture.name_location);
                     } else {
-                        self.read(&capture.name, capture.location);
+                        self.read(&capture.name, capture.name_location);
                     }
                 }
+                // クロージャの本体から外の束縛に届くのは、参照キャプチャーした名前だけ。値で捕捉した
+                // 名前への代入・追記はクロージャが保持する値の書き換え（[closure.capture-value]）で、
+                // 仮引数と本体で宣言した名前はクロージャの束縛なので、どれも本体の検査に任せる。
+                let visible = closure
+                    .captures
+                    .iter()
+                    .filter(|capture| capture.by_reference && self.outer(&capture.name))
+                    .map(|capture| capture.name.clone())
+                    .collect();
+                let before = self.visible.replace(visible);
+                let result = self.scope(&closure.function.statements, None);
+                self.visible = before;
+                return result;
             }
             _ => {}
         }
@@ -448,6 +542,7 @@ pub(super) fn for_statement(
     for_stmt: &ForStatement,
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
+    // 違反は [parallel.selection] の検査の順に判定し、最初に見つかったものを報告する。
     if context.bindings.in_cleanup {
         return Err(location.error(
             ErrorKind::InvalidSource,
@@ -463,7 +558,20 @@ pub(super) fn for_statement(
             crate::diagnostic!("parallel.for", "parallel for requires an array to iterate"),
         ));
     };
+    // 0. 対象の形。対象の式の型が決まり、配列でない（text・nil 許容の配列など）なら
+    // [parallel.for]。対象の式の検査の違反は、7 の対象の式と本体の検査で報告する。
+    if super::ranges::check_references(target_expr, context.bindings).is_ok()
+        && let Ok(value) = super::expression::expression(target_expr, None, context.bindings)
+        && (value.ty.array_id().is_none() || value.ty.is_nilable())
+    {
+        return Err(for_stmt.loop_location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!("parallel.for", "parallel for requires an array to iterate"),
+        ));
+    }
+    // 1. 脱出。
     escapes(&for_stmt.body, "a parallel for")?;
+    // 2. 担当の要素。
     let target_name = match &target_expr.kind {
         ExpressionKind::Name(name) if context.bindings.locals.contains_key(name.as_str()) => {
             Some(name.clone())
@@ -485,6 +593,7 @@ pub(super) fn for_statement(
         owned.scope(&for_stmt.body, None)?;
         target_used = owned.used;
     }
+    // 3. 読み書きの集め方と、親の実体の書き換え。
     let mut outer = context.bindings.locals.clone();
     if let Some(name) = &target_name {
         outer.remove(name.as_str());
@@ -496,12 +605,27 @@ pub(super) fn for_statement(
         writes: BTreeMap::new(),
         error: None,
         what: "a parallel for",
+        visible: None,
     };
     access.scope(&for_stmt.body, None)?;
     if let Some(error) = access.error {
         return Err(error);
     }
-    if let Some((name, location)) = access.writes.iter().next() {
+    // 4. `interrupt fn` 型の束縛の使用。
+    interrupt_uses(
+        &access.reads,
+        &access.writes,
+        context.bindings,
+        "a parallel for",
+    )?;
+    // 5. 外で宣言した `var` への代入。主位置は、位置がいちばん前の代入（[parallel.for-write]）。
+    // 値の仮引数・`fix` への代入は、7 の本体の検査の [fn.parameter]・[var.fix-assign] にする。
+    if let Some((name, location)) = access
+        .writes
+        .iter()
+        .filter(|(name, _)| outer.get(name.as_str()).is_some_and(|b| b.mutable))
+        .min_by_key(|(_, location)| (location.line, location.column))
+    {
         return Err(location.error(
             ErrorKind::InvalidSource,
             crate::diagnostic!(
@@ -511,6 +635,7 @@ pub(super) fn for_statement(
         ));
     }
 
+    // 6. 外の束縛ごとに（最初に現れた位置の順）、共有と入力の配列。
     let saved_facts = context.bindings.array_bounds.facts.borrow().clone();
     let mut replaced = Vec::new();
     let mut captures = BTreeMap::new();
@@ -521,13 +646,13 @@ pub(super) fn for_statement(
         let binding = &context.bindings.locals[name.as_str()];
         captures.insert(binding.id, (binding.ty, binding.ty));
     }
-    for (name, &read) in &access.reads {
+    for (name, read) in by_first_use(&access.reads, &BTreeMap::new()) {
         let binding = context.bindings.locals[name.as_str()].clone();
         if binding.constant.is_some() {
             continue;
         }
         captures.insert(binding.id, (binding.ty, binding.ty));
-        share(name, binding.ty, read, context.bindings)?;
+        share(&name, binding.ty, read, context.bindings)?;
         match binding.ty {
             Type::ArrayRef { nilable: false, .. } => inputs.push((name.clone(), read)),
             ty if reaches_array(ty, context.bindings, &mut BTreeSet::new()) => {
@@ -557,6 +682,7 @@ pub(super) fn for_statement(
             context.bindings.locals.insert(name.clone(), alias);
         }
     }
+    // 7. 本体の検査（対象の式を含む）。
     let saved_recovery = context.bindings.recovery.take();
     let saved_cleanups = std::mem::take(&mut context.bindings.cleanups);
     let saved_spawn = std::mem::replace(&mut context.bindings.in_spawn, true);
@@ -587,6 +713,7 @@ pub(super) fn for_statement(
             crate::diagnostic!("parallel.for", "parallel for requires an array to iterate"),
         ));
     };
+    // 8. 要素の型。
     let element = target
         .ty
         .array_id()
@@ -602,6 +729,7 @@ pub(super) fn for_statement(
             ),
         ));
     }
+    // 9. 書き込む配列と入力の配列の重なり。
     *context.bindings.array_bounds.facts.borrow_mut() = saved_facts.clone();
     if target.ty.is_writable_array() {
         for (name, read) in &inputs {
@@ -615,13 +743,7 @@ pub(super) fn for_statement(
                 context.bindings,
             )?;
             if !super::disjoint::proves(target, &input, context.bindings) {
-                return Err(read.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!(
-                        "parallel.for-disjoint",
-                        "cannot prove that '{name}' does not overlap the array written by this parallel for"
-                    ),
-                ));
+                return Err(disjoint_violation(name, *read));
             }
         }
     }
@@ -640,6 +762,16 @@ pub(super) fn for_statement(
             .collect(),
     });
     Ok(())
+}
+
+fn disjoint_violation(name: &str, read: Location) -> Diagnostic {
+    read.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "parallel.for-disjoint",
+            "cannot prove that '{name}' does not overlap the array written by this parallel for"
+        ),
+    )
 }
 
 /// 配列へ届く型か（構造体のフィールド・参照の先を含む）。
@@ -725,7 +857,7 @@ impl<'ast> Visitor<'ast> for Owned<'_> {
             }
             ExpressionKind::Closure(closure) => {
                 if let Some(capture) = closure.captures.iter().find(|c| c.name == self.name) {
-                    return Err(self.error(capture.location));
+                    return Err(self.error(capture.name_location));
                 }
                 visit::walk_expression(self, expr)
             }

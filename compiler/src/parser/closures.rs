@@ -56,6 +56,7 @@ impl Parser<'_, '_> {
                 needs: Vec::new(),
                 contracts: Vec::new(),
                 method: None,
+                interrupt: None,
                 name: String::new(),
                 keyword_location: location,
                 location,
@@ -74,6 +75,7 @@ impl Parser<'_, '_> {
         if by_reference {
             self.cursor += 1;
         }
+        let name_location = self.location();
         let (Kind::Ident(name) | Kind::Keyword(name @ "self")) = self.token().kind else {
             return Err(location.error(
                 ErrorKind::InvalidSource,
@@ -88,6 +90,7 @@ impl Parser<'_, '_> {
             by_reference,
             name: name.into(),
             location,
+            name_location,
         })
     }
 }

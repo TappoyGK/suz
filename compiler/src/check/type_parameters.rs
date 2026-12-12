@@ -108,22 +108,32 @@ pub(super) fn call(
             ));
         }
     }
+    // 型引数が `interrupt fn` 型になる呼び出しは、実引数を位置の順に検査し、型の違反と
+    // `interrupt fn` 型の実引数のうち先のものを報告する（[interrupt.pass]）。
+    let interrupt = types
+        .iter()
+        .any(|ty| matches!(ty.leaf(), Type::Interrupt(..)));
     let checked_arguments = arguments
         .iter()
         .zip(&signature.parameters)
         .map(|(arg, ty)| {
-            if signature.method.is_some_and(|m| m.operator.is_some()) {
-                return super::expression::coerced(
+            let checked = if signature.method.is_some_and(|m| m.operator.is_some()) {
+                super::expression::coerced(
                     arg,
                     Some(scope.substitute(*ty, &types, expr.location)?),
                     scope,
-                );
+                )?
+            } else {
+                super::function_values::argument(
+                    arg,
+                    scope.substitute(*ty, &types, expr.location)?,
+                    scope,
+                )?
+            };
+            if interrupt && matches!(checked.ty.leaf(), Type::Interrupt(..)) {
+                return Err(interrupt_type_argument(arg.start_location()));
             }
-            super::function_values::argument(
-                arg,
-                scope.substitute(*ty, &types, expr.location)?,
-                scope,
-            )
+            Ok(checked)
         })
         .collect::<Result<Vec<_>, _>>()?;
     // 未確定のTを実行時テンプレートからtextへ決めない。定数テンプレートは
@@ -628,4 +638,16 @@ pub(super) fn definition_needs(scope: &Scope, location: Location) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// 型引数に `interrupt fn` 型が入る呼び出しは、Suzの関数の仮引数と戻り値をその型にするので、
+/// [interrupt.pass] の違反とする。主位置は、検査した型が `interrupt fn` 型の最初の実引数の先頭。
+fn interrupt_type_argument(at: Location) -> Diagnostic {
+    at.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "interrupt.pass",
+            "interrupt fn values cannot be passed to type parameters of Suz functions"
+        ),
+    )
 }

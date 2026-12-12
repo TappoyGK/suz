@@ -582,6 +582,24 @@ impl Parser<'_, '_> {
                 self.cursor += 1;
                 ExpressionKind::Name("return".into())
             }
+            // `c_array(p, n)` は変換の被演算子に書く組み込みの形（[interrupt.convert]）。
+            Kind::Keyword("c_array") => {
+                self.cursor += 1;
+                if self.token().kind != Kind::Symbol("(") {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("syntax.grammar", "expected an expression"),
+                    ));
+                }
+                ExpressionKind::Call {
+                    type_arguments: Vec::new(),
+                    name: "c_array".into(),
+                    arguments: self.list(
+                        super::diagnostic_help::Start::Expression,
+                        Self::parenthesized_expression,
+                    )?,
+                }
+            }
             Kind::Ident(name) | Kind::Keyword(name @ "self") => {
                 self.cursor += 1;
                 if matches!(self.token().kind, Kind::Symbol("{" | "["))

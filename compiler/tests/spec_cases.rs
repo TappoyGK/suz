@@ -80,6 +80,8 @@ mod ffi;
 mod ffi_arrays;
 #[path = "spec_cases/ffi_bytes.rs"]
 mod ffi_bytes;
+#[path = "spec_cases/ffi_interrupt.rs"]
+mod ffi_interrupt;
 #[path = "spec_cases/ffi_link.rs"]
 mod ffi_link;
 #[path = "spec_cases/ffi_pointers.rs"]
@@ -106,6 +108,8 @@ mod generic_properties;
 mod globals;
 #[path = "support/integer_bounds.rs"]
 mod integer_bounds;
+#[path = "spec_cases/interrupt_effects.rs"]
+mod interrupt_effects;
 #[path = "spec_cases/invalid_inputs.rs"]
 mod invalid_inputs;
 #[path = "spec_cases/log_filter.rs"]

@@ -120,6 +120,7 @@ fn build_signatures(
                 contracts: function.contracts.clone(),
                 method,
                 external: false,
+                interrupt: function.interrupt.is_some(),
                 id,
                 parameters: function
                     .parameters
@@ -289,6 +290,7 @@ pub(super) fn check(
             .collect(),
     );
     let mut scope = declaration_scope(program, &enum_names, &range_names, &binding_names)?;
+    super::interrupt::declarations(&program.functions)?;
     scope.outputs.embeds = embeds.clone();
     let main_id = scope.functions["main"].id;
     let patched_program;
@@ -477,6 +479,13 @@ pub(super) fn check(
     }
     // 不完全な検査済み本体を寿命解析へ渡さない。本体の違反は寿命より優先する。
     failures.finish()?;
+    super::interrupt::check(
+        &program.functions,
+        &functions,
+        &program.externs,
+        program.functions.len(),
+        &globals.structs,
+    )?;
     // 関数型がスカラーだけでも、クロージャはポインタを捕捉できる。
     // 型検査済みの全本体・捕捉・具体化で参照を含む値がなければ、寿命解析自体が不要。
     let arena_warnings = if globals.program_references_used.get() {
@@ -509,8 +518,30 @@ pub(super) fn check(
                 (crate::ast::Location { line, column }, related.clone())
             })
             .collect(),
-        externs: program.externs.clone(),
+        // 構文中の `interrupt fn Shape` を、署名で解決した関数ポインタの型にする。
+        externs: program
+            .externs
+            .iter()
+            .enumerate()
+            .map(|(index, function)| {
+                let mut function = function.clone();
+                if let Some(signature) = &globals.functions_by_id[program.functions.len() + index] {
+                    for (parameter, &ty) in
+                        function.parameters.iter_mut().zip(&signature.parameters)
+                    {
+                        parameter.ty = ty;
+                    }
+                }
+                function
+            })
+            .collect(),
         external_base: program.functions.len(),
+        interrupts: program
+            .functions
+            .iter()
+            .filter(|function| function.interrupt.is_some())
+            .map(|function| globals.functions[&function.name].id)
+            .collect(),
         function_types: globals.function_types.borrow().clone(),
         division_warnings: globals
             .outputs
@@ -896,6 +927,7 @@ pub(super) fn check_with_captures(
     Ok((
         CheckedFunction {
             name: function.name.clone(),
+            location: function.location,
             lifetime,
             mutable_receiver: function.method.is_some_and(|m| m.mutable),
             id,

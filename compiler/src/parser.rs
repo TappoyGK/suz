@@ -16,7 +16,7 @@ mod errors;
 mod expressions;
 #[cfg(test)]
 pub(crate) use expressions::decimal_digits;
-mod ffi;
+pub(crate) mod ffi;
 pub(crate) use ffi::numeric_type as numeric_c_type;
 mod function_types;
 mod functions;
@@ -109,6 +109,11 @@ struct Parser<'a, 's> {
     generic_functions: std::rc::Rc<std::collections::BTreeSet<String>>,
     /// 次に読む型の全体に `typeof(式)` を書けるか。局所変数の型注釈・変換先・戻り値型だけで立てる。
     typeof_allowed: bool,
+    /// 次に読む型に `interrupt fn Shape` を書けるか。extern関数の仮引数だけで立てる（[interrupt.pass]）。
+    interrupt_type_allowed: bool,
+    /// 仮引数の型に、Cから受け取るデータポインタ `*T`・`*const T`・`*void`（`?` 付きを含む）を書けるか。
+    /// `interrupt fn` の宣言と `fnshape` の仮引数を読む間だけ立てる（[interrupt.pointer]）。
+    c_data_allowed: bool,
     /// `match type` のパターンを読んでいる間は真。スコープにない型引数名を新しい束縛として登録する。
     type_pattern: bool,
     allows: Vec<crate::warnings::AllowScope>,
@@ -135,6 +140,13 @@ impl<'a, 's> Parser<'a, 's> {
     fn check_name(&self, shape: names::Shape, name: &str, location: Location) {
         if let Err(error) = names::check(shape, name, location) {
             self.failures.record(error);
+        }
+        // `c_array(p, n)` は変換の被演算子に書く組み込みの形なので、宣言の名前にできない。
+        if name == "c_array" {
+            self.failures.record(location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!("src.ident", "expected a non-reserved identifier"),
+            ));
         }
     }
 
@@ -319,6 +331,8 @@ fn parse_program(
         in_ensures: false,
         generic_functions: std::rc::Rc::new(generics::function_names(tokens)),
         typeof_allowed: false,
+        interrupt_type_allowed: false,
+        c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
         enums: &enums,
@@ -367,7 +381,10 @@ fn parse_program(
             ));
         }
         if !p.pending_contracts.is_empty()
-            && !matches!(p.token().kind, Kind::Symbol("@") | Kind::Keyword("fn"))
+            && !matches!(
+                p.token().kind,
+                Kind::Symbol("@") | Kind::Keyword("fn" | "interrupt")
+            )
         {
             return Err(p.error(
                 ErrorKind::InvalidSource,
@@ -429,6 +446,30 @@ fn parse_program(
                 main |= function.name == "main";
                 functions.push(function);
             }
+            Kind::Keyword("interrupt") => {
+                let interrupt = p.location();
+                p.cursor += 1;
+                if p.token().kind != Kind::Keyword("fn") {
+                    return Err(interrupt.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("interrupt.decl", "interrupt must be followed by fn"),
+                    ));
+                }
+                p.c_data_allowed = true;
+                let function = p.function();
+                p.c_data_allowed = false;
+                let mut function = function?;
+                if function.name == "main" {
+                    // [prog.main] の署名の違反より先に、宣言の段階の [interrupt.decl] で報告する。
+                    p.failures.record(interrupt.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("interrupt.decl", "main cannot be an interrupt fn"),
+                    ));
+                }
+                main |= function.name == "main";
+                function.interrupt = Some(interrupt);
+                functions.push(function);
+            }
             Kind::Keyword("return") => {
                 return Err(p.error(
                     ErrorKind::InvalidSource,
@@ -478,6 +519,7 @@ fn parse_program(
     if let Err(error) = crate::check::validate_declarations(&program) {
         failures.record(error);
     }
+    ffi::interrupt_shapes(&program, &failures);
     if !main {
         failures.record(end.error(
             ErrorKind::InvalidSource,

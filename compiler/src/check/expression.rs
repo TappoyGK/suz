@@ -212,6 +212,7 @@ pub(super) fn extern_argument(
     expected: Type,
     bindings: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
+    interrupt_destination(expr, expected)?;
     let _hints = HintSession::new(bindings);
     let checked = expression_inner(
         expr,
@@ -222,6 +223,27 @@ pub(super) fn extern_argument(
     )?;
     super::text::register_constants(&checked, bindings);
     Ok(checked)
+}
+
+/// Cへ渡す関数ポインタの置き場（externの関数の仮引数と、externの構造体のフィールド）に書く値は、
+/// interrupt fnの名前と、nil許容ならnilだけである（[interrupt.pass]）。束縛した値とフィールドから
+/// 読んだ値は、束縛・局所変数への代入・分岐の結果には使えるが、ここへは渡せない。
+/// `target` は置き場の型、主位置は渡した式の先頭。
+pub(super) fn interrupt_destination(expr: &Expression, target: Type) -> Result<(), Diagnostic> {
+    if let Type::Interrupt(_, nilable) = target
+        && !matches!(expr.kind, ExpressionKind::FunctionValue { .. })
+        && !(nilable && matches!(expr.kind, ExpressionKind::Nil))
+    {
+        return Err(expr.start_location().error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn parameters and fields accept only fn followed by an interrupt fn name{}",
+                if nilable { ", or nil" } else { "" }
+            ),
+        ));
+    }
+    Ok(())
 }
 
 // この文脈は引数の境界だけに適用する。括弧はその境界を保ち、
@@ -397,6 +419,17 @@ fn expression_checked(
             crate::diagnostic!("arena.ptr-type", "pointer type nesting exceeds 256"),
         ));
     }
+    // Suzの参照と配列は、同じ実体を指すCのデータポインタとして渡す。由来と寿命は引き継ぐ。
+    if let Some(Type::CData(leaf)) = required
+        && checked.ty != Type::CData(leaf)
+        && super::c_data::accepts(checked.ty, leaf, bindings)
+    {
+        return Ok(CheckedExpression {
+            proof: 0,
+            ty: Type::CData(leaf),
+            value: Value::ArrayData(Box::new(checked)),
+        });
+    }
     let generic_result = matches!(&expr.kind, ExpressionKind::Call { name, .. }
         if bindings.functions.get(name).is_some_and(|f| f.result.generic()))
         || super::methods::generic_result(expr, bindings);
@@ -445,6 +478,7 @@ fn expression_checked(
     if matches!(widen, Widening::ExternArgument)
         && let Some(ty) = required
         && ty.pointee().is_some()
+        && checked.ty != ty
         && (checked.ty.array_id().is_some() || ty.pointee() == Some(Type::Void))
     {
         return Err(super::ffi::array_pointer_error(
@@ -671,7 +705,10 @@ fn checked_form(
         },
         ExpressionKind::Call {
             name, arguments, ..
-        } => super::functions::call(expr, name, arguments, inference_hint, bindings, None)?,
+        } => {
+            super::c_data::reject_call(expr)?;
+            super::functions::call(expr, name, arguments, inference_hint, bindings, None)?
+        }
         ExpressionKind::Block { statements, value } => {
             blocks::check(statements, value, inference_hint, bindings)?
         }
