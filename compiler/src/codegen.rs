@@ -5,6 +5,7 @@
 mod arena;
 mod arithmetic;
 mod arrays;
+mod atomic;
 mod binary;
 mod blocks;
 mod casts;
@@ -42,6 +43,8 @@ struct RecoveryTarget {
 
 #[derive(Default)]
 struct ExpressionContext {
+    /// 生成するつまみのセルの型（[runtime.knob]）。
+    knobs: std::collections::BTreeSet<crate::ast::KnobLeaf>,
     uses_arena: bool,
     report_function: String,
     report_sites: std::collections::BTreeMap<(usize, usize), (usize, String)>,
@@ -179,6 +182,7 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
         writeln!(c, "#define SUZ_ARENA_{name} UINT64_C({value})").unwrap();
     }
     let mut context = ExpressionContext {
+        knobs: program.knobs.clone(),
         log_level,
         log_ignore,
         arena_report,

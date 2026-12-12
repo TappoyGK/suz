@@ -42,6 +42,16 @@ impl Signature {
 
 type RedundantHandlers = BTreeMap<(usize, usize), Vec<crate::Diagnostic>>;
 
+/// 原子セルとつまみの検査の状態（[atomic.copy]・[runtime.knob]）。
+#[derive(Default)]
+pub(super) struct Cells {
+    /// 次に検査する式が、原子セル・つまみの値を置ける位置（`new` の被演算子・構造体リテラルの
+    /// フィールド・セルの操作の受け手）か（[atomic.copy]）。式の検査の入口で取り出して戻す。
+    pub slot: std::cell::Cell<bool>,
+    /// 作成・操作したつまみの値の型。生成Cでセルの型と操作を出力する（[runtime.knob]）。
+    pub knobs: std::cell::RefCell<std::collections::BTreeSet<crate::ast::KnobLeaf>>,
+}
+
 // 診断とランタイム定数の出力先を、字句スコープ間で共有する。
 #[derive(Clone, Default)]
 pub(super) struct Outputs {
@@ -159,6 +169,9 @@ pub(super) struct Scope {
     pub program_references_used: Rc<std::cell::Cell<bool>>,
     pub callables_used: Rc<std::cell::Cell<bool>>,
     pub trusted_block: bool,
+    /// セルの値（`atomic 式`・`knob 式` の式）を検査している間の、生成式の判定の文脈
+    /// （[atomic.init]・[knob.init]）。値の末尾の `matchexpr type` は、選んだ腕で判定する。
+    pub cell_value: std::cell::RefCell<Option<Rc<super::atomic::CellContext>>>,
     // 最も内側のerror腕の成功型。関数の戻り値型とは独立し、クロージャ境界で解除する。
     pub recovery: Option<Type>,
     // 式のerror腕からbreak・continueできるかを調べるため、文のループ深さを渡す。
@@ -184,6 +197,8 @@ pub(super) struct Scope {
     pub instances: Rc<std::cell::RefCell<super::generic::Instances>>,
     // 式のポインターを鍵とするキャッシュは、一回のヒント取得と一つの型代入の間だけ保持する。
     pub type_hints: Rc<std::cell::RefCell<BTreeMap<usize, Option<Type>>>>,
+    /// 原子セルとつまみの検査の状態。値ブロックの入れ子でScopeを大きくしないよう1つにまとめる。
+    pub cells: Rc<Cells>,
     pub float_hints: Rc<std::cell::RefCell<BTreeMap<usize, bool>>>,
     pub hint_depth: Rc<std::cell::Cell<usize>>,
     pub outputs: Outputs,
@@ -234,6 +249,7 @@ impl Scope {
             program_references_used: self.program_references_used.clone(),
             callables_used: self.callables_used.clone(),
             trusted_block: self.trusted_block,
+            cell_value: Default::default(),
             recovery: self.recovery,
             loop_depth: self.loop_depth,
             cleanups: Vec::new(),
@@ -248,6 +264,7 @@ impl Scope {
             generic_calls: self.generic_calls.clone(),
             instances: self.instances.clone(),
             type_hints: Default::default(),
+            cells: Default::default(),
             float_hints: Default::default(),
             hint_depth: Default::default(),
             outputs: self.outputs.clone(),
@@ -407,6 +424,14 @@ impl Scope {
                 crate::diagnostic!("type.typeof", "typeof depends on its own type"),
             ));
         }
+        // 検査に失敗した束縛でも、型注釈で型が決まっていれば、その型とする（[diagnostic.dependent]）。
+        if let crate::ast::ExpressionKind::Name(name) = &expression.kind
+            && !self.contains_key(name)
+            && self.invalid_constants.contains_key(name)
+            && let Some(&ty) = self.unavailable_types.get(name)
+        {
+            return Ok(ty);
+        }
         self.structs.typeof_active.borrow_mut().push(id);
         // 式は評価しないため、式の中の汎用呼び出しの具体化を生成するコードへ残さない。
         let instances = self.instances.borrow().clone();
@@ -514,6 +539,8 @@ impl Scope {
 
     pub fn type_name(&self, ty: Type) -> String {
         match ty {
+            Type::Atomic(leaf) => format!("atomic {}", self.type_name(leaf.ty())),
+            Type::Knob(leaf) => format!("knob {}", self.type_name(leaf.ty())),
             Type::Array(id) => {
                 let (element_ty, soa, dims) = {
                     let arrays = self.structs.arrays.borrow();
@@ -642,6 +669,7 @@ impl Default for Scope {
             program_references_used: Default::default(),
             callables_used: Default::default(),
             trusted_block: false,
+            cell_value: Default::default(),
             recovery: None,
             loop_depth: 0,
             cleanups: Vec::new(),
@@ -658,6 +686,7 @@ impl Default for Scope {
             array_bounds: Default::default(),
             ref_captured: Default::default(),
             type_hints: Rc::default(),
+            cells: Rc::default(),
             hint_depth: Rc::default(),
             float_hints: Rc::default(),
             outputs: Default::default(),

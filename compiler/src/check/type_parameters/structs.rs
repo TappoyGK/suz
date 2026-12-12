@@ -36,7 +36,16 @@ pub(in crate::check) struct Structs {
     contains_c_data_cache: RefCell<BTreeMap<usize, bool>>,
     contains_arena_mutable_cache: RefCell<BTreeMap<usize, bool>>,
     contains_c_type_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_atomic_cache: RefCell<BTreeMap<usize, bool>>,
+    reaches_atomic_cache: RefCell<BTreeMap<usize, bool>>,
     minimum_size_cache: RefCell<BTreeMap<usize, u64>>,
+    /// つまみの値に使える構造体か（[knob.type]）。1回の検査の中で1回だけ判定する。
+    pub knob_value_cache: RefCell<BTreeMap<usize, bool>>,
+    /// つまみの値の構造体の、生成Cでの大きさと整列（[runtime.knob]）。
+    pub knob_layout_cache: RefCell<BTreeMap<usize, (u64, u64)>>,
+    /// 型として書いたつまみの値の型。作成も操作もしないつまみの型も、生成Cで型名を使う
+    /// （[runtime.knob]）。
+    pub knob_types: RefCell<BTreeSet<crate::ast::KnobLeaf>>,
     #[cfg(test)]
     pub(in crate::check) property_cache_misses: std::cell::Cell<usize>,
 }
@@ -139,6 +148,75 @@ impl Structs {
             ) || matches!(t, Type::CData(leaf) if !leaf.readonly)
         })
     }
+    /// 値として原子セルを含むか（[atomic.copy]）。構造体ごとに結果を覚え、式ごとにたどり直さない。
+    pub fn contains_atomic(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_atomic_cache, |t| {
+            matches!(t, Type::Atomic(_) | Type::Knob(_))
+        })
+    }
+    /// 参照・配列の要素・構造体のフィールドをたどって原子セルに届くか（[atomic.parallel]）。
+    /// 参照を通して自身へ戻る構造体があるので、たどった型を覚える。結果は構造体ごとに覚え、
+    /// 参照・配列の型から調べ始めた場合も、中の構造体の結果を使う。
+    pub fn reaches_atomic(&self, ty: Type) -> bool {
+        // 参照と配列は、中の型が1つなので、外した先の型の結果と同じになる。
+        let mut root = ty;
+        loop {
+            root = match root {
+                Type::Pointer { .. } => match root.pointee() {
+                    Some(inner) => inner,
+                    None => break,
+                },
+                Type::ArrayRef { id, .. } | Type::Array(id) => self.arrays.borrow().get(id).element,
+                _ => break,
+            };
+        }
+        let Type::Struct(root) = root else {
+            return matches!(root, Type::Atomic(_) | Type::Knob(_));
+        };
+        let root = self.canonical_id(root);
+        if let Some(&cached) = self.reaches_atomic_cache.borrow().get(&root) {
+            return cached;
+        }
+        let mut stack = vec![Type::Struct(root)];
+        let mut seen = BTreeSet::new();
+        let mut result = false;
+        while let Some(ty) = stack.pop() {
+            match ty {
+                Type::Atomic(_) | Type::Knob(_) => {
+                    result = true;
+                    break;
+                }
+                Type::Pointer { .. } => stack.extend(ty.pointee()),
+                Type::ArrayRef { id, .. } | Type::Array(id) => {
+                    stack.push(self.arrays.borrow().get(id).element);
+                }
+                Type::Struct(id) => {
+                    let id = self.canonical_id(id);
+                    match self.reaches_atomic_cache.borrow().get(&id) {
+                        Some(true) => {
+                            result = true;
+                            break;
+                        }
+                        Some(false) => continue,
+                        None => {}
+                    }
+                    if seen.insert(id) {
+                        stack.extend(self.get(id).fields.iter().map(|f| f.ty));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // 届かずに終わったら、たどった構造体はどれも届かない。届いたら、途中の構造体の結果は
+        // 決まらないので、調べ始めた構造体だけを覚える。
+        let mut cache = self.reaches_atomic_cache.borrow_mut();
+        if result {
+            cache.insert(root, true);
+        } else {
+            cache.extend(seen.into_iter().map(|id| (id, false)));
+        }
+        result
+    }
     pub fn contains_c_type(&self, ty: Type) -> bool {
         self.type_contains(ty, &self.contains_c_type_cache, |t| {
             matches!(t, Type::CPointer | Type::CInteger(_))
@@ -214,6 +292,9 @@ impl Structs {
                 }
             }
             Type::Struct(id) => Type::Struct(self.canonical_id(id)),
+            Type::Knob(
+                leaf @ (crate::ast::KnobLeaf::Struct(_) | crate::ast::KnobLeaf::StaticFunction(_)),
+            ) => crate::ast::KnobLeaf::from_type(self.normalize(leaf.ty())).map_or(ty, Type::Knob),
             _ => self.shapes.normalize(ty),
         }
     }
@@ -231,7 +312,11 @@ impl Structs {
             self.contains_c_data_cache.borrow_mut().clear();
             self.contains_arena_mutable_cache.borrow_mut().clear();
             self.contains_c_type_cache.borrow_mut().clear();
+            self.contains_atomic_cache.borrow_mut().clear();
+            self.reaches_atomic_cache.borrow_mut().clear();
             self.minimum_size_cache.borrow_mut().clear();
+            self.knob_value_cache.borrow_mut().clear();
+            self.knob_layout_cache.borrow_mut().clear();
             let count = self.declarations.borrow().len();
             for id in 0..count {
                 if self.aliases.borrow().contains_key(&id) {
@@ -363,6 +448,9 @@ impl Structs {
             }
             Type::Parameter(_) => true,
             Type::Struct(id) => self.get(id).symbolic,
+            Type::Knob(
+                leaf @ (crate::ast::KnobLeaf::Struct(_) | crate::ast::KnobLeaf::Application(_)),
+            ) => self.symbolic(leaf.ty()),
             Type::Application(id) | Type::StaticShape(id) | Type::Shape(id) => self.applications
                 [id]
                 .arguments
@@ -563,6 +651,7 @@ impl Structs {
                         pending.extend(&app.arguments);
                     }
                 }
+                Type::Knob(leaf @ crate::ast::KnobLeaf::Struct(_)) => pending.push(leaf.ty()),
                 Type::StaticFunction(id) | Type::Function(id) => {
                     let signature = &self.shapes.types.borrow()[id];
                     pending.extend(&signature.parameters);
@@ -599,6 +688,43 @@ impl Structs {
     ) -> Result<Type, Diagnostic> {
         self.resolve_with_parameters(ty, arguments, location, &[])
     }
+    /// 値の型を解決した後の、つまみの値の型。値の型の制約とセルの大きさは、型引数が決まった
+    /// 具体化ごとに確かめる（[knob.type]）。型引数を含む間は、決まっている部分だけを確かめる。
+    fn knob(&self, value: Type, location: Location) -> Result<crate::ast::KnobLeaf, Diagnostic> {
+        let Some(leaf) = crate::ast::KnobLeaf::from_type(value) else {
+            return Err(location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "knob.type",
+                    "knob requires a scalar, symbol, static fn or a struct of them"
+                ),
+            ));
+        };
+        crate::check::atomic::knob_value_in(value, location, self)?;
+        if !self.symbolic(value) {
+            self.knob_types.borrow_mut().insert(leaf);
+        }
+        Ok(leaf)
+    }
+    /// `knob static fn Shape` の関数型（[knob.type]）。
+    fn knob_shape(
+        &self,
+        id: usize,
+        location: Location,
+    ) -> Result<crate::ast::KnobLeaf, Diagnostic> {
+        let Some(Type::StaticFunction(function)) = self.plain_shape(Type::StaticShape(id)) else {
+            return Err(location.error(
+                crate::ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "knob.type",
+                    "knob static fn requires a fnshape without type parameters"
+                ),
+            ));
+        };
+        let leaf = crate::ast::KnobLeaf::StaticFunction(function);
+        self.knob_types.borrow_mut().insert(leaf);
+        Ok(leaf)
+    }
     pub fn resolve_with_parameters(
         &self,
         ty: Type,
@@ -612,6 +738,31 @@ impl Structs {
         }
         if let Some(ty) = self.plain_shape(ty) {
             return Ok(ty);
+        }
+        // つまみの値の型を解決する（[knob.type]）。`knob Box[i32]` の型適用と、型引数を含む構造体は
+        // 具体的な構造体へ、`knob static fn Shape` は関数型へ解決する。
+        if let Type::Knob(leaf)
+        | Type::Pointer {
+            leaf: crate::ast::PointerLeaf::Knob(leaf),
+            ..
+        } = ty
+        {
+            let leaf = match leaf {
+                crate::ast::KnobLeaf::Application(_) | crate::ast::KnobLeaf::Struct(_) => {
+                    let value =
+                        self.resolve_with_parameters(leaf.ty(), arguments, location, parameters)?;
+                    self.knob(value, location)?
+                }
+                crate::ast::KnobLeaf::Shape(id) => self.knob_shape(id, location)?,
+                _ => self.knob(leaf.ty(), location)?,
+            };
+            return Ok(match ty {
+                Type::Pointer { shape, .. } => Type::Pointer {
+                    leaf: crate::ast::PointerLeaf::Knob(leaf),
+                    shape,
+                },
+                _ => Type::Knob(leaf),
+            });
         }
         match ty.leaf() {
             Type::Array(_)
@@ -709,6 +860,19 @@ impl Structs {
                 .pointer()
                 .with_readonly(ty.is_readonly_pointer())
                 .with_nilable(ty.is_nilable()));
+        }
+        // つまみの値の型も、型引数を置き換えて具体的な型にする（[knob.type]）。
+        if let Type::Knob(leaf) = ty {
+            let leaf = match leaf {
+                crate::ast::KnobLeaf::Application(_) | crate::ast::KnobLeaf::Struct(_) => {
+                    let value =
+                        self.resolve_inner(leaf.ty(), arguments, location, path, parameters)?;
+                    self.knob(value, location)?
+                }
+                crate::ast::KnobLeaf::Shape(id) => self.knob_shape(id, location)?,
+                _ => leaf,
+            };
+            return Ok(Type::Knob(leaf));
         }
         if let Type::InterruptShape(id, nilable) = ty {
             return match self.resolve_shape(

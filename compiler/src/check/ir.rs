@@ -34,6 +34,8 @@ pub(crate) struct CheckedProgram {
     pub externs: Vec<crate::ast::ExternFunction>,
     /// `interrupt fn` の関数番号。Cから呼ぶ入口のラッパーを作る（[interrupt.pass]）。
     pub interrupts: Vec<usize>,
+    /// 作成・操作したつまみの値の型（[runtime.knob]）。
+    pub knobs: std::collections::BTreeSet<crate::ast::KnobLeaf>,
     pub function_types: Vec<crate::ast::FunctionType>,
     /// 整数除算を含む浮動小数点演算の警告候補。
     pub division_warnings: Vec<Location>,
@@ -570,6 +572,17 @@ impl IntegerOperation {
     integer_operands!(operands_mut, (mut), as_mut);
 }
 
+/// 原子セルとつまみの操作（[atomic.ops]・[knob.ops]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellOp {
+    Load,
+    Store,
+    /// `knob 式`。`target` は初期値。
+    KnobInit,
+    KnobSet,
+    KnobLatest,
+}
+
 /// [`crate::ast::ExpressionKind`] に対応する検査済みの値・演算。
 /// ローカルと関数は番号、フィールドは添字で参照する。型は外側の [`CheckedExpression`] に持つ。
 /// 正確な整数式には値域があり、変換・演算・切り出しには必要な失敗処理を保持する。
@@ -640,6 +653,13 @@ pub(crate) enum Value {
         location: Location,
     },
     Deref(Box<CheckedExpression>),
+    /// 原子セルの読み書き（[atomic.ops]）。`value` がなければ `load`、あれば `#store`。
+    /// `target` はセルを指す受け手（[`Value::Receiver`]）。
+    Atomic {
+        op: CellOp,
+        target: Box<CheckedExpression>,
+        value: Option<Box<CheckedExpression>>,
+    },
     NonNil(Box<CheckedExpression>),
     Nil,
 
@@ -850,6 +870,12 @@ macro_rules! constant_children_visitor {
                 Self::CheckedCast { operand, fallback, .. } => {
                     visit(operand);
                     visit(fallback);
+                }
+                Self::Atomic { target, value, .. } => {
+                    visit(target);
+                    if let Some(value) = value {
+                        visit(value);
+                    }
                 }
                 Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } | Self::CArray { pointer: left, length: right } => {
                     visit(left);

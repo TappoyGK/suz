@@ -1916,6 +1916,364 @@ interrupt fn two(a: *f64?, b: *f64?) -> void {
 fn main() -> u8 { return 0 }
 ```
 
+### ffi-127 原子セルを読み書きする
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.init]`
+- 結果：正常終了
+
+```suz
+enum Mode { Off, On }
+struct Synth {
+    level: atomic f32,
+    count: atomic u32,
+    mode: atomic Mode,
+    phase: f32,
+}
+fn bump(s: mut Synth) -> void {
+    s.count#store(s.count.load() + 1)
+}
+fn main() -> u8 {
+    arena {
+        fix synth = new Synth { level: atomic 0.5, count: atomic 0, mode: atomic Mode.Off, phase: 0.0 }
+        synth.level#store(-0.0)
+        synth.mode#store(Mode.On)
+        bump(synth)
+        bump(synth)
+        fix gain: mut atomic f64 = new atomic 1.5
+        gain#store(gain.load() * 2.0)
+        if synth.count.load() != 2 || synth.mode.load() != Mode.On || gain.load() != 3.0 {
+            return 1
+        }
+        log info "${synth.level.load()}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-127.suz:23: -0.0
+```
+
+### ffi-128 原子セルを含む構造体を値渡しできない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:14
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn take(c: Cell) -> void { }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        take(.c)
+    }
+    return 0
+}
+```
+
+### ffi-129 原子セルを含む構造体を値で返せない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 2:39
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn copy(c: mut Cell) -> Cell { return .c }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-130 原子セルを含む構造体へ代入できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:9
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix d = new Cell { v: atomic 3, n: 4 }
+        #c = .d
+    }
+    return 0
+}
+```
+
+### ffi-131 配列の初期化で原子セルを複製できない
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[atomic.init]`
+- 結果：コンパイルエラー `[atomic.copy]` 4:27
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix cells = new #[Cell { v: atomic 1, n: 2 }; 4]
+    }
+    return 0
+}
+```
+
+### ffi-132 atomic式を束縛の初期値にできない
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 2:13
+
+```suz
+fn main() -> u8 {
+    fix x = atomic 1
+    return 0
+}
+```
+
+### ffi-133 原子セルのフィールドを値として読めない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:19
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix v = c.v
+    }
+    return 0
+}
+```
+
+### ffi-134 原子セルの値にtextを使えない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:24
+
+```suz
+struct Bad { t: atomic text }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-135 仮引数の型にatomicを書けない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:12
+
+```suz
+fn read(a: atomic i32) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-136 原子セルにほかの操作を書けない
+- 主根拠：`[atomic.ops]`
+- 結果：コンパイルエラー `[atomic.ops]` 5:13
+
+```suz
+struct Cell { v: atomic i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1 }
+        c.v#load()
+    }
+    return 0
+}
+```
+
+### ffi-137 interrupt fnから原子セルを読み書きする
+- 主根拠：`[atomic.interrupt]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：正常終了
+
+```suz
+struct Synth { level: atomic f32 }
+interrupt fn tick(userdata: *void?) -> void {
+    trusted {
+        fix s = userdata as mut Synth or return
+        s.level#store(s.level.load() * 0.5)
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-138 parallel forへ原子セルを持ち込めない
+- 主根拠：`[atomic.parallel]`
+- 結果：コンパイルエラー `[atomic.parallel]` 6:21
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix count = new atomic 0
+        fix xs = new #[1, 2, 3]
+        parallel for i, x in xs {
+            fix v = count.load()
+        }
+    }
+    return 0
+}
+```
+
+### ffi-139 読み取り専用の参照からstoreできない
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[method.write-target]`
+- 結果：コンパイルエラー `[method.write-target]` 2:5
+
+```suz
+fn reset(c: ref atomic i32) -> void {
+    c#store(0)
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-140 つまみで構造体の値を受け渡す
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[knob.init]`・`[knob.type]`
+- 結果：正常終了
+
+```suz
+fnshape Curve(f32) -> f32
+fn half(x: f32) -> f32 { return x * 0.5 }
+fn twice(x: f32) -> f32 { return x * 2.0 }
+struct Param {
+    freq: f32,
+    gain: f32,
+    name: symbol,
+    curve: static fn Curve,
+}
+struct Synth {
+    param: knob Param,
+    phase: f32,
+}
+fn main() -> u8 {
+    arena {
+        fix synth = new Synth {
+            param: knob Param { freq: 440.0, gain: 0.2, name: "a", curve: fn half },
+            phase: 0.0,
+        }
+        fix first = synth.param#latest()
+        synth.param#set(Param { freq: 660.0, gain: 0.3, name: "b", curve: fn half })
+        synth.param#set(Param { freq: 880.0, gain: 0.4, name: "c", curve: fn twice })
+        fix second = synth.param#latest()
+        fix third = synth.param#latest()
+        fix steps: mut knob i32 = new knob 1
+        steps#set(5)
+        log info "${first.freq} ${second.freq} ${second.name} ${third.curve(third.gain)} ${steps#latest()}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-140.suz:27: 440.0 880.0 c 0.8 5
+```
+
+### ffi-141 テキストを含む構造体をつまみの値にできない
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 5:5
+
+```suz
+struct Label {
+    body: text,
+}
+struct Holder {
+    label: knob Label,
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-142 つまみを値の仮引数に書けない
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 1:12
+
+```suz
+fn read(k: knob i32) -> i32 {
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-143 つまみはドットで読めない
+- 主根拠：`[knob.ops]`
+- 結果：コンパイルエラー `[knob.ops]` 7:25
+
+```suz
+struct Holder {
+    level: knob f32,
+}
+fn main() -> u8 {
+    arena {
+        fix h = new Holder { level: knob 0.5 }
+        fix v = h.level.latest()
+    }
+    return 0
+}
+```
+
+### ffi-144 つまみを含む構造体を値渡しできない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:22
+
+```suz
+struct Holder {
+    level: knob f32,
+}
+fn read(h: Holder) -> f32 { return 0.0 }
+fn main() -> u8 {
+    arena {
+        fix h = new Holder { level: knob 0.5 }
+        fix v = read(.h)
+    }
+    return 0
+}
+```
+
+### ffi-145 parallel forへつまみを持ち込めない
+- 主根拠：`[knob.parallel]`
+- 補助根拠：`[atomic.parallel]`
+- 結果：コンパイルエラー `[atomic.parallel]` 10:21
+
+```suz
+struct Synth {
+    level: knob f32,
+    phase: f32,
+}
+fn main() -> u8 {
+    arena {
+        fix synth = new Synth { level: knob 0.5, phase: 0.0 }
+        fix xs = new #[1, 2, 3]
+        parallel for i, x in xs {
+            fix p = synth.phase
+        }
+    }
+    return 0
+}
+```
+
+### ffi-146 原子セルを含む構造体をつまみの値にできない
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 5:5
+
+```suz
+struct Inner {
+    count: atomic i32,
+}
+struct Holder {
+    inner: knob Inner,
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-147 配列をつまみの値にできない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 4:26
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix xs = .[1, 2]
+        fix k = new knob xs
+    }
+    return 0
+}
+```
+
 ### ffi-148 データポインタをnilと比較できない
 - 主根拠：`[interrupt.pointer]`
 - 補助根拠：`[arena.nil]`
@@ -2071,6 +2429,107 @@ fn main() -> u8 {
     fix a = Hk { tick: fn tick }
     fix b = Hk { tick: fn tock }
     log info "${a.tick}"
+    return 0
+}
+```
+
+### ffi-157 入れ子の構造体の原子でないフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：正常終了 2
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+struct Outer { c: Cell, m: i32 }
+fn main() -> u8 {
+    arena {
+        fix o = new Outer { c: Cell { v: atomic 1, n: 2 }, m: 3 }
+        fix k = o.c.n
+        return k as u8 or 0
+    }
+}
+```
+
+### ffi-158 原子セルの値にlen_tを使えない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:23
+
+```suz
+struct Ab { x: atomic len_t }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-159 原子セルの値に参照を書けない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:23
+
+```suz
+struct Ab { x: atomic mut i32 }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-160 原子セルを含む構造体をwithで複製できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:17
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        fix d = (.c) with { n: 3 }
+    }
+    return 0
+}
+```
+
+### ffi-161 共有中の原子セルを含む構造体を再初期化できない
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:9
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix c = new Cell { v: atomic 1, n: 2 }
+        #c = Cell { v: atomic 5, n: 6 }
+    }
+    return 0
+}
+```
+
+### ffi-162 interrupt fnの中で原子セルを作れない
+- 主根拠：`[atomic.interrupt]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 2:1
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+interrupt fn tick(userdata: *void?) -> void {
+    trusted {
+        fix c = userdata as mut Cell or return
+        fix fresh = new atomic 0
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-163 storeは受け手を先に確定してから値を評価する
+- 主根拠：`[atomic.ops]`
+- 結果：正常終了
+
+```suz
+struct Cell { v: atomic i32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Cell { v: atomic 1 }
+        fix b = new Cell { v: atomic 2 }
+        var p: mut Cell = a
+        p.v#store(expr {
+            p = b
+            7
+        })
+        if a.v.load() != 7 || b.v.load() != 2 || p.v.load() != 2 { return 1 }
+    }
     return 0
 }
 ```
@@ -2277,6 +2736,63 @@ interrupt fn f(p: *const void?) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
+### ffi-176 括弧で囲んだ参照外しからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：正常終了 2
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (.a).n
+    return x as u8 or 9
+}
+```
+
+### ffi-177 文のない値ブロックからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:21
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (expr { .a }).n
+    return x as u8 or 9
+}
+```
+
+### ffi-178 文を持つ値ブロックからフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:5
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (expr { fix t = 1
+    .a }).n
+    return x as u8 or 9
+}
+```
+
+### ffi-179 ifexprの値からフィールドを読む
+- 主根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:32
+
+```suz
+struct Cell { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    fix a = new Cell { v: atomic 1, n: 2 }
+    fix b = new Cell { v: atomic 1, n: 3 }
+    fix x = (ifexpr a.n == 2 { .a } else { .b }).n
+    return x as u8 or 9
+}
+```
+
 ### ffi-180 型引数を持つ関数の中のクロージャも位置の順にたどる
 - 主根拠：`[interrupt.effect]`
 - 結果：コンパイルエラー `[interrupt.effect]` 11:1
@@ -2294,6 +2810,270 @@ fn later() -> i32 {
 }
 interrupt fn tick(n: i32) -> i32 { return run(fn [](n: i32) -> i32 { return n }, n) }
 fn main() -> u8 { return gen(1) as u8 or 0 }
+```
+
+### ffi-181 初回の`#latest`の前の`#set`は最後の値だけが届く
+- 主根拠：`[knob.ops]`
+- 結果：正常終了 45
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix k: mut knob i32 = new knob 1
+        k#set(2)
+        k#set(3)
+        k#set(4)
+        fix first = k#latest()
+        k#set(5)
+        return (first * 10 + k#latest()) as u8 or 0
+    }
+}
+```
+
+### ffi-182 `#set`の実引数の評価中に受け手を付け替えても元のつまみへ公開する
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[method.write-target]`
+- 結果：正常終了 72
+
+```suz
+struct Slot { k: mut knob i32 }
+fn swap(s: mut Slot, other: mut knob i32) -> i32 {
+    s#k = other
+    return 7
+}
+fn main() -> u8 {
+    arena {
+        fix a: mut knob i32 = new knob 1
+        fix b: mut knob i32 = new knob 2
+        fix s = new Slot { k: a }
+        s.k#set(swap(s, b))
+        return (a#latest() * 10 + b#latest()) as u8 or 0
+    }
+}
+```
+
+### ffi-183 `#latest`だけを使うつまみもビルドできる
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[runtime.knob]`
+- 結果：正常終了 1
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix k: mut knob i32 = new knob 1
+        fix v = k#latest()
+        return v as u8 or 0
+    }
+}
+```
+
+### ffi-184 汎用の構造体の具体化をつまみの値にできる
+- 主根拠：`[knob.type]`
+- 結果：正常終了 7
+
+```suz
+struct Box[T] { v: T }
+struct Hold { k: knob Box[i32] }
+fn main() -> u8 {
+    arena {
+        fix h = new Hold { k: knob Box[i32] { v: 4 } }
+        h.k#set(Box[i32] { v: 7 })
+        return h.k#latest().v as u8 or 0
+    }
+}
+```
+
+### ffi-185 汎用の構造体の具体化にテキストがあれば拒否する
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 2:15
+
+```suz
+struct Box[T] { v: T }
+struct Hold { k: knob Box[text] }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-186 セルの大きさの計算があふれる値の型は拒否する
+- 主根拠：`[knob.type]`
+- 補助根拠：`[runtime.knob]`
+- 結果：コンパイルエラー `[knob.type]` 32:15
+
+```suz
+struct Lv0 { a: i64, b: i64, c: i64, d: i64 }
+struct Lv1 { a: Lv0, b: Lv0, c: Lv0, d: Lv0 }
+struct Lv2 { a: Lv1, b: Lv1, c: Lv1, d: Lv1 }
+struct Lv3 { a: Lv2, b: Lv2, c: Lv2, d: Lv2 }
+struct Lv4 { a: Lv3, b: Lv3, c: Lv3, d: Lv3 }
+struct Lv5 { a: Lv4, b: Lv4, c: Lv4, d: Lv4 }
+struct Lv6 { a: Lv5, b: Lv5, c: Lv5, d: Lv5 }
+struct Lv7 { a: Lv6, b: Lv6, c: Lv6, d: Lv6 }
+struct Lv8 { a: Lv7, b: Lv7, c: Lv7, d: Lv7 }
+struct Lv9 { a: Lv8, b: Lv8, c: Lv8, d: Lv8 }
+struct Lv10 { a: Lv9, b: Lv9, c: Lv9, d: Lv9 }
+struct Lv11 { a: Lv10, b: Lv10, c: Lv10, d: Lv10 }
+struct Lv12 { a: Lv11, b: Lv11, c: Lv11, d: Lv11 }
+struct Lv13 { a: Lv12, b: Lv12, c: Lv12, d: Lv12 }
+struct Lv14 { a: Lv13, b: Lv13, c: Lv13, d: Lv13 }
+struct Lv15 { a: Lv14, b: Lv14, c: Lv14, d: Lv14 }
+struct Lv16 { a: Lv15, b: Lv15, c: Lv15, d: Lv15 }
+struct Lv17 { a: Lv16, b: Lv16, c: Lv16, d: Lv16 }
+struct Lv18 { a: Lv17, b: Lv17, c: Lv17, d: Lv17 }
+struct Lv19 { a: Lv18, b: Lv18, c: Lv18, d: Lv18 }
+struct Lv20 { a: Lv19, b: Lv19, c: Lv19, d: Lv19 }
+struct Lv21 { a: Lv20, b: Lv20, c: Lv20, d: Lv20 }
+struct Lv22 { a: Lv21, b: Lv21, c: Lv21, d: Lv21 }
+struct Lv23 { a: Lv22, b: Lv22, c: Lv22, d: Lv22 }
+struct Lv24 { a: Lv23, b: Lv23, c: Lv23, d: Lv23 }
+struct Lv25 { a: Lv24, b: Lv24, c: Lv24, d: Lv24 }
+struct Lv26 { a: Lv25, b: Lv25, c: Lv25, d: Lv25 }
+struct Lv27 { a: Lv26, b: Lv26, c: Lv26, d: Lv26 }
+struct Lv28 { a: Lv27, b: Lv27, c: Lv27, d: Lv27 }
+struct Lv29 { a: Lv28, b: Lv28, c: Lv28, d: Lv28 }
+struct Lv30 { a: Lv29, b: Lv29, c: Lv29, d: Lv29 }
+struct Hold { k: knob Lv30 }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-187 つまみを含む構造体を値返却できない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 3:12
+
+```suz
+struct Holder { level: knob f32 }
+fn make() -> Holder {
+    return Holder { level: knob 0.5 }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-188 つまみを含む構造体を全体代入できない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:9
+
+```suz
+struct Holder { level: knob f32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Holder { level: knob 0.5 }
+        fix b = new Holder { level: knob 0.25 }
+        #a = .b
+    }
+    return 0
+}
+```
+
+### ffi-189 つまみを含む構造体をwithで複製できない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:17
+
+```suz
+struct Holder { level: knob f32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Holder { level: knob 0.5, n: 1 }
+        fix b = (.a) with { n: 2 }
+    }
+    return 0
+}
+```
+
+### ffi-190 配列の反復初期化でつまみを複製できない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 5:24
+
+```suz
+struct Holder { level: knob f32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Holder { level: knob 0.5 }
+        fix xs = new #[.a; 3]
+    }
+    return 0
+}
+```
+
+### ffi-191 共有中のつまみを作り直せない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:19
+
+```suz
+struct Holder { level: knob f32 }
+fn main() -> u8 {
+    arena {
+        fix a = new Holder { level: knob 0.5 }
+        fix r = a
+        a#level = knob 0.25
+        return r.level#latest() as u8 or 0
+    }
+}
+```
+
+### ffi-192 参照を含む構造体をつまみの値にできない
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 2:15
+
+```suz
+struct Ref { p: mut i32 }
+struct Hold { k: knob Ref }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-193 つまみを入れ子にできない
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 1:23
+
+```suz
+struct Hold { k: knob knob i32 }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-194 interrupt fnの中でつまみを作れない
+- 主根拠：`[knob.interrupt]`
+- 補助根拠：`[interrupt.effect]`
+- 結果：コンパイルエラー `[interrupt.effect]` 1:1
+
+```suz
+interrupt fn tick(n: i32) -> i32 {
+    arena {
+        fix k: mut knob i32 = new knob n
+        return k#latest()
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-195 つまみを通したstatic fnの候補に禁止操作があれば拒否する
+- 主根拠：`[knob.interrupt]`
+- 補助根拠：`[arena.static-candidates]`
+- 結果：コンパイルエラー `[interrupt.effect]` 8:1
+
+```suz
+fnshape Step(i32) -> i32
+fn quiet(n: i32) -> i32 { return n }
+fn loud(n: i32) -> i32 {
+    log info "loud"
+    return n
+}
+struct Hold { f: knob static fn Step }
+interrupt fn tick(h: mut Hold, n: i32) -> i32 {
+    fix f = h.f#latest()
+    return f(n)
+}
+fn change(h: mut Hold) -> void {
+    h.f#set(fn loud)
+}
+fn main() -> u8 {
+    arena {
+        fix h = new Hold { f: knob fn quiet }
+        change(h)
+    }
+    return 0
+}
 ```
 
 ### ffi-196 voidポインタから戻した構造体の参照をフィールドへ持ち出せない
@@ -2443,6 +3223,814 @@ interrupt fn touch(b: *void?) -> void {
     }
 }
 fn main() -> u8 { return 0 }
+```
+
+### ffi-204 #setの値の式の中の同じつまみの#setを先に終える
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[knob.contract]`
+- 結果：正常終了
+
+```suz
+struct Pair { a: i32, b: i32 }
+fn main() -> u8 {
+    arena {
+        fix s: mut knob Pair = new knob Pair { a: 1, b: 1 }
+        s#set(Pair {
+            a: 2,
+            b: expr {
+                s#set(Pair { a: 3, b: 3 })
+                4
+            },
+        })
+        fix r = s#latest()
+        if r.a != 2 || r.b != 4 { return 1 }
+    }
+    return 0
+}
+```
+
+### ffi-209 原子セルを含む構造体の#メソッドを呼べる
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[method.self-write]`
+- 結果：正常終了
+
+```suz
+struct Meter { level: atomic f64, n: i32 }
+struct Panel { m: Meter }
+fn Meter#bump(v: f64) -> void {
+    self.level#store(self.level.load() + v)
+    self#n += 1
+}
+fn main() -> u8 {
+    arena {
+        fix m: mut Meter = new Meter { level: atomic 0.5, n: 0 }
+        fix o: mut Panel = new Panel { m: Meter { level: atomic 1.0, n: 0 } }
+        m#bump(2.0)
+        o.m#bump(0.25)
+        fix same = m
+        same#bump(1.0)
+        log info "${m.level.load()} ${m.n} ${o.m.level.load()} ${o.m.n}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-209.suz:15: 3.5 2 1.25 1
+```
+
+### ffi-210 つまみを含む構造体の#メソッドを呼べる
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[method.self-write]`・`[knob.ops]`
+- 結果：正常終了
+
+```suz
+struct Pt { x: i32, y: f64 }
+struct Dial { k: knob Pt, n: i32 }
+fn Dial#turn(x: i32) -> f64 {
+    fix old = self.k#latest()
+    self.k#set(Pt { x: x, y: old.y + 1.0 })
+    self#n += 1
+    return old.y
+}
+fn main() -> u8 {
+    arena {
+        fix d: mut Dial = new Dial { k: knob Pt { x: 1, y: 0.5 }, n: 0 }
+        fix before = d#turn(7)
+        fix now = d.k#latest()
+        log info "${before} ${now.x} ${now.y} ${d.n}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-210.suz:14: 0.5 7 1.5 1
+```
+
+### ffi-211 原子セルとつまみを含む構造体と、そのフィールドを#メソッドの受け手にできる
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[method.self-write]`
+- 結果：正常終了
+
+```suz
+struct Pt { x: i32, y: f64 }
+struct Hold { k: knob Pt, c: atomic f64, n: i32 }
+struct Outer { h: Hold }
+fn Hold#put(v: f64) -> void {
+    self.c#store(v)
+    self.k#set(Pt { x: 7, y: v })
+    self#n += 1
+}
+fn Hold#sum() -> f64 {
+    fix p = self.k#latest()
+    return self.c.load() + p.y
+}
+fn main() -> u8 {
+    arena {
+        fix h: mut Hold = new Hold { k: knob Pt { x: 1, y: 1.0 }, c: atomic 0.5, n: 0 }
+        fix o: mut Outer = new Outer { h: Hold { k: knob Pt { x: 1, y: 1.0 }, c: atomic 0.5, n: 0 } }
+        h#put(2.5)
+        o.h#put(1.5)
+        o.h#put(1.5)
+        fix total = h#sum() + o.h#sum()
+        log info "${h.c.load()} ${h.n} ${o.h.c.load()} ${o.h.n} ${total}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-211.suz:21: 2.5 1 1.5 2 8.0
+```
+
+### ffi-212 セルを含む構造体の.メソッドは受け手を値で受け取るので呼べない
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[method.self-read]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:17
+
+```suz
+struct Hold { c: atomic f64, n: i32 }
+fn Hold.peek() -> i32 { return self.n }
+fn main() -> u8 {
+    arena {
+        fix h: mut Hold = new Hold { c: atomic 0.5, n: 0 }
+        fix q = h.peek()
+    }
+    return 0
+}
+```
+
+### ffi-213 セルを含む構造体を返す値ブロックは#メソッドの受け手にできない
+- 主根拠：`[atomic.copy]`
+- 補助根拠：`[method.self-write]`
+- 結果：コンパイルエラー `[atomic.copy]` 6:17
+
+```suz
+struct Hold { c: atomic f64, n: i32 }
+fn Hold#bump() -> void { self#n += 1 }
+fn main() -> u8 {
+    arena {
+        fix h: mut Hold = new Hold { c: atomic 0.5, n: 0 }
+        (expr { .h })#bump()
+    }
+    return 0
+}
+```
+
+### ffi-214 括弧で囲んだ参照外しと、参照を選ぶifexprはセルの操作の受け手にできる
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.copy]`・`[knob.ops]`
+- 結果：正常終了
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        (.p)#store(3)
+        (ifexpr true { p } else { q })#store((.q).load() + 5)
+        (.k)#set(4)
+        (ifexpr false { k } else { j })#set((.k)#latest() + 2)
+        log info "${p.load()} ${q.load()} ${k#latest()} ${j#latest()}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-214.suz:12: 7 2 4 6
+```
+
+### ffi-215 原子セルの値を返す値ブロックはloadの受け手にできない
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:25
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        fix x = (expr { .p }).load()
+    }
+    return 0
+}
+```
+
+### ffi-216 原子セルの値を返す値ブロックは#storeの受け手にできない
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:17
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        (expr { .p })#store(3)
+    }
+    return 0
+}
+```
+
+### ffi-217 つまみの値を返す値ブロックは#setの受け手にできない
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:17
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        (expr { .k })#set(3)
+    }
+    return 0
+}
+```
+
+### ffi-218 つまみの値を返す値ブロックは#latestの受け手にできない
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:25
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        fix x = (expr { .k })#latest()
+    }
+    return 0
+}
+```
+
+### ffi-219 原子セルの値を選ぶifexprはloadの受け手にできない
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:32
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        fix x = (ifexpr true { .p } else { .q }).load()
+    }
+    return 0
+}
+```
+
+### ffi-220 原子セルの値を選ぶifexprは#storeの受け手にできない
+- 主根拠：`[atomic.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:24
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        (ifexpr true { .p } else { .q })#store(3)
+    }
+    return 0
+}
+```
+
+### ffi-221 つまみの値を選ぶifexprは#setの受け手にできない
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:24
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        (ifexpr true { .k } else { .j })#set(3)
+    }
+    return 0
+}
+```
+
+### ffi-222 つまみの値を選ぶifexprは#latestの受け手にできない
+- 主根拠：`[knob.ops]`
+- 補助根拠：`[atomic.copy]`
+- 結果：コンパイルエラー `[atomic.copy]` 8:32
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix q: mut atomic i32 = new atomic 2
+        fix k: mut knob i32 = new knob 1
+        fix j: mut knob i32 = new knob 2
+        fix x = (ifexpr true { .k } else { .j })#latest()
+    }
+    return 0
+}
+```
+
+### ffi-223 atomicの値にatomic式は書けない
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[atomic.type]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[atomic.type]` 3:28
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c = new atomic atomic 1
+    }
+    return 0
+}
+```
+
+### ffi-224 atomicの値にknob式は書けない
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[atomic.type]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[atomic.type]` 3:28
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c = new atomic knob 1
+    }
+    return 0
+}
+```
+
+### ffi-225 knobの値にatomic式は書けない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[knob.type]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[knob.type]` 3:26
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c = new knob atomic 1
+    }
+    return 0
+}
+```
+
+### ffi-226 knobの値にknob式は書けない
+- 主根拠：`[knob.init]`
+- 補助根拠：`[knob.type]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[knob.type]` 3:26
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c = new knob knob 1
+    }
+    return 0
+}
+```
+
+### ffi-227 spawnへ原子セルを持つ構造体を持ち込んでloadできない
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.share]`
+- 結果：コンパイルエラー `[atomic.parallel]` 9:25
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                fix z = a.v.load()
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-228 spawnでは、原子セルを持つ構造体のほかのフィールドも読めない
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.share]`
+- 結果：コンパイルエラー `[atomic.parallel]` 9:25
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                fix z = a.n
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-229 spawnの中の#storeは実体の書き換えとして先に報告する
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.write]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[parallel.write]` 9:21
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                a.v#store(1)
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-230 spawnの中で読んでから#storeする形も書き換えを先に報告する
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.write]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[parallel.write]` 10:21
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                fix z = a.n
+                a.v#store(z)
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-231 spawnの中の#setは実体の書き換えとして報告する
+- 主根拠：`[knob.parallel]`
+- 補助根拠：`[parallel.write]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[parallel.write]` 9:19
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                k#set(2)
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-232 spawnの中の#latestも実体の書き換えとして報告する
+- 主根拠：`[knob.parallel]`
+- 補助根拠：`[parallel.write]`・`[diagnostic.priority]`
+- 結果：コンパイルエラー `[parallel.write]` 9:27
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                fix z = k#latest()
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-233 parallel forの中の#storeは実体の書き換えとして報告する
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.write]`・`[parallel.for-write]`
+- 結果：コンパイルエラー `[parallel.write]` 8:17
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel for i, x in xs {
+            a.v#store(x)
+        }
+    }
+    return 0
+}
+```
+
+### ffi-234 spawnへつまみの参照を持ち込めない
+- 主根拠：`[knob.parallel]`
+- 補助根拠：`[atomic.parallel]`
+- 結果：コンパイルエラー `[atomic.parallel]` 9:25
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        fix k: mut knob i32 = new knob 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                fix z = k
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-235 interrupt fnからつまみの最新の値を取り出し、値を公開する
+- 主根拠：`[knob.interrupt]`
+- 補助根拠：`[interrupt.effect]`・`[knob.ops]`
+- 結果：正常終了
+
+```suz
+struct Params { gain: f32, mute: bool }
+struct Synth { params: knob Params, peak: knob f32 }
+interrupt fn tick(userdata: *void?) -> void {
+    trusted {
+        fix s = userdata as mut Synth or return
+        fix p = s.params#latest()
+        if p.mute {
+            s.peak#set(0.0)
+        } else {
+            s.peak#set(p.gain * 2.0)
+        }
+    }
+}
+fn main() -> u8 { return 0 }
+```
+
+### ffi-236 new atomicと、newに書いた構造体リテラルのフィールドで原子セルを作る
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[atomic.type]`
+- 結果：正常終了
+
+```suz
+enum Mode { Idle, Run }
+struct Synth { level: atomic f32, mode: atomic Mode, n: i32 }
+struct Rack { main: Synth, on: atomic bool }
+fn main() -> u8 {
+    arena {
+        fix count = new atomic 3
+        fix wide: mut atomic u64 = new atomic 7
+        fix s: mut Synth = new Synth { level: atomic 0.5, mode: atomic Mode.Run, n: 2 }
+        fix r: mut Rack = new Rack { main: Synth { level: atomic 0.25, mode: atomic Mode.Idle, n: 1 }, on: atomic true }
+        fix running = s.mode.load() == Mode.Run && r.main.mode.load() == Mode.Idle
+        log info "${count.load()} ${wide.load()} ${s.level.load()} ${r.main.level.load()} ${r.on.load()} ${running}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-236.suz:11: 3 7 0.5 0.25 true true
+```
+
+### ffi-237 new knobと、newに書いた構造体リテラルのフィールドでつまみを作る
+- 主根拠：`[knob.init]`
+- 補助根拠：`[knob.type]`
+- 結果：正常終了
+
+```suz
+struct Pt { x: i32, y: f64 }
+struct Synth { params: knob Pt, gain: knob f32 }
+struct Rack { main: Synth, name: knob symbol }
+fn main() -> u8 {
+    arena {
+        fix one = new knob 3
+        fix pt: mut knob Pt = new knob Pt { x: 1, y: 0.5 }
+        fix s: mut Synth = new Synth { params: knob Pt { x: 2, y: 1.5 }, gain: knob 0.25 }
+        fix r: mut Rack = new Rack { main: Synth { params: knob Pt { x: 3, y: 2.5 }, gain: knob 0.75 }, name: knob "lead" }
+        fix a = pt#latest()
+        fix b = s.params#latest()
+        fix c = r.main.params#latest()
+        log info "${one#latest()} ${a.x} ${b.y} ${s.gain#latest()} ${c.x} ${r.main.gain#latest()} ${r.name#latest()}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-237.suz:13: 3 1 1.5 0.25 3 0.75 lead
+```
+
+### ffi-238 汎用の構造体のフィールドのつまみは、具体化ごとの値の型を持つ
+- 主根拠：`[knob.type]`
+- 補助根拠：`[generic.check]`・`[knob.ops]`
+- 結果：正常終了
+
+```suz
+struct Box[T] { v: T }
+struct Wrap[T] { k: knob Box[T], c: atomic i32 }
+fn put[T](w: mut Wrap[T], v: T) -> void {
+    w.k#set(Box[T] { v: v })
+    w.c#store(w.c.load() + 1)
+}
+fn main() -> u8 {
+    arena {
+        fix w: mut Wrap[i32] = new Wrap[i32] { k: knob Box[i32] { v: 1 }, c: atomic 0 }
+        fix f: mut Wrap[f64] = new Wrap[f64] { k: knob Box[f64] { v: 0.5 }, c: atomic 0 }
+        put(w, 9)
+        put(f, 2.5)
+        put(f, 3.5)
+        fix a = w.k#latest()
+        fix b = f.k#latest()
+        log info "${a.v} ${w.c.load()} ${b.v} ${f.c.load()}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-238.suz:16: 9 1 3.5 2
+```
+
+### ffi-239 つまみの値の型から型引数を決める
+- 主根拠：`[knob.type]`
+- 補助根拠：`[generic.inference]`
+- 結果：正常終了
+
+```suz
+struct Box[T] { v: T }
+fn put[T](k: mut knob Box[T], v: T) -> void { k#set(Box[T] { v: v }) }
+fn main() -> u8 {
+    arena {
+        fix k: mut knob Box[i32] = new knob Box[i32] { v: 1 }
+        put(k, 7)
+        fix b = k#latest()
+        log info "${b.v}"
+    }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info ffi-239.suz:8: 7
+```
+
+### ffi-240 使わない汎用の構造体のつまみのフィールドは定義だけで受理する
+- 主根拠：`[knob.type]`
+- 補助根拠：`[generic.check]`
+- 結果：正常終了
+
+```suz
+struct Box[T] { v: T }
+struct Wrap[T] { k: knob Box[T] }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-241 汎用の構造体のつまみの値の制約は具体化ごとに確かめる
+- 主根拠：`[knob.type]`
+- 補助根拠：`[generic.check]`
+- 結果：コンパイルエラー `[generic.check]` 5:13
+
+```suz
+struct Box[T] { v: T }
+struct Wrap[T] { k: knob Box[T] }
+fn main() -> u8 {
+    arena {
+        fix w: mut? Wrap[text] = nil
+    }
+    return 0
+}
+```
+
+### ffi-242 型引数によらずに決まるつまみの値の違反は定義で拒否する
+- 主根拠：`[knob.type]`
+- 補助根拠：`[generic.check]`
+- 結果：コンパイルエラー `[knob.type]` 2:18
+
+```suz
+struct Named[T] { v: T, name: text }
+struct Wrap[T] { k: knob Named[T] }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-243 型引数そのものはつまみの値の型に書けない
+- 主根拠：`[knob.type]`
+- 補助根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[knob.type]` 1:26
+
+```suz
+struct Wrap[T] { k: knob T }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-244 型引数そのものは原子セルの値の型に書けない
+- 主根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 1:28
+
+```suz
+struct Wrap[T] { c: atomic T }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-245 作成も操作もしないつまみの型を仮引数と束縛に書ける
+- 主根拠：`[knob.type]`
+- 補助根拠：`[runtime.knob]`
+- 結果：正常終了
+
+```suz
+struct Pt { x: i32 }
+fn keep(k: mut knob Pt, wide: mut? knob i64) -> void { }
+fn main() -> u8 {
+    arena {
+        fix none: mut? knob f32 = nil
+        fix cell: mut? atomic u8 = nil
+    }
+    return 0
+}
+```
+
+### ffi-246 仮引数の型のつまみの値の構造体も制約を確かめる
+- 主根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 2:9
+
+```suz
+struct Label { name: text }
+fn keep(k: mut knob Label) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-247 束縛の型のつまみの値の構造体も制約を確かめる
+- 主根拠：`[knob.type]`
+- 補助根拠：`[diagnostic.stage]`
+- 結果：コンパイルエラー `[knob.type]` 4:13
+
+```suz
+struct Label { name: text }
+fn main() -> u8 {
+    arena {
+        fix k: mut? knob Label = nil
+    }
+    return 0
+}
 ```
 
 ### ffi-248 interrupt fn型の値を、局所変数への代入と分岐の結果に使う
@@ -3323,4 +4911,831 @@ fn t() -> i32 {
     return 0
 }
 fn main() -> u8 { return 0 }
+```
+
+### ffi-281 つまみの参照を、関数型の仮引数に書ける
+- 主根拠：`[knob.type]`
+- 補助根拠：`[fn.type-mark]`
+- 結果：正常終了 12
+
+`fnshape` の仮引数と、`fn 名前` で取り出した関数値の型に、`mut knob T` を書ける。構造体の値のつまみと、スカラーのつまみのどちらも同じである。
+
+```suz
+struct Pt { x: i8 }
+fnshape Sh(mut knob Pt) -> void
+fn g(k: mut knob Pt) -> void { k#set(Pt { x: k#latest().x + 3 }) }
+fn call(f: fn Sh, k: mut knob Pt) -> void { f(k) }
+fn h(k: mut knob i32) -> void { k#set(5) }
+fn main() -> u8 {
+    var r: i32 = 0
+    arena {
+        fix k = new knob Pt { x: 1 }
+        fix f = fn g
+        f(k)
+        call(fn g, k)
+        fix n: mut knob i32 = new knob 1
+        fix e = fn h
+        e(n)
+        r = k#latest().x + n#latest()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-282 ifexprの腕でつまみを作る式を、knobの値にすると拒否する
+- 主根拠：`[knob.init]`
+- 補助根拠：`[knob.type]`
+- 結果：コンパイルエラー `[knob.type]` 3:26
+
+`knob 式` の値の型は、セルを含められない。値の式が `ifexpr`・`matchexpr`・値ブロック・`new` で、その結果が `knob 式`・`atomic 式` の場合も同じで、主位置は値の式である。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix k = new knob ifexpr true { knob 1 } else { knob 2 }
+    }
+    return 0
+}
+```
+
+### ffi-283 値ブロックの結果で原子セルを作る式を、atomicの値にすると拒否する
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[atomic.type]`
+- 結果：コンパイルエラー `[atomic.type]` 3:28
+
+`atomic 式` の値の式が値ブロックで、その結果が `atomic 式` の場合も、値の型の違反とし、主位置は値ブロックである。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix z = new atomic expr { atomic 1 }
+    }
+    return 0
+}
+```
+
+### ffi-284 別のspawnの本体の書き込みを、原子セルに届く束縛の読み取りより先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 7:25
+
+[parallel.selection] の順では、子どうしの衝突（2）を、子ごとの共有入力（3.1）の [atomic.parallel] より先に判定する。
+
+```suz
+struct Hold { v: atomic i32, n: i32 }
+fn main() -> u8 {
+    arena {
+        fix a: mut Hold = new Hold { v: atomic 5, n: 1 }
+        parallel {
+            spawn { fix z = a.n }
+            spawn { a.v#store(1) }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-285 汎用の構造体の具体化と関数値のつまみを、型引数のないfnshapeに書ける
+- 主根拠：`[knob.type]`
+- 補助根拠：`[fn.type-mark]`
+- 結果：正常終了 63
+
+`knob T` の `T` には、汎用の構造体の具体化（`Box[i32]`）と `static fn` も書ける。型引数のない `fnshape` の仮引数と戻り値に書いた、その形のつまみの参照も同じである。
+
+```suz
+struct Box[T] { v: T }
+fnshape Op(i32) -> i32
+fnshape Sh(mut knob Box[i32]) -> void
+fnshape Pick(mut knob static fn Op) -> i32
+fnshape Give() -> mut? knob Box[i32]
+fn bump(k: mut knob Box[i32]) -> void { k#set(Box[i32] { v: k#latest().v + 10 }) }
+fn call(f: static fn Sh, k: mut knob Box[i32]) -> void { f(k) }
+fn twice(n: i32) -> i32 { return n * 2 }
+fn run(k: mut knob static fn Op) -> i32 { return k#latest()(21) }
+fn main() -> u8 {
+    var r: i32 = 0
+    arena {
+        fix k = new knob Box[i32] { v: 1 }
+        fix h: static fn Sh = fn bump
+        h(k)
+        call(fn bump, k)
+        fix o: mut knob static fn Op = new knob fn twice
+        fix p: static fn Pick = fn run
+        r = k#latest().v + p(o)
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-286 型のmatchexprの選ばれない腕に、セルを作る式を書ける
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[match.type]`、`[knob.init]`
+- 結果：正常終了 4
+
+対象の型が型引数を含まない `matchexpr type` は、選ばれる腕だけを検査する。選ばれない腕の `atomic 1`・`knob 1` は、値がセルになる生成式の判定に使わない。
+
+```suz
+fn main() -> u8 {
+    var r: i32 = 0
+    arena {
+        fix p: mut atomic i32 = new atomic 1
+        fix z = new atomic matchexpr type typeof(p) {
+            i64 => atomic 1
+            _ => 2
+        }
+        fix q = new knob matchexpr type typeof(p) {
+            i64 => knob 1
+            _ => 2
+        }
+        r = z.load() + q#latest()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-287 値ブロックの中の束縛を対象にした型のmatchexprの、選ばれる腕でセルを作る式を拒否する
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[match.type]`
+- 結果：コンパイルエラー `[atomic.type]` 4:28
+
+`matchexpr type` の対象が値ブロックの中の束縛でも、選ばれる腕の `atomic 1` は値がセルになる生成式である。主位置は `new atomic` の値の式である。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    arena {
+        fix z = new atomic expr {
+            fix w: i64 = 1
+            matchexpr type typeof(w) {
+                i64 => atomic 1
+                _ => 2
+            }
+        }
+        r = z.load()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-288 値ブロックの中の束縛を対象にした型のmatchexprの、選ばれる腕でnewで包んだセルを作る式を拒否する
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[match.type]`
+- 結果：コンパイルエラー `[atomic.type]` 4:28
+
+選ばれる腕の `new atomic 1` も、値がセルになる生成式である。主位置は、腕の中ではなく、`new atomic` の値の式である。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    arena {
+        fix z = new atomic expr {
+            fix w: i64 = 1
+            matchexpr type typeof(w) {
+                i64 => new atomic 1
+                _ => 2
+            }
+        }
+        r = z.load()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-289 値ブロックの中の束縛を対象にした型のmatchexprの、選ばれる腕で括弧で包んだセルを作る式を拒否する
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[match.type]`
+- 結果：コンパイルエラー `[atomic.type]` 4:28
+
+選ばれる腕の `(atomic 1)` も、値がセルになる生成式である。主位置は、括弧ではなく、`new atomic` の値の式である。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    arena {
+        fix z = new atomic expr {
+            fix w: i64 = 1
+            matchexpr type typeof(w) {
+                i64 => (atomic 1)
+                _ => 2
+            }
+        }
+        r = z.load()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-290 値ブロックの中の束縛を対象にした型のmatchexprの、選ばれる腕で中に誤りのあるセルを作る式を拒否する
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[match.type]`
+- 結果：コンパイルエラー `[atomic.type]` 4:28
+
+選ばれる腕が `atomic 式` なら、その中の式の誤り（`nope` は宣言されていない名前）より先に、外側の値の式の位置で、値がセルになる生成式として報告する。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    arena {
+        fix z = new atomic expr {
+            fix w: i64 = 1
+            matchexpr type typeof(w) {
+                i64 => atomic nope
+                _ => 2
+            }
+        }
+        r = z.load()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-291 値ブロックの前の文の違反より、選ばれる腕の生成式の違反を報告する
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[diagnostic.selection]`、`[diagnostic.independent]`
+- 結果：コンパイルエラー `[atomic.type]` 5:28
+
+値ブロックの中の束縛を対象にした型の `matchexpr` でも、対象の型が注釈で決まれば、選ばれる腕が生成式かは、前の文の違反によらず決まる。外側の値の式の位置が先なので、`atomic.type` を報告する。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    fix q: i64 = 3
+    arena {
+        fix z = new atomic expr {
+            fix w: i64 = 1
+            fix e: i32 = true
+            matchexpr type typeof(w) {
+                i64 => atomic 1
+                _ => 2
+            }
+        }
+        r = 0
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-292 spawnの本体で原子セルに届く束縛は、本体で先に書いた名前を報告する
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.selection]`
+- 結果：コンパイルエラー `[atomic.parallel]` 7:25
+
+共有入力（3.1）は、束縛の名前の順（`a` < `b`）ではなく、本体の中で最初に現れた位置の順にたどる。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix a = new atomic 0
+        fix b = new atomic 1
+        parallel {
+            spawn {
+                fix v = b.load()
+                fix w = a.load()
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-293 parallel forの本体で原子セルに届く束縛は、本体で先に書いた名前を報告する
+- 主根拠：`[atomic.parallel]`
+- 補助根拠：`[parallel.for]`、`[parallel.selection]`
+- 結果：コンパイルエラー `[atomic.parallel]` 7:21
+
+`parallel for` の共有入力（6）も、本体の中で最初に現れた位置の順にたどる。反復する配列の要素への書き込みは、外の束縛の書き込みに当たらない。
+
+```suz
+fn work(xs: #[i32]) -> void {
+    arena {
+        fix a = new atomic 0
+        fix b = new atomic 1
+        parallel for i, x in xs {
+            xs#[i] = x
+            fix v = b.load()
+            fix w = a.load()
+        }
+    }
+}
+fn main() -> u8 {
+    return 0
+}
+```
+
+### ffi-294 spawnの本体で、interrupt fn型の束縛を原子セルの束縛より先に判定する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`、`[interrupt.pass]`
+- 結果：コンパイルエラー `[interrupt.pass]` 18:25
+
+本体の中では `zcount` を先に書いているが、[parallel.selection] の順では、本体が使う `interrupt fn` 型の束縛（1.3）を、原子セルに届く束縛（3.1）より先に判定する。
+
+```suz
+fnshape Handler(_int) -> void
+extern "signal.h" {
+    struct sigvec as SigVec {
+        sv_handler: interrupt fn Handler?,
+        sv_mask: _int,
+        sv_flags: _int,
+    }
+}
+interrupt fn on_signal(n: _int) -> void { }
+fn main() -> u8 {
+    fix s = SigVec { sv_handler: fn on_signal, sv_mask: 0, sv_flags: 4 }
+    fix h = s.sv_handler
+    arena {
+        fix zcount = new atomic 0
+        parallel {
+            spawn {
+                fix w = zcount.load()
+                fix v = h
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-295 子どうしの衝突を、前の子の原子セルに届く束縛より先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 26:21
+
+[parallel.selection] の順では、子どうしの衝突（2）を、子ごとの共有入力（3.1）の [atomic.parallel] より先に判定する。1 つ目の子の `b` は、[parallel.share] の違反にはしない。
+
+```suz
+fnshape Handler(_int) -> void
+extern "signal.h" {
+    struct sigvec as SigVec {
+        sv_handler: interrupt fn Handler?,
+        sv_mask: _int,
+        sv_flags: _int,
+    }
+}
+interrupt fn on_signal(n: _int) -> void { }
+fnshape Gen() -> i32
+fn gen1() -> i32 { return 1 }
+fn t(g: fn Gen) -> u8 {
+    fix sv = SigVec { sv_handler: fn on_signal, sv_mask: 0, sv_flags: 4 }
+    fix h = sv.sv_handler
+    var n: i32 = 0
+    n = 3
+    arena {
+        fix zcount = new atomic 0
+        fix b = new atomic 0
+        fix c = new atomic 0
+        fix arr = new #[1, 2]
+        fix xs = new #[1, 2]
+        parallel {
+            spawn { fix v = b.load() }
+            spawn { fix u = n }
+            spawn { n = 1 }
+        }
+    }
+    return 0
+}
+fn main() -> u8 {
+    return t(fn gen1)
+}
+```
+
+### ffi-296 parallel forの外の束縛への代入を、原子セルに届く束縛より先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.for-write]`
+- 結果：コンパイルエラー `[parallel.for-write]` 25:13
+
+[parallel.selection] の順では、外の束縛への代入（5）を、共有入力（6）の [atomic.parallel] より先に判定する。
+
+```suz
+fnshape Handler(_int) -> void
+extern "signal.h" {
+    struct sigvec as SigVec {
+        sv_handler: interrupt fn Handler?,
+        sv_mask: _int,
+        sv_flags: _int,
+    }
+}
+interrupt fn on_signal(n: _int) -> void { }
+fnshape Gen() -> i32
+fn gen1() -> i32 { return 1 }
+fn t(g: fn Gen) -> u8 {
+    fix sv = SigVec { sv_handler: fn on_signal, sv_mask: 0, sv_flags: 4 }
+    fix h = sv.sv_handler
+    var n: i32 = 0
+    n = 3
+    arena {
+        fix zcount = new atomic 0
+        fix b = new atomic 0
+        fix c = new atomic 0
+        fix arr = new #[1, 2]
+        fix xs = new #[1, 2]
+        parallel for i, x in arr {
+            fix v = b.load()
+            n = 1
+        }
+    }
+    return 0
+}
+fn main() -> u8 {
+    return t(fn gen1)
+}
+```
+
+### ffi-297 原子セル・interrupt fn・親の実体の書き換えがそろうと、検査の順で親の実体の書き換えを報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[interrupt.pass]`・`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 27:24
+
+[parallel.selection] の順では、子ごとの親の実体の書き換え（1.2）を、`interrupt fn` 型の束縛（1.3）と原子セルに届く束縛（3.1）より先に判定する。
+
+```suz
+fnshape Handler(_int) -> void
+extern "signal.h" {
+    struct sigvec as SigVec {
+        sv_handler: interrupt fn Handler?,
+        sv_mask: _int,
+        sv_flags: _int,
+    }
+}
+interrupt fn on_signal(n: _int) -> void { }
+fnshape Gen() -> i32
+fn gen1() -> i32 { return 1 }
+fn t(g: fn Gen) -> u8 {
+    fix sv = SigVec { sv_handler: fn on_signal, sv_mask: 0, sv_flags: 4 }
+    fix h = sv.sv_handler
+    var n: i32 = 0
+    n = 3
+    arena {
+        fix zcount = new atomic 0
+        fix b = new atomic 0
+        fix c = new atomic 0
+        fix arr = new #[1, 2]
+        fix xs = new #[1, 2]
+        parallel {
+            spawn {
+                fix w = c.load()
+                fix v = h
+                xs#[0] = 1
+            }
+        }
+    }
+    return 0
+}
+fn main() -> u8 {
+    return t(fn gen1)
+}
+```
+
+### ffi-298 原子セルに届く束縛を、spawn の本体の前の行の型の違反より先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[type.expected]`
+- 結果：コンパイルエラー `[atomic.parallel]` 26:25
+
+[parallel.selection] の順では、原子セルに届く束縛（3.1）を、本体の検査（3.2）より先に判定する。型の違反が前の行にあっても、[atomic.parallel] を報告する。
+
+```suz
+fnshape Handler(_int) -> void
+extern "signal.h" {
+    struct sigvec as SigVec {
+        sv_handler: interrupt fn Handler?,
+        sv_mask: _int,
+        sv_flags: _int,
+    }
+}
+interrupt fn on_signal(n: _int) -> void { }
+fnshape Gen() -> i32
+fn gen1() -> i32 { return 1 }
+fn t(g: fn Gen) -> u8 {
+    fix sv = SigVec { sv_handler: fn on_signal, sv_mask: 0, sv_flags: 4 }
+    fix h = sv.sv_handler
+    var n: i32 = 0
+    n = 3
+    arena {
+        fix zcount = new atomic 0
+        fix b = new atomic 0
+        fix c = new atomic 0
+        fix arr = new #[1, 2]
+        fix xs = new #[1, 2]
+        parallel {
+            spawn {
+                fix e: i32 = true
+                fix w = c.load()
+            }
+        }
+    }
+    return 0
+}
+fn main() -> u8 {
+    return t(fn gen1)
+}
+```
+
+### ffi-299 spawn の本体の脱出を、前の行の原子セルに届く束縛より先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.escape]`
+- 結果：コンパイルエラー `[parallel.escape]` 26:17
+
+[parallel.selection] の順では、本体の `return`（1.1）を、原子セルに届く束縛（3.1）より先に判定する。
+
+```suz
+fnshape Handler(_int) -> void
+extern "signal.h" {
+    struct sigvec as SigVec {
+        sv_handler: interrupt fn Handler?,
+        sv_mask: _int,
+        sv_flags: _int,
+    }
+}
+interrupt fn on_signal(n: _int) -> void { }
+fnshape Gen() -> i32
+fn gen1() -> i32 { return 1 }
+fn t(g: fn Gen) -> u8 {
+    fix sv = SigVec { sv_handler: fn on_signal, sv_mask: 0, sv_flags: 4 }
+    fix h = sv.sv_handler
+    var n: i32 = 0
+    n = 3
+    arena {
+        fix zcount = new atomic 0
+        fix b = new atomic 0
+        fix c = new atomic 0
+        fix arr = new #[1, 2]
+        fix xs = new #[1, 2]
+        parallel {
+            spawn {
+                fix w = c.load()
+                return 1
+            }
+        }
+    }
+    return 0
+}
+fn main() -> u8 {
+    return t(fn gen1)
+}
+```
+
+### ffi-300 失敗した文の後ろの束縛も、typeof の対象として型を持つ
+- 主根拠：`[atomic.init]`
+- 補助根拠：`[type.typeof]`・`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[atomic.type]` 4:28
+
+`fix f: i32 = 1` の型は `e` の違反によらず決まる。`typeof(f)` で選ぶ腕は生成式なので、外側の値の式の [atomic.type] を報告する。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    arena {
+        fix z = new atomic expr {
+            fix e: i32 = true
+            fix f: i32 = 1
+            matchexpr type typeof(f) {
+                i32 => atomic 1
+                _ => 2
+            }
+        }
+        r = z.load()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-301 失敗した束縛を含む式のtypeofは型を決めず、セルの判定を候補にしない
+- 主根拠：`[type.typeof]`
+- 補助根拠：`[atomic.init]`・`[diagnostic.dependent]`
+- 結果：コンパイルエラー `[type.expected]` 5:26
+
+`typeof` の式が束縛の名前だけでなく、検査に失敗した `e` を含む `e + 1` なので、`typeof` の型を決めない。腕を選べず、外側の [atomic.type] は候補にならないので、`fix e` の [type.expected] を報告する。
+
+```suz
+fn main() -> u8 {
+    var r: i64 = 0
+    arena {
+        fix z = new atomic expr {
+            fix e: i32 = true
+            matchexpr type typeof(e + 1) {
+                i32 => atomic 1
+                _ => 2
+            }
+        }
+        r = z.load()
+    }
+    return r as u8 or 0
+}
+```
+
+### ffi-302 外側の別のspawnの親の実体の書き換えを、入れ子のparallelの中の原子セルの読み取りより先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 11:28
+
+内側の `parallel` の中の `c` の読み取りは、外側の `parallel` の本体の中の読み取りでもあり、外側の共有入力（3.1）で判定する。外側の別の `spawn` の親の実体の書き換え（1.2）は、それより先に判定する。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c: mut atomic i32 = new atomic 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                parallel {
+                    spawn { fix w = c.load() }
+                }
+            }
+            spawn { xs#[0] = 1 }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-303 入れ子のparallelの中の親の実体の書き換えを、外側のspawnの原子セルの読み取りより先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 9:36
+
+入れ子の `parallel` の中の `xs#[0] = 1` は、外側の `spawn` の本体の中の親の実体の書き換えでもあり、外側の 1.2 で判定する。外側の共有入力（3.1）の `c` より先である。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c: mut atomic i32 = new atomic 1
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                fix w = c.load()
+                parallel {
+                    spawn { xs#[0] = 1 }
+                }
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-304 外側のspawnの原子セルの読み取りを、入れ子のparallel forの代入より先に報告する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.for-write]`
+- 結果：コンパイルエラー `[atomic.parallel]` 8:25
+
+外側の `parallel` の共有入力（3.1）で `c` を判定する。入れ子の `parallel for` は、外側の本体の検査（3.2）の中で判定するので、その [parallel.for-write] はそれより後になる。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix c: mut atomic i32 = new atomic 1
+        fix xs = new #[1, 2, 3]
+        var n = 0
+        parallel {
+            spawn {
+                fix w = c.load()
+                parallel for i, x in xs {
+                    n = 1
+                }
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-305 子の中で宣言した原子セルは、入れ子のparallelの共有入力で判定する
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[type.expected]`
+- 結果：コンパイルエラー `[atomic.parallel]` 10:37
+
+1 つ目の子の中で宣言した `d` は、外側の `parallel` から見て外の束縛ではないので、外側の共有入力（3.1）では判定しない。1 つ目の子の本体の検査（3.2）の中で、入れ子の `parallel` の共有入力として判定する。2 つ目の子の本体の検査はそれより後なので、その [type.expected] より先に報告する。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix xs = new #[1, 2, 3]
+        parallel {
+            spawn {
+                arena {
+                    fix d: mut atomic i32 = new atomic 1
+                    parallel {
+                        spawn {
+                            fix w = d.load()
+                        }
+                    }
+                }
+            }
+            spawn {
+                fix y: i32 = true
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-306 子が代入する外のvarは、原子セルに届いても代入するvarを読む形のparallel.writeにする
+- 主根拠：`[parallel.selection]`
+- 補助根拠：`[atomic.parallel]`・`[parallel.write]`
+- 結果：コンパイルエラー `[parallel.write]` 7:25
+
+子が代入する外の `var` は、[atomic.parallel] の対象にせず、その束縛を読む形の [parallel.write] だけを判定する。主位置は、本体の中で最初に `c` を読んだ位置（`c.load()` の `c`）である。
+
+```suz
+fn main() -> u8 {
+    arena {
+        var c: mut atomic i32 = new atomic 1
+        parallel {
+            spawn {
+                c = new atomic 2
+                fix w = c.load()
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-307 子が代入する外のvarがref atomicでも、読めば代入するvarを読む形のparallel.writeにする
+- 主根拠：`[parallel.write]`
+- 補助根拠：`[parallel.selection]`・`[atomic.parallel]`・`[knob.parallel]`
+- 結果：コンパイルエラー `[parallel.write]` 6:25
+
+`c` の型 `ref atomic i32` は原子セルに届くので、`c` を代入する `spawn` では代入の左辺以外に `c` を書けない。主位置は、本体の中で最初に `c` を読んだ位置（`c.load()` の `c`）である。
+
+```suz
+fn main() -> u8 {
+    arena {
+        var c: ref atomic i32 = new atomic 1
+        parallel {
+            spawn {
+                fix w = c.load()
+                c = new atomic 2
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-308 代入の後にref atomicのvarを読んでも、代入するvarを読む形のparallel.writeにする
+- 主根拠：`[parallel.write]`
+- 補助根拠：`[parallel.selection]`・`[atomic.parallel]`・`[knob.parallel]`
+- 結果：コンパイルエラー `[parallel.write]` 7:25
+
+代入の後でも、`c` の値は原子セルに届くので、読めば [parallel.write] とする。
+
+```suz
+fn main() -> u8 {
+    arena {
+        var c: ref atomic i32 = new atomic 1
+        parallel {
+            spawn {
+                c = new atomic 2
+                fix w = c.load()
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-309 フィールドで原子セルに届くrefの構造体のvarも、読めば代入するvarを読む形のparallel.writeにする
+- 主根拠：`[parallel.write]`
+- 補助根拠：`[parallel.selection]`・`[atomic.parallel]`・`[knob.parallel]`
+- 結果：コンパイルエラー `[parallel.write]` 8:25
+
+`Hold` のフィールド `a` が原子セルなので、`ref Hold` の `c` も原子セルに届く。
+
+```suz
+struct Hold { a: atomic i32 }
+fn main() -> u8 {
+    arena {
+        var c: ref Hold = new Hold { a: atomic 1 }
+        parallel {
+            spawn {
+                c = new Hold { a: atomic 2 }
+                fix w = c.a.load()
+            }
+        }
+    }
+    return 0
+}
+```
+
+### ffi-310 子が代入する外のvarがref knobでも、読めば代入するvarを読む形のparallel.writeにする
+- 主根拠：`[parallel.write]`
+- 補助根拠：`[parallel.selection]`・`[atomic.parallel]`・`[knob.parallel]`
+- 結果：コンパイルエラー `[parallel.write]` 6:25
+
+[knob.parallel] のとおり、つまみに届く `var` も原子セルと同じに扱う。`c` の型 `ref knob i32` はつまみに届くので、`fix w = c` の `c` が違反である。
+
+```suz
+fn main() -> u8 {
+    arena {
+        var c: ref knob i32 = new knob 1
+        parallel {
+            spawn {
+                fix w = c
+                c = new knob 2
+            }
+        }
+    }
+    return 0
+}
 ```

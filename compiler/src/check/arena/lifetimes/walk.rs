@@ -401,6 +401,14 @@ impl Analysis {
                 };
                 self.alternatives(value.ty, vec![success, fallback])
             }
+            // 原子セルの値は参照を含まないスカラなので、由来を運ばない。
+            Value::Atomic { target, value, .. } => {
+                self.expr(target, region, arena);
+                if let Some(value) = value {
+                    self.expr(value, region, arena);
+                }
+                Shape::new()
+            }
             Value::ArrayDimensionGuard { left, right, .. }
             | Value::Binary { left, right, .. }
             | Value::Disjoint { left, right }

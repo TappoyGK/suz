@@ -15,13 +15,24 @@ pub(super) fn check(
     input: &[Statement],
     context: &mut StatementContext<'_>,
 ) -> Result<(), Diagnostic> {
+    check_with(input, context, false)
+}
+
+/// `through` が真なら、違反を記録した後ろの文も検査し、その宣言（型注釈や、型が決まる初期値）を
+/// 登録する。後ろの文の違反は位置が後ろなので、先の違反を追い越さない。
+pub(super) fn check_with(
+    input: &[Statement],
+    context: &mut StatementContext<'_>,
+    through: bool,
+) -> Result<(), Diagnostic> {
     let mut failures = crate::check::failures::Failures::default();
     for statement in input {
         let mut first_line = FirstLine(usize::MAX);
         first_line
             .statement(statement)
             .expect("location collection does not diagnose");
-        if first_line.0 != usize::MAX
+        if !through
+            && first_line.0 != usize::MAX
             && failures.precedes(crate::ast::Location {
                 line: first_line.0,
                 column: 1,
@@ -253,6 +264,17 @@ fn poison(
     } = statement
         && let Ok(ty) = scope.resolve_type_at(*annotation, *location)
     {
+        std::rc::Rc::make_mut(&mut scope.unavailable_types).insert(name.clone(), ty);
+    } else if let Statement::Binding {
+        name,
+        annotation: None,
+        initializer,
+        ..
+    } = statement
+        && let ExpressionKind::Name(source) = &initializer.kind
+        && let Some(ty) = scope.unavailable_types.get(source.as_str()).copied()
+    {
+        // 型注釈のない束縛も、初期値が型の分かる名前なら、その型を持つ（[type.typeof]）。
         std::rc::Rc::make_mut(&mut scope.unavailable_types).insert(name.clone(), ty);
     }
     unavailable.extend(

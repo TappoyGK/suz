@@ -76,16 +76,17 @@ pub(super) fn statement(
             captures.insert(binding.id, (binding.ty, binding.ty));
             if writes.contains_key(name.as_str()) {
                 written.insert(binding.id);
-                // 書き換え可能な実体に届く外のvarは、代入の左辺以外で読めない。
-                // 読めると、親の実体を書き換え可能な仮引数へ渡せてしまう。
+                // 書き換え可能な実体・原子セル・つまみに届く外のvarは、代入の左辺以外で読めない。
+                // 読めると、親の実体を書き換え可能な仮引数へ渡せ、親のセル・つまみを子が使えてしまう。
                 if reads.contains_key(name.as_str())
-                    && reaches_writable(binding.ty, context.bindings, &mut BTreeSet::new())
+                    && (reaches_writable(binding.ty, context.bindings, &mut BTreeSet::new())
+                        || super::atomic::reaches(binding.ty, context.bindings))
                 {
                     return Err(reads[name.as_str()].error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(
                             "parallel.write",
-                            "a spawn that assigns '{name}' cannot also read it, because its value can reach writable data"
+                            "a spawn that assigns '{name}' cannot also read it, because its value can reach writable data, an atomic cell or a knob"
                         ),
                     ));
                 }
@@ -177,8 +178,19 @@ fn writable_reference(ty: Type) -> bool {
     }
 }
 
-/// 共有入力の型（[parallel.share]）。最外側の書き換え可能な参照は読み取り専用に落とせる。
+/// 共有入力の型（[atomic.parallel]・[parallel.share]）。最外側の書き換え可能な参照は読み取り専用に落とせる。
 fn share(name: &str, ty: Type, location: Location, scope: &Scope) -> Result<(), Diagnostic> {
+    // 原子セル・つまみに届く束縛は、並行の子へ持ち込めない（[atomic.parallel]）。共有入力の
+    // 判定と同じ位置（[parallel.selection] の共有入力の段）で判定する。
+    if super::atomic::reaches(ty, scope) {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "atomic.parallel",
+                "'{name}' cannot be shared with a spawn or a parallel for because it can reach an atomic cell or a knob"
+            ),
+        ));
+    }
     let inner = match ty {
         Type::ArrayRef { id, .. } => scope.structs.arrays.borrow().get(id).element,
         Type::Pointer { .. } => ty.pointee().unwrap_or(Type::Void),
@@ -225,6 +237,7 @@ fn reaches_writable(ty: Type, scope: &Scope, seen: &mut BTreeSet<usize>) -> bool
             fields.into_iter().any(|f| reaches_writable(f, scope, seen))
         }
         Type::Function(_)
+        | Type::Atomic(_)
         | Type::CPointer
         | Type::Parameter(_)
         | Type::Application(_)

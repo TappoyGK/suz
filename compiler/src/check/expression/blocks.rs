@@ -93,6 +93,9 @@ pub(super) fn check(
     expected: Option<Type>,
     bindings: &Scope,
 ) -> Result<CheckedExpression, Diagnostic> {
+    // 値ブロックは値を作るので、囲む括弧やセルの操作から引き継いだ「セルの値を置ける位置」を
+    // 最後の式へ引き継がない。最後の式がセルの値になる場合は、その式の違反になる（[atomic.copy]）。
+    bindings.cells.slot.set(false);
     let mut references = References(BTreeSet::new());
     references.scope(input, Some(value))?;
     let captures = bindings
@@ -124,7 +127,25 @@ pub(super) fn check(
     }
     // 入れ子の値ブロックで環境全体を再帰スタックに積まない。
     let mut local = Box::new(bindings.clone());
-    let (statements, declared) = prefix(input, &mut local)?;
+    // セルの値の値ブロックで、末尾の `matchexpr type` の腕をここで選ぶ形は、文の本体の
+    // 段階の違反を記録して続け、選んだ腕の判定（[atomic.init]・[knob.init]）と位置の順で
+    // 比べる（[diagnostic.selection]）。
+    let (statements, declared) = if super::super::atomic::defers_statements(value, bindings) {
+        let mut next_id = local.locals.values().map(|b| b.id + 1).max().unwrap_or(0);
+        let mut declared = Vec::new();
+        let (statements, result) =
+            statements::check_statements_recovering(input, &mut local, &mut next_id, &mut declared);
+        if let Err(error) = result {
+            let value = super::coerced(value, expected, &local);
+            return Err(match value {
+                Err(first) if (first.line, first.column) < (error.line, error.column) => first,
+                _ => error,
+            });
+        }
+        (statements, declared)
+    } else {
+        prefix(input, &mut local)?
+    };
     let mut checked_value = super::coerced(value, expected, &local)?;
     // 外側の不変束縛はスコープ終了後も同じ項を使える。腕内の束縛と可変値だけ
     // 独立した取得値へ保存し、単に外側の値を返す腕で一時別名を増やさない。

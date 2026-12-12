@@ -404,6 +404,15 @@ pub(super) fn check(
             (&context, ty)
         };
         super::type_parameters::struct_requirements(ty, scope, declaration.location)?;
+        // つまみの値の構造体は、フィールドをたどっても許す型だけからなる（[knob.type]）。
+        // 汎用の構造体は、型引数によらない部分をここで確かめ、残りは具体化ごとに確かめる。
+        if let Type::Struct(id) = ty {
+            for field in &scope.structs.get(id).fields {
+                if let Type::Knob(leaf) = field.ty.leaf() {
+                    failures.accept(super::atomic::knob_value(leaf.ty(), field.location, scope));
+                }
+            }
+        }
         if scope.structs.shapes.has_generics {
             for field in &declaration.fields {
                 super::type_parameters::shape_requirements(field.ty, scope, field.location)?;
@@ -536,6 +545,14 @@ pub(super) fn check(
             })
             .collect(),
         external_base: program.functions.len(),
+        knobs: globals
+            .cells
+            .knobs
+            .borrow()
+            .iter()
+            .chain(globals.structs.knob_types.borrow().iter())
+            .copied()
+            .collect(),
         interrupts: program
             .functions
             .iter()

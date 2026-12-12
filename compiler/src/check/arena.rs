@@ -188,6 +188,11 @@ pub(super) fn expression(
                     },
                 });
             }
+            // `new` の被演算子は、原子セルを直接初期化できる最終的な保存場所である（[atomic.init]）。
+            scope
+                .cells
+                .slot
+                .set(crate::check::atomic::initializer(inner));
             let value = expression::coerced(inner, expected.and_then(Type::pointee), scope)?;
             if value.ty == Type::Void || matches!(value.ty, Type::Function(_)) {
                 return Err(expr.location.error(

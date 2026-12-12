@@ -516,6 +516,10 @@ impl Walk<'_> {
                 }
                 Values::new()
             }
+            Value::Atomic { op, target, value } => {
+                let op = *op;
+                self.cell(op, ty, target, value.as_deref_mut())
+            }
             _ => {
                 expr.value.visit_constant_parts_mut(
                     &mut |child| {
@@ -559,6 +563,38 @@ impl Walk<'_> {
         }
         self.save_fields(ty, &values);
         values
+    }
+    /// つまみが格納しうる関数の候補を、`#latest` の結果へ伝える（[knob.ops]）。
+    // 式の走査の再帰の途中で、この操作の一時領域をスタックへ積まない。
+    #[inline(never)]
+    fn cell(
+        &mut self,
+        op: crate::check::ir::CellOp,
+        ty: Type,
+        target: &mut CheckedExpression,
+        value: Option<&mut CheckedExpression>,
+    ) -> Values {
+        use crate::check::ir::CellOp;
+        let target_values = self.expr(target);
+        let stored = value.map(|value| self.expr(value));
+        match op {
+            CellOp::KnobInit => {
+                if let Type::Knob(leaf) = ty {
+                    self.program.write(Flow::Knob(leaf.ty()), target_values);
+                }
+                Values::new()
+            }
+            CellOp::KnobSet => {
+                if let Type::Knob(leaf) = target.ty
+                    && let Some(stored) = stored
+                {
+                    self.program.write(Flow::Knob(leaf.ty()), stored);
+                }
+                Values::new()
+            }
+            CellOp::KnobLatest => self.program.read(Flow::Knob(ty)),
+            CellOp::Load | CellOp::Store => Values::new(),
+        }
     }
     fn handler(&mut self, handler: &mut CallHandler) -> Values {
         match handler {

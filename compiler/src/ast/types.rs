@@ -237,6 +237,10 @@ pub(crate) enum Type {
     /// Cから受け取ったデータポインタ（[interrupt.pointer]）。由来を追跡しないので、
     /// 変換（[interrupt.convert]）を通してだけSuzの参照にする。末端は数値型・C構造体・void。
     CData(CDataLeaf),
+    /// 待たずに値を受け渡すスカラの原子セル `atomic T`（[atomic.type]）。
+    Atomic(AtomicLeaf),
+    /// 複合値を受け渡すトリプルバッファ `knob T`（[knob.type]）。
+    Knob(KnobLeaf),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -246,6 +250,90 @@ pub(crate) enum Type {
     Char,
     Symbol,
     Text,
+}
+
+/// `atomic T` の値の型。64ビット以下のスカラに限る。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AtomicLeaf {
+    Integer(IntegerType),
+    Float(FloatType),
+    Bool,
+    Char,
+    Enum(EnumType),
+    Range(RangeType),
+}
+
+impl AtomicLeaf {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Integer(ty) => Type::Integer(ty),
+            Self::Float(ty) => Type::Float(ty),
+            Self::Bool => Type::Bool,
+            Self::Char => Type::Char,
+            Self::Enum(ty) => Type::Enum(ty),
+            Self::Range(ty) => Type::Range(ty),
+        }
+    }
+    pub fn from_type(ty: Type) -> Option<Self> {
+        Some(match ty {
+            Type::Integer(ty) if ty != IntegerType::Len => Self::Integer(ty),
+            Type::Float(ty) => Self::Float(ty),
+            Type::Bool => Self::Bool,
+            Type::Char => Self::Char,
+            Type::Enum(ty) if !ty.is_error => Self::Enum(ty),
+            Type::Range(ty) => Self::Range(ty),
+            _ => return None,
+        })
+    }
+}
+
+/// `knob T` の値の型。スカラ・`symbol`・`static fn` と、それらだけからなる構造体。
+/// 構造体のフィールドの制約は意味検査で確かめる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum KnobLeaf {
+    Scalar(AtomicLeaf),
+    Symbol,
+    StaticFunction(usize),
+    Struct(usize),
+    /// 構文中の `knob static fn Shape`。番号はfnshapeへの型適用。意味検査で解決する。
+    Shape(usize),
+    /// 構文中の `knob Box[i32]`。番号は構造体への型適用。意味検査で構造体へ解決する。
+    Application(usize),
+}
+
+impl KnobLeaf {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Scalar(leaf) => leaf.ty(),
+            Self::Symbol => Type::Symbol,
+            Self::StaticFunction(id) => Type::StaticFunction(id),
+            Self::Struct(id) => Type::Struct(id),
+            Self::Shape(id) => Type::StaticShape(id),
+            Self::Application(id) => Type::Application(id),
+        }
+    }
+    pub fn from_type(ty: Type) -> Option<Self> {
+        Some(match ty {
+            Type::Symbol => Self::Symbol,
+            Type::StaticShape(id) => Self::Shape(id),
+            Type::Application(id) => Self::Application(id),
+            Type::StaticFunction(id) => Self::StaticFunction(id),
+            Type::Struct(id) => Self::Struct(id),
+            ty => Self::Scalar(AtomicLeaf::from_type(ty)?),
+        })
+    }
+    /// 生成Cでのセルの型名。スカラはCの型、ほかは型の番号で区別する。
+    pub fn c_name(self) -> String {
+        match self {
+            Self::Scalar(leaf) => format!("suz_knob_{}", leaf.ty().c_name()),
+            Self::Symbol => "suz_knob_symbol".into(),
+            Self::StaticFunction(id) => format!("suz_knob_f{id}"),
+            Self::Struct(id) => format!("suz_knob_s{id}"),
+            Self::Shape(_) | Self::Application(_) => {
+                unreachable!("unresolved knob type reached code generation")
+            }
+        }
+    }
 }
 
 /// Cから受け取ったデータポインタの指す先。
@@ -279,7 +367,7 @@ impl CDataTarget {
     pub fn from_type(ty: Type) -> Option<Self> {
         Some(match ty {
             Type::Void => Self::Void,
-            Type::Integer(ty) => Self::Integer(ty),
+            Type::Integer(ty) if ty != IntegerType::Len => Self::Integer(ty),
             Type::Float(ty) => Self::Float(ty),
             Type::CInteger(ty) => Self::CInteger(ty),
             Type::Struct(id) => Self::Struct(id),
@@ -314,6 +402,8 @@ pub(crate) enum PointerLeaf {
     Function(usize),
     Interrupt(usize, bool),
     CData(CDataLeaf),
+    Atomic(AtomicLeaf),
+    Knob(KnobLeaf),
     Enum(EnumType),
     Range(RangeType),
     Void,
@@ -384,6 +474,8 @@ impl Type {
             Self::InterruptShape(v, n) => PointerLeaf::InterruptShape(v, n),
             Self::Interrupt(v, n) => PointerLeaf::Interrupt(v, n),
             Self::CData(v) => PointerLeaf::CData(v),
+            Self::Atomic(v) => PointerLeaf::Atomic(v),
+            Self::Knob(v) => PointerLeaf::Knob(v),
             Self::Enum(v) => PointerLeaf::Enum(v),
             Self::Range(v) => PointerLeaf::Range(v),
             Self::Void => PointerLeaf::Void,
@@ -506,6 +598,8 @@ impl Type {
             PointerLeaf::InterruptShape(v, n) => Self::InterruptShape(v, n),
             PointerLeaf::Interrupt(v, n) => Self::Interrupt(v, n),
             PointerLeaf::CData(v) => Self::CData(v),
+            PointerLeaf::Atomic(v) => Self::Atomic(v),
+            PointerLeaf::Knob(v) => Self::Knob(v),
             PointerLeaf::Enum(v) => Self::Enum(v),
             PointerLeaf::Range(v) => Self::Range(v),
             PointerLeaf::Void => Self::Void,
@@ -665,6 +759,8 @@ impl Type {
             Self::StaticFunction(_) | Self::Function(_) => "function",
             Self::InterruptShape(..) | Self::Interrupt(..) => "interrupt fn",
             Self::CData(_) => "C pointer",
+            Self::Atomic(_) => "atomic",
+            Self::Knob(_) => "knob",
         }
     }
     pub fn c_name(self) -> String {
@@ -695,6 +791,8 @@ impl Type {
             Self::StaticFunction(id) => format!("suz_fntype_{id}"),
             Self::Function(id) => format!("suz_callback_{id}"),
             Self::Interrupt(id, _) => format!("suz_fntype_{id}"),
+            Self::Atomic(leaf) => leaf.ty().c_name(),
+            Self::Knob(leaf) => leaf.c_name(),
             Self::CData(leaf) => {
                 let target = match leaf.target {
                     CDataTarget::Void => "void".to_owned(),
@@ -725,6 +823,14 @@ impl Type {
             Self::Range(ty) => *ty = ranges[ty.id].ty,
             Self::Pointer {
                 leaf: PointerLeaf::Range(ty),
+                ..
+            } => *ty = ranges[ty.id].ty,
+            Self::Atomic(AtomicLeaf::Range(ty))
+            | Self::Knob(KnobLeaf::Scalar(AtomicLeaf::Range(ty)))
+            | Self::Pointer {
+                leaf:
+                    PointerLeaf::Atomic(AtomicLeaf::Range(ty))
+                    | PointerLeaf::Knob(KnobLeaf::Scalar(AtomicLeaf::Range(ty))),
                 ..
             } => *ty = ranges[ty.id].ty,
             _ => {}

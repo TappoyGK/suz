@@ -299,11 +299,38 @@ fn expression_inner(
     widen: Widening,
     argument: Option<super::generic::Family>,
 ) -> Result<CheckedExpression, Diagnostic> {
-    let mut checked = if bindings.invalid_ranges.is_empty() {
+    // 原子セルの値を置ける位置か（[atomic.copy]）。フィールドの読み出しの被演算子のうち、
+    // その場所から読む形（名前・参照外し・フィールドの読み出しと、それらを囲む括弧）は
+    // 値を複製しないので、読んだフィールドの値の型で判定する。ほかの形は値を複製する。
+    let slot = bindings.cells.slot.replace(false);
+    let place = |e: &Expression| {
+        let mut e = e;
+        while let ExpressionKind::Group(inner) = &e.kind {
+            e = inner;
+        }
+        matches!(
+            e.kind,
+            ExpressionKind::Name(_) | ExpressionKind::Deref(_) | ExpressionKind::Field { .. }
+        )
+    };
+    // `#` メソッドの受け手は、呼び出し元の受け手そのものを表し、値を複製しない
+    // （[method.self-write]）。受け手の式には、セルを含む値を書ける。
+    let slot = slot || matches!(expr.kind, ExpressionKind::Receiver { mutable: true, .. });
+    if matches!(&expr.kind, ExpressionKind::Field { target, .. } if place(target))
+        || (slot && matches!(expr.kind, ExpressionKind::Group(_)))
+    {
+        bindings.cells.slot.set(true);
+    }
+    let checked = if bindings.invalid_ranges.is_empty() {
         expression_checked(expr, required, bindings, widen, argument)
     } else {
         expression_with_invalid_ranges(expr, required, bindings, widen, argument)
-    }?;
+    };
+    bindings.cells.slot.set(false);
+    let mut checked = checked?;
+    if !slot && super::atomic::holds(checked.ty, bindings) {
+        return Err(super::atomic::copy_error(expr.location));
+    }
     finish_expression(&mut checked, expr, bindings);
     Ok(checked)
 }
@@ -566,6 +593,7 @@ fn type_match(
     let mut result: Option<CheckedExpression> = None;
     for arm_scope in &plan.arms {
         let arm = &arms[arm_scope.index];
+        super::atomic::type_arm(&scope, location, &arm.body)?;
         let saved = super::type_match::enter(arm_scope, arm, &mut scope)?;
         let expected = required
             .map(|ty| scope.resolve_type_at(ty, arm.location))
@@ -715,6 +743,8 @@ fn checked_form(
         ExpressionKind::New(_) | ExpressionKind::Deref(_) | ExpressionKind::Nil => {
             super::arena::expression(expr, required, bindings)?
         }
+        ExpressionKind::AtomicInit(value) => super::atomic::init(expr, value, required, bindings)?,
+        ExpressionKind::KnobInit(value) => super::atomic::knob_init(value, required, bindings)?,
         ExpressionKind::CBytes(inner) | ExpressionKind::CByteLen(inner) => {
             super::ffi::bytes(expr, inner, bindings)?
         }

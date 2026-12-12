@@ -172,6 +172,8 @@ pub(crate) fn walk_expression<'ast, V: Visitor<'ast> + ?Sized>(
         ExpressionKind::Group(inner)
         | ExpressionKind::Negate(inner)
         | ExpressionKind::New(inner)
+        | ExpressionKind::AtomicInit(inner)
+        | ExpressionKind::KnobInit(inner)
         | ExpressionKind::Deref(inner)
         | ExpressionKind::CBytes(inner)
         | ExpressionKind::CByteLen(inner)
