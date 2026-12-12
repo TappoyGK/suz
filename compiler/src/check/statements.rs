@@ -118,6 +118,34 @@ pub(super) fn check_statements(
     Ok(context.output)
 }
 
+/// 文の本体の段階の違反を記録して後続の独立した文の検査を続け、検査できた文と最初の
+/// 違反を返す。セルの値の値ブロックで、末尾の `matchexpr type` の腕を選んでから違反を
+/// 位置の順で比べるために使う（[diagnostic.independent]）。
+pub(super) fn check_statements_recovering(
+    input: &[Statement],
+    bindings: &mut Scope,
+    next_id: &mut usize,
+    declared: &mut Vec<String>,
+) -> (Vec<CheckedStatement>, Result<(), Diagnostic>) {
+    let mut context = StatementContext {
+        bindings,
+        next_id,
+        loop_depth: 0,
+        declared,
+        output: Vec::new(),
+    };
+    let saved_loop = context.bindings.loop_depth;
+    let cleanups = context.bindings.cleanups.len();
+    context.bindings.loop_depth = 0;
+    let result = recovery::check_with(input, &mut context, true);
+    context.bindings.loop_depth = saved_loop;
+    if result.is_ok() {
+        super::cleanup::forget_writes(context.bindings, cleanups, false);
+    }
+    context.bindings.cleanups.truncate(cleanups);
+    (context.output, result)
+}
+
 pub(super) struct StatementContext<'a> {
     pub(super) bindings: &'a mut Scope,
     pub(super) next_id: &'a mut usize,

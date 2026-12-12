@@ -195,6 +195,11 @@ fn initializers(
             break;
         }
         let Some(index) = index else { continue };
+        // 原子セルを含むフィールドは、リテラルの中で直接初期化する（[atomic.init]）。
+        scope
+            .cells
+            .slot
+            .set(complete && crate::check::atomic::initializer(&field.value));
         let ty = declaration.fields[index].ty;
         let checked = super::interrupt_destination(&field.value, ty)
             .and_then(|()| super::coerced(&field.value, Some(ty), scope));

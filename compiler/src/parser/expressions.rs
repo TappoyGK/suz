@@ -395,6 +395,26 @@ impl Parser<'_, '_> {
         )
     }
 
+    /// `atomic 式`・`knob 式`（[atomic.init]・[knob.init]）。
+    // 単項式の再帰の途中で、この構文の一時領域をスタックへ積まない。
+    #[inline(never)]
+    fn cell_init(
+        &mut self,
+        knob: bool,
+        location: crate::ast::Location,
+    ) -> Result<Expression, Diagnostic> {
+        self.cursor += 1;
+        let value = Box::new(self.unary()?);
+        self.primary_node(
+            if knob {
+                ExpressionKind::KnobInit(value)
+            } else {
+                ExpressionKind::AtomicInit(value)
+            },
+            location,
+        )
+    }
+
     fn unary_inner(&mut self) -> Result<Expression, Diagnostic> {
         let location = self.location();
         let kind = match self.token().kind {
@@ -553,6 +573,9 @@ impl Parser<'_, '_> {
                 }
             }
             Kind::Keyword("new") => return self.new_expression(location),
+            Kind::Keyword(keyword @ ("atomic" | "knob")) => {
+                return self.cell_init(keyword == "knob", location);
+            }
             Kind::Keyword("disjoint") => {
                 self.cursor += 1;
                 let open = self.location();

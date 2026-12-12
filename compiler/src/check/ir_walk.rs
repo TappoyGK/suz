@@ -208,6 +208,12 @@ pub(super) fn walk_expression(expr: &CheckedExpression, v: &mut dyn Visit) {
             walk_expression(left, v);
             walk_expression(right, v);
         }
+        Value::Atomic { target, value, .. } => {
+            walk_expression(target, v);
+            if let Some(value) = value {
+                walk_expression(value, v);
+            }
+        }
         Value::CastReturn {
             operand,
             return_value,

@@ -120,7 +120,10 @@ impl Parser<'_, '_> {
             self.interrupt_type_allowed = false;
             ty?
         } else {
-            self.stored_type()?
+            self.atomic_type_allowed = true;
+            let ty = self.stored_type();
+            self.atomic_type_allowed = false;
+            ty?
         };
         if ty == Type::Void {
             self.failures.record(location.error(
@@ -179,6 +182,7 @@ pub(super) fn collect(
         generic_functions: Default::default(),
         typeof_allowed: false,
         interrupt_type_allowed: false,
+        atomic_type_allowed: false,
         c_data_allowed: false,
         type_pattern: false,
         allows: Vec::new(),
@@ -470,6 +474,10 @@ pub(crate) fn validate_layout_range<'a>(
                                     break;
                                 }
                             }
+                        }
+                        // つまみは値のバッファを持つので、値による依存とする。
+                        if let Type::Knob(crate::ast::KnobLeaf::Struct(child)) = ty {
+                            ty = Type::Struct(child);
                         }
                         if let Type::Struct(child) = ty {
                             (child >= start).then_some((child, field))

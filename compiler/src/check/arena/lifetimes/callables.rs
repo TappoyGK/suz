@@ -94,6 +94,8 @@ enum Flow {
     Return(usize),
     Heap(usize),
     Field(usize, usize, Type),
+    /// つまみの値。値の型ごとに、初期値とすべての `#set` の候補を合わせる（[knob.ops]）。
+    Knob(Type),
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

@@ -220,6 +220,10 @@ fn needs_resolution(mut ty: Type, arrays: &crate::ast::arrays::Types) -> bool {
             Type::Array(id) | Type::ArrayRef { id, .. } => {
                 ty = arrays.get(id).element;
             }
+            // つまみの値の型（`knob Box[i32]`・`knob static fn Op`）も解決が要る。
+            Type::Knob(crate::ast::KnobLeaf::Application(_) | crate::ast::KnobLeaf::Shape(_)) => {
+                return true;
+            }
             _ => return false,
         }
     }

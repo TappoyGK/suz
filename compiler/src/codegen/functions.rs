@@ -36,6 +36,14 @@ fn type_layout(ty: Type, context: &ExpressionContext) -> (usize, usize) {
         Type::Float(FloatType::F32) => (4, 4),
         Type::Float(FloatType::F64) => (8, 8),
         Type::Enum(e) => type_layout(Type::Integer(e.base), context),
+        Type::Atomic(leaf) => type_layout(leaf.ty(), context),
+        // 3枚のバッファ、32ビットの公開状態、書き手と読み手のバッファ番号（[runtime.knob]）。
+        Type::Knob(leaf) => {
+            let (size, align) = type_layout(leaf.ty(), context);
+            let align = align.max(4);
+            let state = align_up(size.saturating_mul(3), 4);
+            (align_up(state.saturating_add(6), align), align)
+        }
         Type::Range(r) => type_layout(Type::Integer(r.base), context),
         Type::CInteger(t) => match t {
             CIntegerType::Char => (1, 1),

@@ -111,6 +111,11 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             ..
         } => super::soa::column(target, leaf_offset, leaf_count, expr.ty, context),
         Value::Receiver { ref target, .. } => expression(target, context),
+        Value::Atomic {
+            op,
+            ref target,
+            ref value,
+        } => super::atomic::operation(op, target, value.as_deref(), expr.ty, context),
         Value::TextAppend {
             ref left,
             ref right,

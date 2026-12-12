@@ -78,6 +78,18 @@ pub(super) fn dependencies(
             };
             return Err(expr.location.error(ErrorKind::InvalidSource, message));
         }
+        ExpressionKind::AtomicInit(_) => {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("const.expression", "atomic is not a constant expression"),
+            ));
+        }
+        ExpressionKind::KnobInit(_) => {
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("const.expression", "knob is not a constant expression"),
+            ));
+        }
         ExpressionKind::MethodCall { .. } | ExpressionKind::Receiver { .. } => {
             return Err(expr.location.error(
                 ErrorKind::InvalidSource,
@@ -333,7 +345,11 @@ impl Resolver<'_> {
         location: Location,
     ) -> Result<(), Diagnostic> {
         match ty.leaf() {
-            crate::ast::Type::Range(r) => self.resolve_range(r.id)?,
+            crate::ast::Type::Range(r)
+            | crate::ast::Type::Atomic(crate::ast::AtomicLeaf::Range(r))
+            | crate::ast::Type::Knob(crate::ast::KnobLeaf::Scalar(
+                crate::ast::AtomicLeaf::Range(r),
+            )) => self.resolve_range(r.id)?,
             crate::ast::Type::Array(id) | crate::ast::Type::ArrayRef { id, .. } => {
                 let (element, dims) = {
                     let arrays = self.bindings.structs.arrays.borrow();

@@ -130,6 +130,9 @@ fn call_inner(
         unreachable!()
     };
     let mutable = *mutable;
+    if let Some(result) = super::atomic::operation(expr, target, member, mutable, args, scope) {
+        return result;
+    }
     let ty = match expression::operand_type(target, scope) {
         Some(ty) => ty,
         None => expression::expression(target, None, scope)?.ty,
@@ -209,6 +212,11 @@ pub(super) fn receiver(
         && !through_pointer(target, scope)
     {
         return element_receiver(target, array, scope);
+    }
+    // `#` メソッドは受け手の場所を使い、値を複製しないので、セルを含む値を受け手にできる
+    // （[atomic.copy]）。`.` メソッドは受け手を値で受け取るので、複製として扱う。
+    if mutable {
+        scope.cells.slot.set(true);
     }
     let mut value = expression::expression(target, None, scope)?;
     let receiver_type = value.ty;

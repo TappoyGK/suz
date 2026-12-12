@@ -92,12 +92,37 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
             .map_or_else(|| format!("suz_struct_{id}"), |s| s.c_name.clone());
         writeln!(c, "typedef struct {tag} suz_struct_{id};").unwrap();
     }
+    // 構造体のフィールドに置くつまみの型も生成する。構造体でない値のつまみは先に定義する。
+    // 型引数を含む構造体（汎用の構造体の定義と、型引数が決まっていない具体化）は出力しない。
+    let mut knobs = context.knobs.clone();
+    for declaration in &context.structs {
+        if declaration.symbolic {
+            continue;
+        }
+        for field in &declaration.fields {
+            if let Type::Knob(leaf) = field.ty.leaf() {
+                knobs.insert(leaf);
+            }
+        }
+    }
+    for leaf in &knobs {
+        let name = leaf.c_name();
+        writeln!(c, "typedef struct {name} {name};").unwrap();
+    }
+    // 関数型の仮引数と戻り値には、つまみの参照（`mut knob T`）も書けるので、つまみの型名の
+    // 後に出力する。
     super::functions::type_declarations(c, context);
+    for &leaf in &knobs {
+        if !matches!(leaf, crate::ast::KnobLeaf::Struct(_)) {
+            super::atomic::knob_definition(c, leaf);
+        }
+    }
     fn declaration(
         c: &mut String,
         id: usize,
         context: &ExpressionContext,
         emitted: &mut BTreeSet<usize>,
+        knobs: &BTreeSet<crate::ast::KnobLeaf>,
     ) {
         if !emitted.insert(id) {
             return;
@@ -106,8 +131,9 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
             return;
         }
         for field in &context.structs[id].fields {
-            if let Type::Struct(child) = field.ty {
-                declaration(c, child, context, emitted);
+            if let Type::Struct(child) | Type::Knob(crate::ast::KnobLeaf::Struct(child)) = field.ty
+            {
+                declaration(c, child, context, emitted, knobs);
             }
         }
         writeln!(c, "struct suz_struct_{id} {{").unwrap();
@@ -115,10 +141,13 @@ pub(super) fn emit(c: &mut String, context: &ExpressionContext) {
             writeln!(c, "    {} suz_field_{index};", field.ty.c_name()).unwrap();
         }
         c.push_str("};\n\n");
+        if knobs.contains(&crate::ast::KnobLeaf::Struct(id)) {
+            super::atomic::knob_definition(c, crate::ast::KnobLeaf::Struct(id));
+        }
     }
     let mut emitted = BTreeSet::new();
     for id in 0..context.structs.len() {
-        declaration(c, id, context, &mut emitted);
+        declaration(c, id, context, &mut emitted, &knobs);
     }
     fn equality(
         c: &mut String,

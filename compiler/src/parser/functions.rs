@@ -351,7 +351,66 @@ impl Parser<'_, '_> {
             layers.push((readonly, nilable));
         }
         let type_location = self.location();
-        let mut ty = if self.token().kind == Kind::Keyword("soa") {
+        let atomic_allowed = std::mem::take(&mut self.atomic_type_allowed) || !layers.is_empty();
+        let mut ty = if self.token().kind == Kind::Keyword("knob") {
+            // つまみも原子セルと同じ位置にだけ置ける。構造体のフィールドの制約は意味検査で
+            // 確かめる（[knob.type]）。
+            if !atomic_allowed {
+                self.failures.record(type_location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "knob.type",
+                        "knob types are only allowed as struct field types and behind mut or ref"
+                    ),
+                ));
+            }
+            self.cursor += 1;
+            let value_location = self.location();
+            let value = self.type_atom()?;
+            match crate::ast::KnobLeaf::from_type(value) {
+                Some(leaf) => Type::Knob(leaf),
+                None if value == Type::Unresolved => Type::Unresolved,
+                None => {
+                    self.failures.record(value_location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "knob.type",
+                            "knob requires a scalar, symbol, static fn or a struct of them"
+                        ),
+                    ));
+                    Type::Unresolved
+                }
+            }
+        } else if self.token().kind == Kind::Keyword("atomic") {
+            // 原子セルは、Suzの構造体のフィールドか参照の先にだけ置ける。
+            // 値は64ビット以下のスカラに限る（[atomic.type]）。
+            if !atomic_allowed {
+                self.failures.record(type_location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "atomic.type",
+                        "atomic types are only allowed as struct field types and behind mut or ref"
+                    ),
+                ));
+            }
+            self.cursor += 1;
+            let value_location = self.location();
+            let value = self.type_atom()?;
+            match crate::ast::AtomicLeaf::from_type(value) {
+                Some(leaf) => Type::Atomic(leaf),
+                None if value == Type::Unresolved => Type::Unresolved,
+                None => {
+                    self.failures.record(value_location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "atomic.type",
+                            "atomic requires a fixed-width integer, f32, f64, bool, char, enum or range type of at most 64 bits"
+                        ),
+                    ));
+                    Type::Unresolved
+                }
+            }
+        } else if self.token().kind == Kind::Keyword("soa") {
             self.cursor += 1;
             self.array_type(true)?
         } else if matches!(self.token().kind, Kind::Symbol("." | "#"))

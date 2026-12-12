@@ -4,6 +4,7 @@
 
 mod arena;
 mod arrays;
+mod atomic;
 mod binary;
 mod c_data;
 mod cleanup;

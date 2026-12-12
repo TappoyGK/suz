@@ -254,6 +254,9 @@ impl Constraints<'_, '_> {
                 }
                 self.functions.push((parameter, actual));
             }
+            (Type::Knob(parameter), Type::Knob(actual)) => {
+                return self.apply(parameter.ty(), actual.ty());
+            }
             (Type::Struct(parameter), Type::Struct(actual)) => {
                 let parameter = self.scope.structs.get(parameter);
                 let actual = self.scope.structs.get(actual);

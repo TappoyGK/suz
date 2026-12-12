@@ -38,6 +38,8 @@ mod array_reduction;
 mod array_soa;
 #[path = "spec_cases/arrays.rs"]
 mod arrays;
+#[path = "spec_cases/atomic.rs"]
+mod atomic;
 #[path = "spec_cases/basic_diagnostics.rs"]
 mod basic_diagnostics;
 #[path = "spec_cases/batch.rs"]
@@ -112,6 +114,8 @@ mod integer_bounds;
 mod interrupt_effects;
 #[path = "spec_cases/invalid_inputs.rs"]
 mod invalid_inputs;
+#[path = "spec_cases/knob.rs"]
+mod knob;
 #[path = "spec_cases/log_filter.rs"]
 mod log_filter;
 #[path = "spec_cases/logs.rs"]
