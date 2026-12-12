@@ -64,10 +64,7 @@ impl Walk<'_> {
                     capture.functions = self.bind(&capture.functions);
                     self.locals.insert(local, capture.functions.clone());
                 }
-                result
-                    .entry(path.clone())
-                    .or_default()
-                    .insert(bound.key(), bound);
+                Rc::make_mut(result.entry(path.clone()).or_default()).insert(bound.key(), bound);
             }
         }
         result
@@ -117,6 +114,41 @@ impl Walk<'_> {
             let key = self.field_key(id, index);
             self.program.write(key, selected);
         }
+    }
+    /// 関数値の呼び出しで、候補の集合を呼ぶ検査用の関数を使えるならその番号を返す。
+    /// 候補が2つ以上あり、どの候補も捕捉を持たず、実引数に受け手の借用がない場合に限る。
+    /// 検査用の関数の中の呼び出しは、元の形で候補へ展開する。
+    fn dispatcher(
+        &mut self,
+        candidates: &Values,
+        target: Type,
+        result: Type,
+        arguments: &[CheckedExpression],
+        location: Location,
+    ) -> Option<usize> {
+        if !self.program.aggregate
+            || self.program.dispatch_sets.contains_key(&self.function)
+            || self.program.expanded.contains(&self.function)
+        {
+            return None;
+        }
+        let (Type::StaticFunction(shape) | Type::Function(shape)) = target else {
+            return None;
+        };
+        let [(path, set)] = candidates.iter().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        if !path.is_empty()
+            || set.len() < 2
+            || arguments
+                .iter()
+                .any(|argument| matches!(argument.value, Value::Receiver { .. }))
+        {
+            return None;
+        }
+        let template = self.program.templates.get(&self.function)?.clone();
+        self.program
+            .dispatcher(set, target, shape, result, location, &template)
     }
     fn call(
         &mut self,
@@ -365,87 +397,125 @@ impl Walk<'_> {
             } => {
                 let candidates = self.expr(target);
                 let values: Vec<_> = arguments.iter_mut().map(|a| self.expr(a)).collect();
-                let mut calls = Vec::new();
-                let mut returned = Values::new();
-                for bound in candidates.values().flat_map(|set| set.values()) {
+                if let Some(dispatcher) =
+                    self.dispatcher(&candidates, target.ty, ty, arguments, *location)
+                {
+                    // 箇所ごとには候補を展開せず、候補の集合を呼ぶ検査用の関数を1回呼ぶ。
+                    // 間接呼び出しとして扱い、確保先の合流と同じ呼び出しの共有を元の形に揃える。
                     let mut args = arguments.clone();
-                    let mut vals = values.clone();
-                    for capture in &bound.captures {
-                        args.push(if capture.reference {
-                            CheckedExpression {
-                                proof: 0,
-                                ty: capture.value.ty,
-                                value: Value::Receiver {
-                                    target: Box::new(capture.value.clone()),
-                                    mutable: true,
-                                },
-                            }
-                        } else {
-                            capture.value.clone()
-                        });
-                        vals.push(capture.functions.clone());
-                    }
-                    let id = self.call(bound.function, &mut args, &vals);
-                    if let Some(input) = self.program.templates.get(&bound.function) {
-                        self.analysis
-                            .candidate_notes
-                            .entry((id, *location))
-                            .or_default()
-                            .extend([
-                                summaries::CallNote {
-                                    location: input.location,
-                                    message: format!("possible call target: {}", input.name),
-                                },
-                                summaries::CallNote {
-                                    location: bound.site,
-                                    message: "this function value supplies the call target".into(),
-                                },
-                            ]);
-                    }
-                    calls.push(CheckedExpression {
-                        proof: 0,
-                        ty,
-                        value: Value::Call {
-                            id,
-                            arguments: args,
+                    let id = self.call(dispatcher, &mut args, &values);
+                    // 由来の印。この呼び出しを通った効果の注記に残り、診断がこの箇所の
+                    // 候補に由来するかを検査の後で調べる。印のある診断は表示しない。
+                    self.analysis
+                        .candidate_notes
+                        .entry((id, *location))
+                        .or_default()
+                        .insert(summaries::CallNote {
                             location: *location,
-                        },
-                    });
-                    merge(
-                        &mut returned,
-                        self.program.read(Flow::Return(bound.function)),
-                    );
-                }
-                // 候補は全て検査する。分岐は寿命検査専用で、生成Cの間接呼び出しはそのまま。
-                expr.value = if let Some(last) = calls.pop() {
-                    if calls.is_empty() {
-                        last.value
-                    } else {
-                        Value::If {
-                            branches: calls
-                                .into_iter()
-                                .map(|call| {
-                                    (
-                                        CheckedExpression {
-                                            proof: 0,
-                                            ty: Type::Bool,
-                                            value: Value::Bool(true),
-                                        },
-                                        call,
-                                    )
-                                })
-                                .collect(),
-                            otherwise: Box::new(last),
-                        }
-                    }
-                } else {
-                    Value::Call {
-                        id: self.program.empty,
-                        arguments: Vec::new(),
+                            message: format!("{DISPATCH_MARK}{}", self.function),
+                        });
+                    expr.value = Value::Call {
+                        id,
+                        arguments: args,
                         location: *location,
+                    };
+                    self.program.read(Flow::Return(dispatcher))
+                } else {
+                    let mut calls = Vec::new();
+                    let mut returned = Values::new();
+                    for bound in candidates.values().flat_map(|set| set.values()) {
+                        let mut args = arguments.clone();
+                        let mut vals = values.clone();
+                        for capture in &bound.captures {
+                            args.push(if capture.reference {
+                                CheckedExpression {
+                                    proof: 0,
+                                    ty: capture.value.ty,
+                                    value: Value::Receiver {
+                                        target: Box::new(capture.value.clone()),
+                                        mutable: true,
+                                    },
+                                }
+                            } else {
+                                capture.value.clone()
+                            });
+                            vals.push(capture.functions.clone());
+                        }
+                        let id = self.call(bound.function, &mut args, &vals);
+                        count(|c| c.expanded += 1);
+                        if self.program.dispatch_sets.contains_key(&self.function) {
+                            // 検査用の関数の中の呼び出し。この関数の中で作った診断を見分ける。
+                            self.analysis
+                                .candidate_notes
+                                .entry((id, *location))
+                                .or_default()
+                                .insert(summaries::CallNote {
+                                    location: *location,
+                                    message: DISPATCH_INNER.into(),
+                                });
+                        }
+                        if let Some(input) = self.program.templates.get(&bound.function) {
+                            self.analysis
+                                .candidate_notes
+                                .entry((id, *location))
+                                .or_default()
+                                .extend([
+                                    summaries::CallNote {
+                                        location: input.location,
+                                        message: format!("possible call target: {}", input.name),
+                                    },
+                                    summaries::CallNote {
+                                        location: bound.site,
+                                        message: "this function value supplies the call target"
+                                            .into(),
+                                    },
+                                ]);
+                        }
+                        calls.push(CheckedExpression {
+                            proof: 0,
+                            ty,
+                            value: Value::Call {
+                                id,
+                                arguments: args,
+                                location: *location,
+                            },
+                        });
+                        merge(
+                            &mut returned,
+                            self.program.read(Flow::Return(bound.function)),
+                        );
                     }
-                };
-                returned
+                    // 候補は全て検査する。分岐は寿命検査専用で、生成Cの間接呼び出しはそのまま。
+                    expr.value = if let Some(last) = calls.pop() {
+                        if calls.is_empty() {
+                            last.value
+                        } else {
+                            Value::If {
+                                branches: calls
+                                    .into_iter()
+                                    .map(|call| {
+                                        (
+                                            CheckedExpression {
+                                                proof: 0,
+                                                ty: Type::Bool,
+                                                value: Value::Bool(true),
+                                            },
+                                            call,
+                                        )
+                                    })
+                                    .collect(),
+                                otherwise: Box::new(last),
+                            }
+                        }
+                    } else {
+                        Value::Call {
+                            id: self.program.empty,
+                            arguments: Vec::new(),
+                            location: *location,
+                        }
+                    };
+                    returned
+                }
             }
             Value::Block {
                 statements, value, ..
@@ -548,16 +618,14 @@ impl Walk<'_> {
         if let Type::StaticFunction(shape) = ty {
             let types = self.function_types.borrow();
             let required = &types[shape];
+            let templates = &self.program.templates;
             for set in values.values_mut() {
-                set.retain(|_, bound| {
-                    self.program
-                        .templates
-                        .get(&bound.function)
-                        .is_none_or(|input| {
-                            input.parameters == required.parameters
-                                && input.result == required.result
-                                && input.errors == required.errors
-                        })
+                *set = shared_filter(set, shape, |bound| {
+                    templates.get(&bound.function).is_none_or(|input| {
+                        input.parameters == required.parameters
+                            && input.result == required.result
+                            && input.errors == required.errors
+                    })
                 });
             }
         }
@@ -594,6 +662,19 @@ impl Walk<'_> {
             }
             CellOp::KnobLatest => self.program.read(Flow::Knob(ty)),
             CellOp::Load | CellOp::Store => Values::new(),
+        }
+    }
+    /// 保存先の式をたどる。保存先そのもののフィールドの候補は使わないので読まない。
+    /// 読むと、候補を足すたびにその書き込みの文脈が読み手として再計算され、
+    /// 足した候補を含む集合を、書き込みの箇所ごとに調べ直すことになる。
+    /// 構造体のフィールドは、読んだ値を内側のフィールドの保存単位へ伝えるので、元どおり読む。
+    fn place(&mut self, target: &mut CheckedExpression) {
+        if !matches!(target.ty, Type::Struct(_))
+            && let Value::Field { target: owner, .. } = &mut target.value
+        {
+            self.expr(owner);
+        } else {
+            self.expr(target);
         }
     }
     fn handler(&mut self, handler: &mut CallHandler) -> Values {
@@ -657,7 +738,7 @@ impl Walk<'_> {
                     let indirect = if let Value::Deref(pointer) = &mut target.value {
                         self.expr(pointer)
                     } else {
-                        self.expr(target);
+                        self.place(target);
                         Values::new()
                     };
                     self.statements(body);
