@@ -141,6 +141,7 @@ fn build_signatures(
                     &function.type_parameters,
                 )?,
                 errors: function.errors.clone(),
+                visible_lines: function.visible_lines.clone(),
             }),
         );
     }
@@ -174,69 +175,254 @@ fn build_signatures(
 
 /// 戻り値型の `typeof(式)` を、仮引数を見えるようにして署名の型へ置き換える。別の関数の
 /// `typeof` の戻り値型に依存する場合は、その関数を先に決める。決まらなければ循環である。
+///
+/// 式の型を決める違反（[method.call]・[module.sif-items]・[module.qualified] など）は本体の
+/// 段階に属するので（[diagnostic.stage]）、すぐには返さず、その関数を無効な名前として記録する。
+/// 記録した違反は本体の違反と位置で比べ、その関数の呼び出しは同じ違反を返す。型名の解決と
+/// 循環は宣言の段階なので、すぐに返す。
 fn typeof_results(program: &Program, mut globals: Scope) -> Result<Scope, Diagnostic> {
-    let mut pending: Vec<&crate::ast::Function> = program
+    let pending: Vec<&crate::ast::Function> = program
         .functions
         .iter()
         .filter(|f| matches!(f.result, Type::StaticOf(_)))
         .collect();
-    while !pending.is_empty() {
-        let mut waiting = Vec::new();
-        for function in &pending {
-            let mut scope = definition_scope(
-                &globals,
-                &function.type_parameters,
-                &function.needs,
-                function.location,
-            )?;
-            let signature = Rc::clone(&globals.functions[&function.name]);
-            let receiver = signature.parameters.len() - function.parameters.len();
-            if receiver == 1 {
-                scope.insert_local(
-                    "self".into(),
-                    Binding::local(0, signature.parameters[0], false, false, function.location),
-                );
-            }
-            for (index, parameter) in function.parameters.iter().enumerate() {
-                scope.insert_local(
-                    parameter.name.clone(),
-                    Binding::local(
-                        index + receiver,
-                        signature.parameters[index + receiver],
-                        false,
-                        false,
-                        parameter.location,
-                    ),
-                );
-            }
-            let result = scope.resolve_type_at(function.result, function.location)?;
-            if matches!(result.leaf(), Type::StaticOf(_)) {
-                waiting.push(*function);
-                continue;
-            }
-            let mut resolved = (*signature).clone();
-            resolved.result = result;
-            let resolved = Rc::new(resolved);
-            let mut functions = (*globals.functions).clone();
-            functions.insert(function.name.clone(), Rc::clone(&resolved));
-            globals.functions = Rc::new(functions);
-            let mut by_id = (*globals.functions_by_id).clone();
-            let id = resolved.id;
-            by_id[id] = Some(resolved);
-            globals.functions_by_id = Rc::new(by_id);
+    // まだ決まっていない `typeof` の番号ごとに、それを待っている関数。依存先が決まったら、
+    // 待っている関数だけを作業の列に戻す。鎖の長さに比例する回数で済む。
+    let mut waiting: std::collections::HashMap<usize, Vec<&crate::ast::Function>> =
+        std::collections::HashMap::new();
+    // 循環の判定に使う、関数ごとの未決定の依存先（`typeof` の番号）のすべて。
+    let mut depends: std::collections::HashMap<&str, Vec<usize>> = std::collections::HashMap::new();
+    let mut work: std::collections::VecDeque<&crate::ast::Function> =
+        pending.iter().copied().collect();
+    let mut unresolved = pending.len();
+    while let Some(function) = work.pop_front() {
+        let signature = Rc::clone(&globals.functions[&function.name]);
+        let scope = signature_scope(&globals, function, &signature)?;
+        globals.structs.typeof_unresolved.borrow_mut().clear();
+        let result = scope.resolve_type_at(function.result, function.location);
+        // `Rc` の参照を 1 つにして、下の表の更新で表全体を複製しない。
+        drop(scope);
+        let used = std::mem::take(&mut *globals.structs.typeof_unresolved.borrow_mut());
+        // まだ決まっていない戻り値型の値を使った式は、違反になっても型が決まっても、
+        // その型が決まってから検査し直す。決まらなければ循環とする（[type.typeof]）。
+        if let Err(error) = &result
+            && declaration_stage(error)
+        {
+            return result.map(|_| globals);
         }
-        if waiting.len() == pending.len() {
-            let Type::StaticOf(id) = waiting[0].result else {
-                unreachable!("pending results are typeof")
-            };
-            return Err(globals.structs.typeof_expression(id).location.error(
+        let blocked = match &result {
+            Ok(ty) if matches!(ty.leaf(), Type::StaticOf(_)) => match ty.leaf() {
+                Type::StaticOf(id) => Some(id),
+                _ => None,
+            },
+            _ => used.first().copied(),
+        };
+        if let Some(id) = blocked {
+            let mut ids = used.clone();
+            ids.push(id);
+            // 検査が途中の違反で止まると、後ろの呼び出しの依存先は記録されない。式に書いた
+            // 呼び出しのうち、戻り値型がまだ決まっていない関数も依存先に加える。
+            if let Type::StaticOf(own) = function.result {
+                ids.extend(unresolved_calls(
+                    globals.structs.typeof_expression(own),
+                    &globals,
+                ));
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            depends.insert(function.name.as_str(), ids);
+            waiting.entry(id).or_default().push(function);
+            continue;
+        }
+        depends.remove(function.name.as_str());
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                // 戻り値型は決まらないので、本体の検査が別の違反を作らない `void` にする。
+                std::rc::Rc::make_mut(&mut globals.invalid_constants)
+                    .insert(function.name.clone(), error);
+                Type::Void
+            }
+        };
+        let mut resolved = (*signature).clone();
+        drop(signature);
+        resolved.result = result;
+        let resolved = Rc::new(resolved);
+        let id = resolved.id;
+        Rc::make_mut(&mut globals.functions).insert(function.name.clone(), Rc::clone(&resolved));
+        Rc::make_mut(&mut globals.functions_by_id)[id] = Some(resolved);
+        unresolved -= 1;
+        if let Type::StaticOf(own) = function.result
+            && let Some(next) = waiting.remove(&own)
+        {
+            work.extend(next);
+        }
+    }
+    if unresolved > 0 {
+        // 待っている関数が残れば循環である。主位置は、循環に入っている関数のうち、ソースの順で
+        // 最初のものの `typeof` の式。循環の関数を待つだけの関数は、循環に入っていない。
+        let owners: std::collections::HashMap<usize, &crate::ast::Function> = pending
+            .iter()
+            .filter_map(|f| match f.result {
+                Type::StaticOf(id) => Some((id, *f)),
+                _ => None,
+            })
+            .collect();
+        // 未決定の依存先のすべてを辺としてたどり、自身に戻る経路があれば循環に入っている。
+        let in_cycle = |start: &crate::ast::Function| {
+            let mut seen = std::collections::HashSet::new();
+            let mut stack = vec![start.name.as_str()];
+            while let Some(name) = stack.pop() {
+                for id in depends.get(name).map_or(&[][..], Vec::as_slice) {
+                    let Some(owner) = owners.get(id) else {
+                        continue;
+                    };
+                    if owner.name == start.name {
+                        return true;
+                    }
+                    if seen.insert(owner.name.as_str()) {
+                        stack.push(owner.name.as_str());
+                    }
+                }
+            }
+            false
+        };
+        let unresolved_result = |f: &crate::ast::Function| {
+            matches!(globals.functions[&f.name].result, Type::StaticOf(_))
+        };
+        let first = pending
+            .iter()
+            .find(|f| unresolved_result(f) && in_cycle(f))
+            .or_else(|| pending.iter().find(|f| unresolved_result(f)))
+            .expect("an unresolved function remains");
+        let Type::StaticOf(id) = first.result else {
+            unreachable!("pending results are typeof")
+        };
+        return Err(globals
+            .structs
+            .typeof_expression(id)
+            .start_location()
+            .error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("type.typeof", "typeof depends on its own type"),
             ));
-        }
-        pending = waiting;
     }
     Ok(globals)
+}
+
+/// 式に書いた関数の呼び出しのうち、戻り値型の `typeof` がまだ決まっていないものの番号。
+fn unresolved_calls(expr: &crate::ast::Expression, globals: &Scope) -> Vec<usize> {
+    struct Calls<'a> {
+        globals: &'a Scope,
+        ids: Vec<usize>,
+    }
+    impl<'ast> crate::ast::visit::Visitor<'ast> for Calls<'_> {
+        fn expression(&mut self, expr: &'ast crate::ast::Expression) -> Result<(), Diagnostic> {
+            if let crate::ast::ExpressionKind::Call { name, .. } = &expr.kind
+                && let Some(signature) = self.globals.functions.get(name)
+                && let Type::StaticOf(id) = signature.result
+            {
+                self.ids.push(id);
+            }
+            crate::ast::visit::walk_expression(self, expr)
+        }
+    }
+    let mut calls = Calls {
+        globals,
+        ids: Vec::new(),
+    };
+    let _ = crate::ast::visit::Visitor::expression(&mut calls, expr);
+    calls.ids
+}
+
+/// `typeof(式)` の解決の違反のうち、宣言の段階に属するもの（[diagnostic.stage]）。
+fn declaration_stage(error: &Diagnostic) -> bool {
+    matches!(
+        error.rule(),
+        "type.name" | "num.places" | "num.fn-undeclared" | "type.typeof"
+    )
+}
+
+/// 宣言か定義の戻り値型が `typeof(式)` の `impl fn` で、定義に書いた戻り値型を解決し、
+/// `.sif` の宣言の型と同じであることを確かめる（[module.impl-fn]）。比較は本体の段階に
+/// 属するので、違反は本体の違反と位置で比べる（[diagnostic.stage]）。
+fn implemented_results(
+    program: &Program,
+    globals: &Scope,
+    failures: &mut super::failures::Failures,
+) {
+    for function in &program.functions {
+        // 戻り値型を決められなかった関数は、その違反だけを報告する。
+        if function.implemented_result.is_some()
+            && !globals.invalid_constants.contains_key(&function.name)
+        {
+            failures.accept(implemented_result(function, globals));
+        }
+    }
+}
+
+fn implemented_result(function: &crate::ast::Function, globals: &Scope) -> Result<(), Diagnostic> {
+    let Some(written) = function.implemented_result else {
+        return Ok(());
+    };
+    let signature = Rc::clone(&globals.functions[&function.name]);
+    let scope = signature_scope(globals, function, &signature)?;
+    let written = if matches!(written, Type::StaticOf(_)) {
+        scope.resolve_type_at(written, function.location)?
+    } else {
+        // 宣言の型（[`build_signatures`]）と同じ形に解決する。
+        globals.structs.resolve_with_parameters(
+            written,
+            &[],
+            function.location,
+            &function.type_parameters,
+        )?
+    };
+    if written != signature.result {
+        return Err(function.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "module.impl-fn",
+                "impl fn '{}' does not match its declaration in the .sif file",
+                function.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// 戻り値型の `typeof(式)` を検査するスコープ。型引数と要求、`self`、仮引数が見える。
+fn signature_scope(
+    globals: &Scope,
+    function: &crate::ast::Function,
+    signature: &Signature,
+) -> Result<Scope, Diagnostic> {
+    let mut scope = definition_scope(
+        globals,
+        &function.type_parameters,
+        &function.needs,
+        function.location,
+    )?;
+    let receiver = signature.parameters.len() - function.parameters.len();
+    if receiver == 1 {
+        scope.insert_local(
+            "self".into(),
+            Binding::local(0, signature.parameters[0], false, false, function.location),
+        );
+    }
+    for (index, parameter) in function.parameters.iter().enumerate() {
+        scope.insert_local(
+            parameter.name.clone(),
+            Binding::local(
+                index + receiver,
+                signature.parameters[index + receiver],
+                false,
+                false,
+                parameter.location,
+            ),
+        );
+    }
+    Ok(scope)
 }
 
 fn declaration_scope(
@@ -349,6 +535,7 @@ pub(super) fn check(
         declarations::resolve(&program.bindings, &program.enums, &program.ranges, scope)?;
     let globals = typeof_results(program, globals)?;
     let mut failures = super::failures::Failures::default();
+    implemented_results(program, &globals, &mut failures);
     for error in globals.invalid_constants.values() {
         failures.record(error.clone());
     }
@@ -516,6 +703,7 @@ pub(super) fn check(
     // 比較・除算の候補は汎用検査からだけ集まる。
     warnings.dedup_by_key(|l| (l.line, l.column));
     Ok(CheckedProgram {
+        source_files: Vec::new(),
         arrays: globals.structs.arrays.borrow().clone(),
         arena_warnings,
         array_handler_warnings: globals
@@ -910,6 +1098,7 @@ pub(super) fn check_with_captures(
     let ends_with_return;
     let body = if scope.result == Type::Void
         && !scope.current_ensures.is_empty()
+        && function.builtin.is_none()
         && !control::stops(&function.statements)
     {
         let mut body = function.statements.clone();
@@ -939,7 +1128,10 @@ pub(super) fn check_with_captures(
         }
     }
     let lifetime = super::arena::check_lifetimes(&scope, function, references, id)?;
-    control::check_return_shape(function)?;
+    // コンパイラの実装を本体とする関数は、Suzの文を持たない（[module.namespaces]）。
+    if function.builtin.is_none() {
+        control::check_return_shape(function)?;
+    }
     warnings.extend(diagnostics::unhandled_arithmetic(&statements));
     Ok((
         CheckedFunction {
@@ -956,6 +1148,7 @@ pub(super) fn check_with_captures(
             result: scope.result,
             fallible: !function.errors.is_empty(),
             statements,
+            builtin: function.builtin.clone(),
         },
         warnings,
     ))
@@ -993,6 +1186,36 @@ pub(super) fn call(
             },
         )
     })?;
+    if let Type::StaticOf(id) = signature.result {
+        scope.structs.typeof_unresolved.borrow_mut().push(id);
+    }
+    // `.sif` に宣言していないメソッドは、宣言したモジュールの `.suz` からだけ呼べる。
+    if let Some(lines) = &signature.visible_lines {
+        let line = expr.location.line;
+        let found = lines
+            .iter()
+            .find(|(first, last, _)| (*first..=*last).contains(&line));
+        if found.is_none_or(|(_, _, sif)| *sif) {
+            // 内部名 `型.名前`（演算子メソッドは `型.演算子@型`）から、メソッドの名前だけを出す。
+            let local = crate::modules::local_name(name);
+            let member = local.split_once('.').map_or(local, |(_, member)| member);
+            let method = member.split_once('@').map_or(member, |(method, _)| method);
+            return Err(expr.location.error(
+                ErrorKind::InvalidSource,
+                if found.is_some() {
+                    crate::diagnostic!(
+                        "module.sif-items",
+                        "a .sif file cannot refer to method '{method}', which is declared only in the .suz file"
+                    )
+                } else {
+                    crate::diagnostic!(
+                        "module.qualified",
+                        "method '{method}' is not declared in the .sif file of its module"
+                    )
+                },
+            ));
+        }
+    }
 
     if signature.external && !scope.trusted_block {
         return Err(expr.location.error(

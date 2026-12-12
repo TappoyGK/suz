@@ -180,8 +180,12 @@ impl Parser<'_, '_> {
             }
             self.expect(FixedToken::Keyword("fn"))?;
             let location = self.location();
+            // ほかのモジュールのファイルでは、名前のトークンがモジュールの内部名になっている。
+            // Cの名前は、修飾を除いた綴りである（[module.qualified]）。
             let c_name = match self.token().kind {
-                Kind::Ident(n) | Kind::Keyword(n) | Kind::TypeName(n) => n.to_owned(),
+                Kind::Ident(n) | Kind::Keyword(n) | Kind::TypeName(n) => {
+                    crate::modules::local_name(n).to_owned()
+                }
                 _ => {
                     return Err(self.error(
                         ErrorKind::InvalidSource,
@@ -195,6 +199,11 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("ffi.name", "C names starting with suz_ are reserved"),
                 ));
             }
+            // 別名がなければ、Cの名前のトークンがSuzの名前を兼ねる。
+            let unaliased = match self.token().kind {
+                Kind::Ident(n) | Kind::Keyword(n) | Kind::TypeName(n) => n.to_owned(),
+                _ => c_name.clone(),
+            };
             self.cursor += 1;
             let name = if self.token().kind == Kind::Keyword("as") {
                 self.cursor += 1;
@@ -207,11 +216,12 @@ impl Parser<'_, '_> {
                 self.cursor += 1;
                 n.to_owned()
             } else {
-                c_name.clone()
+                unaliased
             };
             self.check_name(super::names::Shape::Value, &name, location);
             // 予約語と型名をSuz側の呼び出し名にしない。
-            if name == "main" || crate::lexer::reserved(&name) {
+            let local = crate::modules::local_name(&name);
+            if local == "main" || crate::lexer::reserved(local) {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.name", "C function requires a non-reserved Suz alias"),
@@ -255,6 +265,7 @@ impl Parser<'_, '_> {
                 header: header.clone(),
                 c_name,
                 name,
+                file: self.layout.index(location.line),
                 parameters,
                 result,
                 location,

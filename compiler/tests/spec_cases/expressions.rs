@@ -548,7 +548,7 @@ fn migrated_jump_and_or_return_position_diagnostics() {
         ),
         (
             "expr-055",
-            "fn use(value: u8) -> void {}\n\nfn main() -> u8 {\n    fix raw: i64 = 300\n    use(raw as u8 or return 1)\n    return 0\n}\n",
+            "fn put(value: u8) -> void {}\n\nfn main() -> u8 {\n    fix raw: i64 = 300\n    put(raw as u8 or return 1)\n    return 0\n}\n",
             "expr.or-return-position",
             5,
             22,

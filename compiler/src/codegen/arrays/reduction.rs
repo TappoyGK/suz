@@ -371,8 +371,8 @@ fn emit_prepare_unindexed(
                                 c,
                                 "if ({dim_expr} != suz_red_len_{bid}_{d}) {{ \
                                  suz_panic({}, {}, {}, \"array bulk length mismatch [rt.array-bounds]\"); }} ",
-                                c_string(&context.source_name),
-                                location.line,
+                                c_string(context.file_name(location.line)),
+                                context.file_line(location.line),
                                 location.column
                             )
                             .unwrap();
@@ -466,8 +466,8 @@ fn emit_prepare_axes(
                 "if ({neg_cond}(uint64_t){var} > INT32_MAX) {{ \
                  suz_panic({}, {}, {}, \"array dimension {} is outside len_t [rt.array-size]\"); }} \
                  const int64_t suz_red_len_{bid}_{d} = (int64_t){var}; ",
-                c_string(&context.source_name),
-                red.location.line,
+                c_string(context.file_name(red.location.line)),
+                context.file_line(red.location.line),
                 red.location.column,
                 d + 1
             )
@@ -499,8 +499,8 @@ fn emit_prepare_axes(
                             c,
                             "if ({dim_expr} != suz_red_len_{bid}_{axis_index}) {{ \
                              suz_panic({}, {}, {}, \"array bulk length mismatch [rt.array-bounds]\"); }} ",
-                            c_string(&context.source_name),
-                            input.location.line,
+                            c_string(context.file_name(input.location.line)),
+                            context.file_line(input.location.line),
                             input.location.column
                         )
                         .unwrap();
@@ -530,8 +530,8 @@ fn emit_prepare_axes(
                             c,
                             "if ({check_cond}) {{ \
                              suz_array_bounds({}, {}, {}, {}, (uint64_t){fvar}, {neg_expr}, (size_t){dim_expr}); }} ",
-                            c_string(&context.source_name),
-                            location.line,
+                            c_string(context.file_name(location.line)),
+                            context.file_line(location.line),
                             location.column,
                             dim_idx + 1
                         )

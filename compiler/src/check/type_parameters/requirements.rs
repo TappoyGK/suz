@@ -640,6 +640,7 @@ pub(super) fn satisfy(
         RequiredOperation::Method { name, mutable } => {
             let key = format!("{}.{}", scope.method_owner_name(target), name);
             let signature = scope.functions.get(&key).ok_or_else(error)?;
+            hidden(signature, &key, need, error)?;
             let signature = super::method_signature(signature, target, scope, location)?;
             if signature.method.is_none_or(|m| m.mutable != *mutable)
                 || signature.parameters[1..] != parameters
@@ -691,6 +692,7 @@ pub(super) fn satisfy(
     };
     if let Some(name) = selected {
         let signature = scope.functions.get(&name).ok_or_else(error)?;
+        hidden(signature, &name, need, error)?;
         let signature = super::method_signature(signature, target, scope, location)?;
         let mut arguments = vec![receiver];
         arguments.extend(args);
@@ -737,6 +739,39 @@ pub(super) fn satisfy(
         return Err(error());
     }
     Ok(())
+}
+
+/// 要求を満たすメソッドは、要求を書いた汎用の宣言のモジュール（`.sif` の宣言は、その実装の
+/// `.suz` のモジュール）から呼べるものに限る。`.sif` に宣言していない、ほかのモジュールの
+/// メソッドは、本体で使うかどうかによらず要求を満たさない（[generic.needs-check]・[module.qualified]）。
+fn hidden(
+    signature: &crate::check::scope::Signature,
+    name: &str,
+    need: &Need,
+    error: impl Fn() -> Diagnostic,
+) -> Result<(), Diagnostic> {
+    let Some(lines) = &signature.visible_lines else {
+        return Ok(());
+    };
+    let line = need.location.line;
+    if lines
+        .iter()
+        .any(|(first, last, _)| (*first..=*last).contains(&line))
+    {
+        return Ok(());
+    }
+    let local = crate::modules::local_name(name);
+    let member = local.split_once('.').map_or(local, |(_, member)| member);
+    let method = member.split_once('@').map_or(member, |(method, _)| method);
+    let mut error = error();
+    error.related.push(need.location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!(
+            "module.qualified",
+            "method '{method}' is not declared in the .sif file of its module, so it cannot satisfy this requirement"
+        ),
+    ));
+    Err(error)
 }
 
 fn operator(

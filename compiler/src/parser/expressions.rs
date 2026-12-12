@@ -558,18 +558,29 @@ impl Parser<'_, '_> {
                         ),
                     ));
                 };
+                // 同梱のモジュールの本文は、コンパイラの中にあり、基準のディレクトリがない。
+                if self.layout.in_bundled(self.token().line) {
+                    return Err(self.error(
+                        ErrorKind::Unsupported,
+                        crate::diagnostic!(
+                            "embed.path",
+                            "a module bundled with the compiler cannot embed a file"
+                        ),
+                    ));
+                }
+                let path = self.layout.embed_path(self.token().line, path);
                 self.cursor += 1;
                 self.applications
                     .borrow_mut()
                     .embeds
                     .push(crate::embed::Use {
-                        path: path.into(),
+                        path: path.clone(),
                         text: keyword == "embed_text",
                         location,
                     });
                 ExpressionKind::Embed {
                     text: keyword == "embed_text",
-                    path: path.into(),
+                    path,
                 }
             }
             Kind::Keyword("new") => return self.new_expression(location),

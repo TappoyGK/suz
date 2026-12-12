@@ -22,6 +22,9 @@ pub(in crate::check) struct Structs {
     typeofs: Rc<Vec<crate::ast::Expression>>,
     /// 型を決めている途中の `typeof`。自身の型を必要とする循環を検出する。
     pub typeof_active: RefCell<Vec<usize>>,
+    /// `typeof` の式の中で使った、型がまだ決まっていない戻り値型（`StaticOf`）の番号。
+    /// その式の違反は、循環か、それらが決まった後に検査し直す違反とする（[type.typeof]）。
+    pub typeof_unresolved: RefCell<Vec<usize>>,
     instances: RefCell<BTreeMap<Application, usize>>,
     aliases: RefCell<BTreeMap<usize, usize>>,
     names: BTreeSet<String>,

@@ -192,7 +192,8 @@ pub(super) fn declaration(function: &CheckedFunction, context: &ExpressionContex
 }
 
 pub(super) fn emit(function: &CheckedFunction, context: &mut ExpressionContext) -> String {
-    context.report_function.clone_from(&function.name);
+    context.report_function = function.name.clone();
+    crate::modules::display_names(&mut context.report_function);
     context.immutable_locals = function
         .parameters
         .iter()
@@ -220,6 +221,16 @@ pub(super) fn emit(function: &CheckedFunction, context: &mut ExpressionContext) 
         if let Type::Float(ty) = ty {
             context.float_types.insert(*ty);
         }
+    }
+    // コンパイラの実装を本体とする関数は、実装のCをそのまま本体に置く（[module.namespaces]）。
+    if let Some(builtin) = &function.builtin {
+        let mut c = format!("{} {{\n", declaration(function, context));
+        for id in 0..function.parameters.len() {
+            writeln!(c, "    (void){};", context.local(id)).unwrap();
+        }
+        c.push_str(builtin.trim_end());
+        c.push_str("\n}\n\n");
+        return c;
     }
     let mut body = if function.fallible {
         "    *suz_error = 0;\n".into()

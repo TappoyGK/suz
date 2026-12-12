@@ -327,12 +327,395 @@ fn expression_inner(
         expression_with_invalid_ranges(expr, required, bindings, widen, argument)
     };
     bindings.cells.slot.set(false);
-    let mut checked = checked?;
+    let mut checked = checked.map_err(|error| failed_result_operand(error, expr, bindings))?;
     if !slot && super::atomic::holds(checked.ty, bindings) {
         return Err(super::atomic::copy_error(expr.location));
     }
     finish_expression(&mut checked, expr, bindings);
     Ok(checked)
+}
+
+/// 戻り値型を決められなかった関数の呼び出しを被演算子・受け手・実引数に持つ式は、その決まらない
+/// 型を必要とする判定（演算子・メソッドの候補、推論）を候補にしない（[type.typeof]・
+/// [diagnostic.dependent]）。子の式をそれぞれ検査し、その型によらず成り立つ違反（決まらない呼び出しを
+/// 含まない子の違反を含む）と、その関数の元の違反のうち、主位置が先のものを返す。汎用の呼び出しの
+/// 推論の違反は [`super::type_parameters`] で扱う。
+fn failed_result_operand(error: Diagnostic, expr: &Expression, bindings: &Scope) -> Diagnostic {
+    if bindings.invalid_constants.is_empty() {
+        return error;
+    }
+    let Some(invalid) = super::contracts::invalid_call(expr, bindings) else {
+        return error;
+    };
+    // 返ってきた違反が元の違反そのものなら、ほかの子の独立した違反と比べる。そうでなければ、
+    // 決まらない型を必要とする判定の違反だけを置き換える。
+    let original =
+        (invalid.line, invalid.column, invalid.rule()) == (error.line, error.column, error.rule());
+    if !original
+        && (matches!(expr.kind, ExpressionKind::Call { .. })
+            || !matches!(
+                error.rule(),
+                "operator.overload"
+                    | "operator.unary"
+                    | "expr.operator-types"
+                    | "method.call"
+                    | "generic.inference"
+                    | "generic.type-arguments"
+            ))
+    {
+        return error;
+    }
+    struct Children<'ast>(Vec<&'ast Expression>);
+    impl<'ast> crate::ast::visit::Visitor<'ast> for Children<'ast> {
+        fn expression(&mut self, expr: &'ast Expression) -> Result<(), Diagnostic> {
+            self.0.push(expr);
+            Ok(())
+        }
+    }
+    let mut failures = super::failures::Failures::default();
+    failures.record(invalid);
+    // 受け手の型が決まっていてメソッドが見つからない（または受け手の記号が合わない）違反は、
+    // 決まらない呼び出しによらず成り立つ。
+    if let Some(missing) = method_failure(expr, bindings) {
+        failures.record(missing);
+    }
+    // 汎用でない関数の呼び出しの実引数は、仮引数の型を要求される型として検査する。仮引数の型は
+    // 決まらない呼び出しによらず決まっている。
+    if let Some((arguments, parameters, kind)) = concrete_parameters(expr, bindings) {
+        for (argument, &parameter) in arguments.iter().zip(&parameters) {
+            failures.accept(match kind {
+                ArgumentKind::Extern => extern_argument(argument, parameter, bindings),
+                ArgumentKind::Operator => coerced(argument, Some(parameter), bindings),
+                ArgumentKind::Plain => {
+                    super::function_values::argument(argument, parameter, bindings)
+                }
+            });
+        }
+        return failures.finish().err().unwrap_or(error);
+    }
+    let mut children = Children(Vec::new());
+    let _ = crate::ast::visit::walk_expression(&mut children, expr);
+    for child in children.0 {
+        // 要求される型で型が決まる子（`nil` など）は、要求される型によらない部分だけを検査する。
+        if needs_context(child) {
+            failures.accept(context_free(child, bindings));
+            continue;
+        }
+        failures.accept(expression_inner(child, None, bindings, Widening::All, None));
+    }
+    failures.finish().err().unwrap_or(error)
+}
+
+/// 受け手の型が決まっているメソッド呼び出しで、メソッドも関数値のフィールドも見つからない場合と、
+/// 受け手の記号が宣言と合わない場合の [method.call]（[`super::methods::call`] と同じ判定と位置）。
+fn method_failure(expr: &Expression, scope: &Scope) -> Option<Diagnostic> {
+    let ExpressionKind::MethodCall {
+        target,
+        name: member,
+        mutable,
+        ..
+    } = &expr.kind
+    else {
+        return None;
+    };
+    // 受け手の型が戻り値型の決まらない呼び出しから決まるなら（`e(x).m(1)`・`id(e(x)).m(1)`）、
+    // 受け手の型は決まっていない（`operand_type` は `StaticOf` や仮の型を返す）。
+    if scope.invalid_constants.is_empty() {
+        // 決まらない呼び出しがない。
+    } else if type_from_invalid_call(target, scope) {
+        return None;
+    }
+    let ty = operand_type(target, scope)?;
+    if matches!(ty.leaf(), Type::StaticOf(_)) {
+        return None;
+    }
+    if matches!(ty.pointee().unwrap_or(ty), Type::Atomic(_) | Type::Knob(_)) {
+        return None;
+    }
+    if let Some(name) = super::methods::resolved_name(ty, member, scope)
+        && let Some(function) = scope.functions.get(&name)
+    {
+        let method = function.method?;
+        if method.mutable == *mutable {
+            return None;
+        }
+        return Some(expr.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "method.call",
+                "method receiver symbol does not match its declaration"
+            ),
+        ));
+    }
+    if !*mutable
+        && let Type::Struct(id) = ty.pointee().unwrap_or(ty)
+        && scope
+            .structs
+            .get(id)
+            .fields
+            .iter()
+            .any(|f| f.name == *member)
+    {
+        return None;
+    }
+    Some(expr.location.error(
+        ErrorKind::InvalidSource,
+        crate::diagnostic!("method.call", "unknown method '{member}'"),
+    ))
+}
+
+/// 式の型が、戻り値型の決まらない呼び出し（`invalid_constants` の関数）の戻り値型から決まるか。
+/// 呼び出しそのもの、括弧・演算の被演算子、型引数を決める実引数、フィールドの読み出し・添字・
+/// メソッド呼び出しの対象、`ifexpr`・`matchexpr` の腕とブロックの値をたどる。添字の式・`ifexpr` の
+/// 条件・汎用でない呼び出しの実引数・型を書いた構造体リテラルのフィールドなど、式の型を決めない
+/// 部分はたどらない。
+fn type_from_invalid_call(expr: &Expression, scope: &Scope) -> bool {
+    let invalid = |name: &str| {
+        scope.functions.contains_key(name) && scope.invalid_constants.contains_key(name)
+    };
+    match &expr.kind {
+        ExpressionKind::Call {
+            name, arguments, ..
+        } => {
+            if scope.contains_key(name) {
+                return false;
+            }
+            if invalid(name) {
+                return true;
+            }
+            let Some(signature) = scope.functions.get(name) else {
+                return false;
+            };
+            arguments
+                .iter()
+                .zip(&signature.parameters)
+                .any(|(argument, parameter)| {
+                    (0..signature.type_parameters)
+                        .any(|index| super::type_parameters::mentions(*parameter, index, scope))
+                        && type_from_invalid_call(argument, scope)
+                })
+        }
+        ExpressionKind::FunctionValue { name, .. } => invalid(name),
+        ExpressionKind::Name(name) => !scope.contains_key(name) && invalid(name),
+        ExpressionKind::Group(inner)
+        | ExpressionKind::Negate(inner)
+        | ExpressionKind::BitNot(inner)
+        | ExpressionKind::WrapNegate(inner)
+        | ExpressionKind::SaturatingNegate(inner)
+        | ExpressionKind::Deref(inner)
+        | ExpressionKind::New(inner) => type_from_invalid_call(inner, scope),
+        ExpressionKind::ArithmeticHandler { operand, .. } => type_from_invalid_call(operand, scope),
+        ExpressionKind::Binary { left, right, .. } => {
+            type_from_invalid_call(left, scope) || type_from_invalid_call(right, scope)
+        }
+        ExpressionKind::Field { target, .. }
+        | ExpressionKind::Slice { target, .. }
+        | ExpressionKind::MultiIndex { target, .. }
+        | ExpressionKind::With { target, .. }
+        | ExpressionKind::MethodCall { target, .. }
+        | ExpressionKind::Invoke { target, .. } => type_from_invalid_call(target, scope),
+        ExpressionKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches
+                .iter()
+                .any(|(_, value)| type_from_invalid_call(value, scope))
+                || type_from_invalid_call(otherwise, scope)
+        }
+        ExpressionKind::Match { arms, .. } => arms
+            .iter()
+            .any(|arm| type_from_invalid_call(&arm.body, scope)),
+        ExpressionKind::MatchType { arms, .. } => arms
+            .iter()
+            .any(|arm| type_from_invalid_call(&arm.body, scope)),
+        ExpressionKind::Block { value, .. } => type_from_invalid_call(value, scope),
+        _ => false,
+    }
+}
+
+/// 要求される型で型が決まる式（[`needs_context`]）の、要求される型によらず成り立つ違反。
+/// 検査するのは、`new` の置き場所（[arena.new]）と、`ifexpr` の条件と腕（文のないブロックを通す）
+/// だけ。そのほかの子（`nil`・バリアント・実行時テンプレート・クロージャ・`matchexpr`・値がそれらの、
+/// 文のあるブロック）は、全体を検査しない。
+pub(super) fn context_free(expr: &Expression, bindings: &Scope) -> Result<(), Diagnostic> {
+    if !needs_context(expr) {
+        return expression_inner(expr, None, bindings, Widening::All, None).map(|_| ());
+    }
+    match &expr.kind {
+        ExpressionKind::Group(inner) => context_free(inner, bindings),
+        ExpressionKind::New(_) => super::arena::new_placement(expr, bindings),
+        ExpressionKind::If {
+            branches,
+            otherwise,
+        } => {
+            let mut failures = super::failures::Failures::default();
+            for (condition, value) in branches {
+                failures.accept(
+                    expression_inner(condition, Some(Type::Bool), bindings, Widening::All, None)
+                        .map(|_| ()),
+                );
+                failures.accept(context_free(value, bindings));
+            }
+            failures.accept(context_free(otherwise, bindings));
+            failures.finish()
+        }
+        // 文のないブロック（`ifexpr` の腕）は、その値と同じ。
+        ExpressionKind::Block { statements, value } if statements.is_empty() => {
+            context_free(value, bindings)
+        }
+        // `matchexpr` の腕と文のあるブロックの値は、パターンや文で宣言した束縛を使うので、ここでは
+        // 検査しない。
+        _ => Ok(()),
+    }
+}
+
+/// 汎用でない関数の呼び出しの実引数を、どう検査するか（[`super::functions::call`] と同じ分け方）。
+#[derive(Clone, Copy)]
+enum ArgumentKind {
+    Extern,
+    Operator,
+    Plain,
+}
+
+/// 汎用でない関数の呼び出し（名前による呼び出し、受け手のあるメソッド呼び出し、関数値の呼び出し）
+/// なら、その実引数と、仮引数の型と、検査の仕方を返す。仮引数の型は [`super::functions::call`]・
+/// [`super::function_values::invoke`] と同じく決める。
+fn concrete_parameters<'a>(
+    expr: &'a Expression,
+    scope: &Scope,
+) -> Option<(&'a [Expression], Vec<Type>, ArgumentKind)> {
+    match &expr.kind {
+        ExpressionKind::Call {
+            type_arguments,
+            name,
+            arguments,
+        } => {
+            if !type_arguments.is_empty() {
+                return None;
+            }
+            if scope.contains_key(name) {
+                let target = Expression {
+                    kind: ExpressionKind::Name(name.clone()),
+                    location: expr.location,
+                    height: 1,
+                };
+                return value_parameters(&target, arguments, scope);
+            }
+            named_parameters(name, arguments, 0, scope)
+        }
+        ExpressionKind::Invoke { target, arguments } => value_parameters(target, arguments, scope),
+        ExpressionKind::MethodCall {
+            target,
+            name: member,
+            mutable,
+            type_arguments,
+            arguments,
+        } => {
+            if !type_arguments.is_empty() {
+                return None;
+            }
+            let ty = operand_type(target, scope)?;
+            if let Some(name) = super::methods::resolved_name(ty, member, scope)
+                && scope.functions.contains_key(&name)
+            {
+                let method = scope.functions[&name].method?;
+                if method.mutable != *mutable {
+                    return None;
+                }
+                return named_parameters(&name, arguments, 1, scope);
+            }
+            // フィールドに格納した関数値の呼び出し。
+            if *mutable {
+                return None;
+            }
+            let Type::Struct(id) = ty.pointee().unwrap_or(ty) else {
+                return None;
+            };
+            let field = scope
+                .structs
+                .get(id)
+                .fields
+                .iter()
+                .find(|f| f.name == *member)?
+                .ty;
+            function_value_parameters(field, arguments, scope)
+        }
+        _ => None,
+    }
+}
+
+/// 名前で呼ぶ汎用でない関数の仮引数（受け手の分 `skip` を除く）。
+fn named_parameters<'a>(
+    name: &str,
+    arguments: &'a [Expression],
+    skip: usize,
+    scope: &Scope,
+) -> Option<(&'a [Expression], Vec<Type>, ArgumentKind)> {
+    let signature = scope.functions.get(name)?;
+    if signature.type_parameters != 0
+        || signature.is_generic()
+        || signature.parameters.len() != arguments.len() + skip
+    {
+        return None;
+    }
+    let kind = if signature.external {
+        ArgumentKind::Extern
+    } else if signature.method.is_some_and(|m| m.operator.is_some()) {
+        ArgumentKind::Operator
+    } else {
+        ArgumentKind::Plain
+    };
+    Some((arguments, signature.parameters[skip..].to_vec(), kind))
+}
+
+/// 関数値の呼び出しの仮引数。呼び出す式の型が決まらなければ `None`。
+fn value_parameters<'a>(
+    target: &Expression,
+    arguments: &'a [Expression],
+    scope: &Scope,
+) -> Option<(&'a [Expression], Vec<Type>, ArgumentKind)> {
+    function_value_parameters(operand_type(target, scope)?, arguments, scope)
+}
+
+fn function_value_parameters<'a>(
+    ty: Type,
+    arguments: &'a [Expression],
+    scope: &Scope,
+) -> Option<(&'a [Expression], Vec<Type>, ArgumentKind)> {
+    let (Type::StaticFunction(id) | Type::Function(id)) = ty else {
+        return None;
+    };
+    let parameters = scope.function_types.borrow()[id].parameters.clone();
+    if parameters.len() != arguments.len() {
+        return None;
+    }
+    Some((arguments, parameters, ArgumentKind::Plain))
+}
+
+/// 要求される型で型が決まる式（[diagnostic.dependent]）。単独で検査すると、元の式にない違反になる
+/// ので、決まらない呼び出しの違反を置き換える候補にはしない。`nil`、バリアント、実行時テンプレート
+/// （[symbol.template]）、要素のない `new #[]`、クロージャ、腕がそれらの `ifexpr`・`matchexpr`、
+/// 値がそれらのブロック。
+pub(super) fn needs_context(expr: &Expression) -> bool {
+    match &expr.kind {
+        ExpressionKind::Group(inner) => needs_context(inner),
+        ExpressionKind::Nil
+        | ExpressionKind::Variant { .. }
+        | ExpressionKind::Template(_)
+        | ExpressionKind::Closure(_) => true,
+        ExpressionKind::New(inner) => matches!(
+            &inner.kind,
+            ExpressionKind::ArrayInit { values, .. } if values.is_empty()
+        ),
+        ExpressionKind::If {
+            branches,
+            otherwise,
+        } => needs_context(otherwise) || branches.iter().any(|(_, value)| needs_context(value)),
+        ExpressionKind::Match { arms, .. } => arms.iter().any(|arm| needs_context(&arm.body)),
+        ExpressionKind::Block { value, .. } => needs_context(value),
+        _ => false,
+    }
 }
 
 // 取得した値の事実登録は子の評価が終わってから行い、再帰中のスタックには載せない。
@@ -344,6 +727,9 @@ fn finish_expression(checked: &mut CheckedExpression, expr: &Expression, binding
         super::value_facts::capture(checked, expr.location, bindings);
     }
     super::arena::observe_type(checked.ty, bindings);
+    if let Type::StaticOf(id) = checked.ty {
+        bindings.structs.typeof_unresolved.borrow_mut().push(id);
+    }
     if matches!(
         &checked.value,
         Value::Call { .. } | Value::Invoke { .. } | Value::HandledCall { .. }

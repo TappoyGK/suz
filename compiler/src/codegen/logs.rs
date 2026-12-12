@@ -35,16 +35,13 @@ pub(super) fn emit(
             .unwrap();
         }
     }
-    let filename = std::path::Path::new(&context.source_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(&context.source_name);
+    let filename = context.log_file_name(location.line);
     if matches!(level, crate::ast::LogLevel::Panic) {
         writeln!(
             c,
             "{indent}    suz_panic_begin({}, {}, {});",
             c_string(filename),
-            location.line,
+            context.file_line(location.line),
             location.column
         )
         .unwrap();
@@ -60,7 +57,7 @@ pub(super) fn emit(
                 crate::ast::LogLevel::Panic => unreachable!(),
             },
             c_string(filename),
-            location.line
+            context.file_line(location.line)
         )
         .unwrap();
     }
@@ -148,14 +145,11 @@ pub(super) fn panic_expression(
             }
         }
     }
-    let filename = std::path::Path::new(&context.source_name)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&context.source_name);
+    let filename = context.log_file_name(location.line);
     sequence.push(format!(
         "suz_panic_begin({}, {}, {})",
         c_string(filename),
-        location.line,
+        context.file_line(location.line),
         location.column
     ));
     sequence.extend(outputs);
@@ -170,14 +164,11 @@ pub(super) fn panic_expression(
 
 /// 理由は文字列プールへ登録せず、1件の記録全体を既存の出力ロックで囲む。
 pub(super) fn ignore(ignore: &crate::ast::Ignore, context: &ExpressionContext) -> String {
-    let filename = std::path::Path::new(&context.source_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(&context.source_name);
+    let filename = context.log_file_name(ignore.location.line);
     format!(
         "(suz_log_begin(SUZ_LOG_IGNORE, {}, {}), suz_log_text({}, {}), suz_log_end())",
         c_string(filename),
-        ignore.location.line,
+        context.file_line(ignore.location.line),
         c_string(&ignore.reason),
         ignore.reason.len()
     )

@@ -22,6 +22,7 @@ mod codegen;
 pub mod diagnostics;
 mod embed;
 mod lexer;
+pub mod modules;
 mod parser;
 mod warnings;
 
@@ -313,7 +314,28 @@ pub fn compile_in(
     options: &CompilationOptions,
     base: Option<&std::path::Path>,
 ) -> Result<Compilation, Diagnostic> {
-    let (checked, warnings) = analyze_in(bytes, options, base)?;
+    compile_module_in(
+        modules::ModuleFiles {
+            name: None,
+            sif: None,
+            suz: bytes,
+            others: &[],
+        },
+        source_name,
+        options,
+        base,
+    )
+}
+
+/// 1つのモジュールの `.sif`（省略可）と `.suz` をコンパイルする（[module.files]）。
+/// 診断と警告の表示情報のファイルは、`.suz` が [`modules::SUZ`]、`.sif` が [`modules::SIF`]。
+pub fn compile_module_in(
+    files: modules::ModuleFiles<'_>,
+    source_name: &str,
+    options: &CompilationOptions,
+    base: Option<&std::path::Path>,
+) -> Result<Compilation, Diagnostic> {
+    let (checked, warnings) = analyze_module(files, options, base, Some(source_name))?;
     embed::assign_names(&checked.embeds);
     let embedded_files = checked
         .embeds
@@ -364,7 +386,98 @@ pub fn check_source_in(
     options: &CompilationOptions,
     base: Option<&std::path::Path>,
 ) -> Result<Vec<Warning>, Diagnostic> {
-    analyze_in(bytes, options, base).map(|(_, warnings)| warnings)
+    check_module_in(
+        modules::ModuleFiles {
+            name: None,
+            sif: None,
+            suz: bytes,
+            others: &[],
+        },
+        options,
+        base,
+    )
+}
+
+/// 1つのモジュールの `.sif`（省略可）と `.suz` を検査する（[module.files]）。
+pub fn check_module_in(
+    files: modules::ModuleFiles<'_>,
+    options: &CompilationOptions,
+    base: Option<&std::path::Path>,
+) -> Result<Vec<Warning>, Diagnostic> {
+    analyze_module(files, options, base, None).map(|(_, warnings)| warnings)
+}
+
+/// `.sif` と `.suz` をつないで検査し、位置をそれぞれのファイルへ戻す。
+fn analyze_module(
+    files: modules::ModuleFiles<'_>,
+    options: &CompilationOptions,
+    base: Option<&std::path::Path>,
+    source_name: Option<&str>,
+) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
+    // 単一ファイルの入口（エントリの名前を持たない入口）からは、ここで `use` をたどって
+    // モジュールを読む。名前を持つ入口は、呼び出し側が読み込み済みである。
+    let loaded;
+    let mut files = files;
+    if files.name.is_none()
+        && files.others.is_empty()
+        && let Some(base) = base
+    {
+        let entry: Vec<&[u8]> = files.sif.into_iter().chain([files.suz]).collect();
+        loaded = modules::load(&entry, files.name, base);
+        files.others = &loaded;
+    }
+    // 最後のファイル以外の字句は、ファイルごとに読み切る。閉じていない字句を次のファイルへ
+    // 続けない。
+    let mut separate: Vec<(diagnostics::SourceId, &[u8])> = Vec::new();
+    for (index, module) in files.others.iter().enumerate() {
+        let (sif, suz) = modules::Module::sources(index);
+        separate.extend(module.sif.as_deref().map(|bytes| (sif, bytes)));
+        separate.extend(module.suz.as_deref().map(|bytes| (suz, bytes)));
+    }
+    separate.extend(files.sif.map(|bytes| (modules::SIF, bytes)));
+    for (id, bytes) in separate {
+        let located = |mut error: Diagnostic| {
+            diagnostics::attach(
+                bytes,
+                Some(&mut error),
+                &mut [],
+                diagnostics::TokenSource::Unavailable,
+            );
+            // 見出しと抜粋の両方を、そのファイルの位置にする（[module.diagnostics]）。
+            let presentation = error.presentation.get_or_insert_with(Default::default);
+            presentation.file = Some(id);
+            if let Some(label) = &mut presentation.primary {
+                label.span.file = id;
+            }
+            for help in &mut presentation.helps {
+                for edit in &mut help.edits {
+                    edit.span.file = id;
+                }
+            }
+            error
+        };
+        let source = lexer::source::normalize(bytes).map_err(located)?;
+        lexer::lex(&source).map_err(located)?;
+    }
+    let joined = modules::Joined::new(files);
+    let mut layout = joined.layout();
+    layout.base = base.map(std::path::Path::to_path_buf);
+    let mut result = analyze_in(&joined.bytes, options, base, &layout);
+    match &mut result {
+        Err(error) => joined.diagnostic(error),
+        Ok((checked, warnings)) => {
+            for warning in warnings {
+                joined.warning(warning);
+            }
+            // 実行時の位置は、それぞれのファイルの表示名と行で出す（[module.diagnostics]）。
+            if let Some(source_name) = source_name
+                && joined.parts.len() > 1
+            {
+                checked.source_files = joined.file_names(source_name, files.others);
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -372,23 +485,41 @@ fn analyze(
     bytes: &[u8],
     options: &CompilationOptions,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
-    analyze_in(bytes, options, None)
+    analyze_in(bytes, options, None, &Default::default())
 }
 
 fn analyze_in(
     bytes: &[u8],
     options: &CompilationOptions,
     base: Option<&std::path::Path>,
+    layout: &modules::Layout,
 ) -> Result<(check::CheckedProgram, Vec<Warning>), Diagnostic> {
     use diagnostics::TokenSource;
+    modules::forget_directories();
     let lexical_error = |mut error| {
         diagnostics::attach(bytes, Some(&mut error), &mut [], TokenSource::Unavailable);
         error
     };
     let source = lexer::source::normalize(bytes).map_err(lexical_error)?;
-    let tokens = lexer::lex(&source).map_err(lexical_error)?;
-    let program = parser::parse(&tokens).map_err(|mut error| {
+    // ほかのモジュールの宣言の内部名を、字句解析の結果から作り、同じトークンを付け替える
+    // （[module.qualified]）。付け替えた後のトークンは名前の表の文字列を借りる。
+    let mut tokens = lexer::lex(&source).map_err(lexical_error)?;
+    let names = if layout.files.len() > 2 || layout.files.iter().any(|file| !file.entry) {
+        modules::qualify::collect(&tokens, layout)
+    } else {
+        Default::default()
+    };
+    if layout.files.len() > 1 {
+        modules::file_ends(&tokens, layout).map_err(|mut error| {
+            diagnostics::attach(bytes, Some(&mut error), &mut [], TokenSource::Unavailable);
+            error
+        })?;
+    }
+    let pending = modules::qualify::apply(&mut tokens, layout, &names);
+    let program = parser::parse_module(&tokens, layout, &pending.1).map_err(|mut error| {
+        pending.replace(&mut error);
         diagnostics::basic::explain(&mut error);
+        modules::relative_names(&mut error, layout, &pending.2);
         diagnostics::attach(
             bytes,
             Some(&mut error),
@@ -401,15 +532,41 @@ fn analyze_in(
     drop(tokens);
     drop(source);
     let mut result = (|| {
-        let embeds = embed::resolve(&program.embeds, base, embed::LIMIT)?;
+        // 段階4の違反は、`use` のモジュールの解決と埋め込みのうち、つないだソースの前のもの
+        // （[module.diagnostics] の順）を報告する。
+        let embeds = match (
+            &program.resolution,
+            embed::resolve(&program.embeds, base, embed::LIMIT),
+        ) {
+            (Some(resolution), Err(embed))
+                if (embed.line, embed.column) < (resolution.line, resolution.column) =>
+            {
+                return Err(embed);
+            }
+            (Some(resolution), _) => return Err(resolution.clone()),
+            (None, embeds) => embeds?,
+        };
         let checked = check::check_with_embeds(&program, embeds)?;
+        if let Some(error) = pending.first() {
+            return Err(error);
+        }
         let warnings = warnings::collect(&checked, &program.allows, options)?;
         Ok((checked, warnings))
     })();
-    if let Err(error) = &mut result {
-        diagnostics::basic::explain(error);
-        diagnostics::basic::call_declaration(&program, error);
-        diagnostics::readonly::enrich(&program, error, bytes);
+    match &mut result {
+        Err(error) => {
+            pending.replace(error);
+            diagnostics::basic::explain(error);
+            diagnostics::basic::call_declaration(&program, error);
+            diagnostics::readonly::enrich(&program, error, bytes);
+            // 名前は、診断の位置のファイルから見た書き方にする（[module.qualified]）。
+            modules::relative_names(error, layout, &pending.2);
+        }
+        Ok((_, warnings)) => {
+            for warning in warnings {
+                modules::relative_warning(warning, layout, &pending.2);
+            }
+        }
     }
     // 診断用の再走査と、検査が終わったASTの保持期間を重ねない。
     drop(program);

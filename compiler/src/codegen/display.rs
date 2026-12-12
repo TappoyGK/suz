@@ -207,7 +207,10 @@ fn nested(ty: Type, value: &str, context: &mut ExpressionContext) -> String {
         ),
         Type::Enum(ty) => {
             context.enum_logs.insert(ty.id);
-            let prefix = format!("{}.", context.enums[ty.id].name);
+            let prefix = format!(
+                "{}.",
+                crate::modules::local_name(&context.enums[ty.id].name)
+            );
             format!(
                 "{}    write(state, suz_enum_{id}_names[{value}], suz_enum_{id}_lengths[{value}]);\n",
                 literal(&prefix),
@@ -235,7 +238,10 @@ fn signed(signed: bool, value: &str) -> String {
 
 fn structure(id: usize, context: &mut ExpressionContext) -> String {
     let declaration = context.structs[id].clone();
-    let mut body = literal(&format!("{} {{", declaration.name));
+    let mut body = literal(&format!(
+        "{} {{",
+        crate::modules::type_name(&declaration.name)
+    ));
     for (index, field) in declaration.fields.iter().enumerate() {
         body.push_str(&literal(&format!(
             "{}{}: ",

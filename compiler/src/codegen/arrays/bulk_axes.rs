@@ -109,8 +109,8 @@ pub(in crate::codegen) fn emit_axis_bulk_write(
                         writeln!(
                             c,
                             "{inner}if ((size_t){in_len} != suz_bulk_n_{bid}_{axis_index}) suz_panic({}, {}, {}, \"array bulk length mismatch [rt.array-bounds]\");",
-                            c_string(&context.source_name),
-                            input.location.line,
+                            c_string(context.file_name(input.location.line)),
+                            context.file_line(input.location.line),
                             input.location.column,
                         )
                         .unwrap();
@@ -141,8 +141,8 @@ pub(in crate::codegen) fn emit_axis_bulk_write(
                         writeln!(
                             c,
                             "{inner}if ({check_cond}) suz_array_bounds({}, {}, {}, {}, (uint64_t)suz_bulk_fix_{local_id}, {neg_expr}, {in_len});",
-                            c_string(&context.source_name),
-                            location.line,
+                            c_string(context.file_name(location.line)),
+                            context.file_line(location.line),
                             location.column,
                             dim + 1,
                         )

@@ -442,6 +442,14 @@ pub(super) fn check(
             operators,
             operands,
         } => {
+            // 要求される型で型が決まる被演算子（`nil` など）の型は、ほかの被演算子の型で決まる。
+            // ほかの被演算子が決まらない呼び出しを含むなら、その型も決まらない（[type.typeof]）。
+            if !bindings.invalid_constants.is_empty()
+                && operands.iter().any(super::needs_context)
+                && let Some(invalid) = super::super::contracts::invalid_call(expr, bindings)
+            {
+                return Err(invalid);
+            }
             if let Some(value) = super::super::operator_methods::comparison(expr, bindings)? {
                 return Ok(value);
             }

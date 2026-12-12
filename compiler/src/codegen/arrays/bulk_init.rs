@@ -130,8 +130,8 @@ fn emit_axes(
                 c,
                 "if ({neg_cond}(uint64_t)suz_bi_elen_{bid}_{d} > INT32_MAX) suz_panic({}, {}, {}, \"array dimension {} is outside len_t [rt.array-size]\"); \
                  const size_t suz_bi_n_{bid}_{d} = (size_t)suz_bi_elen_{bid}_{d}; ",
-                c_string(&context.source_name),
-                location.line,
+                c_string(context.file_name(location.line)),
+                context.file_line(location.line),
                 location.column,
                 d + 1
             )
@@ -166,8 +166,8 @@ fn emit_axes(
                         write!(
                             c,
                             "if ((size_t){in_len} != suz_bi_n_{bid}_{axis_index}) suz_panic({}, {}, {}, \"array bulk length mismatch [rt.array-bounds]\"); ",
-                            c_string(&context.source_name),
-                            input.location.line,
+                            c_string(context.file_name(input.location.line)),
+                            context.file_line(input.location.line),
                             input.location.column,
                         )
                         .unwrap();
@@ -197,8 +197,8 @@ fn emit_axes(
                         write!(
                             c,
                             "if ({check_cond}) suz_array_bounds({}, {}, {}, {}, (uint64_t)suz_bi_fix_{bid}_{local_id}, {neg_expr}, {in_len}); ",
-                            c_string(&context.source_name),
-                            fix_loc.line,
+                            c_string(context.file_name(fix_loc.line)),
+                            context.file_line(fix_loc.line),
                             fix_loc.column,
                             dim + 1,
                         )
@@ -223,8 +223,8 @@ fn emit_axes(
     write!(c, "size_t suz_bi_count_{bid} = 1; ").unwrap();
     let overflow = format!(
         "suz_panic({}, {}, {}, \"array layout overflows size_t [rt.array-size]\")",
-        c_string(&context.source_name),
-        location.line,
+        c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column
     );
     for d in (0..rank).rev() {
@@ -267,8 +267,8 @@ fn emit_axes(
         write!(
             c,
             "unsigned char *suz_bi_block_{bid} = suz_arena_alloc(suz_bi_bytes_{bid} ? suz_bi_bytes_{bid} : 1, suz_bi_align_{bid}, {}, {}, {}); ",
-            c_string(&context.source_name),
-            location.line,
+            c_string(context.file_name(location.line)),
+            context.file_line(location.line),
             location.column
         )
         .unwrap();
@@ -285,8 +285,8 @@ fn emit_axes(
             "size_t suz_bi_bytes_{bid} = suz_bi_count_{bid} * sizeof({dst_c_ty}); \
              void *suz_bi_data_{bid} = suz_arena_alloc(suz_bi_bytes_{bid} ? suz_bi_bytes_{bid} : 1, alignof({dst_c_ty}), {}, {}, {}); \
              suz_bi_val_{bid}.data = suz_bi_data_{bid}; ",
-            c_string(&context.source_name),
-            location.line,
+            c_string(context.file_name(location.line)),
+            context.file_line(location.line),
             location.column
         )
         .unwrap();
@@ -547,8 +547,8 @@ fn emit_unindexed(
                 write!(
                     c,
                     "if ((size_t){in_len} != suz_bi_n_{bid}_{d}) suz_panic({}, {}, {}, \"array bulk length mismatch [rt.array-bounds]\"); ",
-                    c_string(&context.source_name),
-                    in_loc.line,
+                    c_string(context.file_name(in_loc.line)),
+                    context.file_line(in_loc.line),
                     in_loc.column,
                 )
                 .unwrap();
@@ -570,8 +570,8 @@ fn emit_unindexed(
     write!(c, "size_t suz_bi_count_{bid} = 1; ").unwrap();
     let overflow = format!(
         "suz_panic({}, {}, {}, \"array layout overflows size_t [rt.array-size]\")",
-        c_string(&context.source_name),
-        location.line,
+        c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column
     );
     for d in (0..rank).rev() {
@@ -614,8 +614,8 @@ fn emit_unindexed(
         write!(
             c,
             "unsigned char *suz_bi_block_{bid} = suz_arena_alloc(suz_bi_bytes_{bid} ? suz_bi_bytes_{bid} : 1, suz_bi_align_{bid}, {}, {}, {}); ",
-            c_string(&context.source_name),
-            location.line,
+            c_string(context.file_name(location.line)),
+            context.file_line(location.line),
             location.column
         )
         .unwrap();
@@ -632,8 +632,8 @@ fn emit_unindexed(
             "size_t suz_bi_bytes_{bid} = suz_bi_count_{bid} * sizeof({dst_c_ty}); \
              void *suz_bi_data_{bid} = suz_arena_alloc(suz_bi_bytes_{bid} ? suz_bi_bytes_{bid} : 1, alignof({dst_c_ty}), {}, {}, {}); \
              suz_bi_val_{bid}.data = suz_bi_data_{bid}; ",
-            c_string(&context.source_name),
-            location.line,
+            c_string(context.file_name(location.line)),
+            context.file_line(location.line),
             location.column
         )
         .unwrap();

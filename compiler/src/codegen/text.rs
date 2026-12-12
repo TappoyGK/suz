@@ -15,8 +15,8 @@ use std::fmt::Write;
 pub(super) fn position(location: Location, context: &ExpressionContext) -> String {
     format!(
         "(suz_text_location){{{}, {}, {}}}",
-        c_string(&context.source_name),
-        location.line,
+        c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column
     )
 }

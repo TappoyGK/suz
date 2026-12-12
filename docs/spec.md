@@ -151,7 +151,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 1 | 字句 | `src.encoding`・`src.newline`、識別子・数値・文字・テンプレート・理由を字句として読めない違反。`syntax.grammar`のうち不正な入力文字、`lit.integer`・`lit.float`の字句書式、`char.literal`・`symbol.escape`等の字句の成立条件を含む。 |
 | 2 | 構文 | 必要なトークンや構文要素の欠落、余分なトークン、リストと文の区切り、構文上の配置の違反。`syntax.grammar`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`等、および各宣言・式・文の規則のうち文法の成立条件。 |
 | 3 | 宣言 | 宣言名の綴り・重複・隠蔽、型名の解決、型注釈と宣言の形の制約。`name.*`・`decl.duplicate`・`decl.shadowing`・`type.name`、型注釈の`type.void`、仮引数名の`fn.parameter-scope`、`prog.main`、列挙・構造体・関数型・汎用宣言の名前・型・構成の制約を含む。局所型注釈もこの段階とする。 |
-| 4 | 埋め込み | 埋め込むファイルの解決・読み取り・内容の検査。`embed.base`・`embed.file`・`embed.limit`・`embed.text`。 |
+| 4 | 埋め込み | 埋め込むファイルの解決・読み取り・内容の検査。`embed.base`・`embed.file`・`embed.limit`・`embed.text`。`use` のモジュールのファイルの解決と、`.sif` の `use` の循環（`module.files`・`module.namespaces`・`module.use-cycle`）。 |
 | 5 | 本体 | 上記の字句・構文・宣言の成立を前提とする値の名前解決、型一致判定、定数評価、演算、範囲証明、契約、制御フローの違反。`decl.local-scope`・`type.expected`・`lit.range`・`const.*`・`contract.*`等の値に関する判定と、下記の寿命以外の式・文の意味の制約を含む。 |
 | 6 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
 
@@ -176,6 +176,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `interrupt.decl`・`interrupt.safe`・`interrupt.effect`・`interrupt.pass`・`interrupt.pointer`・`interrupt.convert` | `interrupt` の後の `fn` の欠落、`@interrupt_safe` の綴り・行の配置・`extern` ブロックの外への記述、`interrupt fn` 型を書けない位置は構文。`interrupt fn` 型の `fnshape` の制約と、型引数を持つ `fnshape` の名前は宣言。渡した値の違反は本体。`interrupt fn` をメソッド・汎用・`main`・失敗する関数にする違反は宣言。入口から到達する操作の違反は本体とし、ほかの本体の違反がないときに判定する。データポインタの型の `T` の制約は構文。データポインタの比較と変換の違反は本体。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
+| `type.typeof` | `typeof(式)` を書けない位置に書いた違反は構文。戻り値型の `typeof` が自身の戻り値型を（別の関数の戻り値型の `typeof` を経由する場合も含めて）必要とする循環は宣言で、ほかの宣言の段階と埋め込みの段階の違反がないときに判定する（循環より、埋め込みの段階の違反を先に報告する）。`typeof` の式の型を決める違反（式の名前解決・型検査・可視性など）は、その式の規則のとおり本体。同じ戻り値型の `typeof` の中でも、循環は宣言の段階なので、ほかの宣言の本体の段階の違反より先に報告する。 |
 | `type.void` | 型注釈の格納・仮引数・戻り値の制約は宣言。初期値等の型を求めてから分かる違反は本体。 |
 | `struct.nonempty`・`struct.recursion`・`arena.recursive-struct`・`enum.nonempty`・`enum.base`・`range.decl`・`fnshape.decl`・`fnshape.recursion` | 宣言の構成、基底型、循環の制約は宣言。値域の上下限の評価・比較は`range.bounds`の本体の条件。 |
 | `struct.field`・`enum.variant` | 宣言する名前の重複・個数・型の条件は宣言。式からフィールド・列挙子を参照する条件は本体。 |
@@ -184,6 +185,11 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `generic.needs-group`・`generic.needs-expand`・`generic.needs` | 要求一覧の名前・型仮引数・展開・循環、および宣言の要求の形は宣言。呼び出しで要求を満たすかの検査は本体。 |
 | `generic.type-arguments` | 型を構成する注釈・型名の型引数の制約は宣言。関数呼び出し・関数値の取得に必要な型引数の個数や推論は本体。 |
 | `ffi.decl`・`ffi.duplicate`・`ffi.name`・`ffi.type`・`ffi.keep`・`ffi.pointer-type`・`ffi.nil-pointer`・`ffi.struct`・`error.decl`・`err.fn-return` | 宣言する名前・型・署名・エラー指定の制約は宣言。 |
+| `module.use-syntax`・`module.sif-items`・`module.entry`・`module.name` | `use` の形と位置、パスの部分・参照名・別名の綴り、`.sif` に書けない項目、関数の本体、`.sif` の `fn main` は構文。エントリ以外のモジュールの `fn main` と、`.sif` の `fix` の初期値・`typeof` の式が `.sif` にない名前を参照する違反は宣言。`typeof` の式が `.suz` だけにあるメソッドを呼ぶ違反は、式の型を決める本体。`typeof` の式の型を決める違反（メソッドの欠落・公開など）も本体の段階で、ほかのモジュールの本体の違反と論理パスの順で比べる。 |
+| `module.impl-fn` | `impl` の後の `fn` の欠落は構文。宣言と `impl fn` の対応、`impl fn` に書いた要求・契約は宣言。ただし、宣言または定義の戻り値型が `typeof(式)` のときの戻り値型の比較は、式の型を決める本体の段階。 |
+| `module.use-unique` | 宣言。 |
+| `module.qualified` | 修飾名の参照先が公開宣言でない違反は、修飾のない名前が見つからない場合と同じ段階とする。型の名前の位置は `type.name` と同じく宣言、値・関数の名前の位置は `decl.local-scope` と同じく本体。`.sif` に宣言していないメソッドの呼び出しは本体。修飾名の参照先のモジュールが読めない場合は、その `use` の [module.files]・[module.namespaces] として報告する。 |
+| `module.files`・`module.namespaces`・`module.use-cycle` | `use` のパスのファイルの解決と、`.sif` の `use` の循環は埋め込みと同じ段階。ただし `suz`・`std` 以外の接頭辞は構文。 |
 | `atomic.type` | 型注釈の `atomic T` の `T` の制約と、`atomic` を書ける位置は宣言。`atomic 式` の値の型の違反は本体。 |
 | `knob.type` | 型注釈の `knob T` の `T` の制約と、`knob` を書ける位置は宣言。本体の中の型注釈（束縛の型など）に書いた構造体の `T` のフィールドの違反と、`knob 式` の値の型の違反は本体。 |
 | `operator.overload`・`operator.unary` | 定義の重複と署名の制約は宣言。式に適用する定義がない、または適用できない場合は本体。 |
@@ -236,6 +242,7 @@ defer errdefer parallel spawn disjoint interrupt atomic knob
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len c_array log panic fail ignore recover allow expr with
 embed_text embed_bytes
+use impl
 true false nan inf
 ```
 
@@ -408,7 +415,7 @@ fn main() -> u8 {
 
 ### 4.1 宣言とスコープ
 
-**[decl.top-level]** トップレベルには、`fix`・関数・構造体・列挙型・エラー型・`fnshape`・名前付きの要求一覧の宣言、およびexternブロックだけを書ける。これらの名前は、ファイル内の宣言順序によらず参照できる。
+**[decl.top-level]** トップレベルには、`fix`・関数・構造体・列挙型・エラー型・`fnshape`・名前付きの要求一覧の宣言、およびexternブロックだけを書ける。ファイルの先頭の `use`（[module.use-syntax]）と、`.suz` の `impl fn`（[module.impl-fn]）も書ける。`.sif` に書ける項目は [module.sif-items] に従う。これらの名前は、ファイル内の宣言順序によらず参照できる。
 
 **[decl.location]** `fix` はトップレベルとブロック内で宣言できる。`var` はブロック内でのみ宣言でき、トップレベルに書くとコンパイルエラーである。関数、構造体、列挙型、エラー型、`fnshape`、名前付きの要求一覧、externブロックはトップレベルで宣言する。それぞれの宣言をこれらの場所以外に書くとコンパイルエラーである。
 
@@ -432,9 +439,66 @@ fn main() -> u8 {
 
 **[name.declaration]** 命名規則は宣言する種類に従って検査し、違反は宣言した名前の位置でコンパイルエラーとする。名前を参照するときは宣言と同じ綴りを使い、大文字・小文字の補正は行わない。`match` と `matchexpr` のワイルドカード `_` は名前の宣言ではない。
 
+### 4.3 モジュール
+
+**[module.files]** モジュールは、公開する宣言を書くヘッダーファイル（`.sif`）と、実装を書くソースファイル（`.suz`）からなる。同じディレクトリにある、拡張子だけが違う2つのファイルが、1つのモジュールになる。接頭辞（[module.namespaces]）のない `use` のパスは、ビルドの起点のディレクトリ（`suz build`・`suz run`・`suz check`・`suz emit-c` に渡した `.suz` ファイルのあるディレクトリ）からの相対パスから拡張子を除いたものとし、たとえば `audio/synth` は `audio/synth.sif` と `audio/synth.suz` からなる。パスの末尾をモジュール名とする。パスの各部分と拡張子は、実在するディレクトリの項目名とバイト単位（大文字・小文字の区別を含む）で一致しなければならず、大文字・小文字を区別しないファイルシステムでも、綴りの違うファイルをモジュールのファイルとしない（[tool.embed] と同じ）。`use` のパスに当たる `.sif` と `.suz` のどちらもないことはコンパイルエラーとし、主位置はパスの先頭とする。`.sif` と `.suz` は別のファイルであり、それぞれのファイルの中で宣言が閉じていなければならない（付録 A の `SifFile`・`Program` は、それぞれ `EOF` で終わる）。閉じていない括弧、続きを待つキーワード・記号、宣言の前に書く `@needs`・`@expects`・`@ensures` でファイルが終わることは、コンパイルエラーとし、主位置はそのファイルの最後のトークンの直後とする。規則は、`@needs` では [generic.needs]、`@expects`・`@ensures` では [contract.decl]、それ以外では [syntax.grammar] とする。
+
+**[module.namespaces]** `use` のパスの先頭に、探索先の接頭辞 `suz:` または `std:` を書ける。接頭辞を付けたパスは、コンパイラの持つモジュールだけを指し、プロジェクトのファイルからは探さない。接頭辞が違えば別のモジュールであり、`std:io` と、プロジェクトの `std/io` は同じモジュールではない。`suz:` のモジュールはコンパイラに同梱し、`.sif` だけからなる。`suz:` のモジュールの `.sif` に宣言した関数は `.suz` を持たず、コンパイラの実装と対応する。コンパイラの持つモジュールは、`suz:` のメソッドの宣言と、埋め込み（[embed.text]・[embed.bytes]）を含まない。これらは利用者のソースからは書けず、含む場合はコンパイラの不備であり、Suzの内部エラー（[tool.exit]）とする。`std:` のモジュールはコンパイラに付属する標準ライブラリで、通常の `.sif`・`.suz` で書き、利用者のモジュールと同じ規則を適用する。`std:` のモジュールから `suz:`・`std:` のモジュールを `use` するときも、接頭辞を書く。接頭辞を付けたパスが、コンパイラの持つ `suz:`・`std:` のモジュールを指さない場合と、`suz`・`std` 以外の接頭辞は、コンパイルエラーとし、主位置はパスの先頭とする。接頭辞の綴りが [module.name] のパスの部分の綴りに反する場合（`use Foo:x`）は、[module.name] を報告する。`suz`・`std` はキーワードではない。
+
+**[module.name]** `use` のパスの各部分は、ASCIIの小文字で始まり、小文字・数字・`_` だけからなる。`_` は末尾に置かず、連続させない。キーワードと組み込み型名と同じ綴りも、パスの部分に書ける（`util/log`）。`as` を省いた場合は、パスの末尾をファイルの中の参照名とする。参照名がキーワードまたは組み込み型名になる場合（`use util/log`）は、コンパイルエラーとし、`as` で別名を付ける（`use util/log as logging`）。パスの部分の綴りの違反の主位置はその部分、参照名の違反の主位置はパスの末尾とする。
+
+**[module.entry]** コマンドに渡す `.suz` ファイルをエントリとする。エントリと同じディレクトリに、拡張子だけが違う `.sif` ファイルがあれば、エントリのモジュールの公開宣言とする。エントリは `.sif` を持たなくてもよい。`fn main` は、エントリのモジュールの `.suz` にだけ宣言できる。`.sif` や、エントリ以外のモジュールに宣言した `fn main` はコンパイルエラーとし、主位置は宣言した名前とする。
+
+**[module.sif-items]** `.sif` ファイルには、`use`、`fix`、構造体、列挙型、エラー型、値域制限型、`fnshape`、名前付きの要求一覧、本体のない関数とメソッドの宣言だけを書ける。関数とメソッドの宣言は、本体の `{ ... }` を書かず、仮引数リストと戻り値型までで終える。公開する関数とメソッドの `@needs`・`@expects`・`@ensures` は、`.sif` の宣言に書く。トップレベルの `var`、`extern` ブロック、`impl fn` を `.sif` に書くこと、関数の本体を `.sif` に書くことは、コンパイルエラーとする。主位置は、`var`・`extern`・`impl` のキーワード、または本体の `{` とする。`.sif` の `fix` の初期値は定数式（[const.expression]）とし、参照できる名前は、同じモジュールの `.sif` の宣言と、`use` したモジュールの公開宣言（修飾名）に限る。同じモジュールの `.suz` だけにある宣言を参照することはコンパイルエラーとし、主位置はその名前とする。`.sif` の関数とメソッドの宣言の戻り値型には、`typeof(式)` を書ける（[type.typeof]）。この式が参照できる名前は、その宣言の型引数・仮引数・`self` と、同じモジュールの `.sif` の宣言、`use` したモジュールの公開宣言（修飾名）に限る。同じモジュールの `.suz` だけにある関数・メソッド（`self.hidden()` など）とトップレベルの束縛を参照することはコンパイルエラーとし、主位置はその名前（演算子メソッドは演算子）とする。
+
+**[module.suz-items]** `.suz` ファイルには、[decl.top-level] の宣言に加えて、`use` と `impl fn` を書ける。`.suz` からは、同じモジュールの `.sif` の宣言を、修飾なしで参照できる。`.sif` に宣言した名前を `.suz` で宣言し直すことは、[decl.duplicate] のコンパイルエラーとする。`.sif` に宣言していない宣言は、そのモジュールの中だけで使う非公開の宣言とする。
+
+**[module.impl-fn]** `.sif` に宣言した関数とメソッドには、同じモジュールの `.suz` に、`impl` を付けたちょうど1つの定義（`impl fn 名前(...)`・`impl fn 型.名前(...)`）が要る。`suz:` のモジュールの宣言は、定義を持たない（[module.namespaces]）。定義の仮引数の個数・名前・型と寸法名、型引数の名前、戻り値型とエラー集合、メソッドの受け手の更新の可否は、宣言と一致しなければならない。型の一致は、名前を解決した後の型の同一性で判定する。宣言と定義で `use` の参照名が違っても、同じ宣言を指す型は一致する。宣言または定義の戻り値型が `typeof(式)` のときは、式の型を決めた後の型で比べる。宣言の `-> typeof(x)` と、定義の `-> typeof(x)`・`-> i32`・`-> T` は、`x` の型がそれぞれの型なら一致する。関数の戻り値型は宣言の型で決まり、宣言の `typeof` の式がその関数自身の戻り値型を必要とする場合は、[type.typeof] のコンパイルエラーとする。この比較は、`typeof` の式の型を決める本体の段階で行う（[diagnostic.stage]）。宣言の `@needs`・`@expects`・`@ensures` を定義に適用し、定義に `@needs`・`@expects`・`@ensures` を書くことはコンパイルエラーとする。`.sif` に `interrupt fn` として宣言した関数の定義は `impl fn` と書き、宣言の `interrupt` を定義に適用する（[interrupt.decl]・[interrupt.effect] の主位置は、宣言の `interrupt`）。次の場合も、コンパイルエラーとする。
+
+- 宣言のない `impl fn` を書く。主位置は `impl` とする。
+- 同じ宣言に2つ目の `impl fn` を書く。主位置は2つ目の `impl` とする。
+- 定義のない宣言がある。主位置は宣言の名前とする。
+- `impl` の後に `fn` がない。主位置は `impl` とする。
+
+定義と宣言が一致しない違反の主位置は定義の名前、定義に書いた要求・契約の違反の主位置は最初の要求・契約の位置とする。
+
+**[module.use-syntax]** `use パス` または `use パス as 別名` は、ファイルの先頭に、そのファイルのすべての宣言より前に書く。宣言の後に書いた `use` は、コンパイルエラーとし、主位置はその `use` とする。別名は [name.value] の綴りの識別子とし、キーワードと組み込み型名は書けない。別名の違反の主位置は別名の位置とする。パスと別名には `.` を書けない（`use audio/synth.sif`・`use audio/synth as x.y`）。`.` を書いた `use` はコンパイルエラーとし、主位置はその `.` とする。
+
+**[module.use-scope]** `use` は、それを書いたファイルにだけ効く。`.sif` に書いた `use` は、同じモジュールの `.suz` に引き継がない。
+
+**[module.use-unique]** 1つのファイルの中で、次の場合はコンパイルエラーとする。
+
+- 自分自身のモジュールを `use` する。主位置はパスの先頭とする。
+- 同じモジュール（接頭辞とパス全体が同じもの）を2回以上 `use` する。別名が違っても同じである。主位置は2つ目のパスの先頭とする。
+- 参照名が、同じファイルのほかの `use` の参照名と同じである。主位置は後の参照名とする。
+- 参照名が、モジュールのトップレベルの `fix`・関数（`extern` の関数を含む）、そのファイルの関数の仮引数、またはそのファイルの関数の中の局所変数（`fix`・`var`・パターンや `for` が導入する名前を含む）と同じ名前である。主位置は参照名とする。
+
+**[module.use-cycle]** `.sif` ファイル同士の、直接または間接の `use` の循環（`a.sif` が `b` を、`b.sif` が `a` を `use` する形）は、コンパイルエラーとする。プログラムが読むすべての `.sif`（[module.whole-check]）の `use` からたどれる循環を検出し、主位置は、[module.diagnostics] の順で最初の `.sif` の、循環に入る `use` のパスの先頭とする。`.suz` からの `use` を含む循環は認める。
+
+**[module.qualified]** ほかのモジュールの宣言は、`use` の参照名で修飾した `参照名.名前` の形で参照する。修飾なしの取り込みはない。修飾名は、宣言の名前を書ける位置に書ける。
+
+- 値・定数・関数：`m.MAX_VOICES`、`m.make_voice(1.0)`、`fn m.make_voice`、`fn m.show[i32]`
+- 型・要求一覧：`m.Voice`、`m.Box[i32]`、`m.Show[T]`、`static fn m.Shape`、`fn m.Shape`
+- 列挙子・エラー子：`m.Wave.Sine`、`m.Err.NotFound`
+- 構造体リテラル：`m.Voice { pitch: 440.0 }`
+
+修飾名で参照できるのは、そのモジュールの `.sif` の宣言（公開宣言）だけである。`.suz` だけにある宣言（非公開の宣言）と、宣言のない名前を修飾名で参照することはコンパイルエラーとし、主位置は `.` の後の名前とする。メソッド（`.`・`#` のメソッドと演算子メソッド）をほかのモジュールのファイルから呼べるのは、そのメソッドを宣言したモジュールの `.sif` に宣言したもの（公開のメソッド）だけである。`.suz` だけにあるメソッドを、ほかのモジュールのファイルから呼ぶこと（受け手の型をそのモジュールから受け取った場合を含む）はコンパイルエラーとし、主位置はメソッドの名前（演算子メソッドは演算子）とする。同じモジュールの `.suz` からは呼べる。この判定は、エントリのモジュールのメソッドにも同じく適用する（エントリのモジュールも、`use` でほかのモジュールから参照できる）。汎用の本体の、型引数に依存する呼び出し（`x + x`・`x.get()` など）は、具体化のときに、本体を書いたファイルから呼べるかで判定する。具体化した本体から呼べないメソッドを呼ぶことは、具体化の違反（[generic.check]）とし、主位置は具体化の位置（[generic.needs-check]）とし、本体の呼び出しの位置の [module.qualified] を関連診断で示す。`@needs` の要求を満たすかの判定は [generic.needs-check] に従い、本体の検査より先に行う。修飾のない名前は、そのファイルのモジュールの宣言と組み込みの名前だけを指す。ほかのモジュールの宣言は、エントリのモジュールの宣言も含め、修飾のない名前では参照できず、宣言のない名前と同じ診断になる。モジュールの修飾の `.` は、[src.nesting-depth] の段数に数えない。関数の仮引数と局所変数が、そのモジュールのトップレベルの名前と同じであることは、[decl.shadowing] に従う。
+
+**[module.whole-check]** エントリの `.sif`・`.suz` の `use` から、ビルドの起点のディレクトリにあるモジュールと、コンパイラの持つ `suz:`・`std:` のモジュールを再帰的にたどり、プログラムが読むすべてのモジュールの `.sif` と `.suz` を1つのプログラムとして検査する。型検査、汎用関数の具体化、契約の証明、寿命の解析と警告は、モジュールの境界をまたいで行う。型引数を持つ関数の本体（`.suz` の `impl fn`）の、型引数に依存しない名前は、具体化する側ではなく、その関数を宣言したモジュールで解決する（[generic.lookup]）。
+
+**[module.cast-struct-name]** `symbol`・`text` からほかのモジュールの構造体 `m.Point` へ `as` で変換するとき（[symbol.cast-struct-result]）、入力の文字列に書く型名は、参照名を付けない宣言の名前 `Point` とする。フィールドの値に書く列挙子も、参照名を付けない `Wave.Sine` の形とする。型引数を持つ構造体（[generic.struct]）では、型引数の中の型名も、参照名を付けない宣言の名前とする（`m.Box[m.Point]` には `Box[Point] { ... }`）。値の表示（`log` の補間など）も、宣言の名前で行う。
+
+**[module.codegen]** 全モジュールを1つのCの出力にまとめる。`suz:` のモジュールの関数の実装も、同じ出力に含める。モジュールが違えば、同じ名前の宣言があっても、生成Cの識別子は衝突しない。`extern` の関数と構造体の宣言（[ffi.decl]・[ffi.struct]）は、宣言ごとに別の項目とする。同じC関数名・C構造体タグを複数のファイルが宣言した場合も、宣言ごとにヘッダーとの照合（[tool.ffi-header]）と、関数の呼び出しの包み（`suz_fn_<番号>`）・構造体の配置の照合用の構造体（`suz_ffi_layout_<番号>`）を生成し、Cの関数と構造体そのものは、ヘッダーの宣言を共有する。別のファイルの `extern` 構造体は、同じC構造体タグでも別のSuzの型である。
+
+**[module.diagnostics]** コンパイルエラーと警告の位置は、該当する `.sif` または `.suz` のパスと、そのファイルの中の行・列で表示する。パスは、エントリのファイルではコマンドに渡したパス（エントリの `.sif` は、その拡張子を変えたもの）、ほかのモジュールのファイルではビルドの起点のディレクトリからの相対パス、`suz:`・`std:` のモジュールのファイルでは接頭辞を含むパスに拡張子を付けたもの（`std:text/fmt.suz`）とする。実行時のパニックと `log` の位置も、そのファイルの中の行で表示する。そのファイル名は、エントリのファイルではディレクトリを除いたファイル名、ほかのモジュールのファイルではコンパイルエラーと同じパスとする。どのディレクトリからビルドしても、ほかのモジュールのファイルの表示は変わらない。診断の文面に出す宣言の名前（型の名前を含む）は、診断の位置のファイルから見た書き方とする。同じモジュールの宣言は修飾せず、ほかのモジュールの宣言は、そのファイルの `use` の参照名で修飾し（[module.qualified]）、そのファイルが `use` していないモジュールの宣言は、論理パス（`suz:`・`std:` の接頭辞を含む）で修飾する。論理パスが、そのファイルのほかのモジュールの参照名と同じ綴りになる場合は、論理パスの前に `./` を付けて区別する（`use b as a` のファイルでは、モジュール `a` の型は `./a.Pt`、モジュール `b` の型は `a.Pt`）。複数のファイルにまたがる違反は、[diagnostic.stage] の段階を先に比べ、同じ段階の中では次の順で最初のものを報告する。
+
+1. エントリ以外のモジュールを、論理パス（`use` に書くパスから、接頭辞を含めて `/` でつないだもの。`audio/synth`・`std:text/fmt`）のバイト列の辞書順に並べ、エントリのモジュールを最後に置く。
+2. 同じモジュールの中では、`.sif` を先、`.suz` を後に置く。
+3. 同じファイルの中では、行・列の順とする。
+
 ## 5. 型
 
-**[type.name]** 型の名前には、組み込み型（C固有型を含む）、ファイル内で宣言された構造体・列挙型・エラー型、およびその場所で有効な型引数の名前を使える。型引数を持つ構造体は [generic.struct] に従って書く。関数値の型は [fn.type-mark]、ポインタは [arena.ptr-type]、配列への参照は [array.type]、`*const void`は [ffi.pointer-type] に従う。型の文法は付録A.3に定め、記述できる場所には各型の制約を適用する。該当する型がない場合はコンパイルエラーである。
+**[type.name]** 型の名前には、組み込み型（C固有型を含む）、同じモジュールで宣言された構造体・列挙型・エラー型、`use` したモジュールの `.sif` に宣言された構造体・列挙型・エラー型の修飾名（[module.qualified]）、およびその場所で有効な型引数の名前を使える。型引数を持つ構造体は [generic.struct] に従って書く。関数値の型は [fn.type-mark]、ポインタは [arena.ptr-type]、配列への参照は [array.type]、`*const void`は [ffi.pointer-type] に従う。型の文法は付録A.3に定め、記述できる場所には各型の制約を適用する。該当する型がない場合はコンパイルエラーである。
 
 ### 5.1 組み込み型
 
@@ -477,7 +541,7 @@ fix bits: u8 = ~0     // 255
 
 **[type.literal-default]** 数値リテラルは、要求される型、同じ型を要求する演算の相手、範囲のもう一方の端、分岐などの型情報を使って型を決める。それでも型が決まらない場合、整数リテラルは `i64`、浮動小数点リテラルは `f64` にする。既定型を決めるのは、これらの型情報を適用したあとである。
 
-**[type.typeof]** `typeof(式)` は、式の静的な型を表す型である。`typeof` は予約語ではなく、型を書く位置で直後に `(` が続く場合だけこの意味を持つ。それ以外の位置では通常の名前として使える（`fn typeof(x: i32)`）。式は評価しない。式の中の更新・確保・入出力・呼び出しは実行せず、式の中の汎用呼び出しの具体化も生成しない。式には、名前解決・型検査・可視性・失敗処理（失敗する呼び出しへの`or`など）を、評価する場合と同じく適用する。式には外側から型を要求せず、式自身の規則で型を決める。決まらない数値リテラルには [type.literal-default] の既定型を使い、`typeof(0)` は `i64`、`typeof(0.0)` は `f64` である。`typeof(nil)` のように型が決まらない式は、その式の規則でコンパイルエラーとする。式の型が`void`や呼び出し専用の`fn`型の場合もコンパイルエラーとする。`typeof(式)` は、局所変数（`fix`・`var`）の型注釈、変換（`as`・`as%`・`as|`）の変換先、関数・メソッドの戻り値型、`match type`・`matchexpr type` の対象（[match.type]）に、型の全体として書ける。戻り値型の式では、その宣言の仮引数と`self`を参照できる。束縛は自身の型注釈から参照できない。配列の要素型・ポインタの参照先・型引数・フィールドの型など、それ以外の位置に書くとコンパイルエラーとし、主診断位置は `typeof` とする。戻り値型の `typeof` が、自身の戻り値型を（別の関数の戻り値型の `typeof` を経由する場合も含めて）必要とする場合はコンパイルエラーとし、主診断位置は `typeof` の式とする。検査に失敗した束縛（先の文の違反の後ろで検査に失敗した束縛を含む）の型は、その束縛が型注釈を持つ場合はその型、型注釈がなく初期値が括弧で囲まない束縛の名前だけの場合はその束縛の型（同じ扱いで決まるもの）とし、それ以外の場合は決まらないものとする。`typeof` の式は、括弧で囲まない束縛の名前だけの場合に限り、この型を使う。それ以外の式（`typeof(e + 1)`・`typeof((e))`）が検査に失敗した束縛を含む場合と、束縛の型が決まらない場合（初期値が `e + 1`・`(e)`・`e as i64` の束縛）は、`typeof` の型を決めず、その `typeof` を必要とする判定を候補にしない（[diagnostic.dependent]）。先の文の違反の後ろにある束縛のうち、検査に成功したものは、通常どおり参照できる（`fix e: i32 = true` の後の `fix f: i32 = 1` の `typeof(f)` は `i32`）。
+**[type.typeof]** `typeof(式)` は、式の静的な型を表す型である。`typeof` は予約語ではなく、型を書く位置で直後に `(` が続く場合だけこの意味を持つ。それ以外の位置では通常の名前として使える（`fn typeof(x: i32)`）。式は評価しない。式の中の更新・確保・入出力・呼び出しは実行せず、式の中の汎用呼び出しの具体化も生成しない。式には、名前解決・型検査・可視性・失敗処理（失敗する呼び出しへの`or`など）を、評価する場合と同じく適用する。式には外側から型を要求せず、式自身の規則で型を決める。決まらない数値リテラルには [type.literal-default] の既定型を使い、`typeof(0)` は `i64`、`typeof(0.0)` は `f64` である。`typeof(nil)` のように型が決まらない式は、その式の規則でコンパイルエラーとする。式の型が`void`や呼び出し専用の`fn`型の場合もコンパイルエラーとする。`typeof(式)` は、局所変数（`fix`・`var`）の型注釈、変換（`as`・`as%`・`as|`）の変換先、関数・メソッドの戻り値型、`match type`・`matchexpr type` の対象（[match.type]）に、型の全体として書ける。戻り値型の式では、その宣言の仮引数と`self`を参照できる。束縛は自身の型注釈から参照できない。配列の要素型・ポインタの参照先・型引数・フィールドの型など、それ以外の位置に書くとコンパイルエラーとし、主診断位置は `typeof` とする。戻り値型の `typeof` が、自身の戻り値型を（別の関数の戻り値型の `typeof` を経由する場合も含めて）必要とする場合はコンパイルエラーとし、主診断位置は `typeof` の式の先頭とする。まだ決まっていない戻り値型の値を、演算の被演算子・フィールドの読み出し・変換・メソッド呼び出しの受け手などに使う式も、その戻り値型を必要とする式として扱う。その式の型は、使った戻り値型が決まった後に決める。自身の戻り値型を待つために決まらなければ、循環として、この規則の違反とする。循環の主位置は、循環に入っている `typeof`（自身の戻り値型を、別の関数の戻り値型の `typeof` を経由する場合も含めて必要とするもの）のうち、ソースの順で最初のものの式の先頭とする。循環に入っているかは、まだ決まっていない戻り値型のすべての依存先をたどって決める（`typeof(e(x) + b(x))` は `e` と `b` の両方に依存する）。循環に入っている関数の戻り値型を必要とするだけの関数は、循環に入っておらず、その違反の候補にしない（[diagnostic.dependent]）。検査に失敗した束縛（先の文の違反の後ろで検査に失敗した束縛を含む）の型は、その束縛が型注釈を持つ場合はその型、型注釈がなく初期値が括弧で囲まない束縛の名前だけの場合はその束縛の型（同じ扱いで決まるもの）とし、それ以外の場合は決まらないものとする。`typeof` の式は、括弧で囲まない束縛の名前だけの場合に限り、この型を使う。それ以外の式（`typeof(e + 1)`・`typeof((e))`）が検査に失敗した束縛を含む場合と、束縛の型が決まらない場合（初期値が `e + 1`・`(e)`・`e as i64` の束縛）は、`typeof` の型を決めず、その `typeof` を必要とする判定を候補にしない（[diagnostic.dependent]）。戻り値型の `typeof` の式が違反で戻り値型が決まらない関数の呼び出しと関数値（`fn e`）も、検査に失敗した束縛と同じく、その型を必要とする判定（汎用の呼び出しの型引数の推論、演算子とメソッドの候補、受け手のメソッド）を候補にしない。その型によらず成り立つ違反（その呼び出しを含まない被演算子・受け手・実引数の違反、型引数を含まない仮引数への実引数の違反、どの仮引数にも現れない型引数を推論できない違反など）は候補に残し、それとその関数の元の違反のうち、主位置が先のものを報告する（[diagnostic.selection]）。汎用でない関数の呼び出し（名前による呼び出し、受け手のあるメソッド呼び出し、関数値の呼び出し）の実引数は、仮引数の型を要求される型として検査し、その違反（`i2(e(x), "a")`・`v.m(e(x), "a")`・`f(e(x), "a")` の `"a"` の [type.expected]）を候補に残す。被演算子と、型引数を含む仮引数への実引数のうち、要求される型で型が決まるもの（`nil`、バリアント、実行時テンプレート、要素のない `new #[]`、クロージャ、腕のどれかがそれらの `ifexpr`・`matchexpr`、値がそれらの値ブロック）は、要求される型を必要とする部分を検査せず、その違反を候補にしない（`(ifexpr c { nil } else { nil }) == e(x)`・`pr2(nil, e(x))` は `e` の違反）。これらのうち検査するのは、`new` の置き場所（`arena` のない関数の `new` の [arena.new]）と、`ifexpr` の条件と腕（文のないブロックを通して、腕ごとに同じ扱いをたどる）だけで、その違反は候補に残す（`arena` のない関数の `typeof(pr2(e(x), new #[]))` は [arena.new]、`typeof(pr2(ifexpr c { nil } else { 1 + true }, e(x)))` は `1 + true` の [expr.operator-types]）。そのほかのもの（`nil`・バリアント・実行時テンプレート・クロージャ・`matchexpr`・値がそれらの、文のあるブロック）は、埋め込み・本体・対象・文を含めて全体を検査しない（`pr2("a${nope}", e(x))`・`pr2(matchexpr nope { … }, e(x))` は `e` の違反）。受け手の型が決まっていてメソッドも関数値のフィールドもない場合と、受け手の記号が宣言と合わない場合の [method.call] も、その型によらず成り立つので候補に残す（`v.zz(e(x), "a")` は [method.call]）。受け手の型がその戻り値型から決まるとき（呼び出し自身、括弧、演算の被演算子、型引数を決める実引数、フィールドの読み出し・添字・メソッド呼び出しの対象、`ifexpr`・`matchexpr` の腕とブロックの値に、その呼び出しを使った形。`e(x).zz(1)`・`(e(x) + 1).zz(1)`・`id(e(x)).zz(1)`・`e(x).f.zz(1)`）は、受け手の型が決まっていないので、[method.call] を候補にしない。添字の式・`ifexpr` の条件・汎用でない呼び出しの実引数・型を書いた構造体リテラルのフィールドだけにその呼び出しがある形（`arr.[e(x)].zz(1)`・`v2(e(x)).zz(1)`）は、受け手の型が決まっているので、[method.call] を候補に残す。関数の本体・局所の型注釈・戻り値型の `typeof` のどこに書いても、同じである。先の文の違反の後ろにある束縛のうち、検査に成功したものは、通常どおり参照できる（`fix e: i32 = true` の後の `fix f: i32 = 1` の `typeof(f)` は `i32`）。
 
 **[type.mixed-literals]** 整数リテラルと浮動小数点リテラルに同じ型が要求される場合、両方を浮動小数点型にする。要求される型が `f32` または `f64` ならその型を使い、決まっていなければ `f64` にする。整数型を要求される場合は、浮動小数点リテラルがその型を持てないためコンパイルエラーである。
 
@@ -871,7 +935,7 @@ fn clear_optional(grid: #[u8; _, _]?) -> void {
 
 **[array.enum-type]** 列挙型`E`または値域制限型`R`は [array.type] の「添字の型の次元」として、1次元（`#[T; E]`・`.[T; E]`・`#[T; R]`・`.[T; R]`）だけでなく多次元配列の任意の次元に指定できる（例：`#[T; E, _]`・`.[T; R, n]`・`#[T; _, R]`・`#[T; R, E]`）。末尾に`?`を付けた`#[T; R]?`・`.[T; R, _]?`等はnil許容の参照になる。列挙型`E`の次元の長さは`E`の列挙子の数で固定され、次元内での並びは列挙子の宣言順とする。値域制限型`R`（閉区間`..=`・半開区間`..<`、非ゼロ下限や負の下限を含む）の次元の長さは、実際に含まれる最小値`L`と最大値`U`から正確に求めた要素数`U - L + 1`で固定され、次元内での並びは`L`から`U`の昇順とする。`U - L + 1`が`len_t`の上限（`2^31 - 1`）を超える値域制限型は、他の次元に長さ0が混ざるかどうかにかかわらず配列の添字の型にできない（添字の型として書いた寸法の位置で [array.layout] のコンパイルエラーとする）。添字の値自体は`len_t`に収まる必要はなく、`U - L + 1`が`len_t`の上限以内であれば基底型の最小値・最大値付近の区間でも受理する。次元ごとの添字の型は名前で区別し、上下限が一致する別の値域制限型同士や同じ長さの長さの次元とは異なる配列型とする（暗黙変換は認めない）。同じ配列型の中で添字の型の次元と寸法名を混在でき、寸法名には [array.dimension-bind]・[array.dimension-equality] を適用する。汎用宣言の中では、`@needs K: index` を持つ型引数`K`も添字の型として書け、具体化で列挙型または値域制限型に置き換える（[generic.needs-index]）。要素の型（[array.type]）、寿命（[array.lifetime]）、書き込み（[array.write]・[array.bulk]）には通常の配列と同じ規則を適用する。
 
-**[array.enum-dimension]** 配列型の寸法指定の位置、反復初期化のセミコロンの後の各寸法位置、一括配列生成（[array.bulk-new]）および配列のリダクション（[array.reduction]）の軸の`:`の後に [name.type] のつづり（大文字で始まり小文字を1文字以上含む名前）を書いた場合は添字の型として解釈し、宣言済みの列挙型または値域制限型でなければコンパイルエラーとする。その位置で有効な型引数の名前（[name.type-parameter]）を書いた場合も添字の型として解釈し、[generic.needs-index] を適用する（値域制限型の要素数が`len_t`の上限を超える場合は [array.layout] でコンパイルエラーとする）。配列型の添字の型は名前の束縛ではなく型の一部であり、戻り値・フィールド・`fnshape`・`var`・nil許容参照・型引数や要素型の中にも書ける。
+**[array.enum-dimension]** 配列型の寸法指定の位置、反復初期化のセミコロンの後の各寸法位置、一括配列生成（[array.bulk-new]）および配列のリダクション（[array.reduction]）の軸の`:`の後に [name.type] のつづり（大文字で始まり小文字を1文字以上含む名前。修飾名（[module.qualified]）では、修飾を除いた名前のつづり）を書いた場合は添字の型として解釈し、宣言済みの列挙型または値域制限型でなければコンパイルエラーとする。その位置で有効な型引数の名前（[name.type-parameter]）を書いた場合も添字の型として解釈し、[generic.needs-index] を適用する（値域制限型の要素数が`len_t`の上限を超える場合は [array.layout] でコンパイルエラーとする）。配列型の添字の型は名前の束縛ではなく型の一部であり、戻り値・フィールド・`fnshape`・`var`・nil許容参照・型引数や要素型の中にも書ける。
 
 **[array.enum-len]** 最初の次元が添字の型の次元である非nilの配列参照`a`に対して、`len a`はその次元で型から決まる長さ（列挙型`E`なら`E`の列挙子の数、値域制限型`R`なら`U - L + 1`）を`len_t`で返す（値域制限型の上限や最大添字ではない）。長さが型から決まっても対象式`a`の評価・失敗条件・非nil確認（[array.value]・[len.targets]）は省略せず、副作用を持つ式を定数式（[const.expression]）へ分類しない。
 
@@ -1356,7 +1420,7 @@ C固有型の比較は [ffi.c-integer]・[ffi.literal-range] に従う。ラッ�
 fix x = a as u8 or return 1
 ```
 
-一方、`fix x = (a as u8 or return 1) + b` と `use(a as u8 or return 1)` は、式の一部分に `or return` があるためコンパイルエラーである。
+一方、`fix x = (a as u8 or return 1) + b` と `put(a as u8 or return 1)` は、式の一部分に `or return` があるためコンパイルエラーである。
 
 **[expr.cast-binding]** `or` は直前の `as 型`、`symbol`・`text` からの `as% 型`・`as| 型`、または浮動小数点型からの `as| 型` の失敗処理である。右側の式の範囲は [expr.or-binding] に従う。たとえば、`value as u8 or 1 + 2` は、失敗時に `1 + 2` を使う。変換と失敗処理を合わせた結果に演算する場合は、`(value as u8 or 0) + 1` のように括弧で囲む。
 
@@ -2937,7 +3001,7 @@ fn main() -> u8 {
 
 ### 10.1 C関数の呼び出し
 
-**[ffi.decl]** `.suz`のトップレベルに `extern "ヘッダー名" { fn C名(仮引数...) -> 型 }` と書く。関数宣言と [ffi.struct] の構造体宣言は改行で区切る。宣言はファイル内だけで有効で、モジュールや別の宣言ファイルを必要としない。本体と`or Error`は書けない。
+**[ffi.decl]** `.suz`のトップレベルに `extern "ヘッダー名" { fn C名(仮引数...) -> 型 }` と書く。関数宣言と [ffi.struct] の構造体宣言は改行で区切る。宣言は、ほかのモジュールや別の宣言ファイルを必要としない。宣言したSuz名（別名があれば別名）は、そのファイルのモジュールの宣言であり、同じモジュールのファイルから参照できる。ほかのモジュールからは、修飾名でも参照できない（[module.qualified]）。本体と`or Error`は書けない。
 
 ```suz
 extern "stdlib.h" {
@@ -2955,7 +3019,7 @@ fn main() -> u8 {
 
 **[ffi.name]** `fn C名 as Suz名(...) -> 型`で別名を付ける。C名はCの識別子の綴りとし、Suzの予約語や組み込み型名と同じ綴りも認める。Suz名には通常の関数名の規則と予約語・組み込み名との衝突禁止を適用し、`main`も使えない。`as Suz名`を省略するとC名をSuz名にする。例えばCの`log`は `fn log as natural_log(value: f64) -> f64` と宣言する。照合とリンクはC名で行う。`suz_`で始まるC名はランタイムの内部名として予約し、別名の有無によらず拒否する。
 
-**[ffi.duplicate]** 同じファイル内で同じC関数名または同じC構造体タグを複数回宣言すると、ヘッダー・別名・型が同じかどうかによらずコンパイルエラーである。C関数名とC構造体タグの重複は認める。Suz名には [decl.duplicate]・[decl.shadowing] を適用する。
+**[ffi.duplicate]** 同じファイル内で同じC関数名または同じC構造体タグを複数回宣言すると、ヘッダー・別名・型が同じかどうかによらずコンパイルエラーである。C関数名とC構造体タグの重複は認める。別のファイル（別のモジュールの `.suz`）が同じC関数名・C構造体タグを宣言することは認め、生成Cは [module.codegen] に従う。Suz名には [decl.duplicate]・[decl.shadowing] を適用し、同じモジュールのほかの宣言と比べる。別のモジュールの同じ名前の宣言とは重複しない（[module.qualified]）。
 
 **[ffi.type]** externの引数・戻り値には固定幅整数型（`i8`〜`i64`・`u8`〜`u64`。値域制限型を含めない）、`f32`・`f64`・`bool`、下記のC固有型を使える。`void`は戻り値だけに使える。引数にはさらに`*const void`と、[ffi.arena-pointer] の型付きポインタおよび`*void`、[interrupt.pass] の `interrupt fn` 型を使える。`len_t`・値域制限型・`char`・`text`・`symbol`・汎用型・構造体・列挙型・エラー型・関数値は使えない。Cとの対応表は [runtime.ffi-types] に定める。
 
@@ -3548,9 +3612,9 @@ fn duplicate[T](value: T) -> mut T {
 
 宣言済みの `Box[T]` のフィールドの読み書き、明示的なmut Tの参照先の読み書き、nilの確認、宣言済みの関数の形による呼び出しには、T自身への操作の要求を必要としない。通常の型・可変性・使用位置の規則は適用する。型引数のフィールドを含む構造体の等値比較には、そのフィールドの型に対する`==`の要求が必要である。任意のTのフィールド参照や、要求で表していない型依存の操作は認めない。
 
-**[generic.check]** 汎用宣言は使用されなくても定義時に構文・名前・型を検査する。型引数に依存する操作は有効な要求に基づいて検査し、要求の不足、引数・結果の型の不一致、失敗処理の欠落は定義側のコンパイルエラーとする。実行時に通らない分岐にも適用する。具体化時には、具体型による要求の充足と、値域・配置・共有・寿命・保存の制約を検査する。
+**[generic.check]** 汎用宣言は使用されなくても定義時に構文・名前・型を検査する。型引数に依存する操作は有効な要求に基づいて検査し、要求の不足、引数・結果の型の不一致、失敗処理の欠落は定義側のコンパイルエラーとする。実行時に通らない分岐にも適用する。具体化時には、具体型による要求の充足と、値域・配置・共有・寿命・保存の制約と、型引数に依存する呼び出しのメソッドの公開（[module.qualified]）を検査する。
 
-**[generic.needs-check]** メソッドの要求は、型引数を置き換えた後の引数・結果・エラー指定・読み取り／書き換えが、具体型のメソッドと一致しなければならない（契約を持つメソッド・演算子メソッドは [contract.needs] により要求を満たさない）。演算子メソッドは [operator.overload] の選択規則で選び、仮引数・結果の型・エラー指定を要求と照合する。組み込み演算は [generic.needs-builtin] で照合する。`${}` の要求は、置き換えた後の型が [symbol.interpolation] の表示可能型であれば満たす。満たさない場合の主診断位置は具体化の位置（関数呼び出し、関数値の作成、構造体の具体化、メソッド固有の要求ではそのメソッドの呼び出し）とし、要求の宣言と、原因のフィールドを特定できるときはその宣言を関連診断で示す。要求した操作を本体で使っていなくても、具体型がその要求を満たさなければコンパイルエラーである。要求の充足によって別の汎用宣言を選ぶことや、不成立時に別の実装を探すことはない。
+**[generic.needs-check]** メソッドの要求は、型引数を置き換えた後の引数・結果・エラー指定・読み取り／書き換えが、具体型のメソッドと一致しなければならない（契約を持つメソッド・演算子メソッドは [contract.needs] により要求を満たさない）。演算子メソッドは [operator.overload] の選択規則で選び、仮引数・結果の型・エラー指定を要求と照合する。組み込み演算は [generic.needs-builtin] で照合する。`${}` の要求は、置き換えた後の型が [symbol.interpolation] の表示可能型であれば満たす。満たさない場合の主診断位置は具体化の位置（関数呼び出し、関数値の作成、構造体の具体化、メソッド固有の要求ではそのメソッドの呼び出し）とし、要求の宣言と、原因のフィールドを特定できるときはその宣言を関連診断で示す。要求した操作を本体で使っていなくても、具体型がその要求を満たさなければコンパイルエラーである。要求を満たすメソッド・演算子メソッドは、要求を書いた汎用の宣言のモジュール（`.sif` に書いた宣言は、そのモジュール）のファイルから呼べるもの（[module.qualified]）に限る。ほかのモジュールの `.suz` だけにあるメソッドは、要求を満たさない。この場合も主診断位置は具体化の位置とし、要求の宣言の位置の [module.qualified] を関連診断で示す。要求の充足によって別の汎用宣言を選ぶことや、不成立時に別の実装を探すことはない。
 
 **[generic.needs-builtin]** 組み込み演算の要求は、置換後の対象型を左辺または単項のオペランドの型、括弧内の型を右辺の型として、次の条件で照合する。オペランドには型が確定した値を用い、各演算のオペランド型の制限を適用する。C固有整数型をSuzの整数型に含めない。
 
@@ -3653,7 +3717,7 @@ symbol・textから具体化済みの構造体へ変換する場合も、入力�
 
 **[generic.call]** `identity[i32](10)`のように型引数をすべて明示できる。型引数が決まった後は、通常の実引数の変換規則を適用する。
 
-**[generic.inference]** 型引数をすべて省略した場合は、実引数の型と仮引数の型の構造から決める。仮引数と実引数が [array.readonly-conversion]・[arena.ptr-conversion] で認められる最外側の権限・nil許容性の組み合わせなら、最外側の権限とnil許容性を除いて要素型・参照先型を照合し、型引数を決める。たとえば、仮引数`.[T]`と実引数`#[i32]`、仮引数`.[T]?`と実引数`#[i32]?`、仮引数`ref T`と実引数`mut i32`から、いずれも`T = i32`と決める。値域制限型の実引数からは基底型ではなく値域制限型そのままを推論する（[range.type-arg]）。配列型の添字の型の次元に書いた型引数（[generic.needs-index]）は、実引数の配列型の同じ位置の次元の添字の型から決め、長さの次元（実行時の長さ）からは決めない。次元の数・配置（`soa`）・型引数でない次元が一致しない配列型からは決めない。型の確定した実引数を先に使い、数値リテラルには決まった要求型を適用する。それでも決まらないリテラルには [type.literal-default] の既定型を使う。同じ型引数に異なる具体型が要求される場合は、共通の大きな型を探さず拒否する。引数順で結果を変えない。戻り値の要求型からは逆算せず、nilだけでは型を決めない。テンプレートはtextとして他の実引数の型と照合し、symbolや整数などとの衝突も拒否する。定数テンプレートのtextは推論元にできる。実行時テンプレートだけからはtextを推論せず、呼び出し位置に [generic.inference] を報告し、型引数またはtextbufの明示を案内する。決定できなければ型引数を明示する必要がある。
+**[generic.inference]** 型引数をすべて省略した場合は、実引数の型と仮引数の型の構造から決める。仮引数と実引数が [array.readonly-conversion]・[arena.ptr-conversion] で認められる最外側の権限・nil許容性の組み合わせなら、最外側の権限とnil許容性を除いて要素型・参照先型を照合し、型引数を決める。たとえば、仮引数`.[T]`と実引数`#[i32]`、仮引数`.[T]?`と実引数`#[i32]?`、仮引数`ref T`と実引数`mut i32`から、いずれも`T = i32`と決める。値域制限型の実引数からは基底型ではなく値域制限型そのままを推論する（[range.type-arg]）。配列型の添字の型の次元に書いた型引数（[generic.needs-index]）は、実引数の配列型の同じ位置の次元の添字の型から決め、長さの次元（実行時の長さ）からは決めない。次元の数・配置（`soa`）・型引数でない次元が一致しない配列型からは決めない。型の確定した実引数を先に使い、数値リテラルには決まった要求型を適用する。それでも決まらないリテラルには [type.literal-default] の既定型を使う。同じ型引数に異なる具体型が要求される場合は、共通の大きな型を探さず拒否する。引数順で結果を変えない。戻り値の要求型からは逆算せず、nilだけでは型を決めない。テンプレートはtextとして他の実引数の型と照合し、symbolや整数などとの衝突も拒否する。定数テンプレートのtextは推論元にできる。実行時テンプレートだけからはtextを推論せず、呼び出し位置に [generic.inference] を報告し、型引数またはtextbufの明示を案内する。決定できなければ型引数を明示する必要がある。型引数を含む仮引数への実引数が、それ自身の違反（宣言のない名前、被演算子の型の違反など）で型を決められないために推論できない場合は、推論の判定を候補にせず（[diagnostic.dependent]）、その実引数の違反を報告する（`mk(nope)` は `nope` の [decl.local-scope]）。要求される型で型が決まる実引数（`nil`・`ifexpr` など）でも、要求される型によらない部分（`new` の置き場所と、`ifexpr` の条件と腕。[type.typeof] と同じ範囲）の違反は、推論の判定より優先して報告する（`pr2(g(), ifexpr true { nil } else { ifexpr true { nil } else { 1 + true } })` は `1 + true` の [expr.operator-types]）。型を決める実引数が、要求される型がなければ型の決まらないもの（`nil`・要素のない `new #[]`、腕がどれもそれらの `ifexpr` など）だけの場合は、推論できないことの違反を報告する（`mk(new #[])`・`first(ifexpr c { nil } else { nil }, nil)` は [generic.inference]）。
 
 ```suz
 fn first[T](a: T, b: T) -> T { return a }
@@ -4088,10 +4152,19 @@ CharOther  ::= 一般カテゴリ Z・Cc・Cf および [char.literal] の「文
 ### A.3 宣言と型
 
 ```ebnf
-Program          ::= NL* ( Declaration NL+ )* Declaration? EOF
+Program          ::= NL* ( UseDeclaration NL+ )* ( Declaration NL+ )* Declaration? EOF
 Declaration      ::= TopLevelBinding | NeedsDeclaration | EnumDeclaration | RangeDeclaration | ErrorDeclaration | ExternBlock
-                   | ( Needs | ContractClause )* "interrupt"? FunctionDeclaration
+                   | ( Needs | ContractClause )* ( "interrupt" | "impl" )? FunctionDeclaration
                    | Needs* ( StructDeclaration | FnShapeDeclaration )
+SifFile          ::= NL* ( UseDeclaration NL+ )* ( SifDeclaration NL+ )* SifDeclaration? EOF
+SifDeclaration   ::= TopLevelBinding | NeedsDeclaration | EnumDeclaration | RangeDeclaration | ErrorDeclaration
+                   | ( Needs | ContractClause )* "interrupt"? FunctionSignature
+                   | Needs* ( StructDeclaration | FnShapeDeclaration )
+FunctionSignature ::= /* FunctionDeclaration から末尾の Block を除いた形 */
+UseDeclaration   ::= "use" ( NamespacePrefix ":" )? PathPart ( "/" PathPart )* ( "as" IDENT )?
+NamespacePrefix  ::= PathPart        /* [module.namespaces] により suz・std に限る */
+PathPart         ::= WORD   /* キーワード・組み込み型名の予約トークンも含む。綴りは [module.name] に従う */
+QualifiedIdent   ::= ( IDENT "." )? IDENT   /* 先頭の IDENT が use の参照名なら修飾名（[module.qualified]） */
 ContractClause   ::= "@" ( "expects" | "ensures" ) "(" Expression ")" NL+
 
 ExternBlock      ::= "extern" HEADER "{" NL* ( ExternDeclaration NL+ )* ExternDeclaration? "}"
@@ -4129,21 +4202,21 @@ RangeDeclaration ::= "range" IDENT ":" IntegerType "=" ConstExpression ( "..=" |
 ErrorDeclaration ::= "error" IDENT "{" NL* Variants "}"
 ReturnType       ::= Type ( "or" ErrorSpec )?
 ErrorSpec        ::= ErrorSpecItem ( "," ErrorSpecItem )*
-ErrorSpecItem    ::= IDENT ( "." IDENT )?
+ErrorSpecItem    ::= QualifiedIdent ( "." IDENT )?
 Variants         ::= IDENT ( "," NL* IDENT )* ","? NL*
 
 Type             ::= ValueType | ArrayType | PointerType | "atomic" ValueType | "knob" ( ValueType | "static" "fn" TypeName ) | "typeof" "(" Expression ")"
 PointerType      ::= ( "ref" | "mut" ) "?"? Type
 ValueType        ::= IntegerType | "len_t" | "f32" | "f64" | "bool" | "char" | "symbol" | "text" | "void"
-                   | "int" | "float" | IDENT TypeArguments?
-                   | "static" "fn" IDENT TypeArguments? | "fn" IDENT TypeArguments? | CIntegerType | "*" "const" "void"
+                   | "int" | "float" | QualifiedIdent TypeArguments?
+                   | "static" "fn" QualifiedIdent TypeArguments? | "fn" QualifiedIdent TypeArguments? | CIntegerType | "*" "const" "void"
 ArrayType        ::= "soa"? ( "." | "#" ) "[" Type ( ";" Dimensions )? "]" "?"?
 Dimensions       ::= Dimension ( "," Dimension )* ","?
-Dimension        ::= "_" | IDENT
+Dimension        ::= "_" | QualifiedIdent
 TypeParameters   ::= "[" IDENT ( "," IDENT )* ","? "]"
 TypeArguments    ::= "[" Type ( "," Type )* ","? "]"
 Needs            ::= "@" "needs" NeedItem NL+
-NeedItem         ::= DirectNeed | IDENT TypeArguments
+NeedItem         ::= DirectNeed | QualifiedIdent TypeArguments
 DirectNeed       ::= IDENT ":" ( RequiredOp "(" TypeList? ")" "->" ReturnType | "${}" | "in" "(" TypeList ")" | "index" )
 RequiredOp       ::= OperatorMethod | "==" | "!=" | ( "." | "#" ) IDENT
 TypeList         ::= Type ( "," Type )* ","?
@@ -4204,7 +4277,7 @@ ForStatement     ::= "for" LoopVars "in" LoopTarget Block
 RevStatement     ::= "rev" LoopVars "in" LoopTarget Block
 LoopVars         ::= LoopVar ( "," LoopVar )?
 LoopVar          ::= IDENT | "_"
-LoopTarget       ::= Condition ( RangeOperator Condition )? | IDENT
+LoopTarget       ::= Condition ( RangeOperator Condition )? | QualifiedIdent
 RangeOperator    ::= "..<" | "..="
 PanicStatement   ::= "panic" Expression
 LogStatement     ::= "log" LogLevel Expression
@@ -4222,7 +4295,7 @@ AllowItem        ::= ALLOW_ITEM
 
 `ALLOW_ITEM` は [allow.item] に従って読む1つのトークンである。`AllowClause` には [allow.clause] と [allow.contains-block]、`AllowStatement` には [allow.block]、`AllowItem` には [allow.item]・[allow.reason]・[allow.rule-check] を適用する。`LogLevel` の `"debug"`・`"info"`・`"warn"` はそのつづりの `IDENT`、`"error"` は予約語トークンに一致する。
 
-`RangeOperator` は [for.range-spacing] に従い、左右の式の境界に隣接する。`Assignment` と `TextAppend` の右辺には [assign.rhs-write] の代入先の制約を適用する。`TextAppend` は [text.append]・[text.append-arena] に従う。`ForStatement` と `RevStatement` の `LoopTarget` で `in` の直後に [name.type] のつづりの `IDENT` があり、その直後が `{` のときは型名として読む。それ以外のすべての `Condition` には [for.bound-reference] の参照の制約も適用する。範囲演算子のない形と2変数形式は [char.for-type]・[char.for]・[for.pair-target]・[for.type-name]・[array.iteration]・[array.enum-iteration] に従う。`Condition` の扱いは A.6 に定める。
+`RangeOperator` は [for.range-spacing] に従い、左右の式の境界に隣接する。`Assignment` と `TextAppend` の右辺には [assign.rhs-write] の代入先の制約を適用する。`TextAppend` は [text.append]・[text.append-arena] に従う。`ForStatement` と `RevStatement` の `LoopTarget` で `in` の直後に [name.type] のつづりの `QualifiedIdent`（修飾名では、修飾を除いた名前のつづり）があり、その直後が `{` のときは型名として読む。それ以外のすべての `Condition` には [for.bound-reference] の参照の制約も適用する。範囲演算子のない形と2変数形式は [char.for-type]・[char.for]・[for.pair-target]・[for.type-name]・[array.iteration]・[array.enum-iteration] に従う。`Condition` の扱いは A.6 に定める。
 
 ### A.5 式
 
@@ -4231,7 +4304,7 @@ Expression       ::= LogicalOr ArithmeticHandler?
 ArithmeticHandler ::= "or" ( Expression | "return" Expression? | "fail" Expression?
                             | "panic" Expression | "ignore" IGNORE_REASON | ErrorHandler )
 ErrorHandler     ::= "error" "{" NL* ErrorArm ( NL+ ErrorArm )* NL* "}"
-ErrorArm         ::= ( IDENT "." IDENT | "_" ) "=>" ErrorArmBody
+ErrorArm         ::= ( QualifiedIdent "." IDENT | "_" ) "=>" ErrorArmBody
 ErrorArmBody     ::= Expression | Block | ReturnStatement | FailStatement
                    | "break" | "continue" | PanicStatement | IgnoreStatement
 LogicalOr        ::= LogicalAnd ( "||" LogicalAnd )*
@@ -4251,7 +4324,7 @@ Product          ::= Cast ( ( "*" | "/" | "%" | "%%" | "*%" | "*|" ) Cast )*
 Cast             ::= ( Unary | CArray ) ( "as%" Type CastHandler? | "as|" Type CastHandler? | "as" Type CastHandler? )*
 CArray           ::= "c_array" "(" Expression "," Expression ")"
 CastHandler      ::= "or" ( Expression | "return" Expression? | "panic" Expression )
-Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "atomic" | "knob" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" IDENT TypeArguments? | "disjoint" "(" Expression "," Expression ")" | Postfix
+Unary            ::= ( "-" | "-%" | "-|" | "not" | "~" | "len" | "c_bytes" | "c_byte_len" | "new" | "atomic" | "knob" | "." ) Unary | "new" "soa"? ( "#" | "." ) ArrayInitializer | "textbuf" ( "[" Expression "]" )? Unary | "fn" QualifiedIdent TypeArguments? | "disjoint" "(" Expression "," Expression ")" | Postfix
 Postfix          ::= Primary ( "." IDENT ( TypeArguments "(" Arguments? ")" )? | "#" IDENT TypeArguments? "(" Arguments? ")" | "." "[" Index "]" IndexHandler?
                              | "(" Arguments? ")"
                              | "with" "{" NL* Initializers "}" )*
@@ -4265,19 +4338,19 @@ ArrayItems       ::= ArrayItem ( "," ArrayItem )* ","?
 ArrayItem        ::= Expression | "[" ( EnumArrayItems | ArrayItems ) "]"
 Index            ::= Expression | Expression? ":" Expression? | Expression ( "," Expression )+
 IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" Expression )
-Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer | Embed
+Primary          ::= "self" | Literal | QualifiedIdent | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer | Embed
                    | "(" Expression ")" | IfExpression | MatchExpression | BlockExpression
 ArrayReduction   ::= ( "sum" | "min" | "max" | "all" | "any" ) "[" BulkInitAxes? "=>" Expression "]" IndexHandler?
 Literal          ::= INTEGER | FLOAT | CHAR | "true" | "false" | "nan" | "inf" | "nil"
 Embed            ::= ( "embed_text" | "embed_bytes" ) PATH
 
-FunctionCall     ::= IDENT TypeArguments? "(" Arguments? ")"
+FunctionCall     ::= QualifiedIdent TypeArguments? "(" Arguments? ")"
 Arguments        ::= Argument ( "," Argument )* ","?
 Argument         ::= Expression | ClosureExpression
 ClosureExpression ::= "fn" "[" Captures? "]" "(" Parameters? ")" "->" ReturnType Block
 Captures         ::= Capture ( "," Capture )* ","?
 Capture          ::= "var"? IDENT
-StructLiteral    ::= IDENT TypeArguments? "{" NL* Initializers? "}"
+StructLiteral    ::= QualifiedIdent TypeArguments? "{" NL* Initializers? "}"
 Initializers     ::= Initializer ( "," NL* Initializer )* ","? NL*
 Initializer      ::= IDENT ":" Expression | IDENT
 ```
@@ -4288,13 +4361,13 @@ Initializer      ::= IDENT ":" Expression | IDENT
 
 `Index` と `IndexHandler` には、対象が文字列なら [text.slice]・[text.index]・[text.slice-handler]、配列参照なら [array.index]・[array.enum-index]・[array.slice]・[array.access-handler]・[array.bulk-axes] を適用する。連続する配列アクセスへの失敗処理の範囲は [array.access-handler] に従う。
 
-`ArrayInitializer`はnewの直後では領域確保の初期値、それ以外では [array.constant] の定数配列である。`BulkInitAxes? "=>" Expression` の形は [array.bulk-new] に従い、`new` の直後に限り書け、`BulkInitAxis` の `:` の後には長さの式のほか [array.enum-dimension] に従って添字の型名（列挙型・値域制限型、[name.type] のつづりの `IDENT`）を書ける。`ArrayLengths` の各寸法位置には長さの式のほか [array.enum-dimension] に従って添字の型名（[name.type] のつづりの `IDENT`）を書ける。列挙の形状には [array.enumeration]、添字の型を含む初期化には [array.enum-init]・[array.enum-init-order]、空の列挙には [array.initializer-type] を適用する。寸法・長さ・要素のリストには [src.trailing-comma] を適用する。配列初期化の各角括弧を入れ子1段として [src.nesting-depth] に数え、各初期値・長さの式をその下に置く。型のArrayTypeは型の入れ子として扱う。
+`ArrayInitializer`はnewの直後では領域確保の初期値、それ以外では [array.constant] の定数配列である。`BulkInitAxes? "=>" Expression` の形は [array.bulk-new] に従い、`new` の直後に限り書け、`BulkInitAxis` の `:` の後には長さの式のほか [array.enum-dimension] に従って添字の型名（列挙型・値域制限型、[name.type] のつづりの `QualifiedIdent`。修飾名では、修飾を除いた名前のつづり）を書ける。`ArrayLengths` の各寸法位置には長さの式のほか [array.enum-dimension] に従って添字の型名（[name.type] のつづりの `QualifiedIdent`。修飾名では、修飾を除いた名前のつづり）を書ける。列挙の形状には [array.enumeration]、添字の型を含む初期化には [array.enum-init]・[array.enum-init-order]、空の列挙には [array.initializer-type] を適用する。寸法・長さ・要素のリストには [src.trailing-comma] を適用する。配列初期化の各角括弧を入れ子1段として [src.nesting-depth] に数え、各初期値・長さの式をその下に置く。型のArrayTypeは型の入れ子として扱う。
 
-`"fn" IDENT TypeArguments?` には [generic.function-value]・[fn.value-from-name] と [fn.value-mark]、後置の呼び出しには [fn.value-call] を適用する。名前の直後の `(` は `FunctionCall` として読む。
+`"fn" QualifiedIdent TypeArguments?` には [generic.function-value]・[fn.value-from-name] と [fn.value-mark]、後置の呼び出しには [fn.value-call] を適用する。名前の直後の `(` は `FunctionCall` として読む。
 
 `ArrayReduction` は [array.reduction] に従い、`[` の直後が `=>` または [name.value] のつづりの `IDENT` に続く `,`・`:`・`=>` の場合に限りリダクションとして識別する（末尾の `IndexHandler` は `min`・`max` に限る）。角括弧を入れ子1段として [src.nesting-depth] に数える。
 
-`IDENT` と `FunctionCall`、`StructLiteral` は、型引数と後続の `(`、`{` を含めて区別する。ただし `ArrayReduction` の形（[array.reduction]）は、名前解決によらずリダクションとして読む。それ以外で名前が汎用宣言を指す場合だけ、直後の角括弧を型引数として読む（配列の添字・切り出しには `.` が必須であり、`.` を伴わない角括弧は添字・切り出しにならない）。型引数は任意の実行時の式には付けられない。列挙子の `Wave.Sine` とフィールド参照の `p.x` は、名前を解決して区別する。
+`QualifiedIdent` と `FunctionCall`、`StructLiteral` は、型引数と後続の `(`、`{` を含めて区別する。`QualifiedIdent` の `IDENT "." IDENT` の形は、先頭の `IDENT` がそのファイルの `use` の参照名のときに限り修飾名として読み、それ以外は名前とフィールド参照・列挙子として読む。ただし `ArrayReduction` の形（[array.reduction]）は、名前解決によらずリダクションとして読む。それ以外で名前が汎用宣言を指す場合だけ、直後の角括弧を型引数として読む（配列の添字・切り出しには `.` が必須であり、`.` を伴わない角括弧は添字・切り出しにならない）。型引数は任意の実行時の式には付けられない。列挙子の `Wave.Sine` とフィールド参照の `p.x` は、名前を解決して区別する。
 
 **[expr.cast-wrap-handler-syntax]** `as%` の `CastHandler` は、変換元が `symbol` または `text` の場合に必須とする。変換元が整数型の場合に付けるとコンパイルエラーである。整数型から整数型への `as%` は [expr.as-trunc] に従う。
 

@@ -1082,13 +1082,40 @@ impl Parser<'_, '_> {
                 crate::diagnostic!("contract.decl", "main cannot have contracts"),
             ));
         }
-        let (statements, end) = self.block()?;
+        // `.sif` の関数は本体を持たない宣言とする（[module.sif-items]）。
+        let signature = self.in_sif();
+        // `.sif` の `fn main` は、本体の有無によらず宣言の名前で報告する（[module.entry]）。
+        if signature && name == "main" && method.is_none() {
+            return Err(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("module.entry", "fn main cannot be declared in a .sif file"),
+            ));
+        }
+        let (statements, end) = if signature {
+            if self.token().kind == Kind::Symbol("{") {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "module.sif-items",
+                        "functions in a .sif file are declarations without a body"
+                    ),
+                ));
+            }
+            (Vec::new(), self.location())
+        } else {
+            self.block()?
+        };
         Ok(Function {
             type_parameters: std::mem::take(&mut self.type_parameters),
             needs,
             contracts,
             method,
             interrupt: None,
+            implementation: None,
+            signature,
+            implemented_result: None,
+            visible_lines: None,
+            builtin: None,
             keyword_location,
             name,
             location,

@@ -66,6 +66,7 @@ fn parser<'a, 's>(
         statement_start: None,
         depth: 0,
         limit_location: None,
+        layout: Default::default(),
     }
 }
 

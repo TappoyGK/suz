@@ -120,8 +120,8 @@ pub(in crate::codegen) fn allocate(
     write!(
         c,
         "unsigned char *suz_block = suz_arena_alloc(suz_bytes ? suz_bytes : 1, suz_max_align, {}, {}, {}); ",
-        c_string(&context.source_name),
-        location.line,
+        c_string(context.file_name(location.line)),
+        context.file_line(location.line),
         location.column
     )
     .unwrap();

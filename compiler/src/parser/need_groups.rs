@@ -73,6 +73,7 @@ pub(super) fn collect(
         statement_start: None,
         depth: 0,
         limit_location: None,
+        layout: Default::default(),
     };
     let mut depth = 0usize;
     while p.token().kind != Kind::End {

@@ -89,6 +89,8 @@ struct ExpressionContext {
     next_bulk_init_id: usize,
     helpers: BTreeSet<bool>,
     source_name: String,
+    /// 行からファイルの表示名とその中の行を引く表（[`CheckedProgram::source_files`]）。
+    source_files: Vec<(usize, usize, String)>,
     narrow_float: bool,
     narrow_float_check: bool,
     bit_helpers: BTreeSet<crate::ast::IntegerType>,
@@ -116,6 +118,37 @@ struct ExpressionContext {
 }
 
 impl ExpressionContext {
+    /// つないだソースの行を含むファイルの表示名（[module.diagnostics]）。
+    pub(super) fn file_name(&self, line: usize) -> &str {
+        self.source_file(line)
+            .map_or(&self.source_name, |(_, _, name)| name)
+    }
+    /// 行を含むファイル。ファイルは行の順に並ぶので、二分探索で引く。
+    fn source_file(&self, line: usize) -> Option<&(usize, usize, String)> {
+        let index = self
+            .source_files
+            .partition_point(|(_, last, _)| *last < line);
+        self.source_files
+            .get(index)
+            .filter(|(first, _, _)| line >= *first)
+    }
+    /// `log`・パニックに出すファイル名。エントリのファイルは従来どおり末尾の名前、ほかの
+    /// モジュールのファイルは、診断と同じ相対パスにする（[module.diagnostics]）。
+    pub(super) fn log_file_name(&self, line: usize) -> &str {
+        let name = self.file_name(line);
+        if name != self.source_name {
+            return name;
+        }
+        std::path::Path::new(name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(name)
+    }
+    /// つないだソースの行を、そのファイルの中の行へ戻す。
+    pub(super) fn file_line(&self, line: usize) -> usize {
+        self.source_file(line)
+            .map_or(line, |(first, _, _)| line - first + 1)
+    }
     fn local(&self, id: usize) -> String {
         if let Some(expr) = self.bulk_bindings.get(&id) {
             expr.clone()
@@ -188,6 +221,7 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
         arena_report,
         arrays: program.arrays.clone(),
         source_name: source_name.into(),
+        source_files: program.source_files.clone(),
         enums: program.enums.clone(),
         structs: program.structs.clone(),
         external_ids: program.external_base..program.external_base + program.externs.len(),
@@ -250,8 +284,8 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
         c.push_str("#include \"suz_parallel.h\"\n");
     }
     for (&(line, column), (id, function)) in &context.report_sites {
-        writeln!(c, "static suz_arena_report_site suz_arena_report_site_{id} = {{ .id = {id}, .source = {}, .line = {line}, .column = {column}, .function = {}, .cached_parent = SIZE_MAX }};",
-            expressions::c_string(source_name), expressions::c_string(function)).unwrap();
+        writeln!(c, "static suz_arena_report_site suz_arena_report_site_{id} = {{ .id = {id}, .source = {}, .line = {}, .column = {column}, .function = {}, .cached_parent = SIZE_MAX }};",
+            expressions::c_string(context.file_name(line)), context.file_line(line), expressions::c_string(function)).unwrap();
     }
     arrays::declarations(&mut c, &context);
     ffi::checks(&mut c, program, &context);
@@ -291,8 +325,8 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
             0,
             &format!(
                 "    suz_arena_init(SUZ_ARENA_INITIAL, SUZ_ARENA_GROW, SUZ_ARENA_LIMIT, {}, {}, {});\n",
-                expressions::c_string(source_name),
-                program.main_location.line,
+                expressions::c_string(context.file_name(program.main_location.line)),
+                context.file_line(program.main_location.line),
                 program.main_location.column
             ),
         );
@@ -307,8 +341,8 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
             "    suz_parallel_init(UINT64_C({}), {}, {}, {}, {});",
             parallel.degree.map_or(0, |n| n.get()),
             parallel.prestart,
-            expressions::c_string(source_name),
-            program.main_location.line,
+            expressions::c_string(context.file_name(program.main_location.line)),
+            context.file_line(program.main_location.line),
             program.main_location.column
         )
         .unwrap();

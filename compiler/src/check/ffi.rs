@@ -15,7 +15,7 @@ pub(super) fn signatures(
 ) -> Result<(), Diagnostic> {
     let mut c_names = BTreeSet::new();
     for (index, function) in program.externs.iter().enumerate() {
-        if !c_names.insert(&function.c_name) {
+        if !c_names.insert((function.file, &function.c_name)) {
             return Err(function.location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(
@@ -56,6 +56,7 @@ pub(super) fn signatures(
                 parameters,
                 result: function.result,
                 errors: Vec::new(),
+                visible_lines: None,
             }),
         );
     }

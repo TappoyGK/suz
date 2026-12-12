@@ -108,6 +108,10 @@ impl TokenPresentation {
 }
 
 impl Message {
+    /// 文面を書き換える。ほかのモジュールの内部名を表示用の綴りへ直す（[module.qualified]）。
+    pub(crate) fn text_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
     pub fn new(text: String) -> Self {
         Self {
             text,

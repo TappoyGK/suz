@@ -93,6 +93,7 @@ impl Parser<'_, '_> {
                         .get((token.line, column))
                         .expect("reachable interpolations were lexed before parsing");
                     let mut parser = Parser {
+                        layout: Default::default(),
                         failures: self.failures.clone(),
                         applications: self.applications.clone(),
                         type_parameters: self.type_parameters.clone(),

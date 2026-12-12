@@ -14,17 +14,20 @@ pub(super) enum Shape {
 }
 
 pub(crate) fn is_type_spelling(name: &str) -> bool {
-    let bytes = name.as_bytes();
+    // ほかのモジュールの宣言の内部名は、修飾を除いた名前のつづりで判定する。
+    let bytes = crate::modules::local_name(name).as_bytes();
     bytes.first().is_some_and(u8::is_ascii_uppercase) && bytes.iter().any(u8::is_ascii_lowercase)
 }
 
 /// `[name.type-parameter]` の綴り（大文字1文字と数字）か。
 pub(crate) fn is_type_parameter_spelling(name: &str) -> bool {
+    let name = crate::modules::local_name(name);
     let bytes = name.as_bytes();
     bytes.first().is_some_and(u8::is_ascii_uppercase) && bytes[1..].iter().all(u8::is_ascii_digit)
 }
 
 pub(crate) fn is_value_spelling(name: &str) -> bool {
+    let name = crate::modules::local_name(name);
     let bytes = name.as_bytes();
     let first = bytes.first().copied().unwrap_or_default();
     let separated = !name.ends_with('_') && !name.contains("__");
@@ -36,6 +39,8 @@ pub(crate) fn is_value_spelling(name: &str) -> bool {
 }
 
 pub(super) fn check(shape: Shape, name: &str, location: Location) -> Result<(), Diagnostic> {
+    // ほかのモジュールの宣言は、モジュールの修飾を除いた綴りを検査する（[module.qualified]）。
+    let name = crate::modules::local_name(name);
     let bytes = name.as_bytes();
     let first = bytes.first().copied().unwrap_or_default();
     let separated = !name.ends_with('_') && !name.contains("__");

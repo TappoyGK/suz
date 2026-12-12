@@ -320,9 +320,9 @@ fn main() -> u8 {
 1行のリストの末尾カンマは禁止。
 
 ```suz
-fn use(value: u8) -> void {}
+fn put(value: u8) -> void {}
 fn main() -> u8 {
-    use(1,)
+    put(1,)
     return 0
 }
 ```

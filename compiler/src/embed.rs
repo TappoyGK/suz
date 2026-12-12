@@ -133,10 +133,14 @@ pub(crate) fn assign_names(files: &[Rc<File>]) {
 }
 
 /// 1回のコンパイルで読んだディレクトリの項目名。同じディレクトリを走査し直さない。
-type Directories = BTreeMap<PathBuf, BTreeSet<Vec<u8>>>;
+pub(crate) type Directories = BTreeMap<PathBuf, BTreeSet<Vec<u8>>>;
 
 /// 綴りの各要素が、実在するディレクトリの項目名とバイト単位で一致することを確かめる。
-fn locate(root: &Path, path: &str, directories: &mut Directories) -> Result<PathBuf, String> {
+pub(crate) fn locate(
+    root: &Path,
+    path: &str,
+    directories: &mut Directories,
+) -> Result<PathBuf, String> {
     let mut current = root.to_path_buf();
     for part in path.split('/') {
         if !directories.contains_key(&current) {

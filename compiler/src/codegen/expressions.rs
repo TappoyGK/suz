@@ -354,8 +354,8 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
                     };
                     format!(
                         "(suz_panic({}, {}, {}, {reason}), ({})0)",
-                        c_string(&context.source_name),
-                        location.line,
+                        c_string(context.file_name(location.line)),
+                        context.file_line(location.line),
                         location.column,
                         expr.ty.c_name()
                     )
@@ -465,8 +465,8 @@ pub(super) fn expression(expr: &CheckedExpression, context: &mut ExpressionConte
             let right = expression(right, context);
             format!(
                 "(({left}) == ({right}) ? (void)0 : suz_array_dimensions({}, {}, {}, {}, {left}, {right}))",
-                c_string(&context.source_name),
-                location.line,
+                c_string(context.file_name(location.line)),
+                context.file_line(location.line),
                 location.column,
                 c_string(name)
             )

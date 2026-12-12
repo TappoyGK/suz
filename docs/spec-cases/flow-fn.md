@@ -50,7 +50,7 @@ fn main() -> u8 { return 0 }
 valueが仮引数名と重複する。
 
 ```suz
-fn use(value: i32) -> void {
+fn put(value: i32) -> void {
     fix value = 1
 }
 
