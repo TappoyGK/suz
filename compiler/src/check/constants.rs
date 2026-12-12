@@ -86,8 +86,8 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
         Type::Unresolved | Type::StaticOf(_) => {
             unreachable!("unresolved type escaped parsing")
         }
-        Type::StaticFunction(_) | Type::Function(_) => match expr.value {
-            Value::Function { .. } => expr.value.clone(),
+        Type::StaticFunction(_) | Type::Function(_) | Type::Interrupt(..) => match expr.value {
+            Value::Function { .. } | Value::Nil => expr.value.clone(),
             _ => return None,
         },
         Type::ArrayRef { mutable: false, .. } => match &expr.value {
@@ -153,6 +153,8 @@ fn evaluate_raw(expr: &CheckedExpression) -> Option<CheckedExpression> {
         | Type::CInteger(_)
         | Type::Application(_)
         | Type::StaticShape(_)
+        | Type::InterruptShape(..)
+        | Type::CData(_)
         | Type::Shape(_)
         | Type::Parameter(_)
         | Type::GenericInt

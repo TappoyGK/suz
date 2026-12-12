@@ -33,6 +33,7 @@ pub(in crate::check) struct Structs {
     contains_pointer_cache: RefCell<BTreeMap<usize, bool>>,
     contains_arena_ref_cache: RefCell<BTreeMap<usize, bool>>,
     contains_function_cache: RefCell<BTreeMap<usize, bool>>,
+    contains_c_data_cache: RefCell<BTreeMap<usize, bool>>,
     contains_arena_mutable_cache: RefCell<BTreeMap<usize, bool>>,
     contains_c_type_cache: RefCell<BTreeMap<usize, bool>>,
     minimum_size_cache: RefCell<BTreeMap<usize, u64>>,
@@ -104,19 +105,30 @@ impl Structs {
         self.type_contains(ty, &self.contains_pointer_cache, |t| {
             matches!(
                 t,
-                Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer
+                Type::ArrayRef { .. } | Type::Pointer { .. } | Type::CPointer | Type::CData(_)
             )
         })
     }
     pub fn contains_arena_references(&self, ty: Type) -> bool {
         self.type_contains(ty, &self.contains_arena_ref_cache, |t| {
-            matches!(t, Type::ArrayRef { .. } | Type::Text | Type::CPointer)
-                || t.pointee().is_some()
+            matches!(
+                t,
+                Type::ArrayRef { .. } | Type::Text | Type::CPointer | Type::CData(_)
+            ) || t.pointee().is_some()
         })
     }
     pub fn contains_function(&self, ty: Type) -> bool {
         self.type_contains(ty, &self.contains_function_cache, |t| {
-            matches!(t, Type::StaticFunction(_) | Type::Function(_))
+            matches!(
+                t,
+                Type::StaticFunction(_) | Type::Function(_) | Type::Interrupt(..)
+            )
+        })
+    }
+    /// Cのデータポインタを含むか（[interrupt.pointer]）。
+    pub fn contains_c_data(&self, ty: Type) -> bool {
+        self.type_contains(ty, &self.contains_c_data_cache, |t| {
+            matches!(t, Type::CData(_))
         })
     }
     pub fn contains_arena_mutable_or_pointer(&self, ty: Type) -> bool {
@@ -124,7 +136,7 @@ impl Structs {
             matches!(
                 t,
                 Type::Pointer { .. } | Type::ArrayRef { mutable: true, .. }
-            )
+            ) || matches!(t, Type::CData(leaf) if !leaf.readonly)
         })
     }
     pub fn contains_c_type(&self, ty: Type) -> bool {
@@ -216,6 +228,7 @@ impl Structs {
             self.contains_pointer_cache.borrow_mut().clear();
             self.contains_arena_ref_cache.borrow_mut().clear();
             self.contains_function_cache.borrow_mut().clear();
+            self.contains_c_data_cache.borrow_mut().clear();
             self.contains_arena_mutable_cache.borrow_mut().clear();
             self.contains_c_type_cache.borrow_mut().clear();
             self.minimum_size_cache.borrow_mut().clear();
@@ -306,7 +319,12 @@ impl Structs {
             }
             let mut resolved = declaration.as_ref().clone();
             for field in &mut resolved.fields {
-                field.ty = self.resolve(field.ty, &[], field.location)?;
+                // extern 構造体の `interrupt fn Shape` は、Cの関数ポインタの型にする（[interrupt.pass]）。
+                field.ty = if matches!(field.ty, Type::InterruptShape(..)) {
+                    self.plain_shape(field.ty).unwrap_or(Type::Unresolved)
+                } else {
+                    self.resolve(field.ty, &[], field.location)?
+                };
             }
             self.declarations.borrow_mut()[id] = Rc::new(resolved);
         }
@@ -317,6 +335,12 @@ impl Structs {
         let (id, persistent) = match ty {
             Type::StaticShape(id) => (id, true),
             Type::Shape(id) => (id, false),
+            Type::InterruptShape(id, nilable) => {
+                return match self.plain_shape(Type::StaticShape(id))? {
+                    Type::StaticFunction(id) => Some(Type::Interrupt(id, nilable)),
+                    _ => None,
+                };
+            }
             _ => return None,
         };
         let declaration = self.applications[id].declaration;
@@ -594,7 +618,8 @@ impl Structs {
             | Type::ArrayRef { .. }
             | Type::Application(_)
             | Type::StaticShape(_)
-            | Type::Shape(_) => {}
+            | Type::Shape(_)
+            | Type::InterruptShape(..) => {}
             Type::Parameter(_) | Type::Struct(_) | Type::StaticFunction(_) | Type::Function(_) => {
                 // 既に解決した型へ置き換える型引数がなければ、展開表に触れない。
                 if arguments.is_empty() {
@@ -685,6 +710,21 @@ impl Structs {
                 .with_readonly(ty.is_readonly_pointer())
                 .with_nilable(ty.is_nilable()));
         }
+        if let Type::InterruptShape(id, nilable) = ty {
+            return match self.resolve_shape(
+                Type::StaticShape(id),
+                arguments,
+                location,
+                path,
+                parameters,
+            )? {
+                Type::StaticFunction(id) => Ok(Type::Interrupt(id, nilable)),
+                _ => Ok(Type::Unresolved),
+            };
+        }
+        if let Type::Interrupt(..) = ty {
+            return Ok(ty);
+        }
         if matches!(
             ty,
             Type::StaticShape(_) | Type::Shape(_) | Type::StaticFunction(_) | Type::Function(_)
@@ -695,7 +735,12 @@ impl Structs {
             let array = self.arrays.borrow().get(id).clone();
             let element =
                 self.resolve_inner(array.element, arguments, location, path, parameters)?;
-            if element == Type::Void || matches!(element, Type::Function(_)) {
+            if element == Type::Void
+                || matches!(
+                    element,
+                    Type::Function(_) | Type::Interrupt(..) | Type::CData(_)
+                )
+            {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array elements require stored value types"),
@@ -721,7 +766,12 @@ impl Structs {
             let array = self.arrays.borrow().get(id).clone();
             let element =
                 self.resolve_inner(array.element, arguments, location, path, parameters)?;
-            if element == Type::Void || matches!(element, Type::Function(_)) {
+            if element == Type::Void
+                || matches!(
+                    element,
+                    Type::Function(_) | Type::Interrupt(..) | Type::CData(_)
+                )
+            {
                 return Err(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("array.type", "array elements require stored value types"),

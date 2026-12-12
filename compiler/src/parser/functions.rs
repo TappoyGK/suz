@@ -245,9 +245,76 @@ impl Parser<'_, '_> {
     }
 
     pub(super) fn function_parameter_type(&mut self) -> Result<Type, Diagnostic> {
+        if self.c_data_allowed && self.token().kind == Kind::Symbol("*") {
+            return self.c_data_type();
+        }
         let ty = self.type_atom()?;
         self.reject_error_spec()?;
         Ok(ty)
+    }
+
+    /// Cから受け取るデータポインタの型。指す先はC ABIの数値型・extern構造体・voidに限る。
+    fn c_data_type(&mut self) -> Result<Type, Diagnostic> {
+        let location = self.location();
+        self.cursor += 1;
+        let readonly = self.token().kind == Kind::Ident("const");
+        if readonly {
+            self.cursor += 1;
+        }
+        let target = if self.token().kind == Kind::TypeName("void") {
+            self.cursor += 1;
+            Type::Void
+        } else if self.token().kind == Kind::Symbol("*") {
+            // 多段のポインタも `T` の制約の違反とする（[interrupt.pointer]）。
+            self.failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pointer",
+                    "C pointer targets must be a C numeric type, an extern struct or void"
+                ),
+            ));
+            while self.token().kind == Kind::Symbol("*")
+                || self.token().kind == Kind::Ident("const")
+            {
+                self.cursor += 1;
+            }
+            if self.token().kind == Kind::TypeName("void") {
+                self.cursor += 1;
+            } else {
+                self.type_atom()?;
+            }
+            if self.token().kind == Kind::Symbol("?") {
+                self.cursor += 1;
+            }
+            return Ok(Type::Unresolved);
+        } else {
+            self.type_atom()?
+        };
+        let nilable = self.token().kind == Kind::Symbol("?");
+        if nilable {
+            self.cursor += 1;
+        }
+        let target = match target {
+            Type::Struct(id) if self.structs[id].external.is_none() => None,
+            Type::Integer(crate::ast::IntegerType::Len) => None,
+            Type::Unresolved => return Ok(Type::Unresolved),
+            ty => crate::ast::CDataTarget::from_type(ty),
+        };
+        let Some(target) = target else {
+            self.failures.record(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pointer",
+                    "C pointer targets must be a C numeric type, an extern struct or void"
+                ),
+            ));
+            return Ok(Type::Unresolved);
+        };
+        Ok(Type::CData(crate::ast::CDataLeaf {
+            target,
+            readonly,
+            nilable,
+        }))
     }
 
     fn reject_error_spec(&self) -> Result<(), Diagnostic> {
@@ -356,14 +423,14 @@ impl Parser<'_, '_> {
             if !readonly && self.token().kind != Kind::Keyword("mut") {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
-                    crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters; use mut T for Suz pointers"),
+                    crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters, extern struct fields, and interrupt fn and fnshape parameters; use mut T for Suz pointers"),
                 ));
             }
             self.cursor += 1;
             if !readonly || self.token().kind != Kind::TypeName("void") {
                 self.failures.record(location.error(
                     ErrorKind::InvalidSource,
-                    crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters; use mut T for Suz pointers"),
+                    crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters, extern struct fields, and interrupt fn and fnshape parameters; use mut T for Suz pointers"),
                 ));
                 self.parse_type()?;
                 return Ok(Type::Unresolved);
@@ -372,9 +439,30 @@ impl Parser<'_, '_> {
             return Ok(Type::CPointer);
         }
 
-        let persistent = self.token().kind == Kind::Keyword("static");
+        let interrupt = self.token().kind == Kind::Keyword("interrupt");
+        if interrupt && !std::mem::take(&mut self.interrupt_type_allowed) {
+            // 書けない位置の `interrupt fn` 型は構文の違反とする（[interrupt.pass]）。
+            self.failures.record_syntax(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pass",
+                    "interrupt fn types are only allowed on extern function parameters and extern struct fields"
+                ),
+            ));
+        }
+        self.interrupt_type_allowed = false;
+        let persistent = interrupt || self.token().kind == Kind::Keyword("static");
         if persistent {
             self.cursor += 1;
+            if interrupt && self.token().kind != Kind::Keyword("fn") {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "interrupt.pass",
+                        "interrupt must be followed by fn and a declared fnshape name"
+                    ),
+                ));
+            }
             if self.token().kind != Kind::Keyword("fn") {
                 return Err(self.error(
                     ErrorKind::InvalidSource,
@@ -402,8 +490,31 @@ impl Parser<'_, '_> {
                     ),
                 ));
             }
-            self.cursor += 1;
             let count = decl.type_parameters.len();
+            if interrupt && count > 0 {
+                // Cへ渡す関数ポインタの形は、型引数のない `fnshape` に限る（[interrupt.pass]）。
+                self.failures.record(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "interrupt.pass",
+                        "interrupt fn types require a fnshape without type parameters"
+                    ),
+                ));
+                self.cursor += 1;
+                if self.token().kind == Kind::Symbol("[") {
+                    self.delimited_list(
+                        "[",
+                        "]",
+                        super::diagnostic_help::Start::Type,
+                        Self::type_argument,
+                    )?;
+                }
+                if self.token().kind == Kind::Symbol("?") {
+                    self.cursor += 1;
+                }
+                return Ok(Type::Unresolved);
+            }
+            self.cursor += 1;
             let plain_application = decl.plain_application;
             let arguments = if self.token().kind == Kind::Symbol("[") {
                 if count == 0 {
@@ -440,6 +551,13 @@ impl Parser<'_, '_> {
                 return Ok(Type::Unresolved);
             }
             let application = plain_application.unwrap_or_else(|| self.apply_type(id, arguments));
+            if interrupt {
+                let nilable = self.token().kind == Kind::Symbol("?");
+                if nilable {
+                    self.cursor += 1;
+                }
+                return Ok(Type::InterruptShape(application, nilable));
+            }
             return Ok(if persistent {
                 Type::StaticShape(application)
             } else {
@@ -899,6 +1017,7 @@ impl Parser<'_, '_> {
             needs,
             contracts,
             method,
+            interrupt: None,
             keyword_location,
             name,
             location,

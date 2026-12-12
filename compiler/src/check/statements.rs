@@ -1083,6 +1083,11 @@ fn check_assign(
         indices.push(index);
         ty = field_type;
     }
+    // フィールドへの代入の右辺は、Cへ渡す関数ポインタの置き場に当たる（[interrupt.pass]）。
+    // 局所変数そのものへの代入と、複合代入（演算子の型の検査に任せる）は当たらない。
+    if !fields.is_empty() && !*compound {
+        super::expression::interrupt_destination(value, ty)?;
+    }
     let mut value = if *compound {
         super::operator_methods::compound(value, ty, context.bindings)?
     } else {

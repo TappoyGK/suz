@@ -5,6 +5,7 @@
 mod arena;
 mod arrays;
 mod binary;
+mod c_data;
 mod cleanup;
 mod closures;
 mod constants;
@@ -24,7 +25,9 @@ mod ffi;
 mod function_values;
 mod functions;
 mod generic;
+mod interrupt;
 pub(crate) mod ir;
+mod ir_walk;
 mod matches;
 mod methods;
 mod operator_methods;

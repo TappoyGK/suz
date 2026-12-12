@@ -140,16 +140,7 @@ fn c_struct_declarations_reject_unsupported_fields_and_conflicts() {
         let error = suz::compile(source.as_bytes()).unwrap_err();
         assert_eq!(error.rule(), rule, "{source}: {error}");
     }
-    for ty in [
-        "bool",
-        "len_t",
-        "char",
-        "text",
-        "symbol",
-        "mut i32",
-        "*const void",
-        "Item",
-    ] {
+    for ty in ["bool", "len_t", "char", "text", "symbol", "mut i32", "Item"] {
         let source = format!(
             "struct Item {{ n: i32 }}\nextern \"f.h\" {{ struct sample as Sample {{ x: {ty} }} }}\nfn main() -> u8 {{ return 0 }}"
         );

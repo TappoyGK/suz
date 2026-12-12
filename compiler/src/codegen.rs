@@ -260,6 +260,7 @@ _Static_assert(UINT8_MAX == 255, "Suz requires uint8_t");
     for function in &program.functions {
         writeln!(c, "{};", functions::declaration(function, &context)).unwrap();
     }
+    ffi::interrupt_wrappers(&mut c, program);
     embed::declarations(&mut c, &program.embeds);
     c.push_str(&context.constant_array_data);
     c.push_str(&context.functions);

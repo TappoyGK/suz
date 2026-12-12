@@ -84,6 +84,17 @@ pub(super) fn check(
             references.insert(capture.name.clone(), binding.clone());
             outer.ref_captured.borrow_mut().insert(binding.id);
         }
+        // `interrupt fn` 型の値は、Suzの側の環境に保持できない（[interrupt.pass]）。
+        // `var` の位置の [closure.capture-list] は、名前の位置のこの違反より前なので先に判定する。
+        if matches!(binding.ty.leaf(), Type::Interrupt(..)) {
+            return Err(capture.name_location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.pass",
+                    "closures cannot capture interrupt fn values"
+                ),
+            ));
+        }
         captures.push(CheckedCapture {
             value: binding.constant.clone().unwrap_or(CheckedExpression {
                 proof: 0,
@@ -122,7 +133,11 @@ pub(super) fn check(
     Ok(CheckedExpression {
         proof: 0,
         ty: Type::Function(shape),
-        value: Value::Closure(Box::new(CheckedClosure { function, captures })),
+        value: Value::Closure(Box::new(CheckedClosure {
+            location: closure.function.location,
+            function,
+            captures,
+        })),
     })
 }
 

@@ -66,6 +66,10 @@ enum Origin {
     Permanent,
     Parameter,
     Call,
+    /// `*void` から戻した構造体と、そのフィールドから読める実体（[interrupt.convert]）。
+    /// 値は戻した構造体のセル。戻した構造体へ保存できるのは、静的な実体と、同じ構造体から
+    /// 読んだ実体だけとする。フィールドから読める実体は、呼び出しの間だけ有効とする。
+    CBorrow(Node),
 }
 #[derive(Clone)]
 struct Region {
@@ -226,7 +230,11 @@ impl Analysis {
     fn paths(&self, ty: Type) -> Vec<Vec<usize>> {
         match ty {
             Type::Array(id) => self.paths(self.structs.arrays.borrow().get(id).element),
-            Type::ArrayRef { .. } | Type::Pointer { .. } | Type::Text | Type::CPointer => {
+            Type::ArrayRef { .. }
+            | Type::Pointer { .. }
+            | Type::Text
+            | Type::CPointer
+            | Type::CData(_) => {
                 vec![vec![]]
             }
             Type::Struct(id) => self
@@ -410,6 +418,80 @@ impl Analysis {
             _ => Shape::new(),
         }
     }
+    /// Cのデータポインタから変換した参照と配列は、その関数の呼び出しの借用とする
+    /// （[interrupt.convert]）。関数の本体の領域に置き、戻り値や外へ出る値への保存を拒否する。
+    /// ただし、`*void` から戻したSuzの構造体は、呼び出しより長く残る実体として扱う
+    /// （[interrupt.convert]）。呼び出しの間だけ有効な借用を、そのフィールドへ保存させない。
+    fn c_borrow(&mut self, ty: Type, region: usize, location: Location, single: bool) -> Shape {
+        let mut body = region;
+        while let Some(parent) = self.regions[body].parent
+            && parent != 0
+        {
+            body = parent;
+        }
+        let Some(target) = reference_target(ty) else {
+            return Shape::new();
+        };
+        // `*void` から戻した構造体は、フィールドへ保存する値には呼び出しより長く残る実体として
+        // 扱う。参照の値そのものは呼び出しの借用なので、利用期間を呼び出しに限る
+        // （[interrupt.convert]）。
+        let reference = if single && matches!(target, Type::Struct(_)) {
+            let cell = self.cell(0, location, target);
+            self.cells.get_mut(&cell).unwrap().origin = Origin::CBorrow(cell);
+            self.borrowed_fields(cell, cell, target, body, &mut BTreeMap::new());
+            Reference {
+                target: cell,
+                limit: Some(body),
+            }
+        } else {
+            Reference::object(self.cell(body, location, target))
+        };
+        let n = self.node();
+        self.targets[n].insert(reference);
+        self.nonnil_values.insert(n);
+        BTreeMap::from([(vec![], n)])
+    }
+    /// 戻した構造体 `root` のフィールドが指す実体を、型ごとに1つのセルで表す。フィールドに
+    /// 何が入っているかは変換を書いた関数から分からないので、呼び出しの本体 `body` の間だけ
+    /// 有効とする（[interrupt.convert]）。再帰する型も、型ごとのセルを共有して有限にする。
+    fn borrowed_fields(
+        &mut self,
+        root: Node,
+        holder: Node,
+        ty: Type,
+        body: usize,
+        cells: &mut BTreeMap<Type, Node>,
+    ) {
+        let location = self.cells[&root].location;
+        for path in self.paths(ty) {
+            let Some(target) = reference_target(self.field_type(ty, &path)) else {
+                continue;
+            };
+            let field = match cells.get(&target) {
+                Some(&cell) => cell,
+                None => {
+                    let cell = self.cell(body, location, target);
+                    self.cells.get_mut(&cell).unwrap().origin = Origin::CBorrow(root);
+                    cells.insert(target, cell);
+                    self.borrowed_fields(root, cell, target, body, cells);
+                    cell
+                }
+            };
+            let projection = self.project(holder, &path);
+            self.targets[projection].insert(Reference::object(field));
+        }
+    }
+    /// 戻した構造体 `destination` へ、`source` を保存できるか（[interrupt.convert]）。
+    fn borrowed_store(&self, source: Reference, destination: Node) -> Option<bool> {
+        let Origin::CBorrow(root) = self.cells[&destination].origin else {
+            return None;
+        };
+        Some(match self.cells[&source.target].origin {
+            Origin::Permanent => true,
+            Origin::CBorrow(other) => other == root,
+            Origin::Allocation | Origin::Parameter | Origin::Call => false,
+        })
+    }
     fn outlives(&self, source: usize, mut destination: usize) -> bool {
         // 借用先は呼び出し中ずっと有効。ただし借用した実体への参照保存は別途禁止する。
 
@@ -446,11 +528,11 @@ impl Analysis {
         }
     }
     fn reference_outlives(&self, source: Reference, destination: usize) -> bool {
-        matches!(self.cells[&source.target].origin, Origin::Permanent)
-            || (self.outlives(self.cells[&source.target].region, destination)
-                && source
-                    .limit
-                    .is_none_or(|limit| self.outlives(limit, destination)))
+        (matches!(self.cells[&source.target].origin, Origin::Permanent)
+            || self.outlives(self.cells[&source.target].region, destination))
+            && source
+                .limit
+                .is_none_or(|limit| self.outlives(limit, destination))
     }
     fn solve(&mut self) -> Result<(), Diagnostic> {
         // 制約は固定し、候補集合と保存場所だけを更新する。列全体の複製は不要。
@@ -562,11 +644,16 @@ impl Analysis {
             }
             for destination in destinations {
                 for &source in &self.targets[*src] {
-                    if !self.outlives(
-                        self.cells[&source.target].region,
-                        self.cells[&destination].region,
-                    ) && !matches!(self.cells[&source.target].origin, Origin::Permanent)
-                    {
+                    let violates = match self.borrowed_store(source, destination) {
+                        Some(allowed) => !allowed,
+                        None => {
+                            !self.outlives(
+                                self.cells[&source.target].region,
+                                self.cells[&destination].region,
+                            ) && !matches!(self.cells[&source.target].origin, Origin::Permanent)
+                        }
+                    };
+                    if violates {
                         diagnostics::Violation {
                             index,
                             source,

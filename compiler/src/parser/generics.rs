@@ -90,6 +90,18 @@ impl Parser<'_, '_> {
 
     /// 要求・契約は一行に収める。型名は後続の宣言を読んでから、その宣言のスコープで解決する。
     pub(super) fn collect_need(&mut self) -> Result<(), Diagnostic> {
+        // `@interrupt_safe` は extern ブロックの関数宣言にだけ書ける（[interrupt.safe]）。
+        // 構造体・fnshape を先に集める経路も、ここで同じ診断にする。
+        if self.tokens.get(self.cursor + 1).map(|t| t.kind) == Some(Kind::Ident("interrupt_safe")) {
+            self.cursor += 1;
+            return Err(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "interrupt.safe",
+                    "@interrupt_safe can precede only a function in an extern block"
+                ),
+            ));
+        }
         let start = self.cursor;
         let line = self.token().line;
         let is_contract = matches!(

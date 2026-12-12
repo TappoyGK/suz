@@ -512,6 +512,14 @@ pub(super) fn check(
                         && let Some(value) = super::super::ffi::literal(operand, ty)?
                     {
                         Ok(value)
+                    } else if is_nil_literal(operand) && matches!(ty, Type::CData(_)) {
+                        // データポインタの比較は相手によらず拒否する（[interrupt.pointer]）。
+                        // `?` のない型でも、`nil` の型ではなく比較演算子の違反にする。
+                        Ok(CheckedExpression {
+                            proof: 0,
+                            ty,
+                            value: Value::Void,
+                        })
                     } else if is_nil_literal(operand) && ty.is_reference() {
                         expression(operand, Some(ty), bindings)
                     } else if operand_type(operand, bindings).is_none()
@@ -635,6 +643,13 @@ pub(super) fn check(
                         ),
                     ));
                 }
+            }
+            // Cのデータポインタと、それをフィールドに含む構造体は比較できない（[interrupt.pointer]）。
+            if bindings.structs.contains_c_data(ty) {
+                return Err(expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!("interrupt.pointer", "C data pointers cannot be compared"),
+                ));
             }
             if crate::check::ffi::contains_pointer(ty, bindings) {
                 return Err(expr.location.error(

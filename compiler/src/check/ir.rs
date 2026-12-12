@@ -32,6 +32,8 @@ pub(crate) struct CheckedProgram {
     pub arrays: crate::ast::arrays::Types,
     pub external_base: usize,
     pub externs: Vec<crate::ast::ExternFunction>,
+    /// `interrupt fn` の関数番号。Cから呼ぶ入口のラッパーを作る（[interrupt.pass]）。
+    pub interrupts: Vec<usize>,
     pub function_types: Vec<crate::ast::FunctionType>,
     /// 整数除算を含む浮動小数点演算の警告候補。
     pub division_warnings: Vec<Location>,
@@ -64,6 +66,9 @@ pub(crate) struct CheckedProgram {
 pub(crate) struct CheckedFunction {
     /// 計測結果に表示するソース上の関数名。
     pub name: String,
+    /// 宣言の位置。具体化した関数は、型引数を持つ宣言の位置（[interrupt.effect] の候補の順）。
+    /// 寿命の要約だけの項目は、行0。
+    pub location: crate::ast::Location,
     /// 関数群がそろうまで保持する寿命制約。呼び出し要約の検査後に取り除く。
     pub lifetime: Option<super::arena::LifetimeBody>,
     pub mutable_receiver: bool,
@@ -519,6 +524,8 @@ pub(crate) enum CallHandler {
 /// functionの仮引数列の末尾にキャプチャーを並べ、本体で使うローカル番号を割り当てる。
 #[derive(Clone)]
 pub(crate) struct CheckedClosure {
+    /// クロージャを書いた位置。間接呼び出しの候補をたどる順に使う（[interrupt.effect]）。
+    pub location: crate::ast::Location,
     pub function: CheckedFunction,
     pub captures: Vec<CheckedCapture>,
 }
@@ -741,6 +748,12 @@ pub(crate) enum Value {
         location: Location,
         handler: Option<CheckedHandler>,
     },
+    /// `c_array(p, n)`。`as #[T]`・`as .[T]` の被演算子にだけ現れる（[interrupt.convert]）。
+    /// 型は `p` のCデータポインタの型。
+    CArray {
+        pointer: Box<CheckedExpression>,
+        length: Box<CheckedExpression>,
+    },
     CastReturn {
         return_location: Location,
         location: Location,
@@ -838,7 +851,7 @@ macro_rules! constant_children_visitor {
                     visit(operand);
                     visit(fallback);
                 }
-                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } => {
+                Self::Binary { left, right, .. } | Self::Logical { left, right, .. } | Self::Disjoint { left, right } | Self::CArray { pointer: left, length: right } => {
                     visit(left);
                     visit(right);
                 }

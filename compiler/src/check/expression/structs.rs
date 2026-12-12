@@ -195,11 +195,10 @@ fn initializers(
             break;
         }
         let Some(index) = index else { continue };
-        if let Some(value) = failures.accept(super::coerced(
-            &field.value,
-            Some(declaration.fields[index].ty),
-            scope,
-        )) {
+        let ty = declaration.fields[index].ty;
+        let checked = super::interrupt_destination(&field.value, ty)
+            .and_then(|()| super::coerced(&field.value, Some(ty), scope));
+        if let Some(value) = failures.accept(checked) {
             values.push((index, value));
         }
     }

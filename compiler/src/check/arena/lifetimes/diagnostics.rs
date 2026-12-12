@@ -34,7 +34,8 @@ impl Analysis {
         #[cfg(test)]
         tests::BUILT.with(|count| count.set(count.get() + 1));
         let v = violation;
-        let message = if v.limit.is_some() {
+        let borrowed = matches!(self.cells[&v.source.target].origin, Origin::CBorrow(_));
+        let message = if v.limit.is_some() && !borrowed {
             crate::diagnostic!(
                 "arena.return-lifetime",
                 "returned reference cannot be stored beyond its permitted lifetime"
@@ -70,6 +71,8 @@ impl Analysis {
                         "one possible referenced object comes from this parameter",
                     Origin::Parameter => "referenced object comes from this parameter",
                     Origin::Permanent => "referenced object has permanent storage",
+                    Origin::CBorrow(_) =>
+                        "this conversion borrows the referenced object only for this call",
                 }
             ),
         ));

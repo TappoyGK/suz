@@ -593,6 +593,13 @@ fn joined_or_first(a: Type, b: Type) -> Type {
     if a.is_text() && b.is_text() && a != b {
         return Type::Text;
     }
+    // `fn 名前` の腕は、ほかの腕の `interrupt fn` 型をとる。腕の順によらない
+    // （[type.branch-inference]）。名前が合わなければ、腕の検査が [interrupt.pass] にする。
+    match (a, b) {
+        (Type::StaticFunction(_), Type::Interrupt(..)) => return b,
+        (Type::Interrupt(..), Type::StaticFunction(_)) => return a,
+        _ => {}
+    }
     if let (Type::Pointer { .. }, Type::Pointer { .. }) = (a, b)
         && a.pointee() == b.pointee()
     {

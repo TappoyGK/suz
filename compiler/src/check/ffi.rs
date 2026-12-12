@@ -35,6 +35,11 @@ pub(super) fn signatures(
                 crate::diagnostic!("decl.duplicate", "duplicate top-level name"),
             ));
         }
+        let parameters = function
+            .parameters
+            .iter()
+            .map(|p| interrupt_parameter(p.ty, p.location, structs))
+            .collect::<Result<Vec<_>, _>>()?;
         signatures.insert(
             function.name.clone(),
             Rc::new(Signature {
@@ -46,8 +51,9 @@ pub(super) fn signatures(
                 contracts: Vec::new(),
                 method: None,
                 external: true,
+                interrupt: false,
                 id: program.functions.len() + index,
-                parameters: function.parameters.iter().map(|p| p.ty).collect(),
+                parameters,
                 result: function.result,
                 errors: Vec::new(),
             }),
@@ -69,6 +75,45 @@ pub(super) fn signatures(
         }
     }
     Ok(())
+}
+
+/// `interrupt fn Shape` の仮引数を関数ポインタの型にする。Cから呼ぶ入口の仮引数と戻り値は、
+/// extern関数と同じC ABIの型に限る（[interrupt.pass]）。
+fn interrupt_parameter(
+    ty: Type,
+    location: Location,
+    structs: &super::type_parameters::structs::Structs,
+) -> Result<Type, Diagnostic> {
+    if !matches!(ty, Type::InterruptShape(..)) {
+        return Ok(ty);
+    }
+    let Some(resolved @ Type::Interrupt(id, _)) = structs.plain_shape(ty) else {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn types require a fnshape without type parameters"
+            ),
+        ));
+    };
+    let shape = structs.shapes.types.borrow()[id].clone();
+    let scalar = |ty: Type| crate::parser::ffi::numeric_type(ty) || ty == Type::Bool;
+    if !shape.errors.is_empty()
+        || !shape
+            .parameters
+            .iter()
+            .all(|&ty| scalar(ty) || matches!(ty, Type::CData(_)))
+        || !(shape.result == Type::Void || scalar(shape.result))
+    {
+        return Err(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "interrupt.pass",
+                "interrupt fn types passed to C must use C interface types and cannot fail"
+            ),
+        ));
+    }
+    Ok(resolved)
 }
 
 use super::{
@@ -299,6 +344,18 @@ pub(super) fn c_array(ty: Type, scope: &Scope) -> bool {
 /// 非nil配列を、同じ要素型の型付きポインタ仮引数へ渡せるか（[ffi.arena-pointer]）。
 /// 読み取り専用の配列は`*const T`へだけ渡せる。SoAの配列は連続した要素の列ではない。
 pub(super) fn array_pointer(from: Type, to: Type, scope: &Scope) -> bool {
+    // `*void` へは、C互換の型とSuzの構造体の、書き込み可能な非nilの1つの実体も渡せる。
+    // `extern` 構造体の `*void` のフィールドと同じ値を受け取る（[ffi.arena-pointer]）。
+    if to.pointee() == Some(Type::Void)
+        && !to.is_readonly_pointer()
+        && from.is_nonnil()
+        && !from.is_readonly_pointer()
+        && from.pointee().is_some_and(|pointee| {
+            matches!(pointee, Type::Struct(_)) || super::c_data::c_compatible(pointee, scope)
+        })
+    {
+        return true;
+    }
     let Type::ArrayRef {
         id,
         mutable,
@@ -310,7 +367,7 @@ pub(super) fn array_pointer(from: Type, to: Type, scope: &Scope) -> bool {
     let Type::Pointer { shape, .. } = to else {
         return false;
     };
-    if shape.depth() != 1 || shape.is_nilable() || (!mutable && !shape.is_readonly()) {
+    if shape.depth() != 1 || (!mutable && !shape.is_readonly()) {
         return false;
     }
     if to.pointee() == Some(Type::Void) {
@@ -340,7 +397,7 @@ pub(super) fn array_pointer_error(
     } else if from.is_readonly_array() && !to.is_readonly_pointer() {
         "a read-only array can only be passed to a *const T parameter"
     } else if pointee == Type::Void {
-        "*void requires a writable array of a C-compatible element type"
+        "*void requires a writable array or mut reference of a C-compatible type, or a mut reference to a Suz struct"
     } else {
         "the array element type must be the same as the pointer target type"
     };
