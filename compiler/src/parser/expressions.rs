@@ -441,7 +441,7 @@ impl Parser<'_, '_> {
             Kind::Integer(text) => {
                 self.cursor += 1;
                 ExpressionKind::Integer {
-                    digits: text.replace('_', ""),
+                    digits: decimal_digits(text),
                     negative: false,
                 }
             }
@@ -527,6 +527,31 @@ impl Parser<'_, '_> {
                 ExpressionKind::Deref(Box::new(operand))
             }
             Kind::Keyword("textbuf") => return self.text_buffer(),
+            Kind::Keyword(keyword @ ("embed_text" | "embed_bytes")) => {
+                self.cursor += 1;
+                let Kind::Header(path) = self.token().kind else {
+                    return Err(self.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "embed.path",
+                            "{keyword} requires a quoted relative path"
+                        ),
+                    ));
+                };
+                self.cursor += 1;
+                self.applications
+                    .borrow_mut()
+                    .embeds
+                    .push(crate::embed::Use {
+                        path: path.into(),
+                        text: keyword == "embed_text",
+                        location,
+                    });
+                ExpressionKind::Embed {
+                    text: keyword == "embed_text",
+                    path: path.into(),
+                }
+            }
             Kind::Keyword("new") => return self.new_expression(location),
             Kind::Symbol("~" | "-%" | "-|")
             | Kind::Keyword("len" | "not" | "c_bytes" | "c_byte_len") => {
@@ -636,7 +661,7 @@ impl Parser<'_, '_> {
                 self.check_height(1, self.limit_location.unwrap_or(self.location()))?;
                 let kind = match self.token().kind {
                     Kind::Integer(text) => ExpressionKind::Integer {
-                        digits: text.replace('_', ""),
+                        digits: decimal_digits(text),
                         negative: true,
                     },
                     Kind::Float(text) | Kind::Keyword(text @ ("nan" | "inf")) => {
@@ -1002,4 +1027,67 @@ impl Parser<'_, '_> {
         };
         self.primary_node(kind, location)
     }
+}
+
+/// 整数の綴りを10進の数字列にする。基数は綴りだけを変え、以後の規則は同じ値の10進表記と同じに扱う。
+pub(crate) fn decimal_digits(text: &str) -> String {
+    let radix: u32 = match text.as_bytes() {
+        [b'0', b'b', ..] => 2,
+        [b'0', b'o', ..] => 8,
+        [b'0', b'x', ..] => 16,
+        _ => return text.replace('_', ""),
+    };
+    let shift = radix.trailing_zeros();
+    let digits = || {
+        text[2..]
+            .bytes()
+            .filter(|b| *b != b'_')
+            .map(move |b| (b as char).to_digit(radix).expect("validated by the lexer"))
+            .skip_while(|d| *d == 0)
+    };
+    let count = digits().count() as u32;
+    // よく使う大きさは整数として読み、そのまま10進に直す。
+    if count * shift <= 128 {
+        let value = digits().fold(0u128, |value, digit| (value << shift) | u128::from(digit));
+        return value.to_string();
+    }
+    // どの型の範囲も超える大きさでは、値を求めず同じく範囲外になる数字列を返す。
+    // 2048ビットを超える値は、f64の最大値も超える。
+    if count * shift > 2048 + 4 {
+        return format!("1{}", "0".repeat(700));
+    }
+    // 30ビット以下にまとめた数字を、10の9乗を基数とする桁の列へ上位から積み上げる。
+    let per_chunk = 30 / shift;
+    let mut limbs: Vec<u64> = Vec::new();
+    let mut pending = count % per_chunk;
+    if pending == 0 {
+        pending = per_chunk;
+    }
+    let (mut chunk, mut width) = (0u64, 0u32);
+    for digit in digits() {
+        chunk = (chunk << shift) | u64::from(digit);
+        width += 1;
+        if width < pending {
+            continue;
+        }
+        let mut carry = chunk;
+        for limb in &mut limbs {
+            let value = (*limb << (width * shift)) + carry;
+            *limb = value % 1_000_000_000;
+            carry = value / 1_000_000_000;
+        }
+        while carry > 0 {
+            limbs.push(carry % 1_000_000_000);
+            carry /= 1_000_000_000;
+        }
+        (chunk, width, pending) = (0, 0, per_chunk);
+    }
+    let (last, rest) = limbs
+        .split_last()
+        .expect("the value has more than 128 bits");
+    let mut result = last.to_string();
+    for limb in rest.iter().rev() {
+        std::fmt::Write::write_fmt(&mut result, format_args!("{limb:09}")).unwrap();
+    }
+    result
 }

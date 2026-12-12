@@ -460,7 +460,17 @@ impl Analysis {
                 });
                 Shape::new()
             }
-            Value::Text { .. } => self.permanent_text(value.ty),
+            Value::Text { .. } | Value::Embed { text: true, .. } => self.permanent_text(value.ty),
+            // 埋め込んだバイト列は、プログラム終了まで存在する静的な領域を指す。
+            Value::Embed { .. } => {
+                let Type::ArrayRef { id, .. } = value.ty else {
+                    unreachable!("embedded bytes are an array reference")
+                };
+                let cell = self.permanent_cell(Type::Array(id));
+                let node = self.node();
+                self.targets[node].insert(Reference::object(cell));
+                BTreeMap::from([(vec![], node)])
+            }
             Value::CIntegerLiteral { .. }
             | Value::GenericNumericLiteral { .. }
             | Value::Integer { .. }
@@ -734,7 +744,10 @@ impl Analysis {
                     self.block(body, region, arena);
                     self.objection = saved;
                 }
-                CheckedStatement::Block(body) => self.block(body, region, arena),
+                // 本体は宣言したブロックの出口で、同じ作業領域の回収より前に実行する。
+                CheckedStatement::Block(body) | CheckedStatement::Defer { body, .. } => {
+                    self.block(body, region, arena)
+                }
                 CheckedStatement::If {
                     branches,
                     otherwise,

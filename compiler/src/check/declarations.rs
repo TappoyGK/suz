@@ -150,6 +150,7 @@ pub(super) fn dependencies(
         | ExpressionKind::Float(_)
         | ExpressionKind::Char(_)
         | ExpressionKind::Bool(_)
+        | ExpressionKind::Embed { .. }
         | ExpressionKind::Variant { .. } => {}
         ExpressionKind::Group(inner)
         | ExpressionKind::Negate(inner)

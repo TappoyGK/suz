@@ -47,10 +47,12 @@ pub(super) struct Outputs {
     pub divisions: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub float_sat_nans: Rc<std::cell::RefCell<std::collections::BTreeSet<(usize, usize)>>>,
     pub comparisons: Rc<std::cell::RefCell<BTreeMap<(usize, usize), bool>>>,
-    pub constant_texts: Rc<std::cell::RefCell<std::collections::BTreeSet<String>>>,
+    pub constant_texts: Rc<std::cell::RefCell<std::collections::BTreeSet<super::ir::SharedText>>>,
     pub redundant_array_handlers: Rc<std::cell::RefCell<RedundantHandlers>>,
     /// C固有整数型のトップレベルfixの初期値。未使用でも生成Cで範囲を検査する。
     pub c_integer_constants: Rc<std::cell::RefCell<Vec<super::ir::CheckedExpression>>>,
+    /// 検査の前に読んだ埋め込みのファイル。
+    pub embeds: Rc<crate::embed::Embeds>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -159,6 +161,10 @@ pub(super) struct Scope {
     pub recovery: Option<Type>,
     // 式のerror腕からbreak・continueできるかを調べるため、文のループ深さを渡す。
     pub loop_depth: usize,
+    // 検査中の関数で、現在の位置から出口までに実行しうる後始末の本体と、errdeferかどうか。
+    pub cleanups: Vec<(Rc<Vec<crate::ast::Statement>>, bool)>,
+    // 後始末の本体の検査中。本体の外へ抜ける制御移動とerrdeferを拒否する。
+    pub in_cleanup: bool,
     pub function_types: Rc<std::cell::RefCell<Vec<crate::ast::FunctionType>>>,
     pub mode: Mode,
     pub deferred: Option<Rc<std::cell::RefCell<Vec<super::generic::Deferred>>>>,
@@ -219,6 +225,8 @@ impl Scope {
             trusted_block: self.trusted_block,
             recovery: self.recovery,
             loop_depth: self.loop_depth,
+            cleanups: Vec::new(),
+            in_cleanup: false,
             function_types: self.function_types.clone(),
             mode: self.mode,
             deferred: self.deferred.clone(),
@@ -620,6 +628,8 @@ impl Default for Scope {
             trusted_block: false,
             recovery: None,
             loop_depth: 0,
+            cleanups: Vec::new(),
+            in_cleanup: false,
             function_types: structs.shapes.types.clone(),
             mode: Default::default(),
             deferred: None,

@@ -8,6 +8,7 @@ use std::{fs, path::Path};
 
 pub fn emit(
     c: &str,
+    files: &[suz::EmbeddedFile],
     destination: &Path,
     environment: Option<&Path>,
     foreign: &super::foreign::ForeignOptions,
@@ -42,7 +43,7 @@ pub fn emit(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let staged = StagedDirectory::new(parent).map_err(failure)?;
-    unpack(c, staged.path(), environment.as_deref()).map_err(failure)?;
+    unpack(c, files, staged.path(), environment.as_deref()).map_err(failure)?;
     if !foreign.args.is_empty() {
         let script = staged.path().join("scripts/build-c.sh");
         let bytes = fs::read(&script).map_err(failure)?;
@@ -59,7 +60,34 @@ pub fn emit(
     staged.publish(destination).map_err(failure)
 }
 
-pub fn unpack(c: &str, directory: &Path, environment: Option<&[u8]>) -> std::io::Result<()> {
+pub fn unpack(
+    c: &str,
+    files: &[suz::EmbeddedFile],
+    directory: &Path,
+    environment: Option<&[u8]>,
+) -> std::io::Result<()> {
+    // 生成Cが `#embed` で読むデータを、元ファイルに依存せず出力ディレクトリへ複製する。
+    for file in files {
+        let target = directory.join(&file.path);
+        fs::create_dir_all(target.parent().unwrap())?;
+        // 同じ名前で内容の違うデータを黙って上書きしない（[runtime.embed]）。
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut created) => std::io::Write::write_all(&mut created, file.bytes())?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::read(&target)? != file.bytes() {
+                    return Err(std::io::Error::other(format!(
+                        "{} already exists with different contents",
+                        target.display()
+                    )));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
     for &(name, bytes) in assets::FILES {
         let target = directory.join(name);
         fs::create_dir_all(target.parent().unwrap())?;

@@ -130,6 +130,7 @@ impl<'ast> Visitor<'ast> for FirstLine {
     fn statement(&mut self, statement: &'ast Statement) -> Result<(), Diagnostic> {
         let location = match statement {
             Statement::Arena { location, .. }
+            | Statement::Defer { location, .. }
             | Statement::Let { location, .. }
             | Statement::Store { location, .. }
             | Statement::Log { location, .. }

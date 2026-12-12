@@ -1,6 +1,6 @@
 //! 字句解析済みトークンからASTを作る。宣言を収集し、文・式・型注釈の構文を解析する。
 //!
-//! 利用元: [`crate::analyze`]。
+//! 利用元: [`crate::analyze_in`]。
 //! 主な対象規則: `[const.decl]`、`[decl.location]`、`[decl.top-level]`、`[fn.return]`、`[for.range]`、`[prog.main]`。
 
 mod allows;
@@ -14,6 +14,8 @@ mod diagnostic_help;
 mod enums;
 mod errors;
 mod expressions;
+#[cfg(test)]
+pub(crate) use expressions::decimal_digits;
 mod ffi;
 mod function_types;
 mod functions;
@@ -256,10 +258,13 @@ fn parse_program(
 ) -> Result<Program, Diagnostic> {
     let need_groups = need_groups::collect(tokens, failures.clone())?;
     let (enums, enum_names) = enums::collect(tokens, failures.clone())?;
-    let (ranges, range_names) = ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
+    let (ranges, range_names, range_embeds) =
+        ranges::collect(tokens, &enums, &enum_names, failures.clone())?;
     let mut fnshapes = function_types::headers(tokens, failures.clone())?;
     let fnshape_names = function_types::name_index(&fnshapes);
     let applications = crate::ast::generics::Applications::default();
+    // 値域の上下限は先に解析するため、そこに書いた埋め込みを引き継ぐ。
+    applications.borrow_mut().embeds = range_embeds;
     for (id, declaration) in fnshapes.iter_mut().enumerate() {
         if declaration.type_parameters.is_empty() {
             declaration.plain_application = Some(applications.borrow_mut().intern(
@@ -451,6 +456,7 @@ fn parse_program(
         typeofs: applications.borrow().typeofs.clone(),
         externs,
         allows: p.allows,
+        embeds: applications.borrow().embeds.clone(),
         fnshapes,
         function_types,
         structs,

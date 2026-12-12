@@ -1,9 +1,10 @@
 //! ASTの名前・型・値と制御の条件を検査し、C生成へ渡すIRを作る。具体的な判定は子モジュールに分担する。
 //!
-//! 利用元: [`crate::analyze`]。
+//! 利用元: [`crate::analyze_in`]。
 
 mod arena;
 mod arrays;
+mod cleanup;
 mod closures;
 mod constants;
 mod contracts;
@@ -12,6 +13,7 @@ mod declarations;
 mod diagnostic_help;
 mod diagnostics;
 pub(super) mod display;
+mod embed;
 mod errors;
 pub(crate) mod exact;
 mod expression;
@@ -41,11 +43,21 @@ pub(crate) use ir::{
     CheckedExpression, CheckedHandler, CheckedProgram, CheckedStatement, IntegerOperation, Value,
 };
 
+#[cfg(test)]
 pub(crate) fn check(program: &Program) -> Result<CheckedProgram, Diagnostic> {
-    let result = functions::check(program);
+    check_with_embeds(program, crate::embed::Embeds::default())
+}
+
+/// 検査の前に読んだ埋め込みのファイルを使って検査する。
+pub(crate) fn check_with_embeds(
+    program: &Program,
+    embeds: crate::embed::Embeds,
+) -> Result<CheckedProgram, Diagnostic> {
+    let embeds = std::rc::Rc::new(embeds);
+    let result = functions::check(program, &embeds);
     if let Err(error) = &result
         && proof_diagnostics::needs_trace(error)
-        && let Err(traced) = proof_diagnostics::with_trace(|| functions::check(program))
+        && let Err(traced) = proof_diagnostics::with_trace(|| functions::check(program, &embeds))
         && (traced.rule(), traced.line, traced.column) == (error.rule(), error.line, error.column)
     {
         return Err(traced);

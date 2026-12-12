@@ -128,8 +128,9 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 1 | 字句 | `src.encoding`・`src.newline`、識別子・数値・文字・テンプレート・理由を字句として読めない違反。`syntax.grammar`のうち不正な入力文字、`lit.integer`・`lit.float`の字句書式、`char.literal`・`symbol.escape`等の字句の成立条件を含む。 |
 | 2 | 構文 | 必要なトークンや構文要素の欠落、余分なトークン、リストと文の区切り、構文上の配置の違反。`syntax.grammar`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`等、および各宣言・式・文の規則のうち文法の成立条件。 |
 | 3 | 宣言 | 宣言名の綴り・重複・隠蔽、型名の解決、型注釈と宣言の形の制約。`name.*`・`decl.duplicate`・`decl.shadowing`・`type.name`、型注釈の`type.void`、仮引数名の`fn.parameter-scope`、`prog.main`、列挙・構造体・関数型・汎用宣言の名前・型・構成の制約を含む。局所型注釈もこの段階とする。 |
-| 4 | 本体 | 上記の字句・構文・宣言の成立を前提とする値の名前解決、型一致判定、定数評価、演算、範囲証明、契約、制御フローの違反。`decl.local-scope`・`type.expected`・`lit.range`・`const.*`・`contract.*`等の値に関する判定と、下記の寿命以外の式・文の意味の制約を含む。 |
-| 5 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
+| 4 | 埋め込み | 埋め込むファイルの解決・読み取り・内容の検査。`embed.base`・`embed.file`・`embed.limit`・`embed.text`。 |
+| 5 | 本体 | 上記の字句・構文・宣言の成立を前提とする値の名前解決、型一致判定、定数評価、演算、範囲証明、契約、制御フローの違反。`decl.local-scope`・`type.expected`・`lit.range`・`const.*`・`contract.*`等の値に関する判定と、下記の寿命以外の式・文の意味の制約を含む。 |
+| 6 | 寿命 | 型の決まった参照の有効期間、返却・保存先の有効期間、追記先の作業領域の違反。`arena.store`・`arena.return-lifetime`・`text.append-arena`と、それらの原因・呼び出し経路を示す`arena.lifetime-diagnostic`・`arena.call-diagnostic`。 |
 
 同じ規則IDが文法と意味の複数の条件を定める場合は、違反した条件で区別する。たとえば`var.initializer`で等号が欠ける場合は構文、`type.void`で型注釈にvoidを書いた場合は宣言、初期値の型がvoidと判明した場合は本体である。`src.nesting-limit`等の安全上限で解析自体を中断する場合は、その上限の診断を許し、解析不能領域の違反収集を要求しない。
 
@@ -138,11 +139,14 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 規則 | 適用条件と段階 |
 |---|---|
 | `src.encoding`・`src.newline`・`for.range-spacing`・`lit.integer`・`lit.float`・`char.literal`・`symbol.escape`・`symbol.template-line`・`ffi.header` | 字句。数値の表現範囲や型の一致は含めない。 |
+| `embed.path` | 二重引用符の中のパスの綴りの制約は字句。`embed_text`・`embed_bytes` の直後にパスの字句がない場合は構文。 |
+| `embed.base`・`embed.file`・`embed.limit`・`embed.text` | 埋め込み。式を書いた関数を呼び出すか、分岐を実行するかによらない。 |
 | `syntax.grammar` | 入力文字をトークンにできない場合は字句。トークン列が文法を満たさない場合は構文。テンプレートの補間式にも同じ分類を使う。 |
 | `symbol.template`・`symbol.interpolation`・`allow.item`・`allow.reason`・`arena.objection-reason`・`err.or-ignore` | 閉じ記号・エスケープ・理由の文字の制約など、字句を成立させる条件は字句。補間式や失敗処理の文法は構文。型・値・制御の条件は本体。 |
 | `src.ident`・`src.list-comma`・`src.trailing-comma`・`src.statement-end`・`src.or-line`・`decl.top-level`・`decl.location`・`contract.decl` | 構文。名前として使えるトークンの要求と、成立した名前の綴りの要求を区別する。 |
 | 宣言・型・式・文・注釈の各規則 | 必要な構文要素の欠落、余分な要素、区切り、行の配置、文法で禁止する組み合わせは構文。この条件は、同じ規則が意味の条件も定める場合に優先する。 |
 | `fn.return` | 関数の外のreturnは構文。戻り値の型の要求は本体。 |
+| `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
@@ -195,8 +199,10 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 
 ```text
 fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
+defer errdefer
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len log panic fail ignore recover allow expr with
+embed_text embed_bytes
 true false nan inf
 ```
 
@@ -227,7 +233,19 @@ _int _uint _long _ulong _size_t _char
 
 ### 3.3 リテラル
 
-**[lit.integer]** 整数リテラルは、10 進数の数字の列で書く。数字の間には、区切りとして `_` を 1 つ置ける。先頭、末尾、連続した位置には置けない。
+**[lit.integer]** 整数リテラルは、10 進数の数字の列、または小文字の接頭辞に続く 2 進・8 進・16 進の数字の列で書く。2 進は `0b` に続く `0`・`1`、8 進は `0o` に続く `0`〜`7`、16 進は `0x` に続く `0`〜`9`・`a`〜`f`・`A`〜`F` であり、接頭辞の後に 1 桁以上の数字が必要である。大文字の接頭辞（`0B`・`0O`・`0X`）は使えない。先頭のゼロ（`007`・`0x00FF`）は書ける。数字の間には、区切りとして `_` を 1 つ置ける。数字の列の先頭（接頭辞の直後を含む）、末尾、連続した位置には置けない。
+
+基数は綴りだけを変え、整数リテラルは、同じ値の 10 進表記とすべての規則で同じに扱う（[lit.negative]・[lit.type]・[lit.range]・[lit.integer-as-float]・[ffi.literal-range]・定数式・契約・値域制限型・配列の寸法・`match` のパターンを含む）。ビット列として再解釈しない。たとえば `i8` では `-0x80` は −128 として受理し、`0x80` は 128 として [lit.range] の範囲外である。
+
+数値リテラル（浮動小数点リテラルを含む）の直後に識別子を構成する文字（英字・数字・`_`）が続く場合は、トークンを分けず、数値リテラルの誤りとしてコンパイルエラーとする。基数にない数字（`0b102`・`0o78`・`0x1g`）、`0x1p2`、`1a` も同じである。16 進の `e` は数字であり、`0x1e2` は 482 である。2 進・8 進・16 進の小数（`0x1.0`・`0b1.0`）は書けない。数値の直後の `.` に英字が続く場合（`0x1.foo`）や、範囲演算子・演算子が続く場合（`0x0..<0x10`・`0x10-1`）は、10 進と同じくトークンを分ける。2 進・8 進・16 進の数値の直後の `.` に、数字・英字以外が続く場合（`0x1._a`、行末の `0x1.` など）もトークンを分け、続く構文の規則で判定する。10 進の数値では、この形は [lit.float] の誤りである。
+
+整数リテラルの綴りの誤り（接頭辞・基数の数字・区切り・直後の識別子文字・2 進・8 進・16 進の小数）の規則IDは [lit.integer]、浮動小数点リテラルの綴りの誤り（`1.0e_3`・`1.0E3`・`1.0foo` 等）は [lit.float] とする。ただし、10 進の整数の直後に小文字の `e` が続く場合（`1e3`・`1e-3`・`1ex`）は、小数点のない指数の形として [lit.float] とする。大文字の `E` が続く場合（`1E3`）は、直後の識別子文字として [lit.integer] とする。主診断位置は数値の先頭とし（`-0x_1` では `0`）、数値として読んだ綴りの範囲を示す。
+
+```suz
+fix MASK: u32 = 0b1111_0000
+fix MODE: u32 = 0o755
+fix POLY: u32 = 0xEDB8_8320
+```
 
 **[lit.float]** 浮動小数点リテラルは、`1.0`、`0.25` のように小数点を含む 10 進数で書く。小数点の両側には数字が必要である。`1.5e-3` のように、末尾に `e`、省略可能な符号（`+` または `-`）、10 進数の指数を続けられる。整数部・小数部・指数部のそれぞれで、数字の間には区切りとして `_` を 1 つ置ける。区切りは数値に影響しない。
 
@@ -926,7 +944,7 @@ fn clear_optional(grid: #[u8; _, _]?) -> void {
 
 **[const.initializer]** 定数の初期値には、[const.expression] の定数式を使う。ただし、C固有整数型の型注釈を明示した `fix` の初期値には、定数式の代わりに [ffi.literal-range] の整数リテラル（単項の`-`を付けたもの、丸括弧で囲んだもの `(-1)` を含む）だけを使う。別の定数名・算術式・型変換・関数呼び出しは初期値にできない。型注釈を省いた `fix N = 25000` は通常の定数である。定数間の循環参照はコンパイルエラーである。
 
-**[const.expression]** 関数の呼び出しは定数式に含めない。定数名はトップレベルの `fix` の名前を指し、ブロック内の `fix` とすべての `var` の名前は含めない。定数式は、数値・真偽値・文字のリテラル、定数名、列挙子、定数式同士の演算と型変換、定数式から作る構造体リテラル、そのフィールド参照、丸括弧で囲んだ定数式から構成する。型変換と整数演算の `or` による代替値にも定数式を使える。埋め込みのないテンプレート、すべての埋め込みが定数式であるテンプレート、定数式の `symbol` 同士の比較も定数式である。`text` の定数式には [text.const-view] を適用する。左の式と指定したフィールドの初期値がすべて定数式である `with` 式も、定数式である。構成要素にも再帰的に定数式の制限を適用する。C固有整数型の型注釈を付けた `fix` の名前は、宣言した型の不変な値として通常の式で使えるが、定数式には含めない。値域制限型の上下限、他の定数の初期値、`match` のパターンには使えない。配列の長さには、Suzの整数型でないため [array.layout] により使えない。この名前は契約式（[contract.expr]）に書けず、この名前との比較で分かったことは証明に使わない。関数の中で束縛した名前は、ほかの束縛と同じに扱う。
+**[const.expression]** 関数の呼び出しは定数式に含めない。定数名はトップレベルの `fix` の名前を指し、ブロック内の `fix` とすべての `var` の名前は含めない。定数式は、数値・真偽値・文字のリテラル、定数名、列挙子、定数式同士の演算と型変換、定数式から作る構造体リテラル、そのフィールド参照、丸括弧で囲んだ定数式から構成する。型変換と整数演算の `or` による代替値にも定数式を使える。埋め込みのないテンプレート、すべての埋め込みが定数式であるテンプレート、定数式の `symbol` 同士の比較も定数式である。`text` の定数式には [text.const-view] を適用する。左の式と指定したフィールドの初期値がすべて定数式である `with` 式も、定数式である。構成要素にも再帰的に定数式の制限を適用する。C固有整数型の型注釈を付けた `fix` の名前は、宣言した型の不変な値として通常の式で使えるが、定数式には含めない。値域制限型の上下限、他の定数の初期値、`match` のパターンには使えない。配列の長さには、Suzの整数型でないため [array.layout] により使えない。この名前は契約式（[contract.expr]）に書けず、この名前との比較で分かったことは証明に使わない。関数の中で束縛した名前は、ほかの束縛と同じに扱う。ファイルを埋め込む `embed_text`・`embed_bytes` の式も定数式である（[embed.const]）。
 
 `fn 関数名` も [fn.value-const] の定数式である。定数配列、そのlen、および定数の添字・境界による読み出し・部分配列・切り出しも定数式に含める。これらの読み出し・部分配列・切り出しの`or`による代替値にも、定数式を使える。要求される型がnil許容の参照型（[arena.nil]）である位置の`nil`と、定数式の参照に対する最外側の暗黙変換（[arena.ptr-conversion]・[array.readonly-conversion]）も定数式に含める。`new`は定数式ではないため、作業領域の実体を指す非nilのポインタや書き込み可能な配列参照はトップレベルの`fix`には保存できない。
 
@@ -1074,6 +1092,44 @@ p#x = 1.0
 count =
     previous + 1
 ```
+
+### 6.4 ファイルの埋め込み
+
+**[embed.decl]** `embed_text "パス"` と `embed_bytes "パス"` は、コンパイル時に読み取ったファイルの内容を値とする式である。`embed_text`・`embed_bytes` はキーワードであり、関数値として取り出せない。対象を丸括弧で囲まない。トップレベルの `fix` の初期値にも、関数本体の式にも書ける。
+
+```suz
+fix SHADER_SOURCE: text = embed_text "shaders/basic.glsl"
+fix SINE_TABLE = embed_bytes "assets/sine4096.bin"
+```
+
+**[embed.path]** パスは式ではなく、`embed_text`・`embed_bytes` の直後に二重引用符で囲んで書く専用の字句である。[ffi.header] と同じく、ASCIIの英数字・`_`・`-`・`.`・`/` だけを使い、空文字列、絶対パス、空のパス要素、`.`・`..` だけの要素、エスケープ、補間を認めない。パスは、その式を書いたソースファイルのあるディレクトリを基準に解決する。この綴りの制約は、シンボリックリンクの先が基準のディレクトリの中にあることを保証しない。解決と読み取りの詳細は [tool.embed](tool.md) に従う。主診断位置は、二重引用符の中の綴りの違反では開き二重引用符、パスの字句がない場合はキーワードの次のトークンとする。
+
+**[embed.type]** `embed_text` の型は `text`、`embed_bytes` の型は非nilの読み取り専用の `.[u8]` である。
+
+**[embed.text]** `embed_text` はファイルのバイト列をそのまま `text` の内容とする。内容がUTF-8として正しくない場合はコンパイルエラーとし、診断に最初の不正なバイトの位置を示す。BOM・CR・LF・NULを削除・追加・正規化せず、内容の `${名前}` もテンプレートとして解釈しない。結果は記号表へ登録せず、[text.value]・[text.no-pool] に従ってプログラム終了まで有効である。空のファイルは空の `text` とする。
+
+**[embed.bytes]** `embed_bytes` はファイルのバイト列を要素とする定数配列である。UTF-8の検査をしない。[array.constant]・[array.constant-index]・[array.lifetime] を定数配列と同じに適用し、長さはコンパイル時に分かる。空のファイルは、nilでない長さ0の配列とする。
+
+**[embed.const]** `embed_text`・`embed_bytes` の式は定数式である（[const.expression]）。`len`・定数の添字・切り出し・テンプレートの埋め込み・比較・変換は、ほかの定数式と同じ規則で評価する。関数の中に書いても、呼び出しのたびに読み取らない。ファイルの解決と内容の検査は、呼び出さない関数や実行しない分岐に書いた式にも行う。同じファイルを指す式は、1回のコンパイルで同じ内容を使う（[tool.embed]）。
+
+**[embed.limit]** 埋め込めるファイルの大きさは、`len_t` の最大値（2³¹−1バイト）までとする。超える場合はコンパイルエラーである。これより小さい固定の上限は設けない。
+
+**[embed.file]** パスの各要素がディレクトリの項目名とバイト単位で一致しない場合、ファイルが存在しない場合、読み取れない場合、最終的な対象が通常のファイルでない場合はコンパイルエラーである。
+
+**[embed.base]** ソースファイルのディレクトリが与えられないコンパイルの入口（[tool.embed]）で埋め込みを書いた場合は、コンパイルエラーである。プロセスの作業ディレクトリを基準にしない。
+
+`embed.base`・`embed.file`・`embed.limit`・`embed.text` の主診断位置は、その埋め込みのキーワードとする。違反した埋め込みが複数ある場合は、[diagnostic.selection] に従って位置が先のものを選ぶ。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 実行時に埋め込みの値を得る処理 |
+| 内部の計算量 | O(1)。内容をコピーしない |
+| 外部処理 | なし。動的確保をしない |
+| 利用者の制御 | なし |
+
+コンパイル時のファイルの読み取りとUTF-8の検査は、ファイルのバイト数に比例する。実行時の処理量には含めない。
 
 ## 7. 式
 
@@ -1438,7 +1494,7 @@ log info "${with_nul}"
 
 **[char.cast-symbol]** `symbol` から `char` への `as` は、内容全体がちょうど1つのUnicodeスカラー値である場合に成功する。文字リテラルの表記としては読まない。たとえば、内容が `a` の場合は成功し、内容が `\a` の場合は失敗する。定数式からの変換も [symbol.cast-handler] に従い、`or` を必須とする。
 
-**[symbol.cast-wrap]** `symbol` から整数型への `as%` は、内容全体を10進整数として読み、変換先のビット幅に収める。変換先からの`len_t`の除外は [expr.as-trunc]、値域制限型の扱いは [range.cast] に従う。入力は [lit.integer] の整数リテラル、またはその直前に `-` を1つ付けた形とする。符号なし整数型への変換でも負数を受け付ける。変換元は1回だけ評価する。
+**[symbol.cast-wrap]** `symbol` から整数型への `as%` は、内容全体を10進整数として読み、変換先のビット幅に収める。変換先からの`len_t`の除外は [expr.as-trunc]、値域制限型の扱いは [range.cast] に従う。入力は [lit.integer] の整数リテラルのうち 10 進の形、またはその直前に `-` を1つ付けた形とする。`0b`・`0o`・`0x` の接頭辞は受け付けない。符号なし整数型への変換でも負数を受け付ける。変換元は1回だけ評価する。
 
 入力の数学的な整数値を2^Nで割った非負の剰余を取り、Nビットの値とする。Nは変換先のビット数である。符号付き整数型では、そのビット列を2の補数として解釈する。整数値の大きさや桁数によって変換失敗とはしない。書式が不正な場合は変換失敗とする。浮動小数点型、`bool`、構造体型など、整数型以外への `as%` はコンパイルエラーである。
 
@@ -1477,9 +1533,9 @@ fix fallback = "256" as u8 or 0
 
 | 変換先 | 入力形式 |
 |---|---|
-| 符号付き整数型 | [lit.integer] の整数リテラル、またはその直前に `-` を1つ付けた形 |
-| 符号なし整数型 | [lit.integer] の整数リテラル |
-| `f32`・`f64` | [lit.integer] の整数リテラル、[lit.float] の浮動小数点リテラル、`nan`、`inf`、またはそれらの直前に `-` を1つ付けた形 |
+| 符号付き整数型 | [lit.integer] の整数リテラルのうち 10 進の形、またはその直前に `-` を1つ付けた形 |
+| 符号なし整数型 | [lit.integer] の整数リテラルのうち 10 進の形 |
+| `f32`・`f64` | [lit.integer] の整数リテラルのうち 10 進の形、[lit.float] の浮動小数点リテラル、`nan`、`inf`、またはそれらの直前に `-` を1つ付けた形 |
 | `bool` | `true` または `false` |
 | `char` | そのUnicodeスカラー値をUTF-8で符号化したバイト列 |
 
@@ -2311,7 +2367,7 @@ fn main() -> u8 {
 
 **[contract.expects]** `@expects` は、すべての呼び出し位置で静的に証明できなければコンパイルエラーとする。呼び出しの証明は、すべての実引数の評価に伴う条件の無効化を反映したうえで、保持済みの実引数値について判定する。契約式に書いた寸法名は、その寸法名を最初に束縛する仮引数（[array.dimension-equality]）の実引数の対応する次元の長さとして判定する。契約用の暗黙の実行時検査は生成しない。関数本体の入口では、`@expects` の条件が成立しているものとして記憶する（[facts.conditions]）。
 
-**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。
+**[contract.ensures]** `@ensures` は、関数本体のすべての正常 `return` 位置で静的に証明できなければコンパイルエラーとする。失敗する関数（`-> T or Error`）では正常 `return` 経路のみを検査し、`fail` 経路では検査しない。後始末（[defer.decl]）を登録した関数では、`return` 位置・成功型 `void` の関数の末尾到達・`or return` で実行する後始末を反映した状態で証明し、`return` は保持した戻り値を指す（[defer.proof]）。
 
 **[contract.ensures-propagate]** 直接呼び出しが成功したとき、束縛の有無によらず、`@ensures` のうち `return`（そのフィールド `return.フィールド` を含む）と不変な仮引数・寸法名・`len` の関係のみを呼び出し元へ引き継ぐ（[facts.model]・[facts.conditions]）。`#` メソッド（[method.self-write]）では、`self` に依存する条件も、呼び出しによる受け手の条件の無効化の後に、呼び出し後の受け手について引き継ぐ。引き継いだ条件の記憶・無効化と項として扱える範囲は [facts.model]・[facts.conditions]・[facts.dimensions] に従う。寸法名は、[contract.expects] と同じく実引数の対応する次元の長さに置き換える。共有参照先・配列要素に依存する条件は持ち越さない。`or 代替値` は [facts.join] に従い成功側と代替値側を合流し、結果全体に成功側だけの条件を与えない。
 
@@ -2335,6 +2391,33 @@ fn main() -> u8 {
 | 内部の計算量 | 実行時の処理なし（コンパイル時に静的に検証し、契約用の実行時検査コードを生成しない） |
 | 外部処理 | なし |
 | 利用者の制御 | 動的な値に対しては呼び出し前または `return` 前に明示的な `if` ガードを書くことで検査位置を制御できる |
+
+### 8.11 defer と errdefer
+
+**[defer.decl]** `defer { ... }`・`errdefer { ... }` は、書いたブロックを抜けるときに本体を実行する後始末を登録する文である。ブロックの形だけを書け、キーワードの後に `{` がなければコンパイルエラーとし、主位置はキーワードの次の字句とする。本体の名前は書いた位置の字句スコープで解決し、後続の宣言は参照できない。本体の式は登録時に評価せず、出口で評価する。値や実引数を登録時に保存しないため、閉じる対象を変えないためには `fix` で束縛する。値ブロック（[block.value]）にも `defer` を書け、その値ブロックの出口で実行する。末尾の `allow` には [allow.contains-block] を適用する。
+
+**[defer.order]** ブロックを抜けるときは、そのブロックで出口より前に登録した後始末のうち、退出の理由に対応するもの（[defer.exit]）を、登録の逆順に実行する。出口より後に書いた後始末は実行しない。入れ子のブロックを抜ける場合は、内側のブロックから順に実行する。ループ本体に登録した後始末は、各反復の末尾到達・`continue`・`break` で反復ごとに実行し、関数の終了まで溜めない。Suzには `goto` がないため、各出口で実行する後始末の列は、書いた位置だけで静的に決まる。
+
+**[defer.exit]** `defer` は、末尾到達・`return`・`or return`・`fail`・`or fail`・`break`・`continue`・`recover` による退出で実行する。`errdefer` は、関数を `fail` で抜ける場合（`fail 式`・`or fail`・`or error` の腕の `fail` を含む）だけ実行する。成功の退出と、`or return`・`recover` による回復の退出では実行しない。失敗した呼び出しをその場の `or`・`or error`・`or ignore` で処理して続行しても実行しない。抜け終えた内側のブロックの `errdefer` は、その後に外側で `fail` しても実行しない。`panic`（`or panic` と実行時の検査によるパニックを含む）では後始末を実行せずに終了する。後始末の実行中にパニックした場合も、残りの後始末を実行しない。
+
+**[defer.exit-value]** `return 式`・`fail 式`・`recover 式`・値ブロックの末尾の式は、先に値を評価して保持し、その後に抜けるブロックの後始末を実行する。保持するのは値そのもので、ポインタ・配列参照・参照を含む構造体の参照先を複製しない。参照先の内容は後始末で変わりうる。
+
+**[defer.errdefer]** `errdefer` は、エラー指定を持つ関数・クロージャ（[err.fn-return]）の本体にだけ書ける。失敗しない関数、値ブロック（[block.value]）、`defer`・`errdefer` の本体の中に書くとコンパイルエラーとし、主位置は `errdefer` とする。
+
+**[defer.escape]** 後始末の本体から本体の外へ抜ける制御移動はコンパイルエラーとし、主位置はその制御移動とする。対象は `return`・`fail`・`or return`・`or fail`、本体の外のループへの `break`・`continue`、本体の外の `or error` の腕を終える `recover` である。本体の中で開いたループへの `break`・`continue`、本体の中の `or error` の腕を終える `recover`、本体の中で完結する `or`・`or ignore`、本体の中の `defer`、クロージャ自身の `return` は書ける。値ブロックの中の本体には、さらに [expr.jump-prohibited] を適用する。本体の `trusted`・`allow` の範囲は、書いた位置の字句スコープに従う。
+
+**[defer.arena]** `arena` の中に登録した後始末は、その作業領域の回収より前に実行する。複数の作業領域を抜ける場合は、内側の後始末、内側の回収、外側の後始末の順とする。後始末は作業領域の回収の処理ではなく、ブロックの出口に置いた明示的な文である（[arena.soundness-premise]）。本体の確保・保存・返却には、書いた位置で [arena.store]・[arena.summary]・[arena.loop-allocation] を適用する。保持した戻り値でも参照先の寿命は延びず、抜ける作業領域の実体を返すことは引き続き [arena.store] で拒否する。Cの外部関数での登録と解除の責任分担は [ffi.keep] に従う。
+
+**[defer.proof]** 範囲保証（[array.bounds-proof]）・契約の証明（[contract.proof]）・算術と変換の範囲の判定では、後始末の本体を出口での実行として扱う（[facts.model]）。本体の検査には、登録した位置で成り立っていた条件のうち、`var` の局所変数と共有参照先に関するものを使わない。出口までの通常の文・先に実行する別の後始末・退出値の式・関数呼び出しで書き換わりうるためである。`fix` の束縛・仮引数・寸法名の条件と、本体の中で確かめた条件は使える。ブロックの末尾到達の後では、そのブロックで実行した後始末が書き換えうる変数と共有参照先の条件を忘れる。`break`・`continue`・`recover` の後では、その時点で登録済みのすべての後始末について同じく忘れる。`@ensures`（[contract.ensures]）は、`return`・成功型 `void` の関数の末尾到達・`or return` で実行する後始末を反映した状態で証明する。`return` は保持した戻り値を指し、後始末が書き換えうる参照の仮引数の参照先と共有参照先の条件は使わない。
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1つの出口で実行する後始末の制御。各本体の評価は含めない |
+| 内部の計算量 | O(k)。kはその出口で実行する後始末と回収する作業領域の数。動的な登録領域・実行時の到達フラグ・追加の動的確保を使わない |
+| 外部処理 | なし |
+| 利用者の制御 | 後始末の数と書く位置で指定できる |
 
 ## 9. 作業領域とポインタ
 
@@ -2570,7 +2653,7 @@ fn main() -> u8 {
 
 **[arena.soundness-premise]** 寿命の検査は、次の前提に依る。
 
-- 作業領域の回収で、利用者のコードを動かさない（[arena.resources]）。デストラクタや終了処理を入れない。
+- 作業領域の回収で、利用者のコードを動かさない（[arena.resources]）。デストラクタや終了処理を入れない。`defer`・`errdefer` はブロックの出口に置く明示的な文で、作業領域の回収より前に実行し、回収の処理には含めない（[defer.arena]）。
 - 書き換えられる大域の保存先がない（トップレベルの`var`を持たない）。トップレベルの`fix`の初期値は、定数式か [const.initializer] の整数リテラルで、作業領域への参照と書き換えられる保存先を持たない。定数配列は静的なデータで、書き換えられない。
 - 寿命やnil許容性・権限の変位を認めない。ポインタと配列参照の暗黙の変換は最外側だけとする（[arena.ptr-conversion]・[array.readonly-conversion]）。型引数を持つ構造体も、型引数は不変（変位なし）とする。
 - 配列の境界検査はポインタの計算と読み書きより前に行う。配列要素への保存と返却も寿命の検査へ含める。
@@ -3417,7 +3500,7 @@ count = (count + 1) or return 1
 
 **[allow.block]** `allow [規則名: 理由] { ... }` は、ブロック内の文で出る、その規則の警告を抑える文である。ブロックは [block.statement] と同じくスコープを作る。
 
-**[allow.contains-block]** ブロックを含む文に末尾の `allow` を書くとコンパイルエラーである。対象は `if`・`while`・`loop`・`for`・`rev`・`match`・ブロック文と、式のどこかに `ifexpr`・`matchexpr`・`expr` を含む文である。式内の位置や丸括弧の有無は問わない。それらの文は [allow.block] で囲む。構造体リテラルの `{ }` はブロックではない。
+**[allow.contains-block]** ブロックを含む文に末尾の `allow` を書くとコンパイルエラーである。対象は `if`・`while`・`loop`・`for`・`rev`・`match`・`defer`・`errdefer`・ブロック文と、式のどこかに `ifexpr`・`matchexpr`・`expr` を含む文である。式内の位置や丸括弧の有無は問わない。それらの文は [allow.block] で囲む。構造体リテラルの `{ }` はブロックではない。
 
 **[allow.scope]** `allow` は、対象の文・ブロック内に字句上現れる箇所だけに効く。呼び出した関数の本体の警告は抑えない。
 
@@ -3481,7 +3564,10 @@ LETTER  ::= [A-Z] | [a-z]
 DIGIT   ::= [0-9]
 WORD    ::= ( LETTER | "_" ) ( LETTER | DIGIT | "_" )*
 DIGITS  ::= DIGIT ( "_"? DIGIT )*
-INTEGER ::= DIGITS
+INTEGER ::= DIGITS | "0b" BINS | "0o" OCTS | "0x" HEXES
+BINS    ::= [0-1] ( "_"? [0-1] )*
+OCTS    ::= [0-7] ( "_"? [0-7] )*
+HEXES   ::= HEX ( "_"? HEX )*
 FLOAT   ::= DIGITS "." DIGITS ( "e" ( "+" | "-" )? DIGITS )?
 CHAR       ::= "\" ( "u{" HEX HEX? HEX? HEX? HEX? HEX? "}" | CharName | CharUnit | CharOther )
 HEX        ::= DIGIT | [a-f] | [A-F]
@@ -3505,7 +3591,7 @@ CharOther  ::= 一般カテゴリ Z・Cc・Cf および [char.literal] の「文
 
 `allow` の直後と、その項目を区切るカンマの直後の `[` から最初の `]` までは、[allow.item] に従って1つの `ALLOW_ITEM` トークンとして読む。この内部には通常のトークン化、コメント、空白と改行の読み飛ばしを適用しない。
 
-それ以外のトークン化では [src.longest-match] に従う。`as%`・`as|` は隣接した文字列として 1 トークンにする。`${}` は、テンプレートの外で `$`・`{`・`}` が空白を挟まずに続く場合だけ 1 トークンにし、[generic.needs-shape] の要求の位置で使う。`$` だけはトークンではなく、`$ {}`・`${ }` はコンパイルエラーとする。`0..<10` は `INTEGER`、`..<`、`INTEGER` に分かれる。
+それ以外のトークン化では [src.longest-match] に従う。`as%`・`as|` は隣接した文字列として 1 トークンにする。`${}` は、テンプレートの外で `$`・`{`・`}` が空白を挟まずに続く場合だけ 1 トークンにし、[generic.needs-shape] の要求の位置で使う。`$` だけはトークンではなく、`$ {}`・`${ }` はコンパイルエラーとする。`0..<10` は `INTEGER`、`..<`、`INTEGER` に分かれる。数値リテラルの直後に識別子を構成する文字が続く場合は、トークンを分けず [lit.integer]・[lit.float] のエラーとする。
 
 改行は [src.newline] に従って正規化する。テンプレートと文字リテラルの外のスペース、タブ、コメントを読み飛ばす。物理的な改行は、次の場合に読み飛ばし、それ以外は `NL` にする。
 
@@ -3515,7 +3601,7 @@ CharOther  ::= 一般カテゴリ Z・Cc・Cf および [char.literal] の「文
 
 `..<` と `..=` の隣接条件は、改行や空白を読み飛ばす前のソース位置で検査する。`elif` と `else` の位置も、直前の `}` と同じ物理行かどうかで検査する。
 
-`extern` の直後の二重引用符は [ffi.header] の `HEADER` として読み、それ以外の二重引用符がテンプレートを開く。テンプレートは、二重引用符から本文の走査に入り、[symbol.escape] に従ってエスケープを読む。`${` で通常の式のトークン化に切り替え、対応する `}` で本文に戻る。埋め込み式の中の構造体やブロックの `{ }` は、入れ子として数える。各埋め込みの内容は `Expression` に一致しなければならない。本文のエスケープされていない二重引用符でテンプレートを閉じる。全体には [symbol.template-line] の 1 行の制約を適用する。
+`extern` の直後の二重引用符は [ffi.header] の `HEADER`、`embed_text`・`embed_bytes` の直後の二重引用符は [embed.path] の `PATH` として読み、それ以外の二重引用符がテンプレートを開く。テンプレートは、二重引用符から本文の走査に入り、[symbol.escape] に従ってエスケープを読む。`${` で通常の式のトークン化に切り替え、対応する `}` で本文に戻る。埋め込み式の中の構造体やブロックの `{ }` は、入れ子として数える。各埋め込みの内容は `Expression` に一致しなければならない。本文のエスケープされていない二重引用符でテンプレートを閉じる。全体には [symbol.template-line] の 1 行の制約を適用する。
 
 テンプレート・文字リテラル・コメント・理由の外で、この付録のどのトークンにも当たらない文字（`'`・`` ` `` など）は [syntax.grammar] のコンパイルエラーである。
 
@@ -3588,7 +3674,7 @@ IntegerType      ::= "i8" | "i16" | "i32" | "i64"
 
 `Needs`と`ContractClause`の改行には [generic.needs-adjacent] の物理行の制約を適用する。`ContractClause`の`Expression`の中では、`Primary`として予約語`"return"`も書ける（`or`の直後の`"return"`は脱出ハンドラとして読む）。参照できる位置は [contract.return] に従い、`ContractClause`以外の式の位置には値としての`"return"`を書けない。演算子の要求にはエラー指定を付けられない。`MethodReceiver`の型引数には [generic.receiver-parameters] を適用する。
 
-`HEADER`は [ffi.header] のヘッダー名、`CNAME`は [ffi.name] のC側の名前である。
+`HEADER`は [ffi.header] のヘッダー名、`PATH`は [embed.path] の埋め込むファイルのパス、`CNAME`は [ffi.name] のC側の名前である。
 
 `TopLevelBinding` には [const.decl] を適用し、初期値は定数式に限る。
 
@@ -3605,7 +3691,8 @@ Statement        ::= ( VariableDeclaration | Assignment | TextAppend | ReturnSta
                    | WhileStatement | LoopStatement | ForStatement | RevStatement
                    | IfStatement | MatchStatement | Block | AllowStatement | PanicStatement | FailStatement
                    | RecoverStatement | IgnoreStatement | "trusted" Block | "arena" Block | LetStatement
-                   | "objection" OBJECTION_REASON Block
+                   | "objection" OBJECTION_REASON Block | DeferStatement
+DeferStatement   ::= ( "defer" | "errdefer" ) Block
 
 VariableDeclaration ::= ( "fix" | "var" ) IDENT TypeAnnotation?
                         "=" Expression
@@ -3688,10 +3775,11 @@ ArrayItems       ::= ArrayItem ( "," ArrayItem )* ","?
 ArrayItem        ::= Expression | "[" ( EnumArrayItems | ArrayItems ) "]"
 Index            ::= Expression | Expression? ":" Expression? | Expression ( "," Expression )+
 IndexHandler     ::= "or" ( Expression | "return" Expression? | "panic" Expression )
-Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer
+Primary          ::= "self" | Literal | IDENT | FunctionCall | StructLiteral | ArrayReduction | TEMPLATE | "soa"? "." ArrayInitializer | Embed
                    | "(" Expression ")" | IfExpression | MatchExpression | BlockExpression
 ArrayReduction   ::= ( "sum" | "min" | "max" | "all" | "any" ) "[" BulkInitAxes? "=>" Expression "]" IndexHandler?
 Literal          ::= INTEGER | FLOAT | CHAR | "true" | "false" | "nan" | "inf" | "nil"
+Embed            ::= ( "embed_text" | "embed_bytes" ) PATH
 
 FunctionCall     ::= IDENT TypeArguments? "(" Arguments? ")"
 Arguments        ::= Argument ( "," Argument )* ","?

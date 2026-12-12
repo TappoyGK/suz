@@ -175,6 +175,7 @@ fn block<'a>(
                 Statement::Block(body)
                 | Statement::Trusted(body)
                 | Statement::Objection(body)
+                | Statement::Defer { body, .. }
                 | Statement::Arena { body, .. }
                 | Statement::Loop { body, .. } => block(body, names, at, arrays),
                 Statement::If {

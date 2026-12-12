@@ -2,7 +2,7 @@
 //!
 //! 利用元: [`crate::codegen::expressions`]。
 
-use super::{ExpressionContext, expressions::expression, statements::emit_block};
+use super::{ExpressionContext, expressions::expression, statements::emit_statements};
 use crate::{
     ast::Type,
     check::{CheckedExpression, CheckedStatement},
@@ -38,9 +38,15 @@ pub(super) fn emit(
     let saved_recovery = context.recovery.take();
     let saved_temporaries = std::mem::take(&mut context.temporaries);
     let saved_environments = std::mem::take(&mut context.closure_environments);
+    let saved_cleanups = super::cleanups::enter_function(statements, context);
     let mut body = String::new();
-    emit_block(&mut body, statements, 1, &mut 0, context);
-    writeln!(body, "    return {};", expression(value, context)).unwrap();
+    // 末尾の値を先に評価して保持し、その後に値ブロックの後始末を実行する。
+    context.cleanups.push(super::cleanups::Cleanup::Scope);
+    emit_statements(&mut body, statements, 1, &mut 0, context);
+    let result = expression(value, context);
+    let returned = super::cleanups::returning(result, value.ty, 1, context);
+    writeln!(body, "    {returned}").unwrap();
+    super::cleanups::leave_function(saved_cleanups, context);
     let parameters = captures
         .iter()
         .map(|(id, ty, mutable)| {

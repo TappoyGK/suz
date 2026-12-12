@@ -55,7 +55,7 @@ fn emit_inner_ops(out: &mut String, rng: &mut Rng, phase: usize, in_loop: bool, 
     };
     let flag_var = format!("flag_{phase}");
     for op_idx in 0..op_count {
-        let kind = rng.pick(15);
+        let kind = rng.pick(16);
         match kind {
             0 => {
                 let src = pick_opt_ptr(rng, true);
@@ -187,6 +187,21 @@ fn emit_inner_ops(out: &mut String, rng: &mut Rng, phase: usize, in_loop: bool, 
                 let _ = writeln!(out, "{indent}outer_holder#bump_q(1)");
                 let _ = writeln!(out, "{indent}outer_mut#bump(1)");
                 let _ = writeln!(out, "{indent}sink = outer_holder.read_p()");
+            }
+            14 => {
+                // 本体は出口で、後続の文が参照を書き換えた後、作業領域の回収より前に動く。
+                let _ = writeln!(out, "{indent}defer {{");
+                for _ in 0..1 + rng.pick(2) {
+                    let line = match rng.pick(5) {
+                        0 => format!("sink = borrow_read({})", pick_opt_ptr(rng, true)),
+                        1 => format!("outer_opt = {}", pick_opt_ptr(rng, true)),
+                        2 => format!("inner_opt = {}", pick_opt_ptr(rng, true)),
+                        3 => format!("#pp_outer = {}", pick_nonnil_ptr(rng, true)),
+                        _ => "outer_mut#bump(1)".to_owned(),
+                    };
+                    let _ = writeln!(out, "{indent}    {line}");
+                }
+                let _ = writeln!(out, "{indent}}}");
             }
             _ => {
                 let q = pick_nonnil_ptr(rng, true);
@@ -342,6 +357,16 @@ fn helper_return_inside_arena(outer_p: mut $Node, flag: bool) -> i32 {
 fn may_fail_inside_arena(outer_p: mut $Node, do_fail: bool) -> i32 or ArenaErr {
     arena {
         fix local_n = new $Node { value: 88, next: outer_p }
+        var seen: mut? $Node = nil
+        defer {
+            fix last = new $Node { value: 66, next: local_n }
+            outer_p#bump(borrow_read(last) - borrow_read(seen))
+        }
+        errdefer {
+            fix undo = new $Node { value: 77, next: seen }
+            outer_p#bump(borrow_read(undo) - borrow_read(local_n))
+        }
+        seen = local_n
         if do_fail {
             fail ArenaErr.Abort
         }

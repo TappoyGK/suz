@@ -22,9 +22,23 @@ pub(super) fn position(location: Location, context: &ExpressionContext) -> Strin
 }
 
 pub(super) fn constant(text: &str, context: &mut ExpressionContext) -> String {
+    shared_constant(&text.into(), context)
+}
+
+/// 共有している内容のsymbol定数。同じ実体は内容を複製せず、たどらずに引く。
+pub(super) fn shared_constant(
+    text: &crate::check::ir::SharedText,
+    context: &mut ExpressionContext,
+) -> String {
     context.uses_text = true;
     let next = context.text_literals.len();
-    let id = *context.text_literals.entry(text.into()).or_insert(next);
+    let id = match context.text_literals.get(text) {
+        Some(id) => *id,
+        None => {
+            context.text_literals.insert(text.clone(), next);
+            next
+        }
+    };
     format!("suz_text_constant_{id}")
 }
 

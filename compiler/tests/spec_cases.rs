@@ -56,10 +56,14 @@ mod cli;
 mod closures;
 #[path = "spec_cases/constants.rs"]
 mod constants;
+#[path = "spec_cases/defers.rs"]
+mod defers;
 #[path = "spec_cases/diagnostic_rendering.rs"]
 mod diagnostic_rendering;
 #[path = "spec_cases/diagnostics.rs"]
 mod diagnostics;
+#[path = "spec_cases/embeds.rs"]
+mod embeds;
 #[path = "spec_cases/emit.rs"]
 mod emit;
 #[path = "spec_cases/enums.rs"]
@@ -274,6 +278,8 @@ fn run_spec_cases(optimized: bool) {
         sources.retain(|id, _| ids.contains(id.as_str()));
     }
     let directory = TemporaryDirectory::new();
+    // 例のソースは、保存したファイルを埋め込む例（[embed.path]）のためにも置く。
+    support::write_sources(&sources, &directory.0).unwrap();
     let jobs: Vec<_> = sources
         .iter()
         .flat_map(|(id, case)| {

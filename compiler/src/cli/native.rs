@@ -56,7 +56,7 @@ impl Build {
         }
         let extra_flags = extra_flags()?;
         if let Some(output) = &options.output {
-            validate_output(options, output)?;
+            validate_output(options, output, &[])?;
         }
         let parent = if let Some(output) = &options.output {
             output
@@ -208,7 +208,12 @@ _BitInt(128) suz_compiler_probe;
         )
     }
 
-    pub fn compile(&self, options: &Options, c: &str) -> Result<PathBuf> {
+    pub fn compile(
+        &self,
+        options: &Options,
+        c: &str,
+        files: &[suz::EmbeddedFile],
+    ) -> Result<PathBuf> {
         let environment = options
             .environment
             .as_ref()
@@ -218,7 +223,8 @@ _BitInt(128) suz_compiler_probe;
             })
             .transpose()?;
         let root = self.directory.path();
-        emit::unpack(c, root, environment.as_deref()).map_err(|e| error("tool.temporary", e))?;
+        emit::unpack(c, files, root, environment.as_deref())
+            .map_err(|e| error("tool.temporary", e))?;
         let executable = root.join("program");
         let (include_args, link_args) = options.foreign.split_args();
         let mut sources = vec![
@@ -315,8 +321,14 @@ _BitInt(128) suz_compiler_probe;
         Ok(executable)
     }
 
-    pub fn publish(&self, options: &Options, executable: &Path, destination: &Path) -> Result<()> {
-        validate_output(options, destination)?;
+    pub fn publish(
+        &self,
+        options: &Options,
+        executable: &Path,
+        destination: &Path,
+        embedded: &[&Path],
+    ) -> Result<()> {
+        validate_output(options, destination, embedded)?;
         let result = if options.force {
             fs::rename(executable, destination)
         } else {
@@ -358,7 +370,8 @@ fn macos_sdk(temporary: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
-fn validate_output(options: &Options, output: &Path) -> Result<()> {
+/// 埋め込みの元ファイルも入力として扱い、別名やハードリンクを含めて上書きしない。
+fn validate_output(options: &Options, output: &Path, embedded: &[&Path]) -> Result<()> {
     let metadata = match fs::symlink_metadata(output) {
         Ok(value) => value,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -373,7 +386,10 @@ fn validate_output(options: &Options, output: &Path) -> Result<()> {
             ),
         ));
     }
-    for input in std::iter::once(&options.input).chain(options.environment.iter()) {
+    for input in std::iter::once(options.input.as_path())
+        .chain(options.environment.as_deref())
+        .chain(embedded.iter().copied())
+    {
         let input_metadata = fs::metadata(input).map_err(|e| error("tool.output", e))?;
         #[cfg(unix)]
         {
