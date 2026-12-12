@@ -1445,7 +1445,7 @@ fn f[T](v: T) -> i32 { return g(v) }
 fn main() -> u8 { return 0 }
 ```
 
-### generic-075 添字の型の次元に型引数を書いた関数を列挙型と値域制限型で呼ぶ
+### generic-072 添字の型の次元に型引数を書いた関数を列挙型と値域制限型で呼ぶ
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[array.enum-len]`、`[array.enum-iteration]`、`[array.enum-index]`、`[generic.inference]`
 - 結果：正常終了
@@ -1477,7 +1477,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-076 index の要求のない型引数を次元に書かない
+### generic-073 index の要求のない型引数を次元に書かない
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[generic.check]`
 - 結果：コンパイルエラー `[generic.needs-index]` 1:24
@@ -1489,7 +1489,7 @@ fn first[K](xs: .[i32; K]) -> u8 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-077 負の下限と基底型の端の小さな区間で具体化する
+### generic-074 負の下限と基底型の端の小さな区間で具体化する
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[array.enum-type]`、`[array.enum-iteration]`
 - 結果：正常終了
@@ -1524,7 +1524,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-078 長さ0の次元があっても要素数が上限を超える値域制限型では具体化しない
+### generic-075 長さ0の次元があっても要素数が上限を超える値域制限型では具体化しない
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[generic.needs-check]`、`[array.layout]`
 - 結果：コンパイルエラー `[generic.needs-check]` 10:13
@@ -1544,7 +1544,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-079 添字の型でない型では index の要求を満たさない
+### generic-076 添字の型でない型では index の要求を満たさない
 - 主根拠：`[generic.needs-check]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：コンパイルエラー `[generic.needs-check]` 6:13
@@ -1560,7 +1560,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-080 同じ型引数の次元に別々の添字の型を渡さない
+### generic-077 同じ型引数の次元に別々の添字の型を渡さない
 - 主根拠：`[generic.inference]`
 - 補助根拠：`[generic.needs-index]`、`[array.enum-type]`
 - 結果：コンパイルエラー `[generic.inference]` 12:21
@@ -1582,7 +1582,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-081 長さの次元の配列からは添字の型を推論しない
+### generic-078 長さの次元の配列からは添字の型を推論しない
 - 主根拠：`[generic.inference]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：コンパイルエラー `[generic.inference]` 7:13
@@ -1599,7 +1599,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-082 型引数の次元で生成・一括書き込み・リダクションを使う
+### generic-079 型引数の次元で生成・一括書き込み・リダクションを使う
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[array.enum-init]`、`[array.bulk-new]`、`[array.bulk-axes]`、`[array.reduction]`
 - 結果：正常終了
@@ -1638,7 +1638,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-083 長さの次元を併せ持つ配列のminにはorが要る
+### generic-080 長さの次元を併せ持つ配列のminにはorが要る
 - 主根拠：`[array.reduction]`
 - 補助根拠：`[generic.needs-index]`、`[array.access-handler]`
 - 結果：コンパイルエラー `[array.access-handler]` 3:12
@@ -1651,7 +1651,7 @@ fn least[K](grid: .[i32; K, _]) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-084 型引数の次元に整数の添字を使わない
+### generic-081 型引数の次元に整数の添字を使わない
 - 主根拠：`[array.enum-index]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：コンパイルエラー `[array.enum-index]` 3:16
@@ -1664,7 +1664,7 @@ fn first[K](xs: .[i32; K]) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-085 型引数の次元には位置列挙で初期化しない
+### generic-082 型引数の次元には位置列挙で初期化しない
 - 主根拠：`[array.enum-init]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：コンパイルエラー `[array.enum-init]` 3:26
@@ -1678,7 +1678,7 @@ fn make[K]() -> len_t {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-086 内側の match type で具体型になった腕では列挙子キーで初期化する
+### generic-083 内側の match type で具体型になった腕では列挙子キーで初期化する
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[match.type-check]`、`[array.enum-init]`
 - 結果：正常終了
@@ -1707,7 +1707,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-087 index の要求は添字の値の算術を認めない
+### generic-084 index の要求は添字の値の算術を認めない
 - 主根拠：`[generic.operations]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：コンパイルエラー `[generic.operations]` 4:19
@@ -1723,7 +1723,7 @@ fn next[K](xs: .[i32; K]) -> u8 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-088 in(...) の候補がすべて添字の型なら index の要求へ渡せる
+### generic-085 in(...) の候補がすべて添字の型なら index の要求へ渡せる
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[generic.forward-needs]`、`[generic.needs-in]`
 - 結果：正常終了
@@ -1751,7 +1751,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-089 in(...) に添字の型でない候補があれば index の要求へ渡せない
+### generic-086 in(...) に添字の型でない候補があれば index の要求へ渡せない
 - 主根拠：`[generic.needs-check]`
 - 補助根拠：`[generic.needs-index]`、`[generic.forward-needs]`
 - 結果：コンパイルエラー `[generic.needs-check]` 11:12
@@ -1773,7 +1773,7 @@ fn size_of[K](key: K) -> len_t {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-090 構造体の型引数を次元に書き、メソッドへ要求を引き継ぐ
+### generic-087 構造体の型引数を次元に書き、メソッドへ要求を引き継ぐ
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[generic.needs-owner]`、`[generic.struct]`
 - 結果：正常終了
@@ -1796,7 +1796,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-091 nil許容の参照は確認してからlenを使う
+### generic-088 nil許容の参照は確認してからlenを使う
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[array.enum-len]`、`[len.targets]`
 - 結果：正常終了
@@ -1820,7 +1820,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-092 lenの対象式は型から長さが決まっても評価する
+### generic-089 lenの対象式は型から長さが決まっても評価する
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[array.enum-len]`
 - 結果：正常終了
@@ -1847,7 +1847,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-093 SoA配列の添字の型の次元に型引数を書き、列と要素を読む
+### generic-090 SoA配列の添字の型の次元に型引数を書き、列と要素を読む
 - 主根拠：`[generic.needs-index]`
 - 補助根拠：`[array.soa-type]`、`[array.enum-iteration]`、`[array.bulk-new]`
 - 結果：正常終了
@@ -1883,7 +1883,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-094 SoA配列の要素の型引数が構造体でなければ具体化しない
+### generic-091 SoA配列の要素の型引数が構造体でなければ具体化しない
 - 主根拠：`[array.soa-type]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：コンパイルエラー `[array.soa-type]` 9:13
@@ -2013,7 +2013,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-095 match type でSoA配列の添字の型を束縛する
+### generic-092 match type でSoA配列の添字の型を束縛する
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[generic.needs-index]`、`[array.soa-type]`
 - 結果：正常終了
@@ -2045,7 +2045,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-096 配列のパターンで要素型と添字の型を束縛し、組を保って内側で分岐する
+### generic-093 配列のパターンで要素型と添字の型を束縛し、組を保って内側で分岐する
 - 主根拠：`[match.type-check]`
 - 補助根拠：`[match.type-pattern]`、`[match.type-exhaustive]`、`[generic.needs-index]`
 - 結果：正常終了
@@ -2088,7 +2088,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-097 組にない添字の型の腕は一致しえない
+### generic-094 組にない添字の型の腕は一致しえない
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-check]`、`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 12:25
@@ -2117,7 +2117,7 @@ fn weight[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-098 添字の型の束縛は長さの次元の配列に一致しない
+### generic-095 添字の型の束縛は長さの次元の配列に一致しない
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[match.type-exhaustive]`
 - 結果：正常終了
@@ -2143,7 +2143,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-099 in(...) の長さの次元の配列には添字の型の束縛の腕が一致しない
+### generic-096 in(...) の長さの次元の配列には添字の型の束縛の腕が一致しない
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 5:5
@@ -2161,7 +2161,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-100 多次元配列のパターンでは添字の型を束縛しない
+### generic-097 多次元配列のパターンでは添字の型を束縛しない
 - 主根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-pattern]` 4:9
 
@@ -2177,7 +2177,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-101 添字の型の束縛と具体的な添字の型の配列は重なる
+### generic-098 添字の型の束縛と具体的な添字の型の配列は重なる
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-pattern]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 7:9
@@ -2197,7 +2197,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-102 束縛した添字の型で配列を作り、反復する
+### generic-099 束縛した添字の型で配列を作り、反復する
 - 主根拠：`[match.type-check]`
 - 補助根拠：`[generic.needs-index]`、`[array.bulk-new]`、`[array.enum-init]`
 - 結果：正常終了
@@ -2225,7 +2225,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-103 in(...) のない束縛した添字の型の分岐には最後の_が要る
+### generic-100 in(...) のない束縛した添字の型の分岐には最後の_が要る
 - 主根拠：`[match.type-exhaustive]`
 - 補助根拠：`[match.type-check]`
 - 結果：コンパイルエラー `[match.type-exhaustive]` 7:13
@@ -2248,7 +2248,7 @@ fn kind[T](xs: T) -> i32 {
 fn main() -> u8 { return 0 }
 ```
 
-### generic-104 有効な型引数を添字の型に書いたパターンは同一性で照合する
+### generic-101 有効な型引数を添字の型に書いたパターンは同一性で照合する
 - 主根拠：`[match.type-pattern]`
 - 補助根拠：`[generic.needs-index]`
 - 結果：正常終了
@@ -2274,7 +2274,7 @@ fn main() -> u8 {
 }
 ```
 
-### generic-105 束縛した添字の型の値も算術には要求が要る
+### generic-102 束縛した添字の型の値も算術には要求が要る
 - 主根拠：`[generic.operations]`
 - 補助根拠：`[match.type-check]`
 - 結果：コンパイルエラー `[generic.operations]` 6:27
