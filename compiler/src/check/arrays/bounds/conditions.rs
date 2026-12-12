@@ -365,6 +365,7 @@ pub(in crate::check) fn pred_expr_from_checked(expr: &CheckedExpression) -> Opti
     match &expr.value {
         Value::Bool(b) => Some(PredExpr::Bool(*b)),
         Value::Integer { value, .. } => Some(PredExpr::Int(*value)),
+        Value::CIntegerLiteral { value, .. } => Some(PredExpr::CInt(expr.ty, value.to_string())),
         Value::Float(bits) => Some(PredExpr::FloatBits(*bits)),
         Value::Text { .. } => Some(PredExpr::Symbol(expr.value.constant_text()?.into_owned())),
         // 埋め込んだ内容は大きくなりうるため、使うたびに述語へ複製しない。

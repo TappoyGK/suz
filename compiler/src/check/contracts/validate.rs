@@ -195,6 +195,15 @@ fn validate_checked(
     scope: &Scope,
 ) -> Result<(), Diagnostic> {
     match &expr.value {
+        // 契約式は生成Cに出ないため、範囲の検査（[ffi.literal-range]）を宣言と同じ経路で生成Cへ置く。
+        Value::CIntegerLiteral { .. } => {
+            scope
+                .outputs
+                .c_integer_constants
+                .borrow_mut()
+                .push(expr.clone());
+            Ok(())
+        }
         Value::Bool(_)
         | Value::Integer { .. }
         | Value::Float(_)
