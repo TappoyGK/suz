@@ -40,8 +40,10 @@ static group *head;
 static group *tail;
 static size_t degree = 1;
 static bool started;
-/* 仕事を待って眠っているワーカーの数。 */
+/* 仕事を待って眠っているワーカーの数と、そのうち起こしたがまだ起きていないものの数。
+   起こしたワーカーを数えておき、同じワーカーを別の集まりのために重ねて起こさない。 */
 static size_t sleeping;
+static size_t wakeups;
 
 /* 子の本体は通常のC関数として再帰や外部関数を呼ぶため、主スレッドに近い大きさのスタックを使う。 */
 #define STACK_SIZE ((size_t)8 * 1024 * 1024)
@@ -50,6 +52,13 @@ static inline size_t claim(group *g) {
     /* 子の記録と環境は、公開（mutex）の前に書いてあり、参加（mutex）で見える。
        番号の取得そのものには順序の制約が要らない。 */
     return atomic_fetch_add_explicit(&g->next, 1, memory_order_relaxed);
+}
+
+/* mutexを保持して呼ぶ。眠っていて、まだ起こしていないワーカーがいれば1つだけ起こす。 */
+static void wake_one(void) {
+    if (sleeping <= wakeups) return;
+    ++wakeups;
+    pthread_cond_signal(&work);
 }
 
 /* mutexを保持して呼ぶ。 */
@@ -72,6 +81,9 @@ static void *worker(void *unused) {
             ++sleeping;
             pthread_cond_wait(&work, &mutex);
             --sleeping;
+            /* 擬似的な起床でも、起こした数の見込みを減らす。多めに起こすことはあっても、取りこぼしはない
+               （子は呼び出し元が自分で進めるので、起床は進行に要らない）。 */
+            if (wakeups > 0) --wakeups;
             continue;
         }
         size_t i = claim(g);
@@ -81,6 +93,8 @@ static void *worker(void *unused) {
             continue;
         }
         ++g->participants;
+        /* 取れる子がまだ残っていれば、本体を実行する前に、次のワーカーを1つ起こす（連鎖の起床）。 */
+        if (i + 1 < g->count) wake_one();
         pthread_mutex_unlock(&mutex);
         STRESS_POINT();
         do {
@@ -150,14 +164,9 @@ void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *so
         else head = &g;
         tail = &g;
         g.listed = true;
-        /* 呼び出し元が取る分を除いた子の数と眠っているワーカーの数の小さい方だけ起こす。
-           全員を起こすなら1回で済ませる。 */
-        size_t wake = count - 1 < degree - 1 ? count - 1 : degree - 1;
-        if (wake >= sleeping) {
-            if (sleeping > 0) pthread_cond_broadcast(&work);
-        } else {
-            for (size_t i = 0; i < wake; ++i) pthread_cond_signal(&work);
-        }
+        /* 起こすのは1つだけにする。起きたワーカーは、子が残っていれば次の1つを起こす。
+           小さい仕事は、起きたワーカーが参加する前に呼び出し元が終えることが多い。 */
+        wake_one();
         pthread_mutex_unlock(&mutex);
     }
     /* ワーカーを待たずに、最初の子と、まだ取られていない子を取って実行する。入れ子の `parallel` で待つ
