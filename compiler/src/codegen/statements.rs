@@ -72,6 +72,9 @@ fn emit_statement(
 ) {
     let indent = "    ".repeat(depth);
     match statement {
+        CheckedStatement::Parallel { location, spawns } => {
+            super::parallel::emit(c, *location, spawns, depth, context);
+        }
         CheckedStatement::Defer { body, error, .. } => {
             context.cleanups.push(Cleanup::Defer {
                 body: body.clone(),

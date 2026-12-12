@@ -261,6 +261,11 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
         | Statement::Trusted(body)
         | Statement::Objection(body)
         | Statement::Defer { body, .. } => visitor.scope(body, None)?,
+        Statement::Parallel { spawns, .. } => {
+            for spawn in spawns {
+                visitor.scope(&spawn.body, None)?;
+            }
+        }
         Statement::Loop {
             condition, body, ..
         } => {

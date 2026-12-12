@@ -154,6 +154,11 @@ fn statement_height(statement: &Statement) -> usize {
         | Statement::Trusted(body)
         | Statement::Objection(body)
         | Statement::Defer { body, .. } => block_height(body),
+        Statement::Parallel { spawns, .. } => spawns
+            .iter()
+            .map(|spawn| block_height(&spawn.body))
+            .max()
+            .unwrap_or(0),
         Statement::Loop {
             condition, body, ..
         } => condition

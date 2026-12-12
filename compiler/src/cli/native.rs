@@ -244,6 +244,11 @@ _BitInt(128) suz_compiler_probe;
         if c.contains("#define SUZ_LOG_ARENA 1\n") {
             sources.push("runtime/suz_arena_report.c");
         }
+        // parallelを含む生成Cだけが、ワーカーのプールとPOSIXスレッドを使う（[runtime.parallel]）。
+        let parallel = c.contains("#define SUZ_PARALLEL 1\n");
+        if parallel {
+            sources.push("runtime/suz_parallel.c");
+        }
         let objects: Vec<_> = (0..sources.len())
             .map(|i| root.join(format!("unit-{i}.o")))
             .collect();
@@ -310,6 +315,7 @@ _BitInt(128) suz_compiler_probe;
             .arg(&options.optimization)
             .args(&objects)
             .args(&link_args)
+            .args(parallel.then_some("-lpthread"))
             .args(["-lm", "-o"])
             .arg(&executable)
             .output()

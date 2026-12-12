@@ -343,6 +343,11 @@ fn collect_statements(statements: &[CheckedStatement], locations: &mut Vec<Locat
             | CheckedStatement::Block(inner)
             | CheckedStatement::Objection(inner)
             | CheckedStatement::Defer { body: inner, .. } => collect_statements(inner, locations),
+            CheckedStatement::Parallel { spawns, .. } => {
+                for spawn in spawns {
+                    collect_statements(&spawn.statements, locations);
+                }
+            }
             CheckedStatement::Store {
                 target,
                 value,

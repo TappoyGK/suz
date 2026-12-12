@@ -50,6 +50,7 @@ pub struct Options {
     pub mode: suz::ArithmeticMode,
     pub symbol_pool_limit: suz::SymbolPoolLimit,
     pub arena: suz::ArenaOptions,
+    pub parallel: suz::ParallelOptions,
 }
 
 fn invalid(message: impl std::fmt::Display) -> Failure {
@@ -89,6 +90,8 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action> {
     let mut environment = None;
     let mut mode = None;
     let mut symbol_pool_limit = None;
+    let mut parallel_degree: Option<Option<std::num::NonZeroU16>> = None;
+    let mut parallel_prestart = false;
     let mut arena_sizes = [None; 3];
     let mut force = false;
     let mut log_allow = false;
@@ -289,6 +292,43 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action> {
                     arena_sizes[index] = Some(bytes);
                     continue;
                 }
+                Some("--parallel") if command != Command::Check => {
+                    let error = |message| Failure::tool(2, "tool.parallel", message);
+                    if parallel_degree.is_some() {
+                        return Err(error("duplicate --parallel option"));
+                    }
+                    let value = args
+                        .next()
+                        .ok_or_else(|| error("expected COUNT after --parallel"))?;
+                    parallel_degree = Some(match value.to_str() {
+                        Some("auto") => None,
+                        Some(text)
+                            if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) =>
+                        {
+                            Some(
+                                text.parse::<std::num::NonZeroU16>()
+                                    .ok()
+                                    .filter(|n| n.get() <= 1024)
+                                    .ok_or_else(|| {
+                                        error("expected 1..1024 or auto after --parallel")
+                                    })?,
+                            )
+                        }
+                        _ => return Err(error("expected 1..1024 or auto after --parallel")),
+                    });
+                    continue;
+                }
+                Some("--parallel-prestart") if command != Command::Check => {
+                    if parallel_prestart {
+                        return Err(Failure::tool(
+                            2,
+                            "tool.parallel",
+                            "duplicate --parallel-prestart option",
+                        ));
+                    }
+                    parallel_prestart = true;
+                    continue;
+                }
                 Some("--symbol-pool-limit") if command != Command::Check => {
                     if symbol_pool_limit.is_some() {
                         return Err(pool_size_error("duplicate --symbol-pool-limit option"));
@@ -367,6 +407,10 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Action> {
             initial: arena_sizes[0].unwrap_or(suz::ArenaOptions::default().initial),
             grow: arena_sizes[1].unwrap_or(suz::ArenaOptions::default().grow),
             limit: arena_sizes[2].and_then(std::num::NonZeroU64::new),
+        },
+        parallel: suz::ParallelOptions {
+            degree: parallel_degree.flatten(),
+            prestart: parallel_prestart,
         },
     }))
 }

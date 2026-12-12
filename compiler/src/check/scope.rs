@@ -165,6 +165,8 @@ pub(super) struct Scope {
     pub cleanups: Vec<(Rc<Vec<crate::ast::Statement>>, bool)>,
     // 後始末の本体の検査中。本体の外へ抜ける制御移動とerrdeferを拒否する。
     pub in_cleanup: bool,
+    // spawnの本体の検査中。本体の外へ抜ける制御移動を [parallel.escape] として拒否する。
+    pub in_spawn: bool,
     pub function_types: Rc<std::cell::RefCell<Vec<crate::ast::FunctionType>>>,
     pub mode: Mode,
     pub deferred: Option<Rc<std::cell::RefCell<Vec<super::generic::Deferred>>>>,
@@ -227,6 +229,7 @@ impl Scope {
             loop_depth: self.loop_depth,
             cleanups: Vec::new(),
             in_cleanup: false,
+            in_spawn: false,
             function_types: self.function_types.clone(),
             mode: self.mode,
             deferred: self.deferred.clone(),
@@ -630,6 +633,7 @@ impl Default for Scope {
             loop_depth: 0,
             cleanups: Vec::new(),
             in_cleanup: false,
+            in_spawn: false,
             function_types: structs.shapes.types.clone(),
             mode: Default::default(),
             deferred: None,
