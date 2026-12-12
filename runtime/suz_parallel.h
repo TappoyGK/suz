@@ -18,12 +18,6 @@ struct suz_parallel_task {
     /* 子が使ったブロックの列と、戻ったときの確保位置。 */
     suz_arena_chunk *first;
     suz_arena_cursor cursor;
-    /* 待ち行列と完了の状態。suz_parallel.cのミューテックスで保護する。 */
-    suz_parallel_task *previous;
-    suz_parallel_task *next;
-    atomic_bool claimed;
-    bool queued;
-    bool done;
 };
 
 /* ワーカーを起動できない場合は、与えた位置で [rt.parallel-start] のパニックとする。 */
@@ -37,7 +31,7 @@ typedef struct {
 } suz_parallel_range;
 /* 反復数 count を分けるチャンクの数（1以上 count 以下）。 */
 size_t suz_parallel_chunks(size_t count);
-/* 子をすべて実行し、完了を待つ。呼び出し元のスレッドも記述順に子を取って実行する。 */
+/* 子をすべて実行し、完了を待つ。呼び出し元のスレッドも、まだ取られていない子を位置の順に取って実行する。 */
 void suz_parallel_execute(suz_parallel_task *tasks, size_t count, const char *source, uint32_t line,
                           uint32_t column);
 
@@ -74,11 +68,6 @@ static inline uint64_t suz_parallel(suz_parallel_task *tasks, size_t count, cons
         tasks[i].invoke = suz_parallel_invoke;
         tasks[i].error = 0;
         tasks[i].first = NULL;
-        tasks[i].previous = NULL;
-        tasks[i].next = NULL;
-        atomic_init(&tasks[i].claimed, false);
-        tasks[i].queued = false;
-        tasks[i].done = false;
     }
     suz_parallel_execute(tasks, count, source, line, column);
     /* 子の列を記述順に親の現在のブロックの直後へつなぎ、確保位置を最後の子へ進める。 */
