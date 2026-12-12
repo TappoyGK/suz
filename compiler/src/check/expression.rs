@@ -206,6 +206,24 @@ pub(super) fn call_argument(
     Ok(checked)
 }
 
+/// externの呼び出しの実引数。型付きポインタの仮引数には、同じ要素型の非nil配列も渡せる。
+pub(super) fn extern_argument(
+    expr: &Expression,
+    expected: Type,
+    bindings: &Scope,
+) -> Result<CheckedExpression, Diagnostic> {
+    let _hints = HintSession::new(bindings);
+    let checked = expression_inner(
+        expr,
+        Some(expected),
+        bindings,
+        Widening::ExternArgument,
+        None,
+    )?;
+    super::text::register_constants(&checked, bindings);
+    Ok(checked)
+}
+
 // この文脈は引数の境界だけに適用する。括弧はその境界を保ち、
 // その他の部分式はそれぞれ通常の検査文脈を使う。
 pub(super) fn generic_argument(
@@ -225,6 +243,8 @@ enum Widening {
     None,
     All,
     FloatDestination,
+    /// externの型付きポインタ仮引数。数値の拡大に加え、非nil配列の先頭ポインタを受け付ける。
+    ExternArgument,
 }
 impl Widening {
     fn accepts(self, from: Type, to: Type) -> bool {
@@ -232,7 +252,7 @@ impl Widening {
             || from.lifts_to(to)
             || (match self {
                 Self::None => false,
-                Self::All => true,
+                Self::All | Self::ExternArgument => true,
                 Self::FloatDestination => to.is_float(),
             } && super::exact::widening(from, to))
     }
@@ -411,6 +431,25 @@ fn expression_checked(
             ty,
             value: Value::Cast(Box::new(checked)),
         });
+    }
+    if matches!(widen, Widening::ExternArgument)
+        && let Some(ty) = required
+        && super::ffi::array_pointer(checked.ty, ty, bindings)
+    {
+        return Ok(CheckedExpression {
+            proof: 0,
+            ty,
+            value: Value::ArrayData(Box::new(checked)),
+        });
+    }
+    if matches!(widen, Widening::ExternArgument)
+        && let Some(ty) = required
+        && ty.pointee().is_some()
+        && (checked.ty.array_id().is_some() || ty.pointee() == Some(Type::Void))
+    {
+        return Err(super::ffi::array_pointer_error(
+            primary, checked.ty, ty, bindings,
+        ));
     }
     if required == Some(Type::Text) && checked.ty == Type::Symbol {
         return Ok(CheckedExpression {

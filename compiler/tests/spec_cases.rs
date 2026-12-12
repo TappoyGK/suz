@@ -76,6 +76,8 @@ mod expressions;
 mod extra_flags;
 #[path = "spec_cases/ffi.rs"]
 mod ffi;
+#[path = "spec_cases/ffi_arrays.rs"]
+mod ffi_arrays;
 #[path = "spec_cases/ffi_bytes.rs"]
 mod ffi_bytes;
 #[path = "spec_cases/ffi_link.rs"]

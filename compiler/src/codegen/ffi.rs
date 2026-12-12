@@ -188,7 +188,11 @@ pub(super) fn cast_parts(
         );
     }
     let converted = format!("({}){name}", target.c_name());
-    if matches!(target, Type::Float(_)) {
+    // 浮動小数点への変換と、len_tからsize_tへの変換（[len.type-widen]）は常に成功する。
+    if matches!(target, Type::Float(_))
+        || (operand_ty == Type::Integer(IntegerType::Len)
+            && target == Type::CInteger(crate::ast::CIntegerType::Size))
+    {
         return (setup, "1".into(), converted);
     }
     let (lo, hi) = bounds(target);
@@ -359,6 +363,9 @@ pub(super) fn literal(
 /// symbolの実体またはtextのビューから、コピーせずに先頭アドレスを取り出す。
 pub(super) fn bytes(operand: &CheckedExpression, context: &mut ExpressionContext) -> String {
     let value = expression(operand, context);
+    if operand.ty.array_id().is_some() {
+        return format!("((const void *)({value}).data)");
+    }
     let bytes = if operand.ty == Type::Symbol {
         format!("({value})->bytes")
     } else {
@@ -367,12 +374,48 @@ pub(super) fn bytes(operand: &CheckedExpression, context: &mut ExpressionContext
     format!("((const void *){bytes})")
 }
 
+/// 全次元の長さの積に要素のサイズを掛ける。確保時に全体のバイト数を検査済みなので、
+/// size_tの積は溢れない（[array.layout]）。
+fn array_byte_len(
+    operand: &CheckedExpression,
+    id: usize,
+    context: &mut ExpressionContext,
+) -> String {
+    let value = expression(operand, context);
+    let array = context.arrays.get(id).clone();
+    let lengths: String = (0..array.rank())
+        .map(|axis| {
+            format!(
+                " * (size_t){}",
+                super::arrays::dim_length_expr(&array, "suz_bytes_array", None, axis)
+            )
+        })
+        .collect();
+    format!(
+        "({{ __typeof__({value}) suz_bytes_array = {value}; (void)suz_bytes_array; sizeof({}){lengths}; }})",
+        array.element.c_name()
+    )
+}
+
+/// 配列の実体をコピーせず、先頭要素のアドレスを仮引数のCの型で渡す。
+pub(super) fn array_data(
+    operand: &CheckedExpression,
+    ty: Type,
+    context: &mut ExpressionContext,
+) -> String {
+    let value = expression(operand, context);
+    format!("(({}){value}.data)", ty.c_name())
+}
+
 /// 文字数ではなくバイト数を読み、Cのsize_tへ切り詰めずに変換する。
 pub(super) fn byte_len(
     operand: &CheckedExpression,
     location: Location,
     context: &mut ExpressionContext,
 ) -> String {
+    if let Some(id) = operand.ty.array_id() {
+        return array_byte_len(operand, id, context);
+    }
     context.uses_c_byte_len = true;
     let value = expression(operand, context);
     let length = if operand.ty == Type::Symbol {
