@@ -1511,7 +1511,7 @@ fn main() -> u8 { return 0 }
 ### ffi-080 通常の関数の仮引数にデータポインタを書けない
 - 主根拠：`[interrupt.pointer]`
 - 補助根拠：`[ffi.pointer-type]`
-- 結果：コンパイルエラー `[ffi.pointer-type]` 1:16
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:15
 
 ```suz
 fn read(data: *u8?) -> void { }
@@ -1769,7 +1769,7 @@ fn main() -> u8 {
 ### ffi-117 Suzの構造体のフィールドにデータポインタを書く
 - 主根拠：`[interrupt.pointer]`
 - 補助根拠：`[ffi.pointer-type]`
-- 結果：コンパイルエラー `[ffi.pointer-type]` 1:24
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:23
 
 ```suz
 struct Holder { data: *void? }
@@ -5735,6 +5735,182 @@ fn main() -> u8 {
                 c = new knob 2
             }
         }
+    }
+    return 0
+}
+```
+
+### ffi-311 関数の仮引数の型付きCポインタは、型名ではなく*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:15
+
+`const` のない `*T` も、`*const T` と同じく `*` の位置を主位置とする。
+
+```suz
+fn read(data: *u8) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-312 関数の仮引数のnil許容のconst付きCポインタも*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:15
+
+`?` まで含めて同じ表記として読み、`?` を構文の誤りにしない。
+
+```suz
+fn read(data: *const u8?) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-313 多段のCポインタは最初の*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:15
+
+```suz
+fn read(data: **u8) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-314 戻り値の型付きCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:14
+
+```suz
+fn read() -> *u8 { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-315 戻り値のconst付きCポインタも*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:14
+
+同じ宣言の位置で、`const` の有無によらず主位置が同じになる。
+
+```suz
+fn read() -> *const u8 { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-316 局所のfixの型注釈のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:12
+
+```suz
+fn main() -> u8 {
+    fix p: *u8 = 0
+    return 0
+}
+```
+
+### ffi-317 局所のvarのnil許容のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:12
+
+```suz
+fn main() -> u8 {
+    var p: *const u8? = nil
+    return 0
+}
+```
+
+### ffi-318 トップレベルのfixの型注釈のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:8
+
+```suz
+fix P: *u8 = 0
+fn main() -> u8 { return 0 }
+```
+
+### ffi-319 メソッドの仮引数のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:16
+
+```suz
+struct Item { n: i32 }
+fn Item.get(p: *u8) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-320 クロージャの明示した仮引数の型のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:22
+
+```suz
+fn main() -> u8 {
+    fix f = fn [](p: *u8) -> u8 { return 0 }
+    return 0
+}
+```
+
+### ffi-321 refの先のCポインタは、refではなく*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:2
+
+`ref` と `*` の間に改行があっても、保存した `*` の字句の位置を使う。
+
+```suz
+fn read(data: ref
+ *u8) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-322 配列の要素型のCポインタは、配列の開きではなく*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:17
+
+```suz
+fn read(data: .[*u8]) -> void { }
+fn main() -> u8 { return 0 }
+```
+
+### ffi-323 asの変換先のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:18
+
+```suz
+fn main() -> u8 {
+    fix q = 1 as *u8 or return 1
+    return 0
+}
+```
+
+### ffi-324 fnshapeの戻り値のCポインタは*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 1:18
+
+fnshape の仮引数（[interrupt.pointer]）と違い、戻り値には書けない。
+
+```suz
+fnshape Get() -> *u8
+fn main() -> u8 { return 0 }
+```
+
+### ffi-325 *mutと書いたCポインタも*を指す
+- 主根拠：`[ffi.pointer-type]`
+- 結果：コンパイルエラー `[ffi.pointer-type]` 2:12
+
+```suz
+fn main() -> u8 {
+    fix p: *mut u8 = 0
+    return 0
+}
+```
+
+### ffi-326 書ける位置のCポインタは、位置の修正の後も受理する
+- 主根拠：`[ffi.pointer-type]`
+- 補助根拠：`[interrupt.pointer]`
+- 結果：正常終了
+
+通常の Suz の仮引数・戻り値・フィールドの `*const void` と、fnshape の仮引数のデータポインタは、今までどおり受理する（extern の仮引数の型付きポインタの受理は ffi_pointers.rs で確かめる）。
+
+```suz
+fnshape Take(*const i32?) -> void
+struct Holder { data: *const void }
+fn pass(p: *const void) -> *const void { return p }
+fn main() -> u8 {
+    trusted {
+        fix h = Holder { data: pass(c_bytes "x") }
     }
     return 0
 }
