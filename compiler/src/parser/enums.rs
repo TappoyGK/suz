@@ -14,6 +14,9 @@ impl Parser<'_, '_> {
     fn variant(&mut self) -> Result<(String, Location), Diagnostic> {
         let location = self.location();
         let Kind::Ident(name) = self.token().kind else {
+            if let Some(error) = self.reserved_name("variant name") {
+                return Err(error);
+            }
             return Err(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("enum.variant", "expected an enum variant name"),
@@ -37,7 +40,15 @@ impl Parser<'_, '_> {
         let Kind::Ident(name) = self.token().kind else {
             return Err(self.error(
                 ErrorKind::InvalidSource,
-                crate::diagnostic!("src.ident", "expected an enum name"),
+                crate::diagnostic!(
+                    "src.ident",
+                    "expected {}",
+                    if error {
+                        "an error type name"
+                    } else {
+                        "an enum name"
+                    }
+                ),
             ));
         };
         self.check_name(super::names::Shape::Type, name, location);

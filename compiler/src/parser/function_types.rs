@@ -98,10 +98,12 @@ pub(super) fn headers(
             p.cursor += 1;
             let location = p.location();
             let Kind::Ident(name) = p.token().kind else {
-                let error = location.error(
-                    ErrorKind::InvalidSource,
-                    crate::diagnostic!("fnshape.decl", "expected a function type name"),
-                );
+                let error = p.reserved_name("function type name").unwrap_or_else(|| {
+                    location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("fnshape.decl", "expected a function type name"),
+                    )
+                });
                 p.recover_type_declaration(start, error)?;
                 continue;
             };

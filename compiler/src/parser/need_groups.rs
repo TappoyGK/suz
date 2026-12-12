@@ -85,6 +85,9 @@ pub(super) fn collect(
                 p.cursor += 1;
                 let location = p.location();
                 let Kind::Ident(name) = p.token().kind else {
+                    if let Some(error) = p.reserved_name("requirement list name") {
+                        return Err(error);
+                    }
                     return Err(p.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(

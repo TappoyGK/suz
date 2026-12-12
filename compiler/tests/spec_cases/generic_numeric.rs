@@ -132,7 +132,7 @@ fn generic_numeric_types_reject_invalid_places_names_and_instantiations() {
         ),
         (
             "struct Item { @float: u8 }\nfn main() -> u8 { return 0 }",
-            "struct.field",
+            "src.ident",
         ),
         (
             "fn f(n: int) -> int { var @count = 0\nreturn n }\nfn main() -> u8 { return 0 }",
