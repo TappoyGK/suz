@@ -20,6 +20,16 @@
 - Cから非同期に呼ばれる`interrupt fn`を追加した。入口から到達する確保・出力・再帰などを静的に拒否し、Cへ関数ポインタとして渡せるようにした。入口では浮動小数点環境を保存・復元する。Cから受け取るデータポインタを`or`で参照と配列に変換でき、`extern`構造体のポインタのフィールドとnil許容のポインタ仮引数を使えるようにした。（[#173](https://github.com/TappoyGK/suz/issues/173)・[#398](https://github.com/TappoyGK/suz/pull/398)）
 - 待たずに値を受け渡す原子セル`atomic T`と、1つの書き手から1つの読み手へ最新の複合値をそろった形で受け渡すつまみ`knob T`を追加した。どちらも`interrupt fn`から使え、ロックを使わずに読み書きする。（[#251](https://github.com/TappoyGK/suz/issues/251)・[#409](https://github.com/TappoyGK/suz/pull/409)）
 - 配列型の添字の型の次元に型引数を書けるようにした（`.[E; K]`）。型引数には、列挙型か要素数が上限以内の値域制限型に限る要求`@needs K: index`を付ける。`match type`の配列のパターンで添字の型を束縛し、取り出した要素の型と添字の型の組を保つようにした。（[#364](https://github.com/TappoyGK/suz/issues/364)・[#420](https://github.com/TappoyGK/suz/pull/420)）
+- 構造体のフィールドの値についての条件（`b.v < len t`など）を、範囲の証明と契約の証明に使えるようにした。フィールドへの代入では、そのフィールドの条件だけを忘れる。成功型が`void`の呼び出しの`@ensures`も呼び出し元へ引き継ぎ、`ifexpr`・`matchexpr`・`or`の構造体の結果ではフィールドの条件を合流する。（[#387](https://github.com/TappoyGK/suz/issues/387)・[#423](https://github.com/TappoyGK/suz/pull/423)）
+- `if`・`elif`・`match`・`let ... else`の腕を`panic`文で抜けたとき、後ろの続行経路で条件の否定を証明に使うようにした。（[#417](https://github.com/TappoyGK/suz/issues/417)・[#430](https://github.com/TappoyGK/suz/pull/430)）
+- 成功型が`void`の失敗するメソッドの呼び出しと、フィールドの関数値の呼び出しの文にも、`or return`・`or fail`・制御を移す`or error`の腕を付けられるようにした。（[#415](https://github.com/TappoyGK/suz/issues/415)・[#428](https://github.com/TappoyGK/suz/pull/428)）
+- 配列でも`text`でもない値への添字・切り出しの診断を、読み取りと書き込みで`[array.index]`に揃え、位置を対象の式の先頭にした。（[#392](https://github.com/TappoyGK/suz/issues/392)・[#422](https://github.com/TappoyGK/suz/pull/422)）
+- 型付きCポインタを書けない位置の`*T`・`*T?`・`**T`の診断の位置を、`*const T`と同じく`*`にした。（[#402](https://github.com/TappoyGK/suz/issues/402)・[#424](https://github.com/TappoyGK/suz/pull/424)）
+- キーワードや組み込み型名をフィールド・列挙子・型引数・メソッドなどの名前に書いた違反を、宣言の種類によらず`[src.ident]`にした。（[#407](https://github.com/TappoyGK/suz/issues/407)・[#427](https://github.com/TappoyGK/suz/pull/427)）
+- 同じ比較式に比較できない値の比較と、書けない位置の`nil`の2つの違反があるとき、位置が先の違反を報告するようにした。（[#408](https://github.com/TappoyGK/suz/issues/408)・[#429](https://github.com/TappoyGK/suz/pull/429)）
+- 小さい仕事の`parallel`・`parallel for`を繰り返したとき、ワーカーへの受け渡しと起床の費用が並列度とともに膨らまないようにした。（[#399](https://github.com/TappoyGK/suz/issues/399)・[#425](https://github.com/TappoyGK/suz/pull/425)）
+- `parallel`の子が並行に`log`・`as symbol`を行ったとき、ロックの競合で並列度1より遅くならないようにした。（[#397](https://github.com/TappoyGK/suz/issues/397)・[#426](https://github.com/TappoyGK/suz/pull/426)）
+- `static fn`をフィールドへ入れる箇所と、読んで呼ぶ箇所がどちらも多いとき、検査の時間とメモリが2乗で伸びないようにした。（[#411](https://github.com/TappoyGK/suz/issues/411)・[#431](https://github.com/TappoyGK/suz/pull/431)）
 
 ## v0.3.12
 
