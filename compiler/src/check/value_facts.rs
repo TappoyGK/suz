@@ -35,6 +35,16 @@ pub(super) fn fresh(scope: &Scope) -> usize {
 
 /// 検査成功後の値を取得する。途中算術は型へ切り詰めず、格納済みの式だけ型境界と交差させる。
 pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: &Scope) {
+    // 成功型が void の呼び出しも、成功した後の `@ensures` を引き継ぐ（[contract.ensures-propagate]）。
+    if value.ty == Type::Void {
+        if !scope.constant_initializer
+            && let Some(ensures) = super::contracts::extract_ensures_call(value, scope)
+        {
+            let id = fresh(scope);
+            super::contracts::record_ensures_for_call(id, value.ty, Some(ensures), location, scope);
+        }
+        return;
+    }
     if !scope.constant_initializer && !value.ty.is_integer() {
         shapes::capture(value, location, scope);
         return;
