@@ -56,7 +56,10 @@ struct Capture {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct BoundKey(usize, Vec<ValueKey>);
 type ValueKey = Vec<(Vec<usize>, Vec<BoundKey>)>;
-type Values = BTreeMap<Vec<usize>, BTreeMap<BoundKey, Bound>>;
+/// 1つの経路の候補の集合。保存単位から読むたびに複製せず、共有したまま渡す。
+/// 共有中の集合は書き換えず、書き換えるときだけ `Rc::make_mut` で写す。
+type Set = BTreeMap<BoundKey, Bound>;
+type Values = BTreeMap<Vec<usize>, Rc<Set>>;
 impl Bound {
     fn key(&self) -> BoundKey {
         BoundKey(
@@ -75,17 +78,178 @@ fn value_key(values: &Values) -> ValueKey {
         .collect()
 }
 fn single(bound: Bound) -> Values {
-    BTreeMap::from([(vec![], BTreeMap::from([(bound.key(), bound)]))])
+    BTreeMap::from([(vec![], Rc::new(BTreeMap::from([(bound.key(), bound)])))])
 }
+
+/// 共有した集合どうしの合流の結果。同じ2つの集合を多くの箇所で合わせるとき、
+/// 箇所ごとに集合を写して要素を入れ直さない。キーの集合は、ここで保持している間は
+/// 解放も書き換えもされないので、アドレスで区別できる。
+#[derive(Default)]
+struct Shared {
+    merges: std::collections::HashMap<(usize, usize), (Rc<Set>, Rc<Set>, Rc<Set>)>,
+    filters: std::collections::HashMap<(usize, usize), (Rc<Set>, Rc<Set>)>,
+}
+thread_local! {
+    static SHARED: std::cell::RefCell<Shared> = std::cell::RefCell::default();
+}
+/// 小さい集合は、共有の表を引かずにその場で入れる。
+const SMALL_SET: usize = 8;
+
+/// 候補の集合の写しと走査の数。計算量の試験で使う。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct Counts {
+    /// 写した、または入れ直した候補の数。
+    pub copied: usize,
+    /// 呼び出しの箇所で、候補ごとに作った検査用の直接の呼び出しの数。
+    pub expanded: usize,
+    /// 書き込みで、読んだ文脈を再計算の待ち行列へ渡した数。
+    pub requeued: usize,
+}
+#[cfg(test)]
+thread_local! {
+    pub(super) static COUNTS: std::cell::Cell<Counts> = std::cell::Cell::default();
+}
+#[inline(always)]
+fn count(update: impl FnOnce(&mut Counts)) {
+    #[cfg(test)]
+    COUNTS.with(|counts| {
+        let mut value = counts.get();
+        update(&mut value);
+        counts.set(value);
+    });
+    #[cfg(not(test))]
+    let _ = update;
+}
+
 fn merge(into: &mut Values, from: Values) -> bool {
     let mut changed = false;
     for (path, values) in from {
-        let set = into.entry(path).or_default();
-        for (key, value) in values {
-            changed |= set.insert(key, value).is_none();
+        match into.entry(path) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                changed |= !values.is_empty();
+                entry.insert(values);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let set = entry.get_mut();
+                if Rc::ptr_eq(set, &values) || values.is_empty() {
+                    continue;
+                }
+                if set.is_empty() {
+                    *set = values;
+                    changed = true;
+                    continue;
+                }
+                let before = set.len();
+                if values.len() <= SMALL_SET || Rc::strong_count(set) == 1 {
+                    if Rc::strong_count(set) > 1 {
+                        count(|c| c.copied += set.len());
+                    }
+                    let target = Rc::make_mut(set);
+                    for (key, value) in values.iter() {
+                        if !target.contains_key(key) {
+                            target.insert(key.clone(), value.clone());
+                            count(|c| c.copied += 1);
+                        }
+                    }
+                } else {
+                    *set = shared_union(set, &values);
+                }
+                changed |= set.len() != before;
+            }
         }
     }
     changed
+}
+
+/// 共有した2つの集合の和を、同じ組について1回だけ作る。
+fn shared_union(left: &Rc<Set>, right: &Rc<Set>) -> Rc<Set> {
+    let key = (Rc::as_ptr(left) as usize, Rc::as_ptr(right) as usize);
+    if let Some(result) = SHARED.with(|shared| {
+        shared
+            .borrow()
+            .merges
+            .get(&key)
+            .map(|(_, _, result)| result.clone())
+    }) {
+        return result;
+    }
+    let (large, small) = if left.len() >= right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let result = if small.keys().all(|key| large.contains_key(key)) {
+        large.clone()
+    } else {
+        let mut result = (**large).clone();
+        count(|c| c.copied += large.len());
+        for (key, value) in small.iter() {
+            if !result.contains_key(key) {
+                result.insert(key.clone(), value.clone());
+                count(|c| c.copied += 1);
+            }
+        }
+        Rc::new(result)
+    };
+    SHARED.with(|shared| {
+        shared
+            .borrow_mut()
+            .merges
+            .insert(key, (left.clone(), right.clone(), result.clone()))
+    });
+    result
+}
+
+/// 関数の型に合う候補だけを残す。同じ集合と同じ型の組は1回だけ調べる。
+fn shared_filter(set: &Rc<Set>, shape: usize, keep: impl Fn(&Bound) -> bool) -> Rc<Set> {
+    if set.len() <= SMALL_SET {
+        if set.values().all(&keep) {
+            return set.clone();
+        }
+        return Rc::new(
+            set.iter()
+                .filter(|(_, bound)| keep(bound))
+                .map(|(key, bound)| (key.clone(), bound.clone()))
+                .collect(),
+        );
+    }
+    let key = (Rc::as_ptr(set) as usize, shape);
+    if let Some(result) = SHARED.with(|shared| {
+        shared
+            .borrow()
+            .filters
+            .get(&key)
+            .map(|(_, result)| result.clone())
+    }) {
+        return result;
+    }
+    let result = if set.values().all(&keep) {
+        set.clone()
+    } else {
+        let kept: Set = set
+            .iter()
+            .filter(|(_, bound)| keep(bound))
+            .map(|(key, bound)| (key.clone(), bound.clone()))
+            .collect();
+        count(|c| c.copied += kept.len());
+        Rc::new(kept)
+    };
+    SHARED.with(|shared| {
+        shared
+            .borrow_mut()
+            .filters
+            .insert(key, (set.clone(), result.clone()))
+    });
+    result
+}
+
+/// 局所変数の候補の大きさ。合流では候補が増えるだけなので、大きさが同じなら変わっていない。
+fn sizes(locals: &BTreeMap<usize, Values>) -> Vec<(usize, Vec<usize>)> {
+    locals
+        .iter()
+        .map(|(id, values)| (*id, values.values().map(|set| set.len()).collect()))
+        .collect()
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -143,8 +307,13 @@ impl Program {
         if values.is_empty() {
             return;
         }
-        if merge(self.values.entry(key.clone()).or_default(), values) {
-            for id in self.readers.get(&key).cloned().unwrap_or_default() {
+        // 読んだ文脈は再計算でもう一度読むので、ここで読み手の登録を外して渡す。
+        // 候補が1つずつ増えるたびに、同じ読み手の一覧を写して数え直さない。
+        if merge(self.values.entry(key.clone()).or_default(), values)
+            && let Some(readers) = self.readers.remove(&key)
+        {
+            count(|c| c.requeued += readers.len());
+            for id in readers {
                 self.enqueue(id);
             }
         }
@@ -248,6 +417,15 @@ pub(in crate::check) fn check_program(
     if functions.iter().all(|function| function.lifetime.is_none()) {
         return Ok(Vec::new());
     }
+    // 共有の表は1回の検査の中だけで使い、保持した集合を次の検査へ残さない。
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            SHARED.with(|shared| *shared.borrow_mut() = Shared::default());
+        }
+    }
+    let _clear = Clear;
+    SHARED.with(|shared| *shared.borrow_mut() = Shared::default());
     let mut program = Program {
         warn_allocations,
         next: functions.iter().map(|f| f.id).max().unwrap_or(0) + 1,
@@ -344,19 +522,10 @@ pub(in crate::check) fn check_program(
             walk.locals.insert(index, values);
         }
         let statements = loop {
-            let before: Vec<_> = walk
-                .locals
-                .iter()
-                .map(|(id, v)| (*id, value_key(v)))
-                .collect();
+            let before = sizes(&walk.locals);
             let mut statements = input.statements.clone();
             walk.statements(&mut statements);
-            let after: Vec<_> = walk
-                .locals
-                .iter()
-                .map(|(id, v)| (*id, value_key(v)))
-                .collect();
-            if before == after {
+            if before == sizes(&walk.locals) {
                 break statements;
             }
         };

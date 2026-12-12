@@ -64,10 +64,7 @@ impl Walk<'_> {
                     capture.functions = self.bind(&capture.functions);
                     self.locals.insert(local, capture.functions.clone());
                 }
-                result
-                    .entry(path.clone())
-                    .or_default()
-                    .insert(bound.key(), bound);
+                Rc::make_mut(result.entry(path.clone()).or_default()).insert(bound.key(), bound);
             }
         }
         result
@@ -548,16 +545,14 @@ impl Walk<'_> {
         if let Type::StaticFunction(shape) = ty {
             let types = self.function_types.borrow();
             let required = &types[shape];
+            let templates = &self.program.templates;
             for set in values.values_mut() {
-                set.retain(|_, bound| {
-                    self.program
-                        .templates
-                        .get(&bound.function)
-                        .is_none_or(|input| {
-                            input.parameters == required.parameters
-                                && input.result == required.result
-                                && input.errors == required.errors
-                        })
+                *set = shared_filter(set, shape, |bound| {
+                    templates.get(&bound.function).is_none_or(|input| {
+                        input.parameters == required.parameters
+                            && input.result == required.result
+                            && input.errors == required.errors
+                    })
                 });
             }
         }
