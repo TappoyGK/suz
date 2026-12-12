@@ -1958,6 +1958,257 @@ fn main() -> u8 {
 }
 ```
 
+### generic-093 配列のパターンで要素型と添字の型を束縛し、組を保って内側で分岐する
+- 主根拠：`[match.type-check]`
+- 補助根拠：`[match.type-pattern]`、`[match.type-exhaustive]`、`[generic.needs-index]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+enum Key: u8 { Low, High }
+
+@needs T: in(.[i32; Note], .[f32; Key])
+fn weight[T](xs: T) -> i32 {
+    match type T {
+        .[E; K] => {
+            var n: i32 = 0
+            for k, v in xs {
+                fix again = xs.[k]
+                n = n + 1
+            }
+            match type E {
+                i32 => {
+                    match type K {
+                        Note => { return n * 10 }
+                    }
+                }
+                f32 => {
+                    match type K {
+                        Key => { return n * 100 }
+                    }
+                }
+            }
+        }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix notes: .[i32; Note] = new .[0; Note]
+    fix keys: .[f32; Key] = new .[0.0; Key]
+    if weight(notes) != 30 || weight(keys) != 200 { return 1 }
+    return 0
+}
+```
+
+### generic-094 組にない添字の型の腕は一致しえない
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type-check]`、`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 12:25
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+enum Key: u8 { Low, High }
+
+@needs T: in(.[i32; Note], .[f32; Key])
+fn weight[T](xs: T) -> i32 {
+    match type T {
+        .[E; K] => {
+            match type E {
+                i32 => {
+                    match type K {
+                        Note => { return 1 }
+                        Key => { return 2 }
+                    }
+                }
+                f32 => { return 3 }
+            }
+        }
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-095 添字の型の束縛は長さの次元の配列に一致しない
+- 主根拠：`[match.type-pattern]`
+- 補助根拠：`[match.type-exhaustive]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs T: ${}
+fn kind[T](x: T) -> i32 {
+    match type T {
+        .[E; K] => { return 1 }
+        .[E] => { return 2 }
+        _ => { return 3 }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix notes: .[i32; Note] = new .[0; Note]
+    fix plain: .[i32] = .[1, 2]
+    if kind(notes) != 1 || kind(plain) != 2 || kind(5) != 3 { return 1 }
+    return 0
+}
+```
+
+### generic-096 in(...) の長さの次元の配列には添字の型の束縛の腕が一致しない
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 5:5
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs T: in(.[i32; Note], .[i32])
+fn kind[T](xs: T) -> i32 {
+    match type T {
+        .[E; K] => { return 1 }
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-097 多次元配列のパターンでは添字の型を束縛しない
+- 主根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-pattern]` 4:9
+
+```suz
+@needs T: ${}
+fn kind[T](xs: T) -> i32 {
+    match type T {
+        .[E; K, _] => { return 1 }
+        _ => { return 0 }
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-098 添字の型の束縛と具体的な添字の型の配列は重なる
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type-pattern]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 7:9
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs T: ${}
+fn kind[T](xs: T) -> i32 {
+    match type T {
+        .[E; K] => { return 1 }
+        .[i32; Note] => { return 2 }
+        _ => { return 0 }
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-099 束縛した添字の型で配列を作り、反復する
+- 主根拠：`[match.type-check]`
+- 補助根拠：`[generic.needs-index]`、`[array.bulk-new]`、`[array.enum-init]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs T: ${}
+fn total[T](xs: T) -> len_t {
+    match type T {
+        .[E; K] => {
+            fix copy: #[E; K] = new #[k: K => xs.[k]]
+            fix ones: .[i32; K] = new .[1; K]
+            return len copy + len ones
+        }
+        _ => { return 0 }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix notes: .[u8; Note] = new .[0; Note]
+    if total(notes) != 6 || total(3) != 0 { return 1 }
+    return 0
+}
+```
+
+### generic-100 in(...) のない束縛した添字の型の分岐には最後の_が要る
+- 主根拠：`[match.type-exhaustive]`
+- 補助根拠：`[match.type-check]`
+- 結果：コンパイルエラー `[match.type-exhaustive]` 7:13
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs T: ${}
+fn kind[T](xs: T) -> i32 {
+    match type T {
+        .[E; K] => {
+            match type K {
+                Note => { return 1 }
+            }
+        }
+        _ => { return 0 }
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-101 有効な型引数を添字の型に書いたパターンは同一性で照合する
+- 主根拠：`[match.type-pattern]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+enum Key: u8 { Low, High }
+
+@needs K: index
+@needs T: ${}
+fn pick[K, T](key: K, xs: T) -> i32 {
+    match type T {
+        .[i32; K] => { return xs.[key] }
+        _ => { return -1 }
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix notes: .[i32; Note] = new .[4; Note]
+    if pick(Note.Re, notes) != 4 || pick(Key.Low, notes) != -1 { return 1 }
+    return 0
+}
+```
+
+### generic-102 束縛した添字の型の値も算術には要求が要る
+- 主根拠：`[generic.operations]`
+- 補助根拠：`[match.type-check]`
+- 結果：コンパイルエラー `[generic.operations]` 6:27
+
+```suz
+@needs T: ${}
+fn kind[T](xs: T) -> i32 {
+    match type T {
+        .[E; K] => {
+            for k, v in xs {
+                fix j = k + 1
+            }
+            return 0
+        }
+        _ => { return 0 }
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
 ### generic-068 比較の要求にエラー指定を書けない
 - 主根拠：`[generic.needs]`
 - 補助根拠：`[generic.needs-shape]`

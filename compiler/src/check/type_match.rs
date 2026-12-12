@@ -132,7 +132,19 @@ pub(super) fn plan<T>(
                 format!("this arm never matches type {}", scope.type_name(subject)),
             ));
         };
-        let mut needs = Vec::new();
+        // 添字の型の次元で束縛した型引数は、添字の型である事実を持つ（[match.type-check]）。
+        let mut needs: Vec<Need> = index_bindings(*pattern, arm, scope)
+            .into_iter()
+            .map(|k| Need {
+                parameter: k,
+                operation: RequiredOperation::Index,
+                parameters: Vec::new(),
+                result: Type::Void,
+                errors: Vec::new(),
+                location: arm.bindings[k - arm.first].location,
+                definition: arm.bindings[k - arm.first].location,
+            })
+            .collect();
         if let Some(candidates) = &candidates {
             let matched: Vec<_> = candidates
                 .iter()
@@ -166,6 +178,29 @@ pub(super) fn plan<T>(
                     errors: Vec::new(),
                     location: binding.location,
                     definition: binding.location,
+                });
+            }
+            // 複数の束縛は、一致した型ごとの組を保ち、独立な直積へ広げない。
+            if arm.bindings.len() > 1 {
+                let columns: Vec<usize> = (arm.first..arm.first + arm.bindings.len()).collect();
+                let mut rows: Vec<Type> = Vec::new();
+                for map in &matched {
+                    let row: Vec<Type> = columns
+                        .iter()
+                        .map(|k| map.get(k).copied().unwrap_or(Type::Parameter(*k)))
+                        .collect();
+                    if !rows.chunks(columns.len()).any(|r| r == row.as_slice()) {
+                        rows.extend(row);
+                    }
+                }
+                needs.push(Need {
+                    parameter: arm.first,
+                    operation: RequiredOperation::Joint(columns),
+                    parameters: rows,
+                    result: Type::Void,
+                    errors: Vec::new(),
+                    location: arm.location,
+                    definition: arm.location,
                 });
             }
         }
@@ -312,8 +347,15 @@ fn collect(ty: Type, scope: &Scope, found: &mut Vec<usize>) {
             }
         }
         Type::ArrayRef { id, .. } | Type::Array(id) => {
-            let element = scope.structs.arrays.borrow().get(id).element;
-            collect(element, scope, found);
+            let array = scope.structs.arrays.borrow().get(id).clone();
+            for dim in array.dims.iter().flatten() {
+                if let crate::ast::arrays::ArrayIndexType::Parameter(k) = *dim
+                    && !found.contains(&k)
+                {
+                    found.push(k);
+                }
+            }
+            collect(array.element, scope, found);
         }
         Type::Struct(id) => {
             if let Some(application) = scope.structs.get(id).application.clone() {
@@ -358,11 +400,13 @@ fn candidates(
             map.insert(variable, sets[i][choice[i]]);
         }
         let size = variables.iter().max().map_or(0, |m| m + 1);
-        let ty = scope
-            .structs
-            .resolve(subject, &table(&map, size), location)?;
-        if !result.contains(&ty) {
-            result.push(ty);
+        if joint(&map, scope) {
+            let ty = scope
+                .structs
+                .resolve(subject, &table(&map, size), location)?;
+            if !result.contains(&ty) {
+                result.push(ty);
+            }
         }
         let mut position = 0;
         loop {
@@ -377,6 +421,57 @@ fn candidates(
             position += 1;
         }
     }
+}
+
+/// 外側の腕で束縛した型引数の組の制約に、選んだ型と分岐の置き換えが合うか。
+/// 列のうち、選んだ型も置き換えもない型引数は任意の型とする。
+fn joint(map: &BTreeMap<usize, Type>, scope: &Scope) -> bool {
+    scope.named.needs.iter().all(|need| {
+        let RequiredOperation::Joint(columns) = &need.operation else {
+            return true;
+        };
+        let current = |k: usize| {
+            map.get(&k).copied().or_else(|| {
+                scope
+                    .named
+                    .substitution
+                    .as_ref()
+                    .and_then(|s| s.get(k).copied())
+                    .filter(|ty| *ty != Type::Parameter(k))
+            })
+        };
+        need.parameters.chunks(columns.len()).any(|row| {
+            columns
+                .iter()
+                .zip(row)
+                .all(|(k, ty)| current(*k).is_none_or(|actual| actual == *ty))
+        })
+    })
+}
+
+/// パターンの配列の添字の型の次元で、その腕が新しく束縛した型引数。
+fn index_bindings<T>(pattern: Type, arm: &TypeArm<T>, scope: &Scope) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut pending = vec![pattern];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Type::ArrayRef { id, .. } | Type::Array(id) => {
+                let array = scope.structs.arrays.borrow().get(id).clone();
+                for dim in array.dims.iter().flatten() {
+                    if let crate::ast::arrays::ArrayIndexType::Parameter(k) = *dim
+                        && bound_by(arm, k)
+                        && !found.contains(&k)
+                    {
+                        found.push(k);
+                    }
+                }
+                pending.push(array.element);
+            }
+            Type::Pointer { .. } => pending.extend(ty.pointee()),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// 同じ型に一致しうる2つの分岐を拒否する。集合の制約があれば、列挙した型で判定する。
@@ -546,8 +641,18 @@ fn unify_into(
                 let arrays = scope.structs.arrays.borrow();
                 (arrays.get(left).clone(), arrays.get(right).clone())
             };
-            left.dims == right.dims
-                && left.soa == right.soa
+            left.soa == right.soa
+                && left.dims.len() == right.dims.len()
+                && left
+                    .dims
+                    .iter()
+                    .zip(&right.dims)
+                    .all(|(l, r)| match (l, r) {
+                        // 長さの次元は長さの次元とだけ一致し、型引数の次元には吸収しない。
+                        (None, None) => true,
+                        (Some(l), Some(r)) => unify_into(l.ty(), r.ty(), variable, scope, map),
+                        _ => false,
+                    })
                 && unify_into(left.element, right.element, variable, scope, map)
         }
         (Type::Struct(left), Type::Struct(right)) => {

@@ -487,6 +487,10 @@ pub(super) fn satisfy(
     if need.operation == RequiredOperation::In {
         return within(need, target, scope, location);
     }
+    // 組の制約は分岐の中の事実であり、宣言の要求にはならない。
+    if let RequiredOperation::Joint(_) = need.operation {
+        return Ok(());
+    }
     if need.operation == RequiredOperation::Index {
         if index_type(target, scope)? {
             return Ok(());
@@ -553,6 +557,7 @@ pub(super) fn satisfy(
                     RequiredOperation::Display => "${}".to_owned(),
                     RequiredOperation::In => "in".to_owned(),
                     RequiredOperation::Index => "index".to_owned(),
+                    RequiredOperation::Joint(_) => "joint".to_owned(),
                 },
                 parameters
                     .iter()
@@ -655,8 +660,11 @@ pub(super) fn satisfy(
             return Ok(());
         }
         RequiredOperation::Operator(op) => operator(op, receiver.clone(), args.clone(), location)?,
-        RequiredOperation::Display | RequiredOperation::In | RequiredOperation::Index => {
-            unreachable!("display, in and index requirements return early")
+        RequiredOperation::Display
+        | RequiredOperation::In
+        | RequiredOperation::Index
+        | RequiredOperation::Joint(_) => {
+            unreachable!("display, in, index and joint requirements return early")
         }
     };
     let expr = Expression {
