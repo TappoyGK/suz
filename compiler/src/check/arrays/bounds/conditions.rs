@@ -769,6 +769,10 @@ pub(in crate::check) fn eval_condition(
 }
 
 /// ブロックが必ず return / fail / break / continue / panic で抜けるかを判定する。
+///
+/// `panic` 文（`Log { level: Panic }`）と、値が `Value::Panic` の式文を、その場で抜ける文とする。
+/// 通常の `log`、成功しうる `or panic` を含む式、クロージャ・`defer`・`spawn` の中の `panic`、
+/// 中で `panic` する関数の呼び出しは、抜ける文に数えない（[facts.conditions]・[panic.flow]）。
 pub(in crate::check) fn block_exits(statements: &[CheckedStatement]) -> bool {
     statements.iter().any(statement_exits)
 }
@@ -778,7 +782,11 @@ fn statement_exits(stmt: &CheckedStatement) -> bool {
         CheckedStatement::Return { .. }
         | CheckedStatement::Fail(_)
         | CheckedStatement::Break
-        | CheckedStatement::Continue => true,
+        | CheckedStatement::Continue
+        | CheckedStatement::Log {
+            level: crate::ast::LogLevel::Panic,
+            ..
+        } => true,
         CheckedStatement::Expression(e) => matches!(e.value, Value::Panic { .. }),
         CheckedStatement::Block(body)
         | CheckedStatement::Arena { body, .. }
