@@ -216,6 +216,21 @@ pub(crate) fn walk_statement<'ast, V: Visitor<'ast> + ?Sized>(
             visitor.scope(body, None)?;
             visitor.scope(otherwise, None)?;
         }
+        Statement::BinaryLet(binary) => {
+            visitor.expression(&binary.value)?;
+            for element in &binary.elements {
+                if let crate::ast::BinaryElement::Field { target, format, .. } = element {
+                    if let crate::ast::BinaryTarget::Value(value) = target {
+                        visitor.expression(value)?;
+                    }
+                    if let Some(length) = format.as_ref().and_then(|f| f.length.as_ref()) {
+                        visitor.expression(length)?;
+                    }
+                }
+            }
+            visitor.scope(&binary.body, None)?;
+            visitor.scope(&binary.otherwise, None)?;
+        }
         Statement::Store { target, value, .. } => {
             visitor.expression(target)?;
             visitor.expression(value)?;

@@ -159,6 +159,7 @@ fn check_statement_inner(
             super::arena::statement(statement, context)?
         }
         Statement::ArrayBulkWrite(bulk) => super::arrays::bulk::check(bulk, context)?,
+        Statement::BinaryLet(binary) => super::binary::statement(binary, context)?,
         Statement::Defer { .. } => super::cleanup::statement(statement, context)?,
         Statement::Recover(value, keyword) => {
             if context.bindings.recovery.is_none() && context.bindings.in_cleanup {

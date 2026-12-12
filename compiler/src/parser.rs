@@ -141,6 +141,13 @@ impl<'a, 's> Parser<'a, 's> {
         &self.tokens[self.cursor]
     }
 
+    /// 現在から `offset` 個先のトークンの種類。末尾を越えればNone。
+    fn peek_kind(&self, offset: usize) -> Option<Kind<'s>> {
+        self.tokens
+            .get(self.cursor + offset)
+            .map(|token| token.kind)
+    }
+
     fn location(&self) -> Location {
         Location {
             line: self.token().line,

@@ -122,6 +122,11 @@ fn statement_height(statement: &Statement) -> usize {
             .height
             .max(block_height(body))
             .max(block_height(otherwise)),
+        Statement::BinaryLet(binary) => binary
+            .value
+            .height
+            .max(block_height(&binary.body))
+            .max(block_height(&binary.otherwise)),
         Statement::Store { target, value, .. } => target.height.max(value.height),
         Statement::ArrayBulkWrite(bulk) => {
             let mut h = bulk.target.height.max(bulk.value.height);

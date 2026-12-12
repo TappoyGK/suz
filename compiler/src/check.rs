@@ -4,6 +4,7 @@
 
 mod arena;
 mod arrays;
+mod binary;
 mod cleanup;
 mod closures;
 mod constants;
