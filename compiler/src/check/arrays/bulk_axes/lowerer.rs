@@ -114,7 +114,7 @@ impl AxisLowerer<'_, '_> {
 
         let checked_target = expression::expression(target, None, self.context.bindings)?;
         let Some(in_array_id) = checked_target.ty.array_id() else {
-            return Err(target.location.error(
+            return Err(target.start_location().error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("array.index", "array indexing requires an array reference"),
             ));

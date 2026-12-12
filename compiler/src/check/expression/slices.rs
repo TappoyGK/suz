@@ -1,7 +1,7 @@
 //! 文字列の添字・切り出し範囲と、失敗時のハンドラーを検査する。
 //!
 //! 利用元: [`crate::check::expression`]。
-//! 主な対象規則: `[text.slice-bounds]`、`[text.slice-handler]`。
+//! 主な対象規則: `[array.index]`（対象の型）、`[text.slice-bounds]`、`[text.slice-handler]`。
 
 use super::expression;
 use crate::check::{
@@ -32,16 +32,19 @@ pub(crate) fn check(expr: &Expression, bindings: &Scope) -> Result<CheckedExpres
             .is_some_and(|inner| inner.array_id().is_some() || inner.is_text())
         {
             crate::diagnostic!(
-                "type.expected",
+                "array.index",
                 "indexing requires an array or text, found {found}; to index through a pointer, write (.p).[i]"
             )
         } else {
             crate::diagnostic!(
-                "type.expected",
+                "array.index",
                 "indexing requires an array or text, found {found}"
             )
         };
-        target.location.error(ErrorKind::InvalidSource, message)
+        // 対象の型の誤りは、対象の式の先頭を指す（[array.index]・[diagnostic.primary]）。
+        target
+            .start_location()
+            .error(ErrorKind::InvalidSource, message)
     };
     if let Some(ty) = super::operand_type(target, bindings)
         && !ty.is_text()

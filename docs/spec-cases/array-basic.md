@@ -875,3 +875,343 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### array-157 整数への添字は、orを書いても対象の型の誤りになる
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+対象の式 `x` の先頭を指す。`or` は範囲外の失敗の処理なので、対象の型の誤りを消さない。
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    fix y = x.[0] or 0
+    return 0
+}
+```
+
+### array-158 構造体への添字は対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 4:13
+
+```suz
+struct Pt { x: i32 }
+fn main() -> u8 {
+    fix p = Pt { x: 1 }
+    fix y = p.[0]
+    return 0
+}
+```
+
+### array-159 整数の切り出し（開始と終了）は対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+切り出しの対象にも、配列参照または `text` を要求する。
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    fix y = x.[0:1]
+    return 0
+}
+```
+
+### array-160 整数の切り出し（全体）は対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    fix y = x.[:]
+    return 0
+}
+```
+
+### array-161 整数の切り出し（開始だけ）は対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    fix y = x.[0:]
+    return 0
+}
+```
+
+### array-162 整数の切り出し（終了だけ）は対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    fix y = x.[:1]
+    return 0
+}
+```
+
+### array-163 整数への要素の書き込みは対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:5
+
+書き込みでも、`[` ではなく対象の式 `x` の先頭を指す。
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    x#[0] = 2
+    return 0
+}
+```
+
+### array-164 整数への複合代入は対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.index]` 3:5
+
+```suz
+fn main() -> u8 {
+    fix x: i32 = 1
+    x#[0] += 2
+    return 0
+}
+```
+
+### array-165 textへの要素の書き込みは対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[text.index]`
+- 結果：コンパイルエラー `[array.index]` 3:5
+
+`text` は読み取りの添字を持つが、配列ではないので書き込みの添字を持たない。
+
+```suz
+fn main() -> u8 {
+    fix t: text = "ab"
+    t#[0] = 1
+    return 0
+}
+```
+
+### array-166 symbolはtextへ変換して読み取りの添字と切り出しを使える
+- 主根拠：`[array.index]`
+- 補助根拠：`[text.from-symbol]`
+- 結果：正常終了
+
+```suz
+fn main() -> u8 {
+    fix t: symbol = "ab"
+    fix c = t.[1] or return 1
+    fix d = t.[0:1] or return 2
+    if d != "a" { return 3 }
+    fix b: text = "b"
+    fix e = b.[0] or return 4
+    return ifexpr c == e { 0 } else { 5 }
+}
+```
+
+### array-167 symbolへの要素の書き込みは対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[text.from-symbol]`
+- 結果：コンパイルエラー `[array.index]` 3:5
+
+```suz
+fn main() -> u8 {
+    fix t: symbol = "ab"
+    t#[0] = 1
+    return 0
+}
+```
+
+### array-168 nil許容の配列参照の読み取りはアクセスの.で拒否する
+- 主根拠：`[array.value]`
+- 補助根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.value]` 2:14
+
+```suz
+fn f(a: #[i32]?) -> u8 {
+    fix v = a.[0]
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### array-169 nil許容の配列参照への書き込みはアクセスの[で拒否する
+- 主根拠：`[array.value]`
+- 補助根拠：`[array.index]`
+- 結果：コンパイルエラー `[array.value]` 2:7
+
+書き込みのアクセスには `.` がないので、その `[` を指す。
+
+```suz
+fn f(a: #[i32]?) -> u8 {
+    a#[0] = 1
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### array-170 nil許容で読み取り専用の配列参照への書き込みはarray.valueになる
+- 主根拠：`[array.value]`
+- 補助根拠：`[array.readonly]`
+- 結果：コンパイルエラー `[array.value]` 2:7
+
+非nilの確認が先に要るので、[array.readonly] より先に [array.value] を報告する。
+
+```suz
+fn f(a: .[i32]?) -> u8 {
+    a#[0] = 1
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### array-171 配列参照を指すポインタの読み取りは参照を外す案を示して拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[array.index]` 5:17
+
+ポインタは添字のために自動で参照を外さない。診断は `(.p).[i]` と書く案を示す。
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix items: #[i32] = new #[2, 3]
+        fix r: ref #[i32] = new items
+        fix y = r.[0] or 0
+    }
+    return 0
+}
+```
+
+### array-172 配列参照を指すポインタへの書き込みは対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：コンパイルエラー `[array.index]` 5:9
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix items: #[i32] = new #[2, 3]
+        fix r: ref #[i32] = new items
+        r#[0] = 1
+    }
+    return 0
+}
+```
+
+### array-173 参照を外したポインタには添字を使える
+- 主根拠：`[array.index]`
+- 補助根拠：`[arena.ptr-operations]`
+- 結果：正常終了
+
+```suz
+fn main() -> u8 {
+    arena {
+        fix items: #[i32] = new #[2, 3]
+        fix r: ref #[i32] = new items
+        (.r)#[0] = 20
+        fix y = (.r).[0] or 0
+        if y != 20 { return 1 }
+    }
+    return 0
+}
+```
+
+### array-174 呼び出しの結果への添字は呼び出しの先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+```suz
+fn get() -> i32 { return 1 }
+fn main() -> u8 {
+    fix y = get().[0]
+    return 0
+}
+```
+
+### array-175 フィールドへの要素の書き込みはフィールドの式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[array.index]` 4:5
+
+```suz
+struct Box { n: i32 }
+fn main() -> u8 {
+    fix b = Box { n: 1 }
+    b.n#[0] = 2
+    return 0
+}
+```
+
+### array-176 要素に重ねた添字は、その対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[diagnostic.primary]`
+- 結果：コンパイルエラー `[array.index]` 3:13
+
+2つ目の添字の対象は `a.[0]` で、その先頭は `a` である。
+
+```suz
+fn main() -> u8 {
+    fix a = new #[1, 2]
+    fix y = a.[0].[1] or 0
+    return 0
+}
+```
+
+### array-177 型引数の値への書き込みは対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[generic.operations]`
+- 結果：コンパイルエラー `[array.index]` 2:5
+
+```suz
+fn g[T](x: T) -> u8 {
+    x#[0] = 1
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### array-178 型引数の値の切り出しは対象の式の先頭で拒否する
+- 主根拠：`[array.index]`
+- 補助根拠：`[generic.operations]`
+- 結果：コンパイルエラー `[array.index]` 2:13
+
+```suz
+fn g[T](x: T) -> u8 {
+    fix y = x.[0:1]
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### array-179 要素型が型引数の配列参照には添字を使える
+- 主根拠：`[array.index]`
+- 補助根拠：`[generic.operations]`
+- 結果：正常終了
+
+```suz
+fn first[T](x: .[T], fallback: T) -> T {
+    return x.[0] or fallback
+}
+fn main() -> u8 {
+    fix v = first(new #[7, 8], 0)
+    return ifexpr v == 7 { 0 } else { 1 }
+}
+```
+
+### array-180 添字の対象の式の違反を、対象の型の誤りより先に報告する
+- 主根拠：`[decl.local-scope]`
+- 補助根拠：`[array.index]`
+- 結果：コンパイルエラー `[decl.local-scope]` 2:13
+
+型の決まらない対象からは [array.index] を作らない（[diagnostic.dependent]）。
+
+```suz
+fn main() -> u8 {
+    fix y = nope.[0] or 0
+    return 0
+}
+```
