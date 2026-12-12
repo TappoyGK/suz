@@ -48,7 +48,10 @@ fn paths(ty: Type, scope: &Scope, prefix: &mut Vec<usize>, out: &mut Vec<(Vec<us
     if let Some(array) = ty.array_id() {
         let rank = scope.structs.arrays.borrow().get(array).rank();
         out.extend((0..rank).map(|axis| (prefix.clone(), axis)));
-    } else if let Type::Struct(id) = ty {
+    } else if let Type::Struct(id) = ty
+        // 配列を含まない構造体は寸法の経路を持たない。型ごとの判定を覚えて、入れ子をたどり直さない。
+        && scope.structs.contains_array_reference(ty)
+    {
         for (index, field) in scope.structs.get(id).fields.iter().enumerate() {
             prefix.push(index);
             paths(field.ty, scope, prefix, out);
