@@ -2,7 +2,7 @@
 //! 長さの由来は値の一致とは区別し、判定済みの条件は差分制約系で管理する。
 
 mod conditions;
-mod writes;
+pub(in crate::check) mod writes;
 
 pub(in crate::check) use conditions::{
     block_exits, eval_condition, is_facts_pure, pred_expr_from_checked, record_binding_equality,

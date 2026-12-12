@@ -4,6 +4,7 @@
 
 mod arena;
 mod arrays;
+mod cleanup;
 mod closures;
 mod constants;
 mod contracts;

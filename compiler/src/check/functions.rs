@@ -1013,6 +1013,7 @@ pub(super) fn return_value(
         ));
     }
     let checked = expression(value, Some(scope.result), scope)?;
+    super::cleanup::forget_for_return(scope);
     super::contracts::check_return(&checked, value.location, scope)?;
     Ok(checked)
 }

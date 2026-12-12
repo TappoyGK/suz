@@ -8,6 +8,7 @@ mod arrays;
 mod blocks;
 mod casts;
 mod characters;
+mod cleanups;
 mod closures;
 mod display;
 mod errors;
@@ -90,6 +91,11 @@ struct ExpressionContext {
     float_sum_vec: BTreeSet<crate::ast::FloatType>,
     float_euclid: BTreeSet<crate::ast::FloatType>,
     temporaries: Vec<crate::ast::Type>,
+    /// 生成中のC関数で、出口に展開する後始末とその境界。
+    cleanups: Vec<cleanups::Cleanup>,
+    /// 後始末を含むC関数では、作業領域の回収を各出口で明示的に生成する。
+    manual_arenas: bool,
+    next_cleanup: usize,
 }
 
 impl ExpressionContext {

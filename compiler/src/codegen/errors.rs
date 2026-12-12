@@ -50,6 +50,7 @@ pub(super) fn expression(
 pub(super) fn fail(
     error: Option<&CheckedExpression>,
     propagated: &str,
+    depth: usize,
     context: &mut ExpressionContext,
 ) -> String {
     let error = match error {
@@ -72,7 +73,7 @@ pub(super) fn fail(
     } else {
         format!("({}){{0}}", result.c_name())
     };
-    format!("*suz_error = {error}; return {returned};")
+    super::cleanups::failing(error, returned, depth, context)
 }
 
 pub(super) fn statement(
@@ -99,8 +100,11 @@ pub(super) fn statement(
         .unwrap();
     }
     let branch = match handler {
-        CallHandler::Return { value: v, .. } => format!("return {};", value(v, context)),
-        CallHandler::Fail(v) => fail(v.as_ref(), &error, context),
+        CallHandler::Return { value: v, .. } => {
+            let returned = value(v, context);
+            super::cleanups::returning(returned, v.ty, indent.len() / 4, context)
+        }
+        CallHandler::Fail(v) => fail(v.as_ref(), &error, indent.len() / 4, context),
         _ => unreachable!(),
     };
     writeln!(c, "{indent}if ({error}) {{ {branch} }}").unwrap();
@@ -137,6 +141,7 @@ fn branches(
         used: false,
     });
     writeln!(c, "{indent}if ({error}) {{").unwrap();
+    context.cleanups.push(super::cleanups::Cleanup::Arm);
     for (index, (pattern, body)) in arms.iter().enumerate() {
         let prefix = if index == 0 { "" } else { "else " };
         if let Some(pattern) = pattern {
@@ -157,6 +162,7 @@ fn branches(
         super::statements::emit_block(c, body, indent.len() / 4 + 2, &mut 0, context);
         writeln!(c, "{indent}    }}").unwrap();
     }
+    context.cleanups.pop();
     writeln!(c, "{indent}}}").unwrap();
     if context.recovery.as_ref().unwrap().used {
         writeln!(c, "{label}:;").unwrap();

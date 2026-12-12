@@ -341,7 +341,8 @@ fn collect_statements(statements: &[CheckedStatement], locations: &mut Vec<Locat
             CheckedStatement::Break | CheckedStatement::Continue => {}
             CheckedStatement::Arena { body: inner, .. }
             | CheckedStatement::Block(inner)
-            | CheckedStatement::Objection(inner) => collect_statements(inner, locations),
+            | CheckedStatement::Objection(inner)
+            | CheckedStatement::Defer { body: inner, .. } => collect_statements(inner, locations),
             CheckedStatement::Store {
                 target,
                 value,

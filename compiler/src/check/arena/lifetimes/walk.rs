@@ -734,7 +734,10 @@ impl Analysis {
                     self.block(body, region, arena);
                     self.objection = saved;
                 }
-                CheckedStatement::Block(body) => self.block(body, region, arena),
+                // 本体は宣言したブロックの出口で、同じ作業領域の回収より前に実行する。
+                CheckedStatement::Block(body) | CheckedStatement::Defer { body, .. } => {
+                    self.block(body, region, arena)
+                }
                 CheckedStatement::If {
                     branches,
                     otherwise,

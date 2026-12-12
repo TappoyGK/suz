@@ -12,6 +12,8 @@ use std::ops::Range;
 
 const KEYWORDS: &[&str] = &[
     "arena",
+    "defer",
+    "errdefer",
     "objection",
     "new",
     "textbuf",
