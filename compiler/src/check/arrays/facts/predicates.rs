@@ -10,6 +10,9 @@ pub(in crate::check) enum PredExpr {
     FloatBits(u64),
     Char(u32),
     Symbol(String),
+    /// C固有整数型のリテラル。値は対象環境で決まるので整数として計算せず、
+    /// 同じ型・同じ綴りの値どうしだけを同じ項とする（[ffi.literal-range]）。
+    CInt(Type, String),
     Nil,
     Local(usize),
     Field(Box<PredExpr>, usize),
@@ -108,6 +111,7 @@ impl PredExpr {
             | Self::FloatBits(_)
             | Self::Char(_)
             | Self::Symbol(_)
+            | Self::CInt(..)
             | Self::Nil => {}
             Self::Local(id) => {
                 if !locals.contains(id) {
@@ -153,6 +157,7 @@ impl PredExpr {
             Self::FloatBits(b) => Self::FloatBits(*b),
             Self::Char(c) => Self::Char(*c),
             Self::Symbol(s) => Self::Symbol(s.clone()),
+            Self::CInt(ty, value) => Self::CInt(*ty, value.clone()),
             Self::Nil => Self::Nil,
             Self::Local(id) => f(*id)?,
             Self::Field(t, idx) => Self::Field(Box::new(t.map_locals(f)?), *idx),

@@ -72,6 +72,7 @@ fn predicate_using(p: &PredExpr, scope: &Scope, names: Option<&Names<'_>>) -> Op
         P::FloatBits(n) => f64::from_bits(*n).to_string(),
         P::Char(c) => format!("{:?}", char::from_u32(*c)?),
         P::Symbol(s) => s.clone(),
+        P::CInt(_, value) => value.clone(),
         P::Nil => "nil".into(),
         P::Local(id) => local(*id, scope, names)?.0.into(),
         P::Field(p, i) => {

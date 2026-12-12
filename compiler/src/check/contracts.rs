@@ -392,6 +392,43 @@ fn expr_is_integer(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> bool
     }
 }
 
+/// 比較の相手がC固有整数型なら、整数リテラルはその型の値である（[ffi.literal-range]）。
+/// 検査済みの条件と同じく、整数として計算しない記号の項にする。
+fn c_integer_literal(
+    pred: PredExpr,
+    literal: &Expression,
+    other: &Expression,
+    env: &SubstEnv<'_>,
+    scope: &Scope,
+) -> PredExpr {
+    let mut inner = literal;
+    while let ExpressionKind::Group(group) = &inner.kind {
+        inner = group;
+    }
+    let PredExpr::Int(value) = pred else {
+        return pred;
+    };
+    if !matches!(inner.kind, ExpressionKind::Integer { .. }) {
+        return pred;
+    }
+    let mut other = other;
+    while let ExpressionKind::Group(group) = &other.kind {
+        other = group;
+    }
+    let ty = match &other.kind {
+        ExpressionKind::Name(name) => env
+            .bindings
+            .get(name.as_str())
+            .map(|bound| bound.ty)
+            .or_else(|| env.lookup_scope(name, scope).map(|binding| binding.ty)),
+        _ => None,
+    };
+    match ty {
+        Some(ty @ Type::CInteger(_)) => PredExpr::CInt(ty, value.to_string()),
+        _ => pred,
+    }
+}
+
 /// 契約式内の式を、仮引数・`return` 置換済みの正規化 `PredExpr` へ変換する。
 fn subst_pred(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<PredExpr> {
     match &expr.kind {
@@ -485,8 +522,20 @@ fn subst_pred(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<Pr
                     && expr_is_integer(&operands[k + 1], env, scope);
                 let pair = PredExpr::compare(
                     operators[k],
-                    subst_pred(&operands[k], env, scope)?,
-                    subst_pred(&operands[k + 1], env, scope)?,
+                    c_integer_literal(
+                        subst_pred(&operands[k], env, scope)?,
+                        &operands[k],
+                        &operands[k + 1],
+                        env,
+                        scope,
+                    ),
+                    c_integer_literal(
+                        subst_pred(&operands[k + 1], env, scope)?,
+                        &operands[k + 1],
+                        &operands[k],
+                        env,
+                        scope,
+                    ),
                     invertible,
                 );
                 acc = Some(match acc {
@@ -589,6 +638,8 @@ fn prove_comparison_pair(
 
     // 3. 一般条件の構文一致（括弧除去・比較反転・&& 分解済み）
     if let (Some(lp), Some(rp)) = (subst_pred(left, env, scope), subst_pred(right, env, scope)) {
+        let lp = c_integer_literal(lp, left, right, env, scope);
+        let rp = c_integer_literal(rp, right, left, env, scope);
         let invertible = expr_is_integer(left, env, scope) && expr_is_integer(right, env, scope);
         let target = PredExpr::compare(op, lp, rp, invertible);
         if scope

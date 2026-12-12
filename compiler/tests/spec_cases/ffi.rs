@@ -277,6 +277,8 @@ fn ffi_literals_check_the_target_c_range_at_c_compile_time() {
         // 使われないC固有整数型のトップレベルfixも、宣言の初期値を検査する。
         "fix BAD: _uint = -1\nfn main() -> u8 { return 0 }",
         "fix WIDE: _char = (256)\nfn main() -> u8 { return 0 }",
+        // 契約式は生成Cに出ないが、そのリテラルも検査する。
+        "@expects(v < 2147483648)\nfn f(v: _int) -> u8 { return 0 }\nfn main() -> u8 { return 0 }",
         "fn main() -> u8 { if false { fix x: _size_t = 18446744073709551616 }\nreturn 0 }",
         "extern \"stdlib.h\" { fn abs(value: _int) -> _int }\nfn main() -> u8 { trusted { if abs(-7) > 18446744073709551615 { return 1 } }\nreturn 0 }",
     ] {

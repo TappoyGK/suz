@@ -513,3 +513,83 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### ffi-039 C固有整数型の値とリテラルの比較を契約式に書く
+- 主根拠：`[ffi.literal-range]`
+- 補助根拠：`[contract.expr]`
+- 結果：正常終了
+
+```suz
+@expects(v < 9)
+fn f(v: _int) -> u8 { return 0 }
+fn main() -> u8 {
+    fix a: _int = 3
+    if a < 9 { return f(a) }
+    return 0
+}
+```
+
+### ffi-040 リテラルとの比較で分かったことを契約の証明に使う
+- 主根拠：`[ffi.literal-range]`
+- 補助根拠：`[contract.expects]`
+- 結果：正常終了
+
+```suz
+@expects(v < w)
+fn f(v: _int, w: _int) -> u8 { return 0 }
+fn main() -> u8 {
+    fix a: _int = 3
+    if a < 9 { return f(a, 9) }
+    return 0
+}
+```
+
+### ffi-041 C固有整数型のリテラルを整数として計算しない
+- 主根拠：`[ffi.literal-range]`
+- 補助根拠：`[contract.expects]`
+- 結果：コンパイルエラー `[contract.expects]` 5:23
+
+`a < 9` から `a < 8` は導けない。C固有型の値は整数として計算しない。
+
+```suz
+@expects(v < 8)
+fn f(v: _int) -> u8 { return 0 }
+fn main() -> u8 {
+    fix a: _int = 3
+    if a < 9 { return f(a) }
+    return 0
+}
+```
+
+### ffi-043 整数として計算すれば成り立つ条件も導かない
+- 主根拠：`[ffi.literal-range]`
+- 補助根拠：`[contract.expects]`
+- 結果：コンパイルエラー `[contract.expects]` 5:23
+
+`a < 8` から `a < 9` は、整数として計算すれば成り立つが導かない。
+
+```suz
+@expects(v < 9)
+fn f(v: _int) -> u8 { return 0 }
+fn main() -> u8 {
+    fix a: _int = 3
+    if a < 8 { return f(a) }
+    return 0
+}
+```
+
+### ffi-042 C固有整数型のトップレベルのfixの名前を契約式に書く
+- 主根拠：`[const.expression]`
+- 補助根拠：`[ffi.literal-range]`
+- 結果：正常終了
+
+```suz
+fix LIMIT: _int = 9
+@expects(v < LIMIT)
+fn f(v: _int) -> u8 { return 0 }
+fn main() -> u8 {
+    fix a: _int = 3
+    if a < LIMIT { return f(a) }
+    return 0
+}
+```
