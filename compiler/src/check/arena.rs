@@ -490,6 +490,18 @@ fn store(
     };
     context.bindings.remove_local(&name);
     let mut value = result?;
+    // 共有先経路への書き込みは、共有先の条件をすべて忘れてから、書き込んだ経路と
+    // 忘れる前に取得した右辺の値を結ぶ（[facts.model]・[facts.values]）。
+    let path = super::value_facts::fields::store_path(&target, &value, context.bindings);
+    let stored = super::value_facts::fields::StoredValue::capture(
+        &value,
+        if path.is_some() {
+            target.ty
+        } else {
+            Type::Void
+        },
+        context.bindings,
+    );
     let mut body = Vec::new();
     super::control::lower_return_handler(&mut value, &mut body, context.next_id, location);
     context
@@ -497,7 +509,13 @@ fn store(
         .array_bounds
         .facts
         .borrow_mut()
-        .change_at(location, |facts| facts.forget_shared());
+        .change_at(location, |facts| {
+            stored.before(facts);
+            facts.forget_shared();
+            if let Some((root, steps)) = path {
+                stored.after(root, steps, location, facts);
+            }
+        });
     context.output.push(CheckedStatement::Store {
         target: Box::new(target),
         id,

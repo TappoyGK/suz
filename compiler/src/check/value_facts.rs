@@ -14,6 +14,7 @@ use crate::{
     ast::{BinaryOperator, Location, Type},
     numeric::{Int, Range},
 };
+pub(super) mod fields;
 pub(super) mod shapes;
 
 /// 分岐間で共有する取得値の番号・代替経路。関数ごとに一度だけ確保する。
@@ -65,6 +66,21 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     if matches!(&value.value, Value::Binary { operator, .. }
         if !matches!(operator, BinaryOperator::And | BinaryOperator::ShiftRight | BinaryOperator::LogicalShiftRight))
     {
+        return;
+    }
+    // フィールドの整数値は、読み出した時点の値として独立した項へ結ぶ。後続の書き込みで
+    // 経路の条件を忘れても、取得済みの値の関係は残る（[facts.values]）。
+    if let Value::Field { .. } = value.value
+        && let Some((root, steps)) = bounds::field_path(value)
+    {
+        let id = fresh(scope);
+        bounds::register_nonneg(id, value.ty, scope);
+        scope.array_bounds.facts.borrow_mut().record_value(
+            id,
+            Affine::term(Term::Field(root, steps)),
+            Origins::Empty,
+        );
+        value.proof = id + 1;
         return;
     }
     if let Value::Local(local) = value.value {

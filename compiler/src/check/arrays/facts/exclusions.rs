@@ -16,11 +16,49 @@ pub(super) fn term_predicate(term: &Term) -> PredExpr {
             }
             PredExpr::Len(Box::new(path), *axis)
         }
+        Term::Field(id, steps) => field_predicate(*id, steps),
+    }
+}
+
+/// フィールドの整数値の項（[facts.model]）を、条件の式の形へ戻す。
+pub(super) fn field_predicate(root: usize, steps: &[usize]) -> PredExpr {
+    let mut path = PredExpr::Local(root);
+    for &step in steps {
+        path = if step == DEREF {
+            PredExpr::Deref(Box::new(path))
+        } else {
+            PredExpr::Field(Box::new(path), step)
+        };
+    }
+    path
+}
+
+/// 条件の式のフィールドの経路を、フィールドの整数値の項へ写す。フィールドを含まない経路は項にしない。
+fn predicate_field(expr: &PredExpr) -> Option<Affine> {
+    let mut steps = Vec::new();
+    let mut target = expr;
+    loop {
+        match target {
+            PredExpr::Field(inner, field) => {
+                steps.push(*field);
+                target = inner;
+            }
+            PredExpr::Deref(inner) => {
+                steps.push(DEREF);
+                target = inner;
+            }
+            PredExpr::Local(id) if steps.iter().any(|&s| s != DEREF) => {
+                steps.reverse();
+                return Some(Affine::term(Term::Field(*id, steps)));
+            }
+            _ => return None,
+        }
     }
 }
 
 fn predicate_affine(expr: &PredExpr) -> Option<Affine> {
     match expr {
+        PredExpr::Field(..) | PredExpr::Deref(..) => predicate_field(expr),
         PredExpr::Int(n) => Some(Affine::constant(*n)),
         PredExpr::Local(id) => Some(Affine::term(Term::Local(*id))),
         PredExpr::Len(target, axis) => {
@@ -218,7 +256,7 @@ impl Facts {
     pub(super) fn preserve_exclusions(&mut self, removed: &Term) {
         let Some(extra) = &self.extra else { return };
         let root = match removed {
-            Term::Local(id) | Term::Dim(id, _) | Term::PathDim(id, ..) => *id,
+            Term::Local(id) | Term::Dim(id, _) | Term::PathDim(id, ..) | Term::Field(id, _) => *id,
             Term::Zero => return,
         };
         if extra.local_counts.get(&root).is_none() {

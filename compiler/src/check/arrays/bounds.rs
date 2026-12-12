@@ -568,7 +568,40 @@ fn base_affine(expr: &CheckedExpression, scope: &Scope) -> Option<Affine> {
             affine(inner, scope)
         }
         Value::Exact(_) => affine(expr, scope),
+        Value::Field { .. } if expr.ty.is_integer() => {
+            field_path(expr).map(|(root, steps)| Affine::term(Term::Field(root, steps)))
+        }
         _ => None,
+    }
+}
+
+/// 整数のフィールドの読み出しを、束縛・取得済みの値を根とする経路（[facts.model]）へ写す。
+/// 値経路は値のフィールドだけを、共有先経路は非 nil の参照（[`DEREF`](super::facts::DEREF)）もたどる。
+/// 配列の要素・呼び出しの結果など、それ以外の値を通る経路は項にしない。
+pub(in crate::check) fn field_path(expr: &CheckedExpression) -> Option<(usize, Vec<usize>)> {
+    let mut steps = Vec::new();
+    let mut cur = expr;
+    loop {
+        if cur.proof != 0 && !steps.is_empty() {
+            steps.reverse();
+            return Some((cur.proof - 1, steps));
+        }
+        match &cur.value {
+            Value::Field { target, index } if matches!(target.ty, Type::Struct(_)) => {
+                steps.push(*index);
+                cur = target;
+            }
+            Value::Deref(pointer) if !steps.is_empty() => {
+                steps.push(super::facts::DEREF);
+                cur = pointer;
+            }
+            Value::Receiver { target, .. } => cur = target,
+            Value::Local(id) if !steps.is_empty() => {
+                steps.reverse();
+                return Some((*id, steps));
+            }
+            _ => return None,
+        }
     }
 }
 
@@ -982,6 +1015,11 @@ pub(in crate::check) fn captures(
             Term::PathDim(old_root, fields, axis) => local_map
                 .get(old_root)
                 .map(|&new_root| Term::PathDim(new_root, fields.clone(), *axis)),
+            // 共有先経路の値は、クロージャの呼び出しまでに変わりうるので引き継がない。
+            Term::Field(_, _) if term.is_shared_field() => None,
+            Term::Field(old_root, steps) => local_map
+                .get(old_root)
+                .map(|&new_root| Term::Field(new_root, steps.clone())),
         },
     );
     state.facts = RefCell::new(projected);
