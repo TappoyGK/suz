@@ -20,6 +20,9 @@ struct Names<'a, 'ast> {
     failures: &'a ParseFailures,
     /// トップレベルの名前。モジュールごとに、修飾を除いた綴りで持つ（[module.qualified]）。
     globals: HashMap<(Vec<String>, &'ast str), Location>,
+    /// `extern` の関数と構造体の名前。書いたファイルの中だけの名前なので、ファイルごとに持つ
+    /// （[module.dir-file-local]）。
+    externs: HashMap<(usize, &'ast str), Location>,
     /// 検査中の宣言のモジュール。
     module: Vec<String>,
     /// ファイルごとの `use` の参照名と、その位置（[module.use-unique]）。
@@ -43,9 +46,14 @@ pub(super) fn check(program: &Program, failures: &ParseFailures, layout: &crate:
         .iter()
         .filter(|f| f.method.is_none())
         .map(|f| (&f.name, f.location))
-        .chain(program.externs.iter().map(|d| (&d.name, d.location)))
         .chain(program.bindings.iter().map(|d| (&d.name, d.location)))
-        .chain(program.structs.iter().map(|d| (&d.name, d.location)))
+        .chain(
+            program
+                .structs
+                .iter()
+                .filter(|d| d.external.is_none())
+                .map(|d| (&d.name, d.location)),
+        )
         .chain(program.enums.iter().map(|d| (&d.name, d.location)))
         .chain(program.ranges.iter().map(|d| (&d.name, d.location)))
         .chain(program.fnshapes.iter().map(|d| (&d.name, d.location)))
@@ -60,9 +68,34 @@ pub(super) fn check(program: &Program, failures: &ParseFailures, layout: &crate:
                 names
             },
         );
+    let externs = program
+        .externs
+        .iter()
+        .map(|d| (&d.name, d.location))
+        .chain(
+            program
+                .structs
+                .iter()
+                .filter(|d| d.external.is_some())
+                .map(|d| (&d.name, d.location)),
+        )
+        .fold(
+            HashMap::<(usize, &str), Location>::new(),
+            |mut names, (name, location)| {
+                names
+                    .entry((
+                        layout.index(location.line).unwrap_or(0),
+                        crate::modules::local_name(name),
+                    ))
+                    .and_modify(|first| *first = (*first).min(location))
+                    .or_insert(location);
+                names
+            },
+        );
     let mut names = Names {
         failures,
         globals,
+        externs,
         module: Vec::new(),
         uses: program
             .uses
@@ -131,6 +164,7 @@ impl<'ast> Names<'_, 'ast> {
         } else {
             self.globals
                 .get(&(self.module.clone(), name))
+                .or_else(|| self.externs.get(&(self.file, name)))
                 .map(|&previous| (fixed_rule.unwrap_or("decl.shadowing"), previous))
         };
         // 局所の名前が、同じファイルの `use` の参照名と同じであってはならない。仮引数は

@@ -13,6 +13,8 @@ pub(super) fn signatures(
     binding_names: &BTreeSet<&str>,
     signatures: &mut BTreeMap<String, Rc<Signature>>,
 ) -> Result<(), Diagnostic> {
+    // C関数名の重複は、同じファイルの中で調べる（[ffi.duplicate]）。ファイルの違う宣言の
+    // Suz名は、ファイルごとの内部名になっている（[module.dir-file-local]）。
     let mut c_names = BTreeSet::new();
     for (index, function) in program.externs.iter().enumerate() {
         if !c_names.insert((function.file, &function.c_name)) {

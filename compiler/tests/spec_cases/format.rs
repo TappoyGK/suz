@@ -83,6 +83,17 @@ fn malformed_markdown_is_rejected() {
             SMALL.replace("```suz", "**ソースの誤記：**\n\n```suz"),
             "unlabelled fence",
         ),
+        // エントリの `.sif/`・`.suz/` は、ランナーが読まないので書けない。
+        (
+            format!("{SMALL}\n**ファイル `lex-001.sif/a.sif`：**\n\n```suz\nfn f() -> i32\n```\n"),
+            "entry split folders cannot be written",
+        ),
+        (
+            format!(
+                "{SMALL}\n**ファイル `lex-001.suz/a.suz`：**\n\n```suz\nfn f() -> i32 {{ return 1 }}\n```\n"
+            ),
+            "entry split folders cannot be written",
+        ),
     ] {
         let error = extract(&input).unwrap_err();
         assert!(error.contains(message), "expected {message}, got {error}");

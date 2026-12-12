@@ -154,10 +154,34 @@ pub(super) fn pair_implementations(
 ) -> Result<(), Diagnostic> {
     use std::collections::BTreeMap;
     let mut signatures: BTreeMap<_, usize> = BTreeMap::new();
+    // `.sif` の同じ関数の2つ目の宣言は、`impl fn` との対応より先に、宣言の位置の
+    // [decl.duplicate] とする。主位置は後の宣言、関連位置は先の宣言（[module.dir-order-diagnostics]）。
+    let mut duplicate: Option<Diagnostic> = None;
     for (index, function) in functions.iter().enumerate() {
         if function.signature {
-            signatures.entry(key(function)).or_insert(index);
+            if let Some(&earlier) = signatures.get(&key(function)) {
+                if duplicate.is_none() {
+                    let mut error = function.location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "decl.duplicate",
+                            "duplicate declaration '{}'",
+                            crate::modules::local_name(&function.name)
+                        ),
+                    );
+                    error.related.push(functions[earlier].location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!("decl.duplicate", "first declared here"),
+                    ));
+                    duplicate = Some(error);
+                }
+                continue;
+            }
+            signatures.insert(key(function), index);
         }
+    }
+    if let Some(error) = duplicate {
+        return Err(error);
     }
     let mut paired = vec![false; functions.len()];
     // 違反があっても、対応づけた宣言は取り除く。宣言と実装を [decl.duplicate] にしない。
@@ -180,7 +204,7 @@ pub(super) fn pair_implementations(
                 crate::diagnostic!(
                     "module.impl-fn",
                     "impl fn '{}' has no matching declaration in the module's .sif file",
-                    functions[index].name
+                    crate::modules::local_name(&functions[index].name)
                 ),
             ));
             continue;
@@ -191,7 +215,7 @@ pub(super) fn pair_implementations(
                 crate::diagnostic!(
                     "module.impl-fn",
                     "fn '{}' already has an impl fn",
-                    functions[index].name
+                    crate::modules::local_name(&functions[index].name)
                 ),
             ));
             continue;
@@ -217,7 +241,7 @@ pub(super) fn pair_implementations(
                 crate::diagnostic!(
                     "module.impl-fn",
                     "impl fn '{}' does not match its declaration in the .sif file",
-                    function.name
+                    crate::modules::local_name(&function.name)
                 ),
             ));
         }
@@ -289,7 +313,7 @@ pub(super) fn pair_implementations(
                 crate::diagnostic!(
                     "module.impl-fn",
                     "fn '{}' declared in the .sif file requires an impl fn in the module's .suz file",
-                    function.name
+                    crate::modules::local_name(&function.name)
                 ),
             ));
         }
@@ -351,13 +375,20 @@ pub(super) fn check_uses(
     // ファイルで比べる。名前は、ほかのモジュールの内部名の修飾を除いた綴りで比べる。
     let module_of = |line: usize| layout.at(line).map(|file| file.module.clone());
     let mut declared: std::collections::BTreeSet<(Option<Vec<String>>, &str)> = Default::default();
+    // 仮引数と `extern` の関数は、書いたファイルの中だけの名前なので、ファイルごとに比べる
+    // （[module.dir-file-local]）。
+    let file_of = |line: usize| layout.index(line).unwrap_or(0);
+    let mut local: std::collections::BTreeSet<(usize, &str)> = Default::default();
     for function in &program.functions {
         let module = module_of(function.location.line);
         if function.method.is_none() {
             declared.insert((module.clone(), crate::modules::local_name(&function.name)));
         }
         for parameter in &function.parameters {
-            declared.insert((module.clone(), crate::modules::local_name(&parameter.name)));
+            local.insert((
+                file_of(parameter.location.line),
+                crate::modules::local_name(&parameter.name),
+            ));
         }
     }
     for binding in &program.bindings {
@@ -368,8 +399,8 @@ pub(super) fn check_uses(
     }
     // `extern` の関数は、Suzの名前（別名があれば別名）で比べる。
     for function in &program.externs {
-        declared.insert((
-            module_of(function.location.line),
+        local.insert((
+            file_of(function.location.line),
             crate::modules::local_name(&function.name),
         ));
     }
@@ -404,7 +435,9 @@ pub(super) fn check_uses(
                 ),
             ));
         }
-        if declared.contains(&(module_of(declaration.location.line), name)) {
+        if declared.contains(&(module_of(declaration.location.line), name))
+            || local.contains(&(file, name))
+        {
             return Err(declaration.name_location.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!(

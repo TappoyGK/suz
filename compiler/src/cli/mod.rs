@@ -66,54 +66,54 @@ pub fn run() -> Result<Outcome> {
             let build = if matches!(options.command, Command::Build | Command::Run) {
                 Some(native::Build::prepare(&options)?)
             } else { None };
-            let bytes = fs::read(&options.input).map_err(|e| {
-                Failure::tool(
-                    2,
-                    if options.command == Command::Check {
-                        "tool.check"
-                    } else if options.command == Command::EmitC { "tool.emit-c" }
-                    else { "tool.build" },
-                    format!("{}: {e}", options.input.display()),
-                )
-            })?;
+            let rule = if options.command == Command::Check {
+                "tool.check"
+            } else if options.command == Command::EmitC { "tool.emit-c" }
+            else { "tool.build" };
             let source_name = options.input.display().to_string();
-            // エントリの `.suz` と同じ名前の `.sif` があれば、同じモジュールの公開宣言とする
-            // （[module.entry]）。
-            let sif_path = options.input.with_extension("sif");
-            let sif = match fs::read(&sif_path) {
-                Ok(sif) => Some(sif),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                Err(e) => {
-                    return Err(Failure::tool(
-                        2,
-                        if options.command == Command::Check { "tool.check" }
-                        else if options.command == Command::EmitC { "tool.emit-c" }
-                        else { "tool.build" },
-                        format!("{}: {e}", sif_path.display()),
-                    ));
+            // 分割フォルダの誤りは、位置を持たないソースの誤りとして報告する（[module.dir]）。
+            let folder = |error: suz::modules::DirError| {
+                if error.rule == "module.files" {
+                    Failure::tool(2, rule, error.message)
+                } else {
+                    Failure { code: 1, message: format!("{} [{}]", error.message, error.rule) }
                 }
             };
-            let sif_name = sif_path.display().to_string();
-            // 埋め込みと `use` のパスは、ソースファイルのあるディレクトリを基準にする。
+            // 入力の `.suz` は、ファイルまたは分割フォルダ（[module.dir-entry]）。
+            // `.suz` で終わらないフォルダは、ファイルとして読んで入力の誤りにする（[tool.commands]）。
+            let suz_units = if options.input.is_dir()
+                && options.input.extension().is_some_and(|extension| extension == "suz")
+            {
+                suz::modules::read_units_at(&options.input, "suz").map_err(folder)?
+            } else {
+                vec![suz::modules::Unit {
+                    file: None,
+                    bytes: fs::read(&options.input)
+                        .map_err(|e| Failure::tool(2, rule, format!("{}: {e}", options.input.display())))?,
+                }]
+            };
+            // エントリの `.suz` と同じ名前の `.sif` または `.sif/` があれば、同じモジュールの
+            // 公開宣言とする（[module.entry]）。
+            let sif_units = suz::modules::read_units_at(&options.input.with_extension("sif"), "sif").map_err(folder)?;
+            // 埋め込みと `use` のパスは、ソースファイル（分割フォルダ）のあるディレクトリを基準にする。
             let base = options
                 .input
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(std::path::Path::new("."));
+            let stem = options.input.file_stem().and_then(|stem| stem.to_str());
+            let entry = suz::modules::Module {
+                path: stem.map(|stem| vec![stem.to_owned()]).unwrap_or_default(),
+                sif: sif_units,
+                suz: suz_units,
+                implementations: Vec::new(),
+            };
             // `use` でたどるほかのモジュールを読む（[module.files]）。
-            let entry_files: Vec<&[u8]> = sif.as_deref().into_iter().chain([bytes.as_slice()]).collect();
-            let others = suz::modules::load(&entry_files, options.input.file_stem().and_then(|stem| stem.to_str()), base);
-            let other_names: Vec<(String, String)> = others
-                .iter()
-                .map(|module| {
-                    // 起点からの相対パスで表示する（[module.diagnostics]）。
-                    let here = std::path::Path::new(".");
-                    (
-                        module.file(here, "sif").display().to_string(),
-                        module.file(here, "suz").display().to_string(),
-                    )
-                })
-                .collect();
+            let entry_files: Vec<&[u8]> = entry.sif.iter().chain(&entry.suz).map(|unit| unit.bytes.as_slice()).collect();
+            let others = suz::modules::load(&entry_files, stem, base);
+            let files = suz::modules::ModuleFiles { name: stem, entry: &entry, others: &others };
+            // 識別子の順のファイル名と本文（[`suz::modules::ordered`]）。
+            let named = suz::modules::sources(&files, &source_name);
             let sources = std::cell::OnceCell::new();
             let color = options.color.enabled(
                 io::stderr().is_terminal(),
@@ -121,17 +121,10 @@ pub fn run() -> Result<Outcome> {
             );
             let renderer = || suz::diagnostics::Renderer {
                 sources: sources.get_or_init(|| {
-                    // 識別子の順（エントリの `.suz`・`.sif`、ほかのモジュールの `.sif`・`.suz`）に並べる。
-                    // ないファイルは空の本文で置き、識別子と位置をそろえる。
-                    let mut files = vec![
-                        suz::diagnostics::SourceFile::new(&source_name, &bytes),
-                        suz::diagnostics::SourceFile::new(&sif_name, sif.as_deref().unwrap_or(&[])),
-                    ];
-                    for (module, (sif_name, suz_name)) in others.iter().zip(&other_names) {
-                        files.push(suz::diagnostics::SourceFile::new(sif_name, module.sif.as_deref().unwrap_or(&[])));
-                        files.push(suz::diagnostics::SourceFile::new(suz_name, module.suz.as_deref().unwrap_or(&[])));
-                    }
-                    files
+                    named
+                        .iter()
+                        .map(|(name, bytes)| suz::diagnostics::SourceFile::new(name, bytes))
+                        .collect::<Vec<_>>()
                 }),
                 color,
             };
@@ -147,8 +140,6 @@ pub fn run() -> Result<Outcome> {
                 ),
             };
             let compilation_options = suz::CompilationOptions { log_level: options.log_level, log_ignore: options.log_ignore, log_arena: options.log_arena, arena_report: options.arena_report, arithmetic_mode: options.mode, symbol_pool_limit: options.symbol_pool_limit, arena: options.arena, log_allow: options.log_allow, parallel: options.parallel };
-            let stem = options.input.file_stem().and_then(|stem| stem.to_str());
-            let files = suz::modules::ModuleFiles { name: stem, sif: sif.as_deref(), suz: &bytes, others: &others };
             let (c, warnings) = if options.command == Command::Check {
                 (
                     None,

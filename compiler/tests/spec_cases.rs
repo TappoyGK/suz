@@ -124,6 +124,8 @@ mod logs;
 mod matches;
 #[path = "spec_cases/methods.rs"]
 mod methods;
+#[path = "spec_cases/module_dirs.rs"]
+mod module_dirs;
 #[path = "spec_cases/module_namespaces.rs"]
 mod module_namespaces;
 #[path = "spec_cases/modules.rs"]

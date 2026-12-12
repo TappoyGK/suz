@@ -11,55 +11,229 @@ pub(crate) mod qualify;
 use crate::diagnostics::{Presentation, SourceId, Span};
 use crate::{Diagnostic, Warning};
 
-/// エントリの `.suz` の識別子。単一ファイルの入力と同じく0とする。
+/// エントリの `.suz`（分割フォルダでは最初の構成ファイル）の識別子。単一ファイルの入力と
+/// 同じく0とする。ほかのファイルの識別子は、つないだ順に1から振る（[`ordered`]）。
 pub const SUZ: SourceId = SourceId(0);
-/// 同じモジュールの `.sif` の識別子。
-pub const SIF: SourceId = SourceId(1);
 
-/// 1つのモジュールのファイル。`.sif` は省略できる（[module.entry]）。
+/// 1つのモジュールのファイル。
 #[derive(Clone, Copy)]
 pub struct ModuleFiles<'a> {
     /// エントリのモジュール名（拡張子を除いたファイル名）。自身の `use` の検査に使う。
     pub name: Option<&'a str>,
-    pub sif: Option<&'a [u8]>,
-    pub suz: &'a [u8],
+    /// エントリのモジュール。`.suz` 側は1つ以上の構成ファイルを持つ。
+    pub entry: &'a Module,
     /// `use` でたどったエントリ以外のモジュール（[`load`] の結果）。`name` が `None` の入口
     /// （単一ファイルの検査・コンパイル）では、空なら検査の側で [`load`] する。`name` を
     /// 渡す呼び出し側は、[`load`] した結果を渡す。
     pub others: &'a [Module],
 }
 
-/// エントリ以外のモジュール。並びは論理パスのバイト列の辞書順（[module.diagnostics]）。
+/// モジュールの `.sif` または `.suz` を構成する1つのファイル。
 #[derive(Clone, Debug)]
+pub struct Unit {
+    /// 分割フォルダ（[module.dir]）の中のファイル名。単一ファイルなら `None`。
+    pub file: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// 1つのモジュール。ほかのモジュールの並びは論理パスのバイト列の辞書順（[module.diagnostics]）。
+/// 構成ファイルの並びは、ファイル名のバイト列の辞書順（[module.dir-order-diagnostics]）。
+#[derive(Clone, Debug, Default)]
 pub struct Module {
     /// 論理パスの部分（`util/log` なら `["util", "log"]`）。接頭辞のあるモジュールは、
     /// 最初の部分に接頭辞を含む（`std:text/fmt` なら `["std:text", "fmt"]`）。
     pub path: Vec<String>,
-    pub sif: Option<Vec<u8>>,
-    pub suz: Option<Vec<u8>>,
+    /// `.sif` の構成ファイル。`.sif` がなければ空。
+    pub sif: Vec<Unit>,
+    /// `.suz` の構成ファイル。`.suz` がなければ空。
+    pub suz: Vec<Unit>,
     /// `suz:` のモジュールの `.sif` に宣言した関数の名前と、コンパイラの実装
     /// （[`bundled::Bundled::implementations`]）。
     pub implementations: Vec<(String, String)>,
 }
 
 impl Module {
+    /// 単一ファイルのエントリ。
+    pub fn single(name: Option<&str>, sif: Option<&[u8]>, suz: &[u8]) -> Self {
+        let unit = |bytes: &[u8]| Unit {
+            file: None,
+            bytes: bytes.to_vec(),
+        };
+        Self {
+            path: name.map(|name| vec![name.to_owned()]).unwrap_or_default(),
+            sif: sif.map(unit).into_iter().collect(),
+            suz: vec![unit(suz)],
+            implementations: Vec::new(),
+        }
+    }
     pub fn logical_path(&self) -> String {
         self.path.join("/")
     }
-    /// このモジュールの `.sif`・`.suz` の識別子。エントリの2つの後に、並びの順で2つずつ置く。
-    pub fn sources(index: usize) -> (SourceId, SourceId) {
-        (SourceId(2 + 2 * index), SourceId(3 + 2 * index))
-    }
-    /// ファイルのパス（表示用）。
+    /// ファイルまたは分割フォルダのパス（表示用）。
     pub fn file(&self, base: &std::path::Path, extension: &str) -> std::path::PathBuf {
         module_path(base, &self.path, extension)
     }
 }
 
+/// 分割フォルダの誤り（[module.dir-filename]・[module.dir-empty]）。
+#[derive(Clone, Debug)]
+pub struct DirError {
+    pub rule: &'static str,
+    pub message: String,
+}
+
+impl DirError {
+    fn new(rule: &'static str, message: String) -> Self {
+        Self { rule, message }
+    }
+}
+
+/// 見つけた構成ファイルの、フォルダの中の名前（単一ファイルなら `None`）とパス。
+pub type Found = Vec<(Option<String>, std::path::PathBuf)>;
+
+/// `base` からの相対パス `relative`（拡張子を含む）にある `.sif`・`.suz` を探す。
+/// 綴りどおりのファイルなら1つの構成ファイル、綴りどおりのフォルダなら、その中の構成ファイルの
+/// パスを、ファイル名のバイト列の辞書順で返す（[module.dir]・[module.dir-filename]）。
+/// どちらもなければ `None`。
+pub fn scan(
+    base: &std::path::Path,
+    relative: &str,
+    extension: &str,
+) -> Result<Option<Found>, DirError> {
+    let located = DIRECTORIES
+        .with_borrow_mut(|directories| crate::embed::locate(base, relative, directories));
+    let Ok(path) = located else {
+        return Ok(None);
+    };
+    // 起点が現在のディレクトリなら、表示を `./a.suz` ではなく `a.suz` にする。
+    let path = path
+        .strip_prefix(".")
+        .map_or(path.clone(), std::path::Path::to_path_buf);
+    scan_at(&path, extension)
+}
+
+/// パス `path` のファイルまたは分割フォルダの構成ファイル。エントリの入力に使う
+/// （[module.dir-entry]）。
+pub fn scan_at(path: &std::path::Path, extension: &str) -> Result<Option<Found>, DirError> {
+    let path = path.to_path_buf();
+    if path.is_file() {
+        return Ok(Some(vec![(None, path)]));
+    }
+    if !path.is_dir() {
+        return Ok(None);
+    }
+    let display = |name: &str| path.join(name).display().to_string();
+    let entries = std::fs::read_dir(&path)
+        .map_err(|e| DirError::new("module.files", format!("{}: {e}", path.display())))?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| DirError::new("module.files", format!("{}: {e}", path.display())))?;
+        let name = entry.file_name();
+        let bytes = name.as_encoded_bytes();
+        // 隠し項目と、対象の拡張子でない項目は、リンク先を調べずに無視する。
+        let suffix = format!(".{extension}");
+        if bytes.starts_with(b".") || !bytes.ends_with(suffix.as_bytes()) {
+            continue;
+        }
+        let file = entry.path();
+        // 実際のサブフォルダは、名前によらず無視する。
+        let metadata = std::fs::symlink_metadata(&file)
+            .map_err(|e| DirError::new("module.files", format!("{}: {e}", file.display())))?;
+        if metadata.is_dir() {
+            continue;
+        }
+        let name = name.to_string_lossy().into_owned();
+        let stem = &name[..name.len() - suffix.len()];
+        if !crate::parser::is_value_spelling(stem) {
+            return Err(DirError::new(
+                "module.dir-filename",
+                format!(
+                    "invalid module file name '{}': file names must start with a lowercase letter and contain only lowercase letters, digits, and single separating underscores",
+                    display(&name)
+                ),
+            ));
+        }
+        if metadata.file_type().is_symlink() {
+            match std::fs::metadata(&file) {
+                Ok(target) if target.is_file() => {}
+                Ok(_) => {
+                    return Err(DirError::new(
+                        "module.dir-filename",
+                        format!(
+                            "{}: a symbolic link in a module folder must refer to a file",
+                            display(&name)
+                        ),
+                    ));
+                }
+                // リンク切れと循環するリンク。OSの文面は環境で変わるので含めない。
+                Err(_) => {
+                    return Err(DirError::new(
+                        "module.dir-filename",
+                        format!("{}: the symbolic link cannot be resolved", display(&name)),
+                    ));
+                }
+            }
+        } else if !metadata.is_file() {
+            return Err(DirError::new(
+                "module.dir-filename",
+                format!("{}: a module folder can contain only files", display(&name)),
+            ));
+        }
+        files.push((Some(name), file));
+    }
+    if files.is_empty() {
+        return Err(DirError::new(
+            "module.dir-empty",
+            format!("module folder {} has no .{extension} file", path.display()),
+        ));
+    }
+    files.sort_by(|a, b| {
+        a.0.as_deref()
+            .map(str::as_bytes)
+            .cmp(&b.0.as_deref().map(str::as_bytes))
+    });
+    Ok(Some(files))
+}
+
+/// [`scan`] で見つけた構成ファイルを読む。
+pub fn read_units(
+    base: &std::path::Path,
+    relative: &str,
+    extension: &str,
+) -> Result<Vec<Unit>, DirError> {
+    read_found(scan(base, relative, extension)?)
+}
+
+/// パス `path` のファイルまたは分割フォルダの構成ファイルを読む。なければ空。
+pub fn read_units_at(path: &std::path::Path, extension: &str) -> Result<Vec<Unit>, DirError> {
+    read_found(scan_at(path, extension)?)
+}
+
+fn read_found(found: Option<Found>) -> Result<Vec<Unit>, DirError> {
+    let Some(files) = found else {
+        return Ok(Vec::new());
+    };
+    files
+        .into_iter()
+        .map(|(file, path)| {
+            std::fs::read(&path)
+                .map(|bytes| Unit { file, bytes })
+                .map_err(|e| DirError::new("module.files", format!("{}: {e}", path.display())))
+        })
+        .collect()
+}
+
+/// 論理パス `path` のモジュールのファイルの、`base` からの相対パス。
+fn relative(path: &[String], extension: &str) -> String {
+    format!("{}.{extension}", path.join("/"))
+}
+
 /// エントリのファイルから `use` をたどり、ビルド起点のディレクトリにあるモジュールと、
 /// コンパイラの持つ `suz:`・`std:` のモジュールを読む（[module.files]・[module.namespaces]・
-/// [module.whole-check]）。見つからないモジュール、読めない `use` は飛ばす。それらの誤りは、
-/// つないだソースの検査で報告する。エントリ自身のモジュール（`name`）は読まない。
+/// [module.whole-check]）。見つからないモジュール、読めない `use`、分割フォルダの誤りは飛ばす。
+/// それらの誤りは、つないだソースの検査で `use` の位置に報告する。エントリ自身のモジュール
+/// （`name`）は読まない。
 pub fn load(entry: &[&[u8]], name: Option<&str>, base: &std::path::Path) -> Vec<Module> {
     load_from(entry, name, base, bundled::BUNDLED)
 }
@@ -81,13 +255,13 @@ pub fn load_from(
         }
         let module = if bundled::prefixed(&path) {
             let logical = path.join("/");
-            let Some(found) = bundled.iter().find(|module| module.path == logical) else {
+            let Some(bundle) = bundled.iter().find(|module| module.path == logical) else {
                 continue;
             };
             Module {
-                sif: found.sif.map(|text| text.as_bytes().to_vec()),
-                suz: found.suz.map(|text| text.as_bytes().to_vec()),
-                implementations: found
+                sif: bundle.sif.units(),
+                suz: bundle.suz.units(),
+                implementations: bundle
                     .implementations
                     .iter()
                     .map(|(name, body)| ((*name).to_owned(), (*body).to_owned()))
@@ -95,26 +269,112 @@ pub fn load_from(
                 path: path.clone(),
             }
         } else {
-            let read = |extension| {
-                exists(base, &path, extension)
-                    .then(|| std::fs::read(module_path(base, &path, extension)).ok())
-                    .flatten()
+            let read = |extension| read_units(base, &relative(&path, extension), extension);
+            let (Ok(sif), Ok(suz)) = (read("sif"), read("suz")) else {
+                found.insert(
+                    path.clone(),
+                    Module {
+                        path,
+                        ..Default::default()
+                    },
+                );
+                continue;
             };
             Module {
-                sif: read("sif"),
-                suz: read("suz"),
+                sif,
+                suz,
                 implementations: Vec::new(),
                 path: path.clone(),
             }
         };
-        for bytes in module.sif.iter().chain(&module.suz) {
-            queue.extend(leading_uses(bytes));
+        for unit in module.sif.iter().chain(&module.suz) {
+            queue.extend(leading_uses(&unit.bytes));
         }
         found.insert(path, module);
     }
     let mut modules: Vec<Module> = found.into_values().collect();
     modules.sort_by_key(Module::logical_path);
     modules
+}
+
+/// つなぐ順の構成ファイル。ほかのモジュールを並びの順に置き、エントリを最後に置く。
+/// 同じモジュールでは `.sif` を先に置く（[module.diagnostics]）。
+pub struct Ordered<'a> {
+    pub source: SourceId,
+    pub module: &'a Module,
+    pub unit: &'a Unit,
+    pub sif: bool,
+    pub entry: bool,
+}
+
+/// [`ModuleFiles`] の構成ファイルを、つなぐ順に並べ、識別子を振る。
+pub fn ordered<'a>(files: &ModuleFiles<'a>) -> Vec<Ordered<'a>> {
+    let mut result = Vec::new();
+    let mut next = 1;
+    let modules = files
+        .others
+        .iter()
+        .map(|module| (module, false))
+        .chain([(files.entry, true)]);
+    for (module, entry) in modules {
+        for (sif, units) in [(true, &module.sif), (false, &module.suz)] {
+            for (index, unit) in units.iter().enumerate() {
+                let source = if entry && !sif && index == 0 {
+                    SUZ
+                } else {
+                    next += 1;
+                    SourceId(next - 1)
+                };
+                result.push(Ordered {
+                    source,
+                    module,
+                    unit,
+                    sif,
+                    entry,
+                });
+            }
+        }
+    }
+    result
+}
+
+/// 構成ファイルの表示名。エントリは、`.suz` の名前 `source_name` の拡張子を変えて作る。
+/// ほかのモジュールは、起点からの相対パスとする（[module.diagnostics]）。
+pub fn display_name(item: &Ordered<'_>, source_name: &str) -> String {
+    let extension = if item.sif { "sif" } else { "suz" };
+    let mut path = if item.entry {
+        let path = std::path::Path::new(source_name);
+        if item.unit.file.is_none() && !item.sif {
+            path.to_path_buf()
+        } else {
+            path.with_extension(extension)
+        }
+    } else {
+        item.module.file(std::path::Path::new("."), extension)
+    };
+    if let Some(file) = &item.unit.file {
+        path.push(file);
+    }
+    path.display().to_string()
+}
+
+/// 診断の表示に使う、識別子の順のファイル名と本文。
+pub fn sources<'a>(files: &ModuleFiles<'a>, source_name: &str) -> Vec<(String, &'a [u8])> {
+    let mut items: Vec<_> = ordered(files)
+        .into_iter()
+        .map(|item| {
+            (
+                item.source.0,
+                display_name(&item, source_name),
+                item.unit.bytes.as_slice(),
+            )
+        })
+        .collect();
+    items.sort_by_key(|item| item.0);
+    items
+        .into_iter()
+        .map(|(_, name, bytes)| (name, bytes))
+        .collect()
 }
 
 /// ファイルの先頭の `use` のパス。読めない `use` は飛ばす（誤りは、つないだソースの検査で
@@ -149,7 +409,8 @@ pub(crate) const QUALIFIER: char = '\u{2024}';
 
 /// 内部名から、モジュールの修飾と、エントリの名前を隠す印を除いた名前。
 pub(crate) fn local_name(name: &str) -> &str {
-    name.rsplit_once(QUALIFIER)
+    // `extern` の項目のファイル内の名前（`番号\u{2027}名前`）も、名前だけにする。
+    name.rsplit_once([QUALIFIER, qualify::FILE_LOCAL])
         .map_or(name, |(_, name)| name)
         .trim_start_matches(qualify::HIDDEN)
 }
@@ -162,8 +423,8 @@ pub(crate) fn type_name(name: &str) -> String {
     let mut start = 0;
     for c in name.chars() {
         match c {
-            // 修飾の前は、モジュールの論理パス。
-            QUALIFIER => result.truncate(start),
+            // 修飾の前は、モジュールの論理パスか、`extern` の項目のファイルの番号。
+            QUALIFIER | qualify::FILE_LOCAL => result.truncate(start),
             qualify::HIDDEN => {}
             _ => {
                 result.push(c);
@@ -262,7 +523,7 @@ pub(crate) type Aliases = std::collections::BTreeMap<Vec<String>, String>;
 /// 修飾した形にする。参照名のないモジュールは論理パスで修飾し、その綴りがそのファイルの参照名と
 /// 重なれば `./` を付ける。参照できない名前の印は除く。
 fn relative_text(text: &mut String, module: &[String], aliases: Option<&Aliases>) {
-    if !text.contains([QUALIFIER, qualify::HIDDEN]) {
+    if !text.contains([QUALIFIER, qualify::HIDDEN, qualify::FILE_LOCAL]) {
         return;
     }
     let mut result = String::with_capacity(text.len());
@@ -290,6 +551,8 @@ fn relative_text(text: &mut String, module: &[String], aliases: Option<&Aliases>
                 start = result.len();
             }
             qualify::HIDDEN => {}
+            // `extern` の項目のファイル内の名前（`番号` と印）は、名前だけにする。
+            qualify::FILE_LOCAL => result.truncate(start),
             _ => {
                 result.push(c);
                 // 論理パスと名前に使う文字以外は、名前の区切り。
@@ -341,8 +604,15 @@ pub(crate) fn relative_warning(warning: &mut Warning, layout: &Layout, aliases: 
 
 /// 文面の内部名を、利用者が書く綴り（`util/math.Pair`）へ直す。参照できない名前の印は除く。
 pub(crate) fn display_names(text: &mut String) {
-    if text.contains([QUALIFIER, qualify::HIDDEN]) {
+    if text.contains([QUALIFIER, qualify::HIDDEN, qualify::FILE_LOCAL]) {
         *text = text.replace(QUALIFIER, ".").replace(qualify::HIDDEN, "");
+        // `extern` の項目のファイル内の名前は、ファイルの番号と印を除く。
+        while let Some(at) = text.find(qualify::FILE_LOCAL) {
+            let start = text[..at]
+                .rfind(|c: char| !c.is_ascii_digit())
+                .map_or(0, |i| i + 1);
+            text.replace_range(start..at + qualify::FILE_LOCAL.len_utf8(), "");
+        }
     }
 }
 
@@ -367,6 +637,8 @@ pub(crate) struct FileSpan {
     /// 所属するモジュールの論理パス。エントリは、名前が分かれば `[名前]`、なければ空。
     pub module: Vec<String>,
     pub entry: bool,
+    /// 分割フォルダの中の構成ファイルか（[module.dir]）。
+    pub folder: bool,
 }
 
 impl Layout {
@@ -389,6 +661,11 @@ impl Layout {
     /// そのファイルのあるディレクトリを基準にする（[embed.path]）。
     pub fn embed_path(&self, line: usize, path: &str) -> String {
         match self.at(line) {
+            // 分割フォルダの構成ファイルは、そのフォルダ（`audio/synth.suz/`）を基準にする。
+            Some(file) if file.folder && !file.module.is_empty() => {
+                let extension = if file.sif { "sif" } else { "suz" };
+                format!("{}.{extension}/{path}", file.module.join("/"))
+            }
             Some(file) if !file.entry && file.module.len() > 1 => {
                 let directory = &file.module[..file.module.len() - 1];
                 format!("{}/{path}", directory.join("/"))
@@ -411,6 +688,8 @@ impl Layout {
 #[derive(Clone)]
 pub(crate) struct Part {
     pub source: SourceId,
+    /// 表示名（[`display_name`] に渡す前の形）。
+    pub(crate) unit: Option<String>,
     pub module: Vec<String>,
     pub entry: bool,
     /// このファイルより前の行数。ファイルの1行目は通しの `start_line + 1` 行目。
@@ -437,60 +716,50 @@ impl Joined {
             parts: Vec::new(),
             implementations: Default::default(),
         };
-        for (index, module) in files.others.iter().enumerate() {
-            let (sif, suz) = Module::sources(index);
+        for module in files.others {
             for (name, body) in &module.implementations {
                 joined
                     .implementations
                     .insert((module.path.clone(), name.clone()), body.as_str().into());
             }
-            if let Some(bytes) = &module.sif {
-                joined.push(sif, bytes, true, &module.path, false);
-            }
-            if let Some(bytes) = &module.suz {
-                joined.push(suz, bytes, false, &module.path, false);
-            }
         }
-        let entry: Vec<String> = files
-            .name
-            .map(|name| vec![name.to_owned()])
-            .unwrap_or_default();
-        if let Some(sif) = files.sif {
-            joined.push(SIF, sif, true, &entry, true);
+        for item in ordered(&files) {
+            joined.push(
+                item.source,
+                &item.unit.bytes,
+                item.sif,
+                &item.module.path,
+                item.entry,
+            );
+            joined.parts.last_mut().unwrap().unit = item.unit.file.clone();
         }
-        joined.push(SUZ, files.suz, false, &entry, true);
         joined
     }
 
-    /// 各ファイルの行の範囲と表示名。エントリの `.sif` は、`.suz` の名前の拡張子を変えて作る。
-    pub(crate) fn file_names(
-        &self,
-        source_name: &str,
-        others: &[Module],
-    ) -> Vec<(usize, usize, String)> {
+    /// 各ファイルの行の範囲と表示名（[`display_name`]）。
+    pub(crate) fn file_names(&self, source_name: &str) -> Vec<(usize, usize, String)> {
         self.parts
             .iter()
             .map(|part| {
-                let name = match part.source {
-                    SUZ => source_name.to_owned(),
-                    SIF => std::path::Path::new(source_name)
-                        .with_extension("sif")
-                        .display()
-                        .to_string(),
-                    SourceId(id) => {
-                        let module = &others[(id - 2) / 2];
-                        let extension = if part.sif { "sif" } else { "suz" };
-                        // 起点からの相対パス（[module.diagnostics]）。
-                        module
-                            .file(std::path::Path::new("."), extension)
-                            .display()
-                            .to_string()
-                    }
+                let module = Module {
+                    path: part.module.clone(),
+                    ..Default::default()
+                };
+                let unit = Unit {
+                    file: part.unit.clone(),
+                    bytes: Vec::new(),
+                };
+                let item = Ordered {
+                    source: part.source,
+                    module: &module,
+                    unit: &unit,
+                    sif: part.sif,
+                    entry: part.entry,
                 };
                 (
                     part.start_line + 1,
                     part.start_line.saturating_add(part.lines),
-                    name,
+                    display_name(&item, source_name),
                 )
             })
             .collect()
@@ -509,6 +778,7 @@ impl Joined {
                     sif: part.sif,
                     module: part.module.clone(),
                     entry: part.entry,
+                    folder: part.unit.is_some(),
                 })
                 .collect(),
         }
@@ -536,6 +806,7 @@ impl Joined {
         self.bytes.extend_from_slice(bytes);
         self.parts.push(Part {
             source,
+            unit: None,
             module: module.to_vec(),
             entry,
             start_line,
@@ -630,15 +901,6 @@ impl Joined {
     }
 }
 
-/// `use` のパスのファイルが、綴りどおりの名前であるか（[module.files]）。大文字・小文字を
-/// 区別しないファイルシステムでも、綴りの違うファイルを同じモジュールとしない。
-fn exists(base: &std::path::Path, path: &[String], extension: &str) -> bool {
-    let relative = format!("{}.{extension}", path.join("/"));
-    DIRECTORIES.with_borrow_mut(|directories| {
-        crate::embed::locate(base, &relative, directories).is_ok_and(|file| file.is_file())
-    })
-}
-
 thread_local! {
     /// 1回のビルドで読んだディレクトリの項目名。同じディレクトリを読み直さない。
     static DIRECTORIES: std::cell::RefCell<crate::embed::Directories> = Default::default();
@@ -696,6 +958,9 @@ pub(crate) fn resolve(
         .iter()
         .map(|file| file.module.as_slice())
         .collect();
+    // ファイルとフォルダを確かめ終えたモジュール。同じモジュールの `use` が多くても、
+    // フォルダの走査は1回にする。
+    let mut checked: std::collections::BTreeSet<&[String]> = Default::default();
     for declaration in uses {
         let at = declaration.path_location;
         if declaration.namespace.is_some() {
@@ -709,7 +974,7 @@ pub(crate) fn resolve(
                     ),
                 ));
             }
-        } else {
+        } else if checked.insert(declaration.key.as_slice()) {
             let Some(base) = base else {
                 return Err(at.error(
                     ErrorKind::InvalidSource,
@@ -721,7 +986,17 @@ pub(crate) fn resolve(
             };
             let sif = module_path(base, &declaration.path, "sif");
             let suz = module_path(base, &declaration.path, "suz");
-            if !exists(base, &declaration.path, "sif") && !exists(base, &declaration.path, "suz") {
+            // 分割フォルダの誤りは、そのモジュールを `use` した位置に報告する（[module.dir]）。
+            let found = |extension| {
+                scan(base, &relative(&declaration.path, extension), extension).map_err(|error| {
+                    at.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(error.rule, "{}", error.message),
+                    )
+                })
+            };
+            let (sif_found, suz_found) = (found("sif")?, found("suz")?);
+            if sif_found.is_none() && suz_found.is_none() {
                 return Err(at.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!(
@@ -763,16 +1038,17 @@ struct Cycles {
 impl Cycles {
     fn sif_uses(&mut self, base: Option<&std::path::Path>, module: &[String]) -> &[Vec<String>] {
         self.uses.entry(module.to_vec()).or_insert_with(|| {
-            let read = || {
-                // 同梱のモジュールは、ディレクトリから探さない（[module.namespaces]）。
-                let base = base.filter(|_| !bundled::prefixed(module))?;
-                if !exists(base, module, "sif") {
-                    return None;
-                }
-                let bytes = std::fs::read(module_path(base, module, "sif")).ok()?;
-                Some(leading_uses(&bytes))
+            // 同梱のモジュールは、ディレクトリから探さない（[module.namespaces]）。
+            let Some(base) = base.filter(|_| !bundled::prefixed(module)) else {
+                return Vec::new();
             };
-            read().unwrap_or_default()
+            // 分割フォルダの `.sif` は、すべての構成ファイルの `use` を合わせる（[module.dir-cycle]）。
+            let units = read_units(base, &relative(module, "sif"), "sif").unwrap_or_default();
+            let mut paths = Vec::new();
+            for unit in units {
+                paths.extend(leading_uses(&unit.bytes));
+            }
+            paths
         })
     }
 }

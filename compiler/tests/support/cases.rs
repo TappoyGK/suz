@@ -257,6 +257,13 @@ pub fn extract(markdown: &str) -> Result<BTreeMap<String, Source>> {
         }
         let parsed = source(lines).map_err(|e| format!("{id}: {e}"))?;
         validate(&parsed).map_err(|e| format!("{id}: {e}"))?;
+        // エントリの分割フォルダ（`ID.suz/`）と `.sif/` は、ランナーが読まないので書けない。
+        // その形は modules.rs・module_dirs.rs で検証する。
+        if parsed.files.iter().any(|(path, _)| {
+            path.starts_with(&format!("{id}.sif/")) || path.starts_with(&format!("{id}.suz/"))
+        }) {
+            return Err(format!("{id}: entry split folders cannot be written"));
+        }
         if cases.insert(id.to_owned(), parsed).is_some() {
             return Err(format!("duplicate ID: {id}"));
         }
