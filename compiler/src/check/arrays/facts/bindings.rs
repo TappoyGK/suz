@@ -59,7 +59,7 @@ impl Facts {
         let compare_dimension = |term: &Term| match term {
             Term::Dim(root, _) => root.cmp(&id),
             Term::Zero | Term::Local(_) => std::cmp::Ordering::Less,
-            Term::PathDim(..) => std::cmp::Ordering::Greater,
+            Term::PathDim(..) | Term::Field(..) => std::cmp::Ordering::Greater,
         };
         // 一時値の破棄は頻繁に行うため、対応する寸法の隣接辺だけを調べる。
         for edges in [&self.edges, &self.reverse_edges] {
@@ -100,7 +100,7 @@ impl Facts {
         self.materialize_mut();
         let mut affected = BTreeSet::new();
         let mut record = |term: &Term| {
-            if let Term::Local(id) | Term::PathDim(id, ..) = term
+            if let Term::Local(id) | Term::PathDim(id, ..) | Term::Field(id, _) = term
                 && ids.contains(id)
             {
                 affected.insert(*id);
@@ -341,6 +341,7 @@ impl Facts {
         self.bindings.representatives.for_each_matching(
             &mut |(term, _)| match term {
                 Term::PathDim(id, ..) => id.cmp(&root),
+                Term::Field(..) => std::cmp::Ordering::Greater,
                 _ => std::cmp::Ordering::Less,
             },
             &mut |(term, _), _| {
@@ -351,8 +352,91 @@ impl Facts {
                 }
             },
         );
+        self.bindings.representatives.for_each_matching(
+            &mut |(term, _)| match term {
+                Term::Field(id, _) => id.cmp(&root),
+                Term::PathDim(..) | Term::Dim(..) | Term::Local(_) | Term::Zero => {
+                    std::cmp::Ordering::Less
+                }
+            },
+            &mut |(term, _), _| {
+                if let Term::Field(_, path) = term
+                    && (path.starts_with(fields) || fields.starts_with(path))
+                {
+                    dimensions.insert(term.clone());
+                }
+            },
+        );
         for term in dimensions {
             self.forget_representative(&term);
+        }
+    }
+
+    /// 根 `root` の経路 `prefix` 以下のフィールドの整数値の項のうち、条件を覚えているもの。
+    /// 値のコピーで写す対象を、型の全フィールドではなく覚えている経路に限る。
+    pub fn field_terms(&self, root: usize, prefix: &[usize]) -> Vec<Term> {
+        let this = self.resolved();
+        let mut out = BTreeSet::new();
+        let cmp = |term: &Term| match term {
+            Term::Field(id, _) => id.cmp(&root),
+            Term::PathDim(..) | Term::Dim(..) | Term::Local(_) | Term::Zero => {
+                std::cmp::Ordering::Less
+            }
+        };
+        let mut keep = |term: &Term| {
+            if let Term::Field(_, steps) = term
+                && steps.starts_with(prefix)
+            {
+                out.insert(term.clone());
+            }
+        };
+        for edges in [&this.edges, &this.reverse_edges] {
+            edges.for_each_matching(&mut |(u, _)| cmp(u), &mut |(u, _), _| keep(u));
+        }
+        this.bindings
+            .representatives
+            .for_each_matching(&mut |(term, _)| cmp(term), &mut |(term, _), _| keep(term));
+        out.into_iter().collect()
+    }
+
+    /// 条件 `matches(root, steps)` を満たすフィールドの整数値の項（[facts.model]）を忘れる。
+    /// 代表の項は、残る名前（取得済みの値）へ関係を移してから消す。
+    pub(super) fn forget_fields(&mut self, mut matches: impl FnMut(usize, &[usize]) -> bool) {
+        let mut representatives = BTreeSet::new();
+        self.bindings.representatives.for_each_matching(
+            &mut |(term, _)| match term {
+                Term::Field(..) => std::cmp::Ordering::Equal,
+                _ => std::cmp::Ordering::Less,
+            },
+            &mut |(term, _), _| {
+                if let Term::Field(root, steps) = term
+                    && matches(*root, steps)
+                {
+                    representatives.insert(term.clone());
+                }
+            },
+        );
+        for term in representatives {
+            self.forget_representative(&term);
+        }
+        let mut removed = BTreeSet::new();
+        for edges in [&self.edges, &self.reverse_edges] {
+            edges.for_each_matching(
+                &mut |(u, _)| match u {
+                    Term::Field(..) => std::cmp::Ordering::Equal,
+                    _ => std::cmp::Ordering::Less,
+                },
+                &mut |(u, _), _| {
+                    if let Term::Field(root, steps) = u
+                        && matches(*root, steps)
+                    {
+                        removed.insert(u.clone());
+                    }
+                },
+            );
+        }
+        if !removed.is_empty() {
+            self.forget_terms(&removed.into_iter().collect::<Vec<_>>());
         }
     }
 

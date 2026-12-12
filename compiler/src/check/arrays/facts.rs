@@ -11,7 +11,7 @@ mod search;
 mod terms;
 
 pub(in crate::check) use predicates::PredExpr;
-pub(in crate::check) use terms::{Affine, Origins, Term};
+pub(in crate::check) use terms::{Affine, DEREF, Origins, Term};
 
 use crate::ast::{ComparisonOperator, Location};
 use bindings::Bindings;
@@ -317,8 +317,10 @@ impl Facts {
     }
 
     /// 共有された参照先・配列要素に依存する条件を忘れる（配列参照の `len` は忘れない）。
+    /// 共有先経路のフィールドの整数値（[facts.model]）もすべて忘れ、取得済みの値の項へ関係を移す。
     pub fn forget_shared(&mut self) {
         self.materialize_mut();
+        self.forget_fields(|_, steps| steps.contains(&DEREF));
         if let Some(extra) = &mut self.extra
             && extra.shared_count > 0
         {
@@ -377,7 +379,7 @@ impl Facts {
         match term {
             Term::Dim(..) | Term::PathDim(..) => true,
             Term::Local(id) => self.nonneg_locals.get(id).is_some(),
-            Term::Zero => false,
+            Term::Zero | Term::Field(..) => false,
         }
     }
 
@@ -833,6 +835,15 @@ impl Facts {
                     removed.insert(u.clone());
                 },
             );
+            edges.for_each_matching(
+                &mut |(u, _)| match u {
+                    Term::Field(root, _) => root.cmp(&id),
+                    _ => u.cmp(&Term::Field(id, Vec::new())),
+                },
+                &mut |(u, _), _| {
+                    removed.insert(u.clone());
+                },
+            );
         }
         if !removed.is_empty() {
             self.forget_terms(&removed.into_iter().collect::<Vec<_>>());
@@ -860,7 +871,7 @@ impl Facts {
         }
         self.forget_binding_path(root_id, fields);
         self.forget_where(|t| match t {
-            Term::PathDim(x, path, _) if *x == root_id => {
+            Term::PathDim(x, path, _) | Term::Field(x, path) if *x == root_id => {
                 path.starts_with(fields) || fields.starts_with(path)
             }
             _ => false,

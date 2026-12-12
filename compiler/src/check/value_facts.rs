@@ -14,6 +14,7 @@ use crate::{
     ast::{BinaryOperator, Location, Type},
     numeric::{Int, Range},
 };
+pub(super) mod fields;
 pub(super) mod shapes;
 
 /// 分岐間で共有する取得値の番号・代替経路。関数ごとに一度だけ確保する。
@@ -34,8 +35,21 @@ pub(super) fn fresh(scope: &Scope) -> usize {
 
 /// 検査成功後の値を取得する。途中算術は型へ切り詰めず、格納済みの式だけ型境界と交差させる。
 pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: &Scope) {
+    // 成功型が void の呼び出しも、成功した後の `@ensures` を引き継ぐ（[contract.ensures-propagate]）。
+    if value.ty == Type::Void {
+        if !scope.constant_initializer
+            && let Some(ensures) = super::contracts::extract_ensures_call(value, scope)
+        {
+            let id = fresh(scope);
+            super::contracts::record_ensures_for_call(id, value.ty, Some(ensures), location, scope);
+        }
+        return;
+    }
     if !scope.constant_initializer && !value.ty.is_integer() {
         shapes::capture(value, location, scope);
+        if value.proof == 0 {
+            fields::capture_alternatives(value, location, scope);
+        }
         return;
     }
     if !value.ty.is_integer()
@@ -65,6 +79,21 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     if matches!(&value.value, Value::Binary { operator, .. }
         if !matches!(operator, BinaryOperator::And | BinaryOperator::ShiftRight | BinaryOperator::LogicalShiftRight))
     {
+        return;
+    }
+    // フィールドの整数値は、読み出した時点の値として独立した項へ結ぶ。後続の書き込みで
+    // 経路の条件を忘れても、取得済みの値の関係は残る（[facts.values]）。
+    if let Value::Field { .. } = value.value
+        && let Some((root, steps)) = bounds::field_path(value)
+    {
+        let id = fresh(scope);
+        bounds::register_nonneg(id, value.ty, scope);
+        scope.array_bounds.facts.borrow_mut().record_value(
+            id,
+            Affine::term(Term::Field(root, steps)),
+            Origins::Empty,
+        );
+        value.proof = id + 1;
         return;
     }
     if let Value::Local(local) = value.value {

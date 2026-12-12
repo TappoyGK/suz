@@ -72,6 +72,7 @@ fn term(value: &Term) -> PredExpr {
             }
             PredExpr::Len(Box::new(value), *axis)
         }
+        Term::Field(id, steps) => super::exclusions::field_predicate(*id, steps),
     }
 }
 

@@ -1085,3 +1085,110 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### flow-287 参照の先のフィールドの事後条件を証明し、呼び出し元で使う
+- 主根拠：`[contract.ensures]`
+- 結果：正常終了
+
+```suz
+struct Box { v: i32 }
+@ensures(b.v == 1)
+fn set(b: mut Box) -> void {
+    b#v = 1
+    return
+}
+fn main() -> u8 {
+    fix t = new .[5 as u8; 4]
+    fix b = new Box { v: 0 }
+    set(b)
+    if t.[b.v] != 5 { return 1 }
+    return 0
+}
+```
+
+### flow-288 更新メソッドの self のフィールドの事後条件を証明し、呼び出し元で使う
+- 主根拠：`[contract.ensures]`
+- 結果：正常終了
+
+```suz
+struct Counter { n: i32 }
+@ensures(self.n == 0)
+fn Counter#reset() -> void { self#n = 0 }
+fn main() -> u8 {
+    fix t = new .[5 as u8; 4]
+    var c = Counter { n: 9 }
+    c#reset()
+    if t.[c.n] != 5 { return 1 }
+    return 0
+}
+```
+
+### flow-289 書き込みの後の呼び出しで、参照の先の事後条件を証明できない
+- 主根拠：`[contract.ensures]`
+- 結果：コンパイルエラー `[contract.ensures]` 7:1
+
+```suz
+struct Box { v: i32 }
+fn look(b: ref Box) -> void { }
+@ensures(b.v == 1)
+fn set(b: mut Box) -> void {
+    b#v = 1
+    look(b)
+}
+fn main() -> u8 { return 0 }
+```
+
+### flow-290 後続の実引数で付け替わる束縛のフィールドの条件は使わない
+- 主根拠：`[contract.ensures-propagate]`
+- 結果：コンパイルエラー `[contract.expects]` 7:5
+
+```suz
+struct Box { v: i32 }
+@expects(b.v == 1)
+fn pick(b: mut Box, w: i32) -> void { }
+fn main() -> u8 {
+    var p = new Box { v: 3 }
+    fix q = new Box { v: 1 }
+    pick(p, expr {
+        p = q
+        0
+    })
+    return 0
+}
+```
+
+### flow-291 取得した実引数のフィールドで事前条件を証明する
+- 主根拠：`[contract.expects]`
+- 結果：正常終了
+
+```suz
+struct Box { v: i32 }
+@expects(v == 1)
+fn check(v: i32, w: i32) -> void { }
+@ensures(b.v == 0)
+fn clear(b: mut Box) -> i32 {
+    b#v = 0
+    return 0
+}
+fn main() -> u8 {
+    fix b = new Box { v: 1 }
+    check(b.v, clear(b))
+    return 0
+}
+```
+
+### flow-292 後始末で共有先を書き換えうると、参照の先の事後条件を証明できない
+- 主根拠：`[contract.ensures]`
+- 補助根拠：`[defer.proof]`
+- 結果：コンパイルエラー `[contract.ensures]` 7:1
+
+```suz
+struct Box { v: i32 }
+fn look(b: ref Box) -> void { }
+@ensures(b.v == 1)
+fn set(b: mut Box) -> void {
+    b#v = 1
+    defer { look(b) }
+}
+fn main() -> u8 { return 0 }
+```

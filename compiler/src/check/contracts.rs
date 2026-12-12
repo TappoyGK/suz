@@ -32,6 +32,25 @@ struct SubstEnv<'a> {
     /// `true` のときは関数本体の `return` 検査（同一スコープのためローカル参照を許可）、
     /// `false` のときは呼び出し元での検査（呼び出し元のローカル名前空間へフォールバックしない）。
     allow_locals: bool,
+    /// 実引数が可変の束縛をそのまま読む仮引数。後続の実引数や呼び出しで束縛が付け替わると、
+    /// 渡した値と現在の束縛が別になるので、そのフィールドの経路を項にしない（[facts.values]）。
+    unstable: std::collections::BTreeSet<&'a str>,
+}
+
+/// 取得済みの値ではなく、可変の束縛そのもの（またはその経路）を読む実引数か。
+fn reads_mutable(mut expr: &CheckedExpression, scope: &Scope) -> bool {
+    loop {
+        if expr.proof != 0 {
+            return false;
+        }
+        match &expr.value {
+            Value::Field { target, .. } | Value::Deref(target) | Value::Cast(target) => {
+                expr = target
+            }
+            Value::Local(id) => return scope.array_bounds.mutable_names.contains(*id),
+            _ => return false,
+        }
+    }
 }
 
 fn unwrap_receiver(mut expr: &CheckedExpression) -> &CheckedExpression {
@@ -42,11 +61,19 @@ fn unwrap_receiver(mut expr: &CheckedExpression) -> &CheckedExpression {
 }
 
 impl<'a> SubstEnv<'a> {
-    fn from_call(signature: &'a Signature, arguments: &'a [CheckedExpression]) -> Self {
+    fn from_call(
+        signature: &'a Signature,
+        arguments: &'a [CheckedExpression],
+        scope: &Scope,
+    ) -> Self {
         let mut bindings = BTreeMap::new();
+        let mut unstable = std::collections::BTreeSet::new();
         if let Some(names) = &signature.parameter_names {
             for (name, arg) in names.iter().zip(arguments) {
                 bindings.insert(name.as_str(), unwrap_receiver(arg));
+                if !matches!(arg.value, Value::Receiver { .. }) && reads_mutable(arg, scope) {
+                    unstable.insert(name.as_str());
+                }
             }
         }
         let mut dimensions = BTreeMap::new();
@@ -61,6 +88,7 @@ impl<'a> SubstEnv<'a> {
             bindings,
             dimensions,
             allow_locals: false,
+            unstable,
         }
     }
 
@@ -71,6 +99,20 @@ impl<'a> SubstEnv<'a> {
             bindings,
             dimensions: BTreeMap::new(),
             allow_locals: true,
+            unstable: Default::default(),
+        }
+    }
+
+    /// フィールドの経路の根が、付け替わりうる束縛を読んだ実引数か。
+    fn unstable_field(&self, mut expr: &Expression) -> bool {
+        loop {
+            match &expr.kind {
+                ExpressionKind::Group(inner)
+                | ExpressionKind::Deref(inner)
+                | ExpressionKind::Field { target: inner, .. } => expr = inner,
+                ExpressionKind::Name(name) => return self.unstable.contains(name.as_str()),
+                _ => return false,
+            }
         }
     }
 
@@ -168,7 +210,7 @@ fn subst_affine(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<
                 _ => None,
             }
         }
-        ExpressionKind::Field { .. } => {
+        ExpressionKind::Field { .. } if !env.unstable_field(expr) => {
             let target = subst_checked_target(expr, env, scope)?;
             affine(&target, scope)
         }
@@ -353,7 +395,7 @@ fn subst_range(expr: &Expression, env: &SubstEnv<'_>, scope: &Scope) -> Option<R
             let checked = subst_length(inner, env, scope)?;
             checked_int_range(&checked, scope)
         }
-        ExpressionKind::Field { .. } => {
+        ExpressionKind::Field { .. } if !env.unstable_field(expr) => {
             let target = subst_checked_target(expr, env, scope)?;
             checked_int_range(&target, scope)
         }
@@ -808,7 +850,7 @@ pub(super) fn check_call(
     if scope.generic_check() {
         return Ok(());
     }
-    let env = SubstEnv::from_call(signature, arguments);
+    let env = SubstEnv::from_call(signature, arguments, scope);
     for contract in signature
         .contracts
         .iter()
@@ -1013,6 +1055,7 @@ fn explain_failure(
             .map(|(name, (value, axis))| (*name, (value, *axis)))
             .collect(),
         allow_locals: env.allow_locals,
+        unstable: env.unstable.clone(),
     };
     if let Some(pred) = subst_pred(condition, &display_env, scope) {
         if let Some(text) = super::proof_diagnostics::predicate(&pred, scope) {
@@ -1098,7 +1141,7 @@ pub(super) fn record_ensures_for_call(
         ty: binding_ty,
         value: Value::Local(binding_id),
     };
-    let mut env = SubstEnv::from_call(&signature, &call_args);
+    let mut env = SubstEnv::from_call(&signature, &call_args, scope);
     env.bindings.insert("return", &result_expr);
     for contract in signature
         .contracts

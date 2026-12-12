@@ -179,7 +179,7 @@ pub(in crate::check) fn record_binding_equality_into(
     };
     if matches!(
         rhs.term,
-        Term::Local(x) | Term::Dim(x, _) | Term::PathDim(x, ..) if x == id
+        Term::Local(x) | Term::Dim(x, _) | Term::PathDim(x, ..) | Term::Field(x, _) if x == id
     ) {
         return;
     }

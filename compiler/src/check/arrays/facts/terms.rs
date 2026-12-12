@@ -14,6 +14,19 @@ pub(in crate::check) enum Term {
     Dim(usize, usize),
     /// var 配列（fields が空）または構造体フィールド経路の配列寸法 (root_local_id, field_indices, axis)。
     PathDim(usize, Vec<usize>, usize),
+    /// 構造体のフィールドの整数値の経路 (root_local_id, steps)。`steps` はフィールドの添字と、
+    /// 参照をたどる段の [`DEREF`] からなる。[`DEREF`] を含む経路は共有先経路とする（[facts.model]）。
+    Field(usize, Vec<usize>),
+}
+
+/// [`Term::Field`] の経路で、参照をたどる段を表す値。
+pub(in crate::check) const DEREF: usize = usize::MAX;
+
+impl Term {
+    /// 参照の先をたどる共有先経路か（[facts.model]）。
+    pub fn is_shared_field(&self) -> bool {
+        matches!(self, Self::Field(_, steps) if steps.contains(&DEREF))
+    }
 }
 
 /// 項 + 定数オフセット（`term + offset`）。

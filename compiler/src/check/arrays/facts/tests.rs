@@ -864,3 +864,68 @@ fn forgetting_captured_locals_preserves_unrelated_bounds_and_aliases() {
     assert_eq!(facts.proven_bounds(&Term::Local(9)), (Some(7), Some(7)));
     assert_eq!(facts.proven_bounds(&Term::Local(1)), (Some(10), Some(10)));
 }
+
+#[test]
+fn field_paths_forget_shared_and_overlapping_paths_but_keep_captured_values() {
+    let value = Term::Field(1, vec![0]);
+    let sibling = Term::Field(1, vec![1]);
+    let nested = Term::Field(1, vec![0, 2]);
+    let shared = Term::Field(2, vec![DEREF, 0]);
+    let mut facts = Facts::default();
+    for (term, line) in [(&value, 1), (&sibling, 2), (&nested, 3), (&shared, 4)] {
+        facts.add_comparison(
+            &Affine::term(term.clone()),
+            ComparisonOperator::LessEqual,
+            &Affine::constant(3),
+            false,
+            loc(line),
+        );
+    }
+    // 読み出した共有先の値は、取得済みの値の項を代表にしても範囲を保つ。
+    facts.record_value(9, Affine::term(shared.clone()), Origins::Empty);
+    assert_eq!(
+        facts.field_terms(1, &[]),
+        vec![value.clone(), nested.clone(), sibling.clone()]
+    );
+    assert_eq!(
+        facts.field_terms(1, &[0]),
+        vec![value.clone(), nested.clone()]
+    );
+    facts.forget_shared();
+    assert_eq!(facts.proven_bounds(&shared).1, None);
+    assert_eq!(facts.proven_bounds(&Term::Local(9)).1, Some(3));
+    assert_eq!(facts.proven_bounds(&value).1, Some(3));
+    facts.forget_path(1, &[0]);
+    assert_eq!(facts.proven_bounds(&value).1, None);
+    assert_eq!(facts.proven_bounds(&nested).1, None);
+    assert_eq!(facts.proven_bounds(&sibling).1, Some(3));
+    facts.forget_local(1);
+    assert_eq!(facts.proven_bounds(&sibling).1, None);
+}
+
+#[test]
+fn field_terms_round_trip_through_condition_predicates() {
+    let term = Term::Field(4, vec![1, DEREF, 0]);
+    let predicate = exclusions::term_predicate(&term);
+    assert_eq!(
+        predicate,
+        PredExpr::Field(
+            Box::new(PredExpr::Deref(Box::new(PredExpr::Field(
+                Box::new(PredExpr::Local(4)),
+                1
+            )))),
+            0
+        )
+    );
+    let mut facts = Facts::default();
+    facts.add_predicate(
+        PredExpr::compare(
+            ComparisonOperator::NotEqual,
+            predicate,
+            PredExpr::Int(0),
+            true,
+        ),
+        loc(1),
+    );
+    assert!(facts.proves_nonzero(&Affine::term(term)));
+}

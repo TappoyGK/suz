@@ -1027,6 +1027,7 @@ fn check_binding(
     }
     super::disjoint::record(id, *mutable, &initializer, context.bindings);
     super::arrays::bounds::record_binding_equality(id, binding_rhs, *location, context.bindings);
+    super::value_facts::fields::bind(id, &[], &initializer, *location, context.bindings);
     super::arrays::bounds::record_binding_remainder(id, &initializer, *location, context.bindings);
     super::contracts::record_ensures_for_call(id, ty, ensures_call, *location, context.bindings);
     context.output.push(CheckedStatement::Binding {
@@ -1124,6 +1125,12 @@ fn check_assign(
     let assign_rhs = (indices.is_empty() && ty.is_integer())
         .then(|| super::arrays::bounds::affine(&value, context.bindings))
         .flatten();
+    // フィールドの値経路への代入は、書き込んだ経路と取得した右辺の値を結ぶ（[facts.values]）。
+    let stored = if indices.is_empty() {
+        super::value_facts::fields::StoredValue::capture(&value, Type::Void, context.bindings)
+    } else {
+        super::value_facts::fields::StoredValue::capture(&value, ty, context.bindings)
+    };
     lower_return_handler(&mut value, &mut context.output, context.next_id, *location);
     context.bindings[name].assigned.set(true);
     context
@@ -1132,9 +1139,12 @@ fn check_assign(
         .facts
         .borrow_mut()
         .change_at(*location, |facts| {
+            stored.before(facts);
             facts.forget_path(id, &indices);
             super::arrays::bounds::record_binding_equality_into(id, assign_rhs, *location, facts);
+            stored.after(id, indices.clone(), *location, facts);
         });
+    super::value_facts::fields::bind(id, &indices, &value, *location, context.bindings);
     context.output.push(CheckedStatement::Assign {
         root_type: binding.ty,
         location: *location,
