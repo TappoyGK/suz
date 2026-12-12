@@ -856,8 +856,30 @@ pub(super) fn check_with_captures(
             .cloned()
             .collect(),
     );
+    // 成功型がvoidの関数は、本体の末尾まで実行して戻る経路も正常に戻る位置である。
+    // 閉じ波括弧の位置の`return`を補い、明示の`return`と同じく後始末を反映して@ensuresを証明する
+    // （[contract.ensures]）。
+    let ends_with_return;
+    let body = if scope.result == Type::Void
+        && !scope.current_ensures.is_empty()
+        && !control::stops(&function.statements)
+    {
+        let mut body = function.statements.clone();
+        body.push(crate::ast::Statement::Return(
+            Expression {
+                kind: ExpressionKind::Void,
+                location: function.end,
+                height: 1,
+            },
+            function.end,
+        ));
+        ends_with_return = body;
+        &ends_with_return[..]
+    } else {
+        &function.statements[..]
+    };
     statements.extend(statements::block_with_bindings(
-        &function.statements,
+        body,
         &mut scope,
         &mut next_id,
         0,
