@@ -893,3 +893,126 @@ fn main() -> u8 {
     return t.[n.next.v]
 }
 ```
+
+### flow-293 ifexpr・matchexpr の構造体の結果のフィールドの条件を合流する
+- 主根拠：`[facts.join]`
+- 結果：正常終了
+
+```suz
+struct Counter { n: i32 }
+fn pick(x: bool, y: i32) -> u8 {
+    fix t = new .[5 as u8; 4]
+    fix c = ifexpr x { Counter { n: 1 } } else { Counter { n: 3 } }
+    fix d = matchexpr y {
+        0 => Counter { n: 0 }
+        1 => c
+        _ => c with { n: 2 }
+    }
+    return t.[c.n] + t.[d.n] + t.[(ifexpr x { c } else { d }).n]
+}
+fn main() -> u8 {
+    if pick(true, 1) != 15 || pick(false, 7) != 15 { return 1 }
+    return 0
+}
+```
+
+### flow-294 いずれかの腕のフィールドが範囲の外なら合流後に証明しない
+- 主根拠：`[facts.join]`
+- 結果：コンパイルエラー `[array.access-handler]` 5:13
+
+```suz
+struct Counter { n: i32 }
+fn pick(x: bool) -> u8 {
+    fix t = new .[5 as u8; 4]
+    fix c = ifexpr x { Counter { n: 1 } } else { Counter { n: 4 } }
+    return t.[c.n]
+}
+fn main() -> u8 { return pick(true) - 5 }
+```
+
+### flow-295 or の成功側の事後条件と代替値の構造体のフィールドを合流する
+- 主根拠：`[facts.join]`
+- 結果：正常終了
+
+```suz
+struct Counter { n: i32 }
+error Missing { Value }
+@ensures(return.n == 2)
+fn make(f: bool) -> Counter or Missing {
+    if f { fail Missing.Value }
+    return Counter { n: 2 }
+}
+fn pick(x: bool) -> u8 {
+    fix t = new .[5 as u8; 4]
+    fix c = make(x) or Counter { n: 0 }
+    return t.[c.n]
+}
+fn main() -> u8 {
+    if pick(true) != 5 || pick(false) != 5 { return 1 }
+    return 0
+}
+```
+
+### flow-296 or の代替値のフィールドが範囲の外なら合流後に証明しない
+- 主根拠：`[facts.join]`
+- 結果：コンパイルエラー `[array.access-handler]` 11:13
+
+```suz
+struct Counter { n: i32 }
+error Missing { Value }
+@ensures(return.n == 2)
+fn make(f: bool) -> Counter or Missing {
+    if f { fail Missing.Value }
+    return Counter { n: 2 }
+}
+fn pick(x: bool) -> u8 {
+    fix t = new .[5 as u8; 4]
+    fix c = make(x) or Counter { n: 4 }
+    return t.[c.n]
+}
+fn main() -> u8 { return pick(false) - 5 }
+```
+
+### flow-297 腕で写した構造体の値は、元の束縛の書き換えの後も合流した条件を保つ
+- 主根拠：`[facts.join]`
+- 結果：正常終了
+
+```suz
+struct Counter { n: i32 }
+fn pick(x: bool) -> u8 {
+    fix t = new .[5 as u8; 4]
+    var a = Counter { n: 1 }
+    fix c = ifexpr x {
+        expr {
+            a#n = 3
+            a
+        }
+    } else { Counter { n: 2 } }
+    a#n = 9
+    return t.[c.n]
+}
+fn main() -> u8 {
+    if pick(true) != 5 || pick(false) != 5 { return 1 }
+    return 0
+}
+```
+
+### flow-298 値ブロックの腕で範囲の外へ書き換えた値は合流後に証明しない
+- 主根拠：`[facts.join]`
+- 結果：コンパイルエラー `[array.access-handler]` 11:13
+
+```suz
+struct Counter { n: i32 }
+fn pick(x: bool) -> u8 {
+    fix t = new .[5 as u8; 4]
+    var a = Counter { n: 1 }
+    fix c = ifexpr x {
+        expr {
+            a#n = 7
+            a
+        }
+    } else { Counter { n: 2 } }
+    return t.[c.n]
+}
+fn main() -> u8 { return pick(false) - 5 }
+```

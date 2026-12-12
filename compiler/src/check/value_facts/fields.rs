@@ -29,6 +29,28 @@ pub(in crate::check) fn bind(
     location: Location,
     scope: &Scope,
 ) {
+    bind_paths(root, prefix, value, false, location, scope);
+}
+
+/// 分岐の腕の末尾値 `value` を、結果の値 `result` の経路へ結ぶ（[facts.join]）。
+/// 合流は結果の項について導ける上下限を各腕から集めるので、写した経路の上下限も結果の経路へ直接記録する。
+pub(in crate::check) fn bind_result(
+    result: usize,
+    value: &CheckedExpression,
+    location: Location,
+    scope: &Scope,
+) {
+    bind_paths(result, &[], value, true, location, scope);
+}
+
+fn bind_paths(
+    root: usize,
+    prefix: &[usize],
+    value: &CheckedExpression,
+    bounds: bool,
+    location: Location,
+    scope: &Scope,
+) {
     if scope.constant_initializer {
         return;
     }
@@ -53,13 +75,29 @@ pub(in crate::check) fn bind(
     }
     let mut facts = scope.array_bounds.facts.borrow_mut();
     for (steps, from) in equalities {
+        let field = Term::Field(root, steps);
+        let (lo, hi) = if bounds {
+            let (lo, hi) = facts.proven_bounds(&from.term);
+            (
+                lo.and_then(|lo| lo.checked_add(from.offset)),
+                hi.and_then(|hi| hi.checked_add(from.offset)),
+            )
+        } else {
+            (None, None)
+        };
         facts.add_comparison(
-            &Affine::term(Term::Field(root, steps)),
+            &Affine::term(field.clone()),
             ComparisonOperator::Equal,
             &from,
             false,
             location,
         );
+        if let Some(bound) = lo.and_then(i128::checked_neg) {
+            facts.add_diff(Term::Zero, field.clone(), bound, Origins::One(location));
+        }
+        if let Some(hi) = hi {
+            facts.add_diff(field, Term::Zero, hi, Origins::One(location));
+        }
     }
 }
 
@@ -103,6 +141,11 @@ fn collect(
             collect(&literal, target, skip, scope, out);
         }
         Value::Cast(inner) => collect(inner, target, skip, scope, out),
+        // 値ブロック（`ifexpr` の腕を含む）は末尾の値を結ぶ。ブロック内の束縛の条件は
+        // ブロックの終わりで忘れているので、残るのは外側から見える関係だけである。
+        Value::Block { value: tail, .. } if tail.ty == value.ty && value.proof == 0 => {
+            collect(tail, target, skip, scope, out)
+        }
         _ => {
             let Some((root, steps)) = source_path(value) else {
                 return;
@@ -122,6 +165,46 @@ fn collect(
             }
         }
     }
+}
+
+/// 代替値付きの呼び出し（`f() or Counter { n: 0 }`）の構造体の結果について、成功の経路の
+/// `@ensures` と代替値のフィールドの値を同じ結果の値経路へ結んでから合流する（[facts.join]）。
+/// 成功の経路が結果のフィールドについて何も保証しなければ、合流で残る条件はないので扱わない。
+pub(super) fn capture_alternatives(
+    value: &mut CheckedExpression,
+    location: Location,
+    scope: &Scope,
+) {
+    let Value::HandledCall { call, handler } = &value.value else {
+        return;
+    };
+    let crate::check::ir::CallHandler::Value(fallback) = handler.as_ref() else {
+        return;
+    };
+    if !matches!(value.ty, Type::Struct(_)) {
+        return;
+    }
+    let Some(ensures) = crate::check::contracts::extract_ensures_call(call, scope) else {
+        return;
+    };
+    // 合流後の環境は両方の経路で成り立つ。それぞれの経路の結果の値を、その環境の写しへ結ぶ。
+    let base = scope.array_bounds.facts.borrow().clone();
+    let result = fresh(scope);
+    crate::check::contracts::record_ensures_for_call(
+        result,
+        value.ty,
+        Some(ensures),
+        location,
+        scope,
+    );
+    let mut paths = vec![scope.array_bounds.facts.borrow().clone()];
+    if !matches!(fallback.value, Value::Panic { .. }) {
+        *scope.array_bounds.facts.borrow_mut() = base;
+        bind_result(result, fallback, location, scope);
+        paths.push(scope.array_bounds.facts.borrow().clone());
+    }
+    *scope.array_bounds.facts.borrow_mut() = Facts::join_value(&paths, result);
+    value.proof = result + 1;
 }
 
 /// 構造体の値を読んだ経路（束縛そのもの、またはそのフィールドの経路）。

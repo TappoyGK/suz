@@ -47,6 +47,9 @@ pub(super) fn capture(value: &mut CheckedExpression, location: Location, scope: 
     }
     if !scope.constant_initializer && !value.ty.is_integer() {
         shapes::capture(value, location, scope);
+        if value.proof == 0 {
+            fields::capture_alternatives(value, location, scope);
+        }
         return;
     }
     if !value.ty.is_integer()

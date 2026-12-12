@@ -41,6 +41,8 @@ pub(super) fn check(
             }
             let mut checked = Vec::new();
             let result = super::super::value_facts::fresh(bindings);
+            // 構造体の結果は、各腕で結果の値経路へフィールドの値を結んでから合流する（[facts.join]）。
+            let fields = matches!(ty, Type::Struct(_));
             let base_facts = bindings.array_bounds.facts.borrow().clone();
             let mut exits = Vec::new();
             for (arm, pattern) in arms.iter().zip(patterns.values) {
@@ -54,6 +56,13 @@ pub(super) fn check(
                 let value = super::coerced(&arm.body, Some(ty), bindings)?;
                 if ty.is_integer() {
                     super::super::value_facts::bind(result, &value, arm.location, bindings);
+                } else if fields {
+                    super::super::value_facts::fields::bind_result(
+                        result,
+                        &value,
+                        arm.location,
+                        bindings,
+                    );
                 }
                 checked.push((pattern, value));
                 exits.push(bindings.array_bounds.facts.borrow().clone());
@@ -61,7 +70,11 @@ pub(super) fn check(
             *bindings.array_bounds.facts.borrow_mut() =
                 super::super::arrays::facts::Facts::join_value(&exits, result);
             CheckedExpression {
-                proof: if ty.is_integer() { result + 1 } else { 0 },
+                proof: if ty.is_integer() || fields {
+                    result + 1
+                } else {
+                    0
+                },
                 ty,
                 value: Value::Match {
                     target: Box::new(target),
@@ -85,6 +98,8 @@ pub(super) fn check(
             }
             let mut checked = Vec::new();
             let result = super::super::value_facts::fresh(bindings);
+            // 構造体の結果は、各腕で結果の値経路へフィールドの値を結んでから合流する（[facts.join]）。
+            let fields = matches!(ty, Type::Struct(_));
             let mut fallthrough = bindings.array_bounds.facts.borrow().clone();
             let mut exits = Vec::new();
             for (condition, value) in branches {
@@ -109,6 +124,13 @@ pub(super) fn check(
                         value.location,
                         bindings,
                     );
+                } else if fields {
+                    super::super::value_facts::fields::bind_result(
+                        result,
+                        &checked_value,
+                        value.location,
+                        bindings,
+                    );
                 }
                 checked.push((checked_condition, checked_value));
                 exits.push(bindings.array_bounds.facts.borrow().clone());
@@ -123,12 +145,23 @@ pub(super) fn check(
                     otherwise.location,
                     bindings,
                 );
+            } else if fields {
+                super::super::value_facts::fields::bind_result(
+                    result,
+                    &checked_otherwise,
+                    otherwise.location,
+                    bindings,
+                );
             }
             exits.push(bindings.array_bounds.facts.borrow().clone());
             *bindings.array_bounds.facts.borrow_mut() =
                 super::super::arrays::facts::Facts::join_value(&exits, result);
             CheckedExpression {
-                proof: if ty.is_integer() { result + 1 } else { 0 },
+                proof: if ty.is_integer() || fields {
+                    result + 1
+                } else {
+                    0
+                },
                 ty,
                 value: Value::If {
                     branches: checked,
