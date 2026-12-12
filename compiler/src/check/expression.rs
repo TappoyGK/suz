@@ -418,9 +418,11 @@ fn method_failure(expr: &Expression, scope: &Scope) -> Option<Diagnostic> {
     else {
         return None;
     };
-    // 受け手が戻り値型の決まらない呼び出しを含むなら（`e(x).m(1)`・`id(e(x)).m(1)`）、受け手の型は
-    // 決まっていない（`operand_type` は `StaticOf` や仮の型を返す）。
-    if super::contracts::invalid_call(target, scope).is_some() {
+    // 受け手の型が戻り値型の決まらない呼び出しから決まるなら（`e(x).m(1)`・`id(e(x)).m(1)`）、
+    // 受け手の型は決まっていない（`operand_type` は `StaticOf` や仮の型を返す）。
+    if scope.invalid_constants.is_empty() {
+        // 決まらない呼び出しがない。
+    } else if type_from_invalid_call(target, scope) {
         return None;
     }
     let ty = operand_type(target, scope)?;
@@ -460,6 +462,76 @@ fn method_failure(expr: &Expression, scope: &Scope) -> Option<Diagnostic> {
         ErrorKind::InvalidSource,
         crate::diagnostic!("method.call", "unknown method '{member}'"),
     ))
+}
+
+/// 式の型が、戻り値型の決まらない呼び出し（`invalid_constants` の関数）の戻り値型から決まるか。
+/// 呼び出しそのもの、括弧・演算の被演算子、型引数を決める実引数、フィールドの読み出し・添字・
+/// メソッド呼び出しの対象、`ifexpr`・`matchexpr` の腕とブロックの値をたどる。添字の式・`ifexpr` の
+/// 条件・汎用でない呼び出しの実引数・型を書いた構造体リテラルのフィールドなど、式の型を決めない
+/// 部分はたどらない。
+fn type_from_invalid_call(expr: &Expression, scope: &Scope) -> bool {
+    let invalid = |name: &str| {
+        scope.functions.contains_key(name) && scope.invalid_constants.contains_key(name)
+    };
+    match &expr.kind {
+        ExpressionKind::Call {
+            name, arguments, ..
+        } => {
+            if scope.contains_key(name) {
+                return false;
+            }
+            if invalid(name) {
+                return true;
+            }
+            let Some(signature) = scope.functions.get(name) else {
+                return false;
+            };
+            arguments
+                .iter()
+                .zip(&signature.parameters)
+                .any(|(argument, parameter)| {
+                    (0..signature.type_parameters)
+                        .any(|index| super::type_parameters::mentions(*parameter, index, scope))
+                        && type_from_invalid_call(argument, scope)
+                })
+        }
+        ExpressionKind::FunctionValue { name, .. } => invalid(name),
+        ExpressionKind::Name(name) => !scope.contains_key(name) && invalid(name),
+        ExpressionKind::Group(inner)
+        | ExpressionKind::Negate(inner)
+        | ExpressionKind::BitNot(inner)
+        | ExpressionKind::WrapNegate(inner)
+        | ExpressionKind::SaturatingNegate(inner)
+        | ExpressionKind::Deref(inner)
+        | ExpressionKind::New(inner) => type_from_invalid_call(inner, scope),
+        ExpressionKind::ArithmeticHandler { operand, .. } => type_from_invalid_call(operand, scope),
+        ExpressionKind::Binary { left, right, .. } => {
+            type_from_invalid_call(left, scope) || type_from_invalid_call(right, scope)
+        }
+        ExpressionKind::Field { target, .. }
+        | ExpressionKind::Slice { target, .. }
+        | ExpressionKind::MultiIndex { target, .. }
+        | ExpressionKind::With { target, .. }
+        | ExpressionKind::MethodCall { target, .. }
+        | ExpressionKind::Invoke { target, .. } => type_from_invalid_call(target, scope),
+        ExpressionKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches
+                .iter()
+                .any(|(_, value)| type_from_invalid_call(value, scope))
+                || type_from_invalid_call(otherwise, scope)
+        }
+        ExpressionKind::Match { arms, .. } => arms
+            .iter()
+            .any(|arm| type_from_invalid_call(&arm.body, scope)),
+        ExpressionKind::MatchType { arms, .. } => arms
+            .iter()
+            .any(|arm| type_from_invalid_call(&arm.body, scope)),
+        ExpressionKind::Block { value, .. } => type_from_invalid_call(value, scope),
+        _ => false,
+    }
 }
 
 /// 要求される型で型が決まる式（[`needs_context`]）の、要求される型によらず成り立つ違反。

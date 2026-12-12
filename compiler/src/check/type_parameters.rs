@@ -549,7 +549,7 @@ fn failed_result_argument(
 }
 
 /// 型が型引数 `index` を含むか。推論が型構造をたどる範囲（[`inference`] の `Constraints`）と同じ。
-fn mentions(ty: Type, index: usize, scope: &Scope) -> bool {
+pub(super) fn mentions(ty: Type, index: usize, scope: &Scope) -> bool {
     if let Type::Parameter(id) = ty {
         return id == index;
     }

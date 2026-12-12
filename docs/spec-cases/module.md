@@ -2483,3 +2483,39 @@ fn a(x: i32) -> i32 {
 }
 fn e(x: i32) -> typeof(Vec { a: nope }) { return Vec { a: x } }
 ```
+
+### module-094 受け手の型が決まらない呼び出しによらず決まるときは、添字にその呼び出しがあってもmethod.callを候補に残す
+- 主根拠：`[type.typeof]`
+- 補助根拠：`[diagnostic.dependent]`、`[diagnostic.selection]`、`[method.call]`
+- 結果：コンパイルエラー `[method.call]` 5:24
+
+受け手 `arr.[e(x)]` の型は、添字の `e(x)` によらず `Vec` に決まっていて、`Vec` に `zz` はない。この違反は `e` の型によらず成り立ち、主位置が `e` の違反より前なので、それを報告する（受け手が `e(x)` 自身の module-093 とは異なる）。
+
+```suz
+struct Vec { a: i32 }
+fn main() -> u8 { return 0 }
+fn a(x: i32) -> i32 {
+    fix arr = new #[Vec { a: 1 }, Vec { a: 2 }]
+    fix y = arr.[e(x)].zz(1)
+    return 1
+}
+fn e(x: i32) -> typeof(x + true) { return 0 }
+```
+
+### module-095 汎用でない呼び出しの実引数にだけ決まらない呼び出しがある受け手は、型が決まっている
+- 主根拠：`[type.typeof]`
+- 補助根拠：`[diagnostic.dependent]`、`[diagnostic.selection]`、`[method.call]`
+- 結果：コンパイルエラー `[method.call]` 5:22
+
+`v2` は汎用でないので、`v2(e(x))` の型は `e` によらず `Vec` に決まる。`Vec` に `zz` はないので、[method.call] を報告する。
+
+```suz
+struct Vec { a: i32 }
+fn v2(n: i32) -> Vec { return Vec { a: n } }
+fn main() -> u8 { return 0 }
+fn a(x: i32) -> i32 {
+    fix y = v2(e(x)).zz(1)
+    return 1
+}
+fn e(x: i32) -> typeof(x + true) { return 0 }
+```
