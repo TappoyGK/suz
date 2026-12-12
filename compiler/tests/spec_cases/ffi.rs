@@ -267,6 +267,10 @@ fn ffi_literals_check_the_target_c_range_at_c_compile_time() {
     // 呼ばれない関数・評価されない分岐のリテラルも、Cコンパイル時に拒否する。
     for source in [
         "fn main() -> u8 { fix x: _char = 256\nreturn 0 }",
+        // 2進・8進・16進のリテラルも、同じ値の10進表記と同じに検査する。
+        "fn main() -> u8 { fix x: _char = 0x100\nreturn 0 }",
+        "fn main() -> u8 { fix x: _uint = -0b1\nreturn 0 }",
+        "fn main() -> u8 { if false { fix x: _size_t = 0x1_0000_0000_0000_0000 }\nreturn 0 }",
         "fn main() -> u8 { fix x: _uint = -1\nreturn 0 }",
         "fn main() -> u8 { fix x: _uint = -(1)\nreturn 0 }",
         "fn unused() -> _uint { return -1 }\nfn main() -> u8 { return 0 }",

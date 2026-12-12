@@ -656,3 +656,32 @@ fn main() -> u8 {
 fix T = textbuf "constant"
 fn main() -> u8 { return 0 }
 ```
+
+### text-095 文字列からの数値への変換は10進だけを読む
+- 主根拠：`[symbol.cast-format]`
+- 補助根拠：`[lit.integer]`・`[symbol.cast-wrap]`
+- 結果：正常終了
+
+`as`・`as%`・`as|` と構造体への変換は、接頭辞の付いた数値を受け付けない。表示は値の10進表記である。
+
+```suz
+struct Pair {
+    a: u8,
+    b: u8,
+}
+
+fn main() -> u8 {
+    fix plain = "0x10" as u8 or 1
+    fix wrapped = "0b1" as% u8 or 2
+    fix saturated = "0o7" as| u8 or 3
+    fix pair = "{a: 0x1, b: 2}" as Pair or Pair { a: 4, b: 4 }
+    log info "${plain} ${wrapped} ${saturated} ${pair.a} ${0xFF}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info text-095.suz:11: 1 2 3 4 255
+```

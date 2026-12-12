@@ -137,6 +137,22 @@ pub(crate) enum TokenSource<'a, 's> {
 }
 
 /// 選択された診断の位置だけを保持する。表示幅や行索引は表示側で作る。
+/// 数値の綴りとして読むバイト数。識別子文字と、数字が続く小数点・指数の符号を含める。
+fn numeric_spelling(bytes: &[u8]) -> usize {
+    let mut end = 0;
+    while let Some(&byte) = bytes.get(end) {
+        let next_digit = bytes.get(end + 1).is_some_and(u8::is_ascii_digit);
+        let exponent_sign =
+            matches!(byte, b'+' | b'-') && end > 0 && matches!(bytes[end - 1], b'e' | b'E');
+        let part = byte.is_ascii_alphanumeric() || byte == b'_';
+        if !(part || ((byte == b'.' || exponent_sign) && next_digit)) {
+            break;
+        }
+        end += 1;
+    }
+    end.max(1)
+}
+
 pub(crate) fn attach(
     bytes: &[u8],
     error: Option<&mut crate::Diagnostic>,
@@ -159,6 +175,12 @@ pub(crate) fn attach(
     if let Some(error) = error.as_deref() {
         gather(error, &mut locations);
     }
+    // 数値の字句エラーは、トークンにならなかった綴り全体に下線を引く。
+    let numeric = error
+        .as_deref()
+        .filter(|e| matches!(e.rule(), "lit.integer" | "lit.float"))
+        .filter(|_| matches!(tokens, TokenSource::Unavailable))
+        .map(|e| (e.line, e.column));
     for warning in warnings.iter() {
         locations.insert((warning.line, warning.column), None);
         for note in &warning.related {
@@ -232,6 +254,7 @@ pub(crate) fn attach(
         if (line, column) == target {
             let end = match length {
                 Some(length) => raw_end(bytes, at, length),
+                None if numeric == Some(target) => at + numeric_spelling(&bytes[at..]),
                 None => at + source::scalar(&bytes[at..]).map_or(0, |(_, length)| length),
             };
             ranges.insert(target, at..end);

@@ -145,7 +145,65 @@ fn valid_digit_separators(text: &str) -> bool {
     })
 }
 
+/// 識別子を構成する文字。数値の直後に続く場合は、トークンを分けず数値の誤りとする。
+fn identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// `0b`・`0o`・`0x` で始まる整数。接頭辞の後の識別子文字の並びを1つの綴りとして検査する。
+fn radix_integer(
+    rest: &str,
+    radix: u32,
+) -> Result<(Kind<'_>, usize), (crate::DiagnosticMessage, bool)> {
+    let bytes = rest.as_bytes();
+    let end = 2 + bytes[2..]
+        .iter()
+        .take_while(|b| identifier_byte(**b))
+        .count();
+    let digits = &rest[2..end];
+    let invalid = |text: &str| Err((crate::diagnostic!("lit.integer", "{text}"), false));
+    if digits.is_empty() {
+        // 切断点の接頭辞は、数字が続けば成立する。
+        return Err((
+            crate::diagnostic!("lit.integer", "an integer prefix requires digits"),
+            end == bytes.len(),
+        ));
+    }
+    if let Some(bad) = digits.chars().find(|c| *c != '_' && !c.is_digit(radix)) {
+        return invalid(&format!(
+            "'{bad}' is not a digit of a base-{radix} integer literal"
+        ));
+    }
+    let separated = digits.as_bytes();
+    if separated.first() == Some(&b'_')
+        || separated.windows(2).any(|w| w == b"__")
+        || (separated.last() == Some(&b'_') && end != bytes.len())
+    {
+        return invalid("an integer separator must be a single underscore between digits");
+    }
+    if separated.last() == Some(&b'_') {
+        return Err((
+            crate::diagnostic!(
+                "lit.integer",
+                "an integer separator must be a single underscore between digits"
+            ),
+            true,
+        ));
+    }
+    // 非10進の小数は書けない。範囲演算子と名前によるフィールド参照は分離する。
+    if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+        return invalid("a non-decimal integer literal cannot have a fractional part");
+    }
+    Ok((Kind::Integer(&rest[..end]), end))
+}
+
 fn number(rest: &str) -> Result<(Kind<'_>, usize), (crate::DiagnosticMessage, bool)> {
+    match rest.as_bytes() {
+        [b'0', b'b', ..] => return radix_integer(rest, 2),
+        [b'0', b'o', ..] => return radix_integer(rest, 8),
+        [b'0', b'x', ..] => return radix_integer(rest, 16),
+        _ => {}
+    }
     let integer_end = rest
         .bytes()
         .take_while(|b| b.is_ascii_digit() || *b == b'_')
@@ -188,6 +246,15 @@ fn number(rest: &str) -> Result<(Kind<'_>, usize), (crate::DiagnosticMessage, bo
                 incomplete_separator(rest, end),
             ));
         }
+        if bytes.get(end).is_some_and(|b| identifier_byte(*b)) {
+            return Err((
+                crate::diagnostic!(
+                    "lit.float",
+                    "a floating-point literal cannot be followed by an identifier character"
+                ),
+                false,
+            ));
+        }
         return Ok((Kind::Float(&rest[..end]), end));
     }
     let text = &rest[..end];
@@ -205,6 +272,15 @@ fn number(rest: &str) -> Result<(Kind<'_>, usize), (crate::DiagnosticMessage, bo
             crate::diagnostic!(
                 "lit.float",
                 "a floating-point exponent requires a decimal point"
+            ),
+            false,
+        ));
+    }
+    if bytes.get(end).is_some_and(|b| identifier_byte(*b)) {
+        return Err((
+            crate::diagnostic!(
+                "lit.integer",
+                "an integer literal cannot be followed by an identifier character"
             ),
             false,
         ));
@@ -706,6 +782,107 @@ mod tests {
         }
         for source in ["1..<2", "1..=2", "1.value", "(1).value", "1.0", "1.0e-3"] {
             assert!(lex(source).is_ok(), "{source}");
+        }
+    }
+
+    #[test]
+    fn radix_integers_are_one_token_and_stop_at_operators() {
+        assert_eq!(
+            kinds("0x0..<0x10 0b1<<2 0x10-1 0x1.foo 0o7_7"),
+            vec![
+                Kind::Integer("0x0"),
+                Kind::Symbol("..<"),
+                Kind::Integer("0x10"),
+                Kind::Integer("0b1"),
+                Kind::Symbol("<<"),
+                Kind::Integer("2"),
+                Kind::Integer("0x10"),
+                Kind::Symbol("-"),
+                Kind::Integer("1"),
+                Kind::Integer("0x1"),
+                Kind::Symbol("."),
+                Kind::Ident("foo"),
+                Kind::Integer("0o7_7"),
+                Kind::End,
+            ]
+        );
+        for (literal, rule) in [
+            ("0b102", "[lit.integer]"),
+            ("0X1", "[lit.integer]"),
+            ("0x", "[lit.integer]"),
+            ("0x_1", "[lit.integer]"),
+            ("0x1.0", "[lit.integer]"),
+            ("1a", "[lit.integer]"),
+            ("1.0foo", "[lit.float]"),
+            ("1.0E3", "[lit.float]"),
+        ] {
+            let error = lex(&format!("x = {literal} ")).unwrap_err();
+            assert_eq!((error.line, error.column), (1, 5), "{literal}");
+            assert!(error.message.contains(rule), "{literal}: {error}");
+        }
+        for (literal, decimal) in [
+            ("0x1e2", "482"),
+            ("0b0000_0001", "1"),
+            ("0o755", "493"),
+            ("0xFFFF_FFFF_FFFF_FFFF", "18446744073709551615"),
+            ("0x0", "0"),
+            (
+                "0x1_0000_0000_0000_0000_0000_0000_0000_0000",
+                "340282366920938463463374607431768211456",
+            ),
+        ] {
+            assert_eq!(crate::parser::decimal_digits(literal), decimal, "{literal}");
+        }
+    }
+
+    /// 1桁ずつ積み上げる素朴な変換。`decimal_digits` の結果と照らす。
+    fn naive_decimal(radix: u32, digits: &str) -> String {
+        let mut limbs: Vec<u64> = vec![0];
+        for digit in digits
+            .chars()
+            .map(|c| u64::from(c.to_digit(radix).unwrap()))
+        {
+            let mut carry = digit;
+            for limb in &mut limbs {
+                let value = *limb * u64::from(radix) + carry;
+                *limb = value % 10;
+                carry = value / 10;
+            }
+            while carry > 0 {
+                limbs.push(carry % 10);
+                carry /= 10;
+            }
+        }
+        while limbs.len() > 1 && limbs.last() == Some(&0) {
+            limbs.pop();
+        }
+        limbs.iter().rev().map(|d| d.to_string()).collect()
+    }
+
+    #[test]
+    fn radix_conversion_matches_digit_by_digit_conversion() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for (prefix, radix) in [("0b", 2), ("0o", 8), ("0x", 16)] {
+            for length in [
+                1usize, 2, 10, 21, 22, 32, 42, 43, 64, 100, 128, 129, 300, 500, 683,
+            ] {
+                let digits: String = (0..length)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        char::from_digit((seed % u64::from(radix)) as u32, radix).unwrap()
+                    })
+                    .collect();
+                if digits.trim_start_matches('0').len() as u32 * radix.trailing_zeros() > 2052 {
+                    continue;
+                }
+                assert_eq!(
+                    crate::parser::decimal_digits(&format!("{prefix}{digits}")),
+                    naive_decimal(radix, &digits),
+                    "{prefix}{digits}"
+                );
+            }
         }
     }
 
