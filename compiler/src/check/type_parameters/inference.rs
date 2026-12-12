@@ -213,15 +213,7 @@ impl Constraints<'_, '_> {
         }
         match (parameter, actual) {
             (Type::Array(parameter), Type::Array(actual)) => {
-                let pair = {
-                    let arrays = self.scope.structs.arrays.borrow();
-                    let p = arrays.get(parameter);
-                    let a = arrays.get(actual);
-                    (p.dims == a.dims && p.soa == a.soa).then_some((p.element, a.element))
-                };
-                if let Some((p_elem, a_elem)) = pair {
-                    self.apply(p_elem, a_elem)?;
-                }
+                self.array(parameter, actual)?;
             }
             (
                 Type::ArrayRef {
@@ -235,15 +227,7 @@ impl Constraints<'_, '_> {
                     ..
                 },
             ) if !p_mut || a_mut => {
-                let pair = {
-                    let arrays = self.scope.structs.arrays.borrow();
-                    let p = arrays.get(parameter);
-                    let a = arrays.get(actual);
-                    (p.dims == a.dims && p.soa == a.soa).then_some((p.element, a.element))
-                };
-                if let Some((p_elem, a_elem)) = pair {
-                    self.apply(p_elem, a_elem)?;
-                }
+                self.array(parameter, actual)?;
             }
             (
                 Type::StaticFunction(parameter) | Type::Function(parameter),
@@ -272,6 +256,30 @@ impl Constraints<'_, '_> {
             _ => {}
         }
         Ok(())
+    }
+    /// 配列の要素型と、添字の型の次元に書いた型引数を照合する。型引数の次元は実引数の添字の型から
+    /// 決め、長さの次元（実行時の長さ）からは決めない（[generic.needs-index]）。
+    fn array(&mut self, parameter: usize, actual: usize) -> Result<(), Diagnostic> {
+        use crate::ast::arrays::ArrayIndexType;
+        let (p, a) = {
+            let arrays = self.scope.structs.arrays.borrow();
+            (arrays.get(parameter).clone(), arrays.get(actual).clone())
+        };
+        if p.soa != a.soa || p.rank() != a.rank() {
+            return Ok(());
+        }
+        let mut bound = Vec::new();
+        for (p_dim, a_dim) in p.dims.iter().zip(&a.dims) {
+            match (p_dim, a_dim) {
+                (Some(ArrayIndexType::Parameter(id)), Some(index)) => bound.push((*id, index.ty())),
+                (p_dim, a_dim) if p_dim == a_dim => {}
+                _ => return Ok(()),
+            }
+        }
+        for (id, ty) in bound {
+            self.parameter(id, ty)?;
+        }
+        self.apply(p.element, a.element)
     }
     #[inline]
     fn parameter(&mut self, id: usize, actual: Type) -> Result<(), Diagnostic> {

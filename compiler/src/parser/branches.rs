@@ -219,6 +219,7 @@ impl Parser<'_, '_> {
                 let pattern = pattern?;
                 if let Err(error) = self.check_type_pattern(pattern, first, location) {
                     self.type_parameters.truncate(first);
+                    self.index_bindings.retain(|&index| index < first);
                     return Err(error);
                 }
                 Some(pattern)
@@ -228,6 +229,7 @@ impl Parser<'_, '_> {
                 .expect(FixedToken::Symbol("=>"))
                 .and_then(|()| parse_body(self));
             self.type_parameters.truncate(first);
+            self.index_bindings.retain(|&index| index < first);
             arms.push(crate::ast::TypeArm {
                 pattern,
                 bindings,
@@ -277,15 +279,21 @@ impl Parser<'_, '_> {
         }
         let mut ty = pattern;
         while let Type::ArrayRef { id, .. } | Type::Array(id) = ty {
-            let (element, rank) = {
+            let (element, rank, binds_dim) = {
                 let table = self.applications.borrow();
                 let array = table.arrays.get(id);
-                (array.element, array.rank())
+                let binds_dim = array.dims.iter().flatten().any(|d| {
+                    matches!(d, crate::ast::arrays::ArrayIndexType::Parameter(index) if *index >= first)
+                });
+                (array.element, array.rank(), binds_dim)
             };
-            if self.binds_new(element, first) && rank > 1 {
+            if (self.binds_new(element, first) || binds_dim) && rank > 1 {
                 return Err(error(
-                    "multi-dimensional array patterns cannot bind an element type",
+                    "multi-dimensional array patterns cannot bind an element type or an index type",
                 ));
+            }
+            if binds_dim && !self.binds_new(element, first) {
+                return Ok(());
             }
             if let Type::Parameter(index) = element
                 && index >= first
@@ -296,7 +304,7 @@ impl Parser<'_, '_> {
         }
         if self.binds_new(ty, first) {
             return Err(error(
-                "a type pattern can bind a type parameter only as an array element type",
+                "a type pattern can bind a type parameter only as an array element type or index type",
             ));
         }
         Ok(())
@@ -307,8 +315,15 @@ impl Parser<'_, '_> {
         match ty {
             Type::Parameter(index) => index >= first,
             Type::ArrayRef { id, .. } | Type::Array(id) => {
-                let element = self.applications.borrow().arrays.get(id).element;
-                self.binds_new(element, first)
+                let (element, dim) = {
+                    let table = self.applications.borrow();
+                    let array = table.arrays.get(id);
+                    let dim = array.dims.iter().flatten().any(|d| {
+                        matches!(d, crate::ast::arrays::ArrayIndexType::Parameter(index) if *index >= first)
+                    });
+                    (array.element, dim)
+                };
+                dim || self.binds_new(element, first)
             }
             Type::Application(id) | Type::Shape(id) | Type::StaticShape(id) => {
                 let arguments = self.applications.borrow().entries[id].arguments.clone();

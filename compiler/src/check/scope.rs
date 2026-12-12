@@ -548,7 +548,9 @@ impl Scope {
                     (
                         array.element,
                         array.soa,
-                        array.format_dims(&self.enums, &self.ranges),
+                        array.format_dims(&self.enums, &self.ranges, &|id| {
+                            self.type_name(Type::Parameter(id))
+                        }),
                     )
                 };
                 let element = self.type_name(element_ty);
@@ -570,7 +572,9 @@ impl Scope {
                     (
                         array.element,
                         array.soa,
-                        array.format_dims(&self.enums, &self.ranges),
+                        array.format_dims(&self.enums, &self.ranges, &|id| {
+                            self.type_name(Type::Parameter(id))
+                        }),
                     )
                 };
                 let element = self.type_name(element_ty);

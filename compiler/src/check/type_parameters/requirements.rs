@@ -433,6 +433,50 @@ fn within(need: &Need, target: Type, scope: &Scope, location: Location) -> Resul
     Err(error)
 }
 
+/// 型引数が `index` の要求か事実を持つか。配列の寸法に書けるのはこの型引数だけである。
+pub(in crate::check) fn declares_index(parameter: usize, scope: &Scope) -> bool {
+    scope
+        .named
+        .needs
+        .iter()
+        .any(|n| n.parameter == parameter && n.operation == RequiredOperation::Index)
+}
+
+/// 配列の添字の型の次元にできる型か（[generic.needs-index]）。型引数は、使用元の `index` の要求か
+/// 事実、またはすべての候補が添字の型である `in(...)` で確かめる。
+pub(in crate::check) fn index_type(target: Type, scope: &Scope) -> Result<bool, Diagnostic> {
+    Ok(match target {
+        Type::Enum(ty) => !ty.is_error,
+        Type::Range(ty) => crate::ast::arrays::ArrayIndexType::Range(scope.ranges[ty.id].ty)
+            .count_len()
+            .is_some(),
+        Type::Parameter(parameter) => {
+            for need in scope
+                .named
+                .needs
+                .iter()
+                .filter(|n| n.parameter == parameter)
+            {
+                match need.operation {
+                    RequiredOperation::Index => return Ok(true),
+                    RequiredOperation::In => {
+                        let mut all = true;
+                        for ty in allowed_types(need, scope)? {
+                            all &= !matches!(ty, Type::Parameter(_)) && index_type(ty, scope)?;
+                        }
+                        if all {
+                            return Ok(true);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    })
+}
+
 pub(super) fn satisfy(
     need: &Need,
     types: &[Type],
@@ -442,6 +486,37 @@ pub(super) fn satisfy(
     let target = types[need.parameter];
     if need.operation == RequiredOperation::In {
         return within(need, target, scope, location);
+    }
+    // 組の制約は分岐の中の事実であり、宣言の要求にはならない。
+    if let RequiredOperation::Joint(_) = need.operation {
+        return Ok(());
+    }
+    if need.operation == RequiredOperation::Index {
+        if index_type(target, scope)? {
+            return Ok(());
+        }
+        let mut error = location.error(
+            ErrorKind::InvalidSource,
+            if let Type::Parameter(_) = target {
+                crate::diagnostic!(
+                    "generic.needs-check",
+                    "type parameter {} must have @needs {}: index or be limited by in(...) to index types",
+                    scope.type_name(target),
+                    scope.type_name(target)
+                )
+            } else {
+                crate::diagnostic!(
+                    "generic.needs-check",
+                    "type {} does not satisfy index; use an enum or a range type with at most 2147483647 values",
+                    scope.type_name(target)
+                )
+            },
+        );
+        error.related.push(need.location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!("generic.needs", "requirement declared here"),
+        ));
+        return Err(error);
     }
     if need.operation == RequiredOperation::Display {
         // 表示可能性は、埋め込みと同じ表示可能型の判定で照合する。
@@ -481,6 +556,8 @@ pub(super) fn satisfy(
                         format!("{}{name}", if *mutable { "#" } else { "." }),
                     RequiredOperation::Display => "${}".to_owned(),
                     RequiredOperation::In => "in".to_owned(),
+                    RequiredOperation::Index => "index".to_owned(),
+                    RequiredOperation::Joint(_) => "joint".to_owned(),
                 },
                 parameters
                     .iter()
@@ -583,8 +660,11 @@ pub(super) fn satisfy(
             return Ok(());
         }
         RequiredOperation::Operator(op) => operator(op, receiver.clone(), args.clone(), location)?,
-        RequiredOperation::Display | RequiredOperation::In => {
-            unreachable!("display and in requirements return early")
+        RequiredOperation::Display
+        | RequiredOperation::In
+        | RequiredOperation::Index
+        | RequiredOperation::Joint(_) => {
+            unreachable!("display, in, index and joint requirements return early")
         }
     };
     let expr = Expression {

@@ -444,7 +444,12 @@ impl Structs {
     pub fn symbolic(&self, ty: Type) -> bool {
         match ty.leaf() {
             Type::Array(id) | Type::ArrayRef { id, .. } => {
-                self.symbolic(self.arrays.borrow().get(id).element)
+                let (element, parameter_dim) = {
+                    let arrays = self.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.has_parameter_dim())
+                };
+                parameter_dim || self.symbolic(element)
             }
             Type::Parameter(_) => true,
             Type::Struct(id) => self.get(id).symbolic,
@@ -465,7 +470,12 @@ impl Structs {
     fn symbolic_inner(&self, ty: Type, seen: &mut BTreeSet<usize>) -> bool {
         match ty.leaf() {
             Type::Array(id) | Type::ArrayRef { id, .. } => {
-                self.symbolic_inner(self.arrays.borrow().get(id).element, seen)
+                let (element, parameter_dim) = {
+                    let arrays = self.arrays.borrow();
+                    let array = arrays.get(id);
+                    (array.element, array.has_parameter_dim())
+                };
+                parameter_dim || self.symbolic_inner(element, seen)
             }
             Type::Parameter(_) => true,
             Type::Struct(id) => self.get(id).symbolic,
@@ -491,7 +501,12 @@ impl Structs {
     /// コード生成前に解決する型。名前付き型引数と、既存のint・floatの両方を含む。
     pub fn unresolved(&self, ty: Type) -> bool {
         if let Type::Array(id) | Type::ArrayRef { id, .. } = ty.leaf() {
-            return self.unresolved(self.arrays.borrow().get(id).element);
+            let (element, parameter_dim) = {
+                let arrays = self.arrays.borrow();
+                let array = arrays.get(id);
+                (array.element, array.has_parameter_dim())
+            };
+            return parameter_dim || self.unresolved(element);
         }
         ty.leaf().symbolic() || self.symbolic(ty)
     }
@@ -513,7 +528,12 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums, &self.ranges))
+                    (
+                        array.element,
+                        array.format_dims(&self.enums, &self.ranges, &|id| {
+                            self.name(Type::Parameter(id))
+                        }),
+                    )
                 };
                 let element = self.name(element_ty);
                 if let Some(dims) = dims {
@@ -530,7 +550,12 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums, &self.ranges))
+                    (
+                        array.element,
+                        array.format_dims(&self.enums, &self.ranges, &|id| {
+                            self.name(Type::Parameter(id))
+                        }),
+                    )
                 };
                 let element = self.name(element_ty);
                 let prefix = if mutable { "#" } else { "." };
@@ -578,7 +603,12 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums, &self.ranges))
+                    (
+                        array.element,
+                        array.format_dims(&self.enums, &self.ranges, &|id| {
+                            self.name_with_parameters(Type::Parameter(id), parameters)
+                        }),
+                    )
                 };
                 let element = self.name_with_parameters(element_ty, parameters);
                 if let Some(dims) = dims {
@@ -595,7 +625,12 @@ impl Structs {
                 let (element_ty, dims) = {
                     let arrays = self.arrays.borrow();
                     let array = arrays.get(id);
-                    (array.element, array.format_dims(&self.enums, &self.ranges))
+                    (
+                        array.element,
+                        array.format_dims(&self.enums, &self.ranges, &|id| {
+                            self.name_with_parameters(Type::Parameter(id), parameters)
+                        }),
+                    )
                 };
                 let element = self.name_with_parameters(element_ty, parameters);
                 let prefix = if mutable { "#" } else { "." };
@@ -837,6 +872,39 @@ impl Structs {
         }
         result
     }
+    /// 型引数の次元を、置き換えた添字の型へ解決する（[generic.needs-index]）。
+    fn resolve_dims(
+        &self,
+        dims: &[Option<crate::ast::arrays::ArrayIndexType>],
+        arguments: &[Type],
+        location: Location,
+    ) -> Result<Vec<Option<crate::ast::arrays::ArrayIndexType>>, Diagnostic> {
+        use crate::ast::arrays::ArrayIndexType;
+        dims.iter()
+            .map(|dim| {
+                let Some(ArrayIndexType::Parameter(id)) = *dim else {
+                    return Ok(*dim);
+                };
+                let Some(&argument) = arguments.get(id) else {
+                    return Ok(*dim);
+                };
+                let argument = self.normalize(argument);
+                // 値域制限型の実引数は、宣言の位置で上下限を解決済みである。
+                let index = ArrayIndexType::from_type(argument)
+                    .filter(|d| d.is_parameter() || d.count_len().is_some());
+                index.map(Some).ok_or_else(|| {
+                    location.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "generic.needs-check",
+                            "type {} cannot be an array index type; use an enum or a range type with at most 2147483647 values",
+                            self.name(argument)
+                        ),
+                    )
+                })
+            })
+            .collect()
+    }
     fn resolve_inner(
         &self,
         ty: Type,
@@ -916,10 +984,11 @@ impl Structs {
                     crate::diagnostic!("array.soa-type", "soa array elements must be structs"),
                 ));
             }
+            let dims = self.resolve_dims(&array.dims, arguments, location)?;
             return Ok(self
                 .arrays
                 .borrow_mut()
-                .intern_dims(element, array.dims, array.soa));
+                .intern_dims(element, dims, array.soa));
         }
         if let Type::ArrayRef {
             id,
@@ -947,10 +1016,11 @@ impl Structs {
                     crate::diagnostic!("array.soa-type", "soa array elements must be structs"),
                 ));
             }
+            let dims = self.resolve_dims(&array.dims, arguments, location)?;
             let Type::Array(id) = self
                 .arrays
                 .borrow_mut()
-                .intern_dims(element, array.dims, array.soa)
+                .intern_dims(element, dims, array.soa)
             else {
                 unreachable!()
             };

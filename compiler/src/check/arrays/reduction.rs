@@ -494,6 +494,10 @@ fn unindexed_dim_range(
     scope: &Scope,
 ) -> (Range, bool, Vec<Location>) {
     if let Some(dim_ty) = dim_ty {
+        // 型引数の次元は、有効な添字の型として要素数が1以上である（[generic.needs-index]）。
+        if dim_ty.is_parameter() {
+            return (Range::bounds(1, i32::MAX as i128), true, Vec::new());
+        }
         let count = dim_ty.count_i128();
         return (Range::bounds(count, count), count >= 1, Vec::new());
     }
@@ -526,6 +530,9 @@ fn axis_dim_range(
     scope: &Scope,
 ) -> Result<(Range, bool, Vec<Location>), Diagnostic> {
     if let Some(dim_ty) = dim_ty {
+        if dim_ty.is_parameter() {
+            return Ok((Range::bounds(1, i32::MAX as i128), true, Vec::new()));
+        }
         let count = dim_ty.count_i128();
         return Ok((Range::bounds(count, count), count >= 1, Vec::new()));
     }

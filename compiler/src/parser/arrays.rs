@@ -69,6 +69,38 @@ impl Parser<'_, '_> {
                         Kind::Wildcard => {
                             dims.push(None);
                         }
+                        Kind::Ident(name)
+                            if let Some(index) =
+                                parser.type_parameters.iter().position(|p| p.name == name) =>
+                        {
+                            // 型引数の次元には、添字の型である要求か事実が要る（[generic.needs-index]）。
+                            if !parser.index_parameters.contains(&index)
+                                && !parser.index_bindings.contains(&index)
+                            {
+                                parser.failures.record(parser.error(
+                                    ErrorKind::InvalidSource,
+                                    crate::diagnostic!(
+                                        "generic.needs-index",
+                                        "type parameter '{name}' in an array dimension requires @needs {name}: index"
+                                    ),
+                                ));
+                            }
+                            dims.push(Some(crate::ast::arrays::ArrayIndexType::Parameter(index)));
+                        }
+                        // `match type` のパターンでは、スコープにない型引数名を添字の型の束縛とする。
+                        // 束縛した型引数は添字の型である事実を持つ（[match.type-pattern]）。
+                        Kind::Ident(name)
+                            if parser.type_pattern
+                                && super::names::is_type_parameter_spelling(name) =>
+                        {
+                            parser.type_parameters.push(crate::ast::generics::TypeParameter {
+                                name: name.into(),
+                                location: parser.location(),
+                            });
+                            let index = parser.type_parameters.len() - 1;
+                            parser.index_bindings.push(index);
+                            dims.push(Some(crate::ast::arrays::ArrayIndexType::Parameter(index)));
+                        }
                         Kind::Ident(name) if super::names::is_type_spelling(name) => {
                             if let Some(decl) = parser
                                 .enum_names

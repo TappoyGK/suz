@@ -940,6 +940,7 @@ impl Parser<'_, '_> {
                 combined.insert(need);
             }
             needs = combined.into_vec();
+            self.set_index_parameters(&needs);
         }
         if name == "main" && !self.type_parameters.is_empty() {
             self.failures.record(location.error(

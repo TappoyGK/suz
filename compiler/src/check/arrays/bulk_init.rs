@@ -26,22 +26,16 @@ pub(super) fn infer_element_type(
     }
     let mut guard = BulkLocalsGuard::new(scope);
     for axis in axes {
-        let enum_ty = axis.length.as_ref().and_then(|len_expr| {
-            if let ExpressionKind::Name(name) = &len_expr.kind
-                && crate::parser::names::is_type_spelling(name)
-            {
-                scope
-                    .enum_names
-                    .get(name.as_str())
-                    .map(|&id| &scope.enums[id])
-                    .filter(|d| !d.ty.is_error)
-                    .map(|d| d.ty)
+        let index_ty = axis.length.as_ref().and_then(|len_expr| {
+            if let ExpressionKind::Name(name) = &len_expr.kind {
+                super::lookup_index_type(name, scope)
+                    .filter(|d| !matches!(d, ArrayIndexType::Range(_)))
             } else {
                 None
             }
         });
-        let ty = enum_ty
-            .map(Type::Enum)
+        let ty = index_ty
+            .map(ArrayIndexType::ty)
             .unwrap_or(Type::Integer(crate::ast::IntegerType::Len));
         guard.insert(
             axis.name.clone(),
@@ -78,21 +72,8 @@ pub(in crate::check) fn infer_type(
     let mut guard = BulkLocalsGuard::new(scope);
     for axis in axes {
         let dim_ty = axis.length.as_ref().and_then(|len_expr| {
-            if let ExpressionKind::Name(name) = &len_expr.kind
-                && crate::parser::names::is_type_spelling(name)
-            {
-                scope
-                    .enum_names
-                    .get(name.as_str())
-                    .map(|&id| &scope.enums[id])
-                    .filter(|d| !d.ty.is_error)
-                    .map(|d| ArrayIndexType::Enum(d.ty))
-                    .or_else(|| {
-                        scope
-                            .range_names
-                            .get(name.as_str())
-                            .map(|&id| ArrayIndexType::Range(scope.ranges[id].ty))
-                    })
+            if let ExpressionKind::Name(name) = &len_expr.kind {
+                super::lookup_index_type(name, scope)
             } else {
                 None
             }

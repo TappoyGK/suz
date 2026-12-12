@@ -3,10 +3,14 @@ use super::{EnumDeclaration, EnumType, RangeDeclaration, RangeType, Type};
 use std::collections::BTreeMap;
 
 /// 配列の「添字の型の次元」に指定できる型（列挙型または値域制限型）。
+/// 汎用宣言の中では、`@needs K: index` を持つ型引数も書ける（[generic.needs-index]）。
+/// 型引数の次元は具体化で列挙型または値域制限型へ置き換え、C生成へは渡さない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ArrayIndexType {
     Enum(EnumType),
     Range(RangeType),
+    /// 宣言内の添字で示す型引数。
+    Parameter(usize),
 }
 
 impl ArrayIndexType {
@@ -14,9 +18,26 @@ impl ArrayIndexType {
         match self {
             Self::Enum(ty) => Type::Enum(ty),
             Self::Range(ty) => Type::Range(ty),
+            Self::Parameter(id) => Type::Parameter(id),
         }
     }
 
+    /// 具体型の添字の型へ変換する。列挙型・値域制限型・型引数以外は添字の型にならない。
+    pub fn from_type(ty: Type) -> Option<Self> {
+        match ty {
+            Type::Enum(ty) if !ty.is_error => Some(Self::Enum(ty)),
+            Type::Range(ty) => Some(Self::Range(ty)),
+            Type::Parameter(id) => Some(Self::Parameter(id)),
+            _ => None,
+        }
+    }
+
+    /// 長さが型から決まらない型引数の次元か。
+    pub fn is_parameter(self) -> bool {
+        matches!(self, Self::Parameter(_))
+    }
+
+    /// 次元の長さ。型引数の次元は具体化まで長さが決まらないため、呼び出し元で先に除く。
     pub fn count_i128(self) -> i128 {
         match self {
             Self::Enum(ty) => ty.count as i128,
@@ -24,10 +45,14 @@ impl ArrayIndexType {
                 let (lo, hi) = ty.bounds();
                 hi - lo + 1
             }
+            Self::Parameter(_) => unreachable!("type parameter dimensions have no static length"),
         }
     }
 
     pub fn count_len(self) -> Option<i32> {
+        if self.is_parameter() {
+            return None;
+        }
         let count = self.count_i128();
         (count <= i128::from(i32::MAX)).then_some(count as i32)
     }
@@ -36,13 +61,21 @@ impl ArrayIndexType {
         match self {
             Self::Enum(_) => 0,
             Self::Range(ty) => ty.bounds().0,
+            Self::Parameter(_) => unreachable!("type parameter dimensions have no static bounds"),
         }
     }
 
-    pub fn name<'a>(self, enums: &'a [EnumDeclaration], ranges: &'a [RangeDeclaration]) -> &'a str {
+    /// 表示名。型引数は `parameter` で名前を引く。
+    pub fn name(
+        self,
+        enums: &[EnumDeclaration],
+        ranges: &[RangeDeclaration],
+        parameter: &dyn Fn(usize) -> String,
+    ) -> String {
         match self {
-            Self::Enum(ty) => enums[ty.id].name.as_str(),
-            Self::Range(ty) => ranges[ty.id].name.as_str(),
+            Self::Enum(ty) => enums[ty.id].name.clone(),
+            Self::Range(ty) => ranges[ty.id].name.clone(),
+            Self::Parameter(id) => parameter(id),
         }
     }
 
@@ -83,10 +116,16 @@ impl ArrayType {
             .then(|| self.dims[..axis].iter().filter(|d| d.is_none()).count())
     }
 
+    /// 次元に型引数を持つか。持つ配列型は具体化まで長さが決まらない。
+    pub fn has_parameter_dim(&self) -> bool {
+        self.dims.iter().flatten().any(|d| d.is_parameter())
+    }
+
     pub fn format_dims(
         &self,
         enums: &[EnumDeclaration],
         ranges: &[RangeDeclaration],
+        parameter: &dyn Fn(usize) -> String,
     ) -> Option<String> {
         if self.dims.len() == 1 && self.dims[0].is_none() {
             return None;
@@ -95,8 +134,8 @@ impl ArrayType {
             self.dims
                 .iter()
                 .map(|d| match d {
-                    Some(index_ty) => index_ty.name(enums, ranges),
-                    None => "_",
+                    Some(index_ty) => index_ty.name(enums, ranges, parameter),
+                    None => "_".into(),
                 })
                 .collect::<Vec<_>>()
                 .join(", "),

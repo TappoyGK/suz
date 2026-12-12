@@ -118,6 +118,10 @@ struct Parser<'a, 's> {
     c_data_allowed: bool,
     /// `match type` のパターンを読んでいる間は真。スコープにない型引数名を新しい束縛として登録する。
     type_pattern: bool,
+    /// 宣言の `@needs K: index` を持つ型引数の添字。配列の添字の型の次元に書ける（[generic.needs-index]）。
+    index_parameters: Vec<usize>,
+    /// `match type` の `.[E; K]` で束縛し、添字の型である事実を持つ型引数の添字。
+    index_bindings: Vec<usize>,
     allows: Vec<crate::warnings::AllowScope>,
     tokens: &'a [Token<'s>],
     fragments: &'a crate::lexer::source::Fragments<'s>,
@@ -337,6 +341,8 @@ fn parse_program(
         atomic_type_allowed: false,
         c_data_allowed: false,
         type_pattern: false,
+        index_parameters: Vec::new(),
+        index_bindings: Vec::new(),
         allows: Vec::new(),
         enums: &enums,
         enum_names,
