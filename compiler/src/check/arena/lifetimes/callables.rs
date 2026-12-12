@@ -1,5 +1,7 @@
 //! 関数値の候補を集め、寿命検査だけに使う呼び出し文脈を作る。
 //! Cへ渡すIRは変更しない。fn仮引数は実引数で区別し、static fnは仕様の保存単位で合流する。
+#[cfg(test)]
+mod tests;
 mod walk;
 use super::*;
 use crate::check::ir::{CallHandler, CheckedFunction};
@@ -81,13 +83,49 @@ fn single(bound: Bound) -> Values {
     BTreeMap::from([(vec![], Rc::new(BTreeMap::from([(bound.key(), bound)])))])
 }
 
-/// 共有した集合どうしの合流の結果。同じ2つの集合を多くの箇所で合わせるとき、
-/// 箇所ごとに集合を写して要素を入れ直さない。キーの集合は、ここで保持している間は
-/// 解放も書き換えもされないので、アドレスで区別できる。
+/// 共有した集合どうしの合流と、型による絞り込みの結果。同じ集合の組を多くの箇所で
+/// 合わせるとき、箇所ごとに集合を写して要素を入れ直さない。
+///
+/// 集合は弱い参照で覚え、アドレスと大きさで引く。弱い参照がある間はアドレスが別の集合に
+/// 使われず、集合は要素を足すことでしか変わらないので、アドレスと大きさが同じなら中身も同じ。
+/// 強い参照を持たないので、保存単位の集合へ候補を足すときに、この表のために集合を写さない。
 #[derive(Default)]
 struct Shared {
-    merges: std::collections::HashMap<(usize, usize), (Rc<Set>, Rc<Set>, Rc<Set>)>,
-    filters: std::collections::HashMap<(usize, usize), (Rc<Set>, Rc<Set>)>,
+    merges: std::collections::HashMap<(Identity, Identity), Remembered>,
+    filters: std::collections::HashMap<(Identity, usize), Remembered>,
+}
+/// 覚えた検査用の関数。集合が残っている間だけ使う。`None` は使えない集合。
+type Dispatcher = (std::rc::Weak<Set>, Option<usize>);
+/// 集合のアドレスと大きさ。
+type Identity = (usize, usize);
+fn identity(set: &Rc<Set>) -> Identity {
+    (Rc::as_ptr(set) as usize, set.len())
+}
+/// 表に覚えた入力と結果。結果が入力のどちらかと同じなら弱い参照だけを持ち、
+/// 新しく作った集合なら、ほかの箇所でも使えるように強い参照で持つ。
+struct Remembered {
+    inputs: Vec<std::rc::Weak<Set>>,
+    result: std::rc::Weak<Set>,
+    /// 新しく作った結果を残しておくための参照。読み出しには `result` を使う。
+    _created: Option<Rc<Set>>,
+}
+impl Remembered {
+    fn new(inputs: &[&Rc<Set>], result: &Rc<Set>) -> Self {
+        let created =
+            (!inputs.iter().any(|input| Rc::ptr_eq(input, result))).then(|| result.clone());
+        Self {
+            inputs: inputs.iter().map(|input| Rc::downgrade(input)).collect(),
+            result: Rc::downgrade(result),
+            _created: created,
+        }
+    }
+    /// 入力がまだ残っていて、結果も取り出せるときだけ使う。
+    fn get(&self) -> Option<Rc<Set>> {
+        if self.inputs.iter().any(|input| input.strong_count() == 0) {
+            return None;
+        }
+        self.result.upgrade()
+    }
 }
 thread_local! {
     static SHARED: std::cell::RefCell<Shared> = std::cell::RefCell::default();
@@ -105,6 +143,8 @@ pub(super) struct Counts {
     pub expanded: usize,
     /// 書き込みで、読んだ文脈を再計算の待ち行列へ渡した数。
     pub requeued: usize,
+    /// 候補の集合ごとの呼び出し（[`Program::dispatcher`]）を作った回数。
+    pub dispatchers: usize,
 }
 #[cfg(test)]
 thread_local! {
@@ -141,7 +181,11 @@ fn merge(into: &mut Values, from: Values) -> bool {
                     continue;
                 }
                 let before = set.len();
-                if values.len() <= SMALL_SET || Rc::strong_count(set) == 1 {
+                // 入れる候補がすでにすべてあれば、共有中の集合を写さない。
+                if values.len() <= SMALL_SET && values.keys().all(|key| set.contains_key(key)) {
+                    continue;
+                }
+                if values.len() <= SMALL_SET {
                     if Rc::strong_count(set) > 1 {
                         count(|c| c.copied += set.len());
                     }
@@ -164,14 +208,10 @@ fn merge(into: &mut Values, from: Values) -> bool {
 
 /// 共有した2つの集合の和を、同じ組について1回だけ作る。
 fn shared_union(left: &Rc<Set>, right: &Rc<Set>) -> Rc<Set> {
-    let key = (Rc::as_ptr(left) as usize, Rc::as_ptr(right) as usize);
-    if let Some(result) = SHARED.with(|shared| {
-        shared
-            .borrow()
-            .merges
-            .get(&key)
-            .map(|(_, _, result)| result.clone())
-    }) {
+    let key = (identity(left), identity(right));
+    if let Some(result) =
+        SHARED.with(|shared| shared.borrow().merges.get(&key).and_then(Remembered::get))
+    {
         return result;
     }
     let (large, small) = if left.len() >= right.len() {
@@ -196,7 +236,7 @@ fn shared_union(left: &Rc<Set>, right: &Rc<Set>) -> Rc<Set> {
         shared
             .borrow_mut()
             .merges
-            .insert(key, (left.clone(), right.clone(), result.clone()))
+            .insert(key, Remembered::new(&[left, right], &result))
     });
     result
 }
@@ -214,14 +254,10 @@ fn shared_filter(set: &Rc<Set>, shape: usize, keep: impl Fn(&Bound) -> bool) -> 
                 .collect(),
         );
     }
-    let key = (Rc::as_ptr(set) as usize, shape);
-    if let Some(result) = SHARED.with(|shared| {
-        shared
-            .borrow()
-            .filters
-            .get(&key)
-            .map(|(_, result)| result.clone())
-    }) {
+    let key = (identity(set), shape);
+    if let Some(result) =
+        SHARED.with(|shared| shared.borrow().filters.get(&key).and_then(Remembered::get))
+    {
         return result;
     }
     let result = if set.values().all(&keep) {
@@ -239,7 +275,7 @@ fn shared_filter(set: &Rc<Set>, shape: usize, keep: impl Fn(&Bound) -> bool) -> 
         shared
             .borrow_mut()
             .filters
-            .insert(key, (set.clone(), result.clone()))
+            .insert(key, Remembered::new(&[set], &result))
     });
     result
 }
@@ -287,7 +323,19 @@ struct Program {
     empty: usize,
     failure: Option<Diagnostic>,
     context_counts: BTreeMap<usize, usize>,
+    /// 呼び出しの箇所では、候補の集合ごとの呼び出しを1つ置き、候補への展開はその中で1回だけ行う。
+    /// 偽のときは、箇所ごとに候補の数だけ展開する（違反と警告の表示に使う、元の形）。
+    aggregate: bool,
+    /// 候補の集合と関数の型から、その集合を呼ぶ検査用の関数へ。集合はアドレスで引くので保持しておく。
+    /// 使えない集合（捕捉を持つ候補がある）は `None` を覚える。集合は [`Shared`] と同じく
+    /// 弱い参照で覚え、アドレスと大きさで引く。
+    dispatchers: BTreeMap<(Identity, Type, Type), Dispatcher>,
+    /// 検査用の関数が呼ぶ候補。本体の中では [`DISPATCH_LOCAL`] の局所変数として読む。
+    dispatch_sets: BTreeMap<usize, Values>,
 }
+/// 候補の集合を呼ぶ検査用の関数の中で、呼ぶ候補を置く局所変数の番号。
+/// 捕捉の番号（`usize::MAX` から下へ数える）と、ソースの局所変数の番号のどちらとも重ならない。
+const DISPATCH_LOCAL: usize = usize::MAX / 2;
 impl Program {
     fn enqueue(&mut self, id: usize) {
         if self.queued.insert(id) {
@@ -394,6 +442,91 @@ impl Program {
         self.enqueue(id);
         id
     }
+    /// 同じ候補の集合を、同じ関数の型で呼ぶ箇所が共有する検査用の関数を返す。
+    /// 本体は、仮引数をそのまま渡して候補をすべて呼ぶ1つの呼び出しで、候補への展開と
+    /// 候補の要約の適用はこの関数の中で1回だけ行う。呼び出しの箇所では、この関数の要約を
+    /// 適用する。生成Cは変えない（寿命の検査だけに使う）。
+    fn dispatcher(
+        &mut self,
+        set: &Rc<Set>,
+        target: Type,
+        shape: usize,
+        result: Type,
+        location: Location,
+        template: &Input,
+    ) -> Option<usize> {
+        let key = (identity(set), target, result);
+        if let Some((remembered, id)) = self.dispatchers.get(&key)
+            && remembered.strong_count() > 0
+        {
+            return *id;
+        }
+        if set.values().any(|bound| !bound.captures.is_empty()) {
+            self.dispatchers.insert(key, (Rc::downgrade(set), None));
+            return None;
+        }
+        count(|c| c.dispatchers += 1);
+        let types = template.function_types.borrow();
+        let required = &types[shape];
+        let parameters = required.parameters.clone();
+        let errors = required.errors.clone();
+        drop(types);
+        let arguments = parameters
+            .iter()
+            .enumerate()
+            .map(|(index, &ty)| CheckedExpression {
+                proof: 0,
+                ty,
+                value: Value::Local(index),
+            })
+            .collect();
+        let call = CheckedExpression {
+            proof: 0,
+            ty: result,
+            value: Value::Invoke {
+                location,
+                target: Box::new(CheckedExpression {
+                    proof: 0,
+                    ty: target,
+                    value: Value::Local(DISPATCH_LOCAL),
+                }),
+                arguments,
+            },
+        };
+        let statements = vec![if result == Type::Void {
+            CheckedStatement::Expression(call)
+        } else {
+            CheckedStatement::Return {
+                value: call,
+                location,
+            }
+        }];
+        let id = self.next;
+        self.next += 1;
+        let input = Input {
+            base: None,
+            structs: template.structs.clone(),
+            function_id: id,
+            callables: true,
+            parameter_metadata: parameters.iter().map(|&ty| (ty, location, false)).collect(),
+            end: location,
+            region: 0,
+            arena: None,
+            parameters,
+            name: String::new(),
+            location,
+            result,
+            errors,
+            function_types: template.function_types.clone(),
+            statements: Vec::new(),
+        };
+        self.templates
+            .insert(id, input.with_body(&statements, self.warn_allocations));
+        self.dispatch_sets
+            .insert(id, BTreeMap::from([(vec![], set.clone())]));
+        self.dispatchers.insert(key, (Rc::downgrade(set), Some(id)));
+        Some(id)
+    }
     fn closure(&mut self, input: Rc<Input>, statements: &[CheckedStatement]) -> usize {
         let key = Rc::as_ptr(&input) as usize;
         if let Some(&id) = self.closures.get(&key) {
@@ -408,11 +541,46 @@ impl Program {
     }
 }
 
+// 試験で、候補の集合ごとの呼び出しを使うかどうかを固定する（元の形へ戻して比べない）。
+#[cfg(test)]
+thread_local! {
+    pub(super) static FORCE_AGGREGATE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// 寿命の検査。まず候補の集合ごとの呼び出しで検査し、違反も警告もなければその結果を使う。
+/// 違反か警告があれば、呼び出しの箇所ごとに候補へ展開する元の形で検査し直し、その結果を使う。
+/// 違反と警告の位置・注記（どの候補が原因か）は、元の形の検査だけが決める。
 pub(in crate::check) fn check_program(
     functions: &mut [CheckedFunction],
     external: std::ops::Range<usize>,
     externs: &[crate::ast::ExternFunction],
     warn_allocations: bool,
+) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
+    #[cfg(test)]
+    if let Some(aggregate) = FORCE_AGGREGATE.with(|force| force.get()) {
+        return run(functions, external, externs, warn_allocations, aggregate);
+    }
+    let saved: Vec<_> = functions
+        .iter()
+        .map(|function| function.lifetime.clone())
+        .collect();
+    match run(functions, external.clone(), externs, warn_allocations, true) {
+        Ok(warnings) if warnings.is_empty() => Ok(warnings),
+        _ => {
+            for (function, lifetime) in functions.iter_mut().zip(saved) {
+                function.lifetime = lifetime;
+            }
+            run(functions, external, externs, warn_allocations, false)
+        }
+    }
+}
+
+fn run(
+    functions: &mut [CheckedFunction],
+    external: std::ops::Range<usize>,
+    externs: &[crate::ast::ExternFunction],
+    warn_allocations: bool,
+    aggregate: bool,
 ) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
     if functions.iter().all(|function| function.lifetime.is_none()) {
         return Ok(Vec::new());
@@ -428,6 +596,7 @@ pub(in crate::check) fn check_program(
     SHARED.with(|shared| *shared.borrow_mut() = Shared::default());
     let mut program = Program {
         warn_allocations,
+        aggregate,
         next: functions.iter().map(|f| f.id).max().unwrap_or(0) + 1,
         ..Program::default()
     };
@@ -520,6 +689,9 @@ pub(in crate::check) fn check_program(
                 walk.program.read(Flow::Parameter(context.function, index))
             };
             walk.locals.insert(index, values);
+        }
+        if let Some(values) = walk.program.dispatch_sets.get(&context.function) {
+            walk.locals.insert(DISPATCH_LOCAL, values.clone());
         }
         let statements = loop {
             let before = sizes(&walk.locals);
