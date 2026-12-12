@@ -148,6 +148,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `fn.return` | 関数の外のreturnは構文。戻り値の型の要求は本体。 |
 | `binary.decl`・`binary.format`・`binary.align`・`binary.const`・`binary.length`・`binary.rest` | 要素の並びと書式の位置に書式の名前がない違反は構文。書式の綴り・幅・バイト境界・定数・長さ式・残余の位置は本体。束縛名の隠蔽は `decl.shadowing` として宣言。 |
 | `defer.errdefer`・`defer.escape` | 値ブロック・`ifexpr`・`matchexpr` の中の `errdefer` は、`expr.jump-prohibited` と同じく構文。失敗しない関数・後始末の本体の `errdefer` と、後始末の本体から外へ抜ける制御移動は本体。 |
+| `parallel.decl`・`parallel.place`・`parallel.escape` | `parallel` の本体の `spawn` 以外の文、`spawn` のない `parallel`、`parallel` の外の `spawn`、値ブロック・`ifexpr`・`matchexpr` の中の `parallel` は構文。後始末の本体の中の `parallel` と、`spawn` から外へ抜ける制御移動は本体。 |
 | `loop.jump-context` | 本体。ループの内側からのbreak・continueであること。 |
 | `name.*`・`decl.duplicate`・`decl.shadowing`・`fn.parameter-scope`・`prog.main` | 宣言。綴り、重複・隠蔽、mainの個数と署名。 |
 | `type.name`・`num.places`・`num.fn-undeclared` | 宣言。型名を解決できること、汎用数値型をその場所に書けること。型名が変換式に現れても同じ段階とする。 |
@@ -177,6 +178,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 汎用仮引数の禁止（`generic.parameters`） | mainの他のシグネチャ違反（`prog.main`） |
 | 返却値の利用期間（`arena.return-lifetime`） | 実体の寿命（`arena.store`）、追記先の所属（`text.append-arena`） |
 | 実体の寿命（`arena.store`） | 追記先の所属（`text.append-arena`） |
+| `spawn` の書き込み（`parallel.write`） | 同じ名前の共有入力の型（`parallel.share`）、読み取り専用にした参照への書き込み（`arena.ptr-operations`）、読み取り専用にした束縛の書き込み可能な型への受け渡し（`type.expected`） |
 
 前提の成立しない判定はこの表で競合させず、[diagnostic.dependent]で除外する。同じ規則IDの違反同士でも、重複と個数超過のように条件が異なればこの表を使う。
 
@@ -200,7 +202,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 
 ```text
 fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
-defer errdefer
+defer errdefer parallel spawn
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len log panic fail ignore recover allow expr with
 embed_text embed_bytes
@@ -2394,7 +2396,7 @@ fn main() -> u8 {
 
 **[err.fn-return]** 関数・クロージャ・`fnshape` の戻り値に `成功型 or エラー指定` と書くと、失敗する関数の形になる。エラー指定は1つ以上のエラー型名またはバリアント名をカンマで区切る。型名は全バリアントへ展開する。同じバリアントを重複して指定するとコンパイルエラーである。`void or ReadError` も使えるが、`main` にエラー指定は付けられない。関数の形ではエラー集合の列挙順は区別せず、集合の大小による暗黙変換は行わない。
 
-**[err.fail]** `fail 式` はエラーを返して関数を終了する。式にはエラー型を要求する。定数式ではその値が、定数式でなければその型の全バリアントが、関数のエラー指定に含まれていなければならない。失敗しない関数には書けない。`return` は成功を表し、成功型が `void` なら裸の `return` または末尾到達で成功する。値ブロック内の `fail` には [expr.jump-prohibited] を適用する。
+**[err.fail]** `fail 式` はエラーを返して関数を終了する。式にはエラー型を要求する。定数式ではその値が、定数式でなければその型の全バリアントが、関数のエラー指定に含まれていなければならない。失敗しない関数には書けない。`spawn` の中の `fail` は、関数ではなくその子の実行を終える（[parallel.fail]）。`return` は成功を表し、成功型が `void` なら裸の `return` または末尾到達で成功する。値ブロック内の `fail` には [expr.jump-prohibited] を適用する。
 
 **[err.must-handle]** 失敗する関数の呼び出しには `or` が必要である。戻り値を捨てる呼び出しや、関数値を通した呼び出しにも適用する。省略時は、確認できる呼び出し先の宣言・関数値の型と、失敗しうるエラー型を関連診断で示す。案内する代替値は成功型に適合するものに限り、成功型がvoidの呼び出しには代替値を勧めない。
 
@@ -2465,7 +2467,7 @@ fn main() -> u8 {
 
 **[defer.order]** ブロックを抜けるときは、そのブロックで出口より前に登録した後始末のうち、退出の理由に対応するもの（[defer.exit]）を、登録の逆順に実行する。出口より後に書いた後始末は実行しない。入れ子のブロックを抜ける場合は、内側のブロックから順に実行する。ループ本体に登録した後始末は、各反復の末尾到達・`continue`・`break` で反復ごとに実行し、関数の終了まで溜めない。Suzには `goto` がないため、各出口で実行する後始末の列は、書いた位置だけで静的に決まる。
 
-**[defer.exit]** `defer` は、末尾到達・`return`・`or return`・`fail`・`or fail`・`break`・`continue`・`recover` による退出で実行する。`errdefer` は、関数を `fail` で抜ける場合（`fail 式`・`or fail`・`or error` の腕の `fail` を含む）だけ実行する。成功の退出と、`or return`・`recover` による回復の退出では実行しない。失敗した呼び出しをその場の `or`・`or error`・`or ignore` で処理して続行しても実行しない。抜け終えた内側のブロックの `errdefer` は、その後に外側で `fail` しても実行しない。`panic`（`or panic` と実行時の検査によるパニックを含む）では後始末を実行せずに終了する。後始末の実行中にパニックした場合も、残りの後始末を実行しない。
+**[defer.exit]** `defer` は、末尾到達・`return`・`or return`・`fail`・`or fail`・`break`・`continue`・`recover` による退出で実行する。`errdefer` は、関数を `fail` で抜ける場合（`fail 式`・`or fail`・`or error` の腕の `fail` を含む）だけ実行する。成功の退出と、`or return`・`recover` による回復の退出では実行しない。失敗した呼び出しをその場の `or`・`or error`・`or ignore` で処理して続行しても実行しない。抜け終えた内側のブロックの `errdefer` は、その後に外側で `fail` しても実行しない。`spawn` の本体の `errdefer` は、その子が `fail`・`or fail` で終わる場合に実行し、関数の退出とは区別する（[parallel.fail]）。`panic`（`or panic` と実行時の検査によるパニックを含む）では後始末を実行せずに終了する。後始末の実行中にパニックした場合も、残りの後始末を実行しない。
 
 **[defer.exit-value]** `return 式`・`fail 式`・`recover 式`・値ブロックの末尾の式は、先に値を評価して保持し、その後に抜けるブロックの後始末を実行する。保持するのは値そのもので、ポインタ・配列参照・参照を含む構造体の参照先を複製しない。参照先の内容は後始末で変わりうる。
 
@@ -2485,6 +2487,54 @@ fn main() -> u8 {
 | 内部の計算量 | O(k)。kはその出口で実行する後始末と回収する作業領域の数。動的な登録領域・実行時の到達フラグ・追加の動的確保を使わない |
 | 外部処理 | なし |
 | 利用者の制御 | 後始末の数と書く位置で指定できる |
+
+### 8.12 構造化並行
+
+**[parallel.decl]** `parallel { ... }` は、本体に並べた `spawn { ... }` を並行に実行し、すべての `spawn` の完了を待ってから次の文へ進む文である。`parallel` の本体には `spawn` 文だけを1個以上書け、ほかの文を書くとコンパイルエラーとし、主位置はその文の先頭とする。`spawn` のない `parallel` はコンパイルエラーとし、主位置は閉じ括弧 `}` とする。`spawn` は `parallel` の本体の直下にだけ書け、それ以外の位置に書くとコンパイルエラーとする。子の集合はソースの記述で静的に決まり、呼び出した関数の中から外側の `parallel` へ子を足すことはできない。`spawn` の本体には任意の文を書け、`parallel` を入れ子にできる。条件によって実行する子を変える場合は、各 `spawn` の中か `parallel` の外に条件分岐を書く。関数に色を付ける修飾は導入せず、`spawn` の中から通常の関数（失敗する関数を含む）をそのまま呼べる。`parallel` と `spawn` の末尾には [allow.contains-block] を適用する。
+
+**[parallel.place]** `parallel` は、値ブロック（[block.value]）・`ifexpr`・`matchexpr`、`defer`・`errdefer` の本体に書けない。書いた場合はコンパイルエラーとし、主位置は `parallel` とする。クロージャ・`spawn` の本体には書ける。
+
+**[parallel.escape]** `spawn` の本体から本体の外へ抜ける制御移動はコンパイルエラーとし、主位置はその制御移動とする。対象は `return`・`or return`、本体の外のループへの `break`・`continue`、本体の外の `or error` の腕を終える `recover` である。本体の中で開いたループへの `break`・`continue`、本体の中の `or error` の腕を終える `recover`、クロージャ自身の `return` は書ける。`fail`・`or fail` は [parallel.fail] に従う。
+
+**[parallel.share]** `spawn` の本体（その中の `defer`・`errdefer`、入れ子の `parallel`、クロージャのキャプチャーと本体を含む）が読む、`parallel` より外で宣言した束縛（共有入力）は、次のどれかの型でなければならない。
+
+- [value.copy-equivalent] の型。
+- 参照先・要素の型を構造体のフィールドまで再帰的にたどっても、書き換え可能な参照（`mut`・`#[T]`）と `static` でない `fn` 型に到達しない、読み取り専用の参照型（`ref T`・`.[T]`、nil許容を含む）と、それを含む構造体。
+- `T` が上の条件を満たす `mut T`・`#[T]`。この束縛は、`spawn` の中では読み取り専用の参照（`ref T`・`.[T]`）として扱う。書き込み、書き込み可能な仮引数・束縛・フィールドへの受け渡しは、その型の規則でコンパイルエラーになる。
+
+`static` でない `fn` 型の値、`ref Holder` のフィールドから `mut` に届く値、`.[mut i32]` など、上の条件を満たさない共有入力はコンパイルエラーとし、主位置は本体の中で最初にその名前を書いた位置とする。型引数を含む型の共有入力も、具体的な型が定まらないため拒否する。
+
+**[parallel.write]** `spawn` が書き込める場所は、その `spawn` の中で宣言した束縛と確保した実体、および `parallel` より外の `var` のうち、ほかの `spawn` が読みも書きもしないものに限る。外の `var` の判定は変数単位とし、同じ構造体の変数の別のフィールドへの書き込みも同じ変数への書き込みとして扱う。外の `var` に新しい値（その `spawn` で作った参照を含む）を代入できるが、外の束縛が指す実体（参照の参照先・配列の要素）を書き換えることはできない。代入の左辺が、外の束縛から参照を1つ以上通って届く場所である場合（`p#value = 1`、`o.inner#value = 1` など）は、実体の書き換えとする。代入する外の `var` の型が、それ自身または構造体のフィールド・参照先・要素をたどって、書き換え可能な参照（`mut T`・`#[T]`）か `static` でない `fn` 型に到達する場合、その `spawn` では代入の左辺以外にその名前を書けない。書き込みには、代入・追記・クロージャの参照キャプチャー（`var 名前`）を含む。違反はコンパイルエラーとし、主位置は後から現れた違反の書き込み、または読み取りの位置とする。
+
+**[parallel.arena]** `spawn` の中で確保した実体の寿命は、`parallel` を囲む作業領域の終了までとし、外の `var` へ代入して `parallel` の後に使える。`spawn` の中で開いた `arena` の実体は、その作業領域の終了までの寿命のままで、外への流出は [arena.store] で拒否する。子の確保先は子ごとに別であり、親や兄弟の作業領域とは区別する。子の最初の確保は、親の現在のブロックの空きを使わず、子専用のブロックの列から始める（[rt.arena-storage] の例外）。確保する子は、それぞれ少なくとも1つのブロックを使い、そのブロックは `parallel` を囲む作業領域の終了まで残る。[text.append-arena] の「現在の作業領域」は、`spawn` の中ではその子の確保先を指す。このため、外で作った `text` への追記は、変数への直接の追記も関数の呼び出し条件を通した追記もコンパイルエラーとする。子の中で `textbuf` で作り直したtextに追記し、外の `var` へ代入する形は書ける。`parallel` の完了後、子の実体は親の現在の作業領域の実体として扱い、通常の追記・寿命の規則に戻る。
+
+**[parallel.fail]** `fail`・`or fail` は、その `spawn` の実行だけを終える。子が返しうるエラーは、外側の関数（またはクロージャ）のエラー指定に含まれなければならない（[err.fail]）。入れ子の場合は、最も近い外側の子の失敗として集約する。取り消しの仕組みはなく、ある子が失敗しても残りの子は最後まで実行する。すべての子の完了・後始末・確保先の引き継ぎを終えた後、失敗した子があれば、記述順で最初の `spawn` のエラーで `parallel` を書いた位置から `fail` する。子が外の `var` へ書いた値と外部の作用は、ほかの子の失敗で巻き戻さない。各子は通った経路に従って本体の `defer`・`errdefer`（[defer.exit]）を実行し、兄弟の失敗だけを理由に `errdefer` を実行しない。`parallel` の外の後始末は、親が `parallel` から `fail` した後に通常どおり実行する。`panic` はプロセスを終了し、ほかの子の完了や後始末を待たない（[defer.exit]）。
+
+**[parallel.order]** 資源不足と `panic` がなく、外部の実行順に依存する操作がない場合、`parallel` の完了後のSuzの値と選ばれるエラーは、すべての `spawn` を記述順に最後まで実行した場合と同じである。`parallel` の開始前の親の書き込みはすべての子から見え、各子の書き込みと引き継いだ実体は、完了後の親の文と外側の後始末から見える。`log` は各レコードを混ぜずに出力するが、子の間の出力順は定めない。`trusted` のC呼び出し（通常の関数を通したものを含む）のスレッド安全性、スレッドへの依存、保持済みの親の参照との競合は、呼び出し側の契約とする（[ffi.keep] の `keep` だけでは並行のアクセスは安全にならない）。子同士がCの待ち合わせなどで必ず同時に動くことを前提とするプログラムの進行は保証しない。証明（[array.bounds-proof]・[contract.proof]）では、各子の本体を `parallel` の開始時の条件から検査し、ほかの子の本体で分かった条件を使わない。完了後は、子が書き込みうる外の `var` と共有参照先の条件を忘れる。
+
+**[parallel.cost]** `parallel` の検査と実行の処理量を次に定める。
+
+`parallel` の検査：
+
+**処理量の上限を定める。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1つの `parallel` のコンパイル時の検査。各子の本体の通常の検査は含めない |
+| 内部の計算量 | O(s + v)。sは `spawn` の本体の大きさ、vは共有入力の数 |
+| 外部処理 | なし |
+| 利用者の制御 | 子の本体の大きさと共有入力の数で指定できる |
+
+`parallel` の実行：
+
+**処理量の上限を定めない。**
+
+| 項目 | 規定 |
+|---|---|
+| 対象・条件 | 1回の `parallel` の実行の管理処理。子の本体の実行と、子の中の確保は含めない |
+| 内部の計算量 | O(k + b)。kは子の数、bは子から引き継ぐブロックの数。引き継ぐ実体の内容はコピーしない。確保する子1つにつき、少なくとも1つのブロック（[tool.arena-capacity](tool.md) の追加容量）を使い、`parallel` を囲む作業領域の終了まで保持する（[parallel.arena]） |
+| 外部処理 | 最初の実行（`--parallel-prestart` では `main` の前）でワーカーのスレッドを起動する。子の受け渡しと完了の待ち合わせでOSの同期を呼ぶ。その処理量と待機時間の上限は定めない。ワーカー数に比例するスタック（[runtime.parallel](runtime.md)）と管理領域を使う |
+| 利用者の制御 | 並列度とワーカーの起動時期は [tool.parallel] で指定できる。ループの中の `parallel` は、`arena` で囲むと子のブロックを反復ごとに回収して再利用できる |
 
 ## 9. 作業領域とポインタ
 
@@ -3417,7 +3467,7 @@ fix b = top + 1     // パニックする
 
 ### 13.7 作業領域のメモリ
 
-**[rt.arena-storage]** 作業領域の容量は呼び出しスタックの上限とは別である。初期容量・追加容量・総容量上限は [tool.arena-capacity] で指定する。作業領域を使うプログラムだけが、利用者のmainより前に初期容量を確保する。初期容量0では起動時に確保しない。現在のブロックに要求が収まらず、回収済みのブロックを再利用しても足りない場合に限り、設定の範囲内で追加確保する。生存する実体は移動せず、既存の参照は有効なままとする。メモリの配置と再利用は [runtime.arena] に従う。
+**[rt.arena-storage]** 作業領域の容量は呼び出しスタックの上限とは別である。初期容量・追加容量・総容量上限は [tool.arena-capacity] で指定する。作業領域を使うプログラムだけが、利用者のmainより前に初期容量を確保する。初期容量0では起動時に確保しない。現在のブロックに要求が収まらず、回収済みのブロックを再利用しても足りない場合に限り、設定の範囲内で追加確保する。生存する実体は移動せず、既存の参照は有効なままとする。`spawn` の子の確保は、親の現在のブロックの空きを使わずに子専用のブロックの列から始める（[parallel.arena]）。メモリの配置と再利用は [runtime.arena] に従う。
 
 現在のブロックに要求が収まる場合：
 
@@ -3458,6 +3508,10 @@ fix b = top + 1     // パニックする
 **[rt.array-bounds]** 配列要素への書き込みで添字が範囲外なら、失敗した次元の角括弧の位置でパニックする。右辺を評価せず、配列には書き込まない。`#`メソッドの受け手にした要素（[method.write-target]）をたどる添字が範囲外の場合も同じ位置でパニックし、実引数を評価せず、メソッドを呼ばない。診断には次元、添字、長さを示す。書き込み先をたどる途中の切り出しが範囲外の場合も、失敗した角括弧の位置でパニックし、開始・終了・長さを示す。配列の一括書き込みにおける左辺切り出しの範囲外、長さ不一致、および準備評価の固定添字の範囲外は [array.bulk-bounds] に従う。一括配列生成では [array.bulk-new]、配列のリダクションでは [array.reduction] に従う。
 
 **[rt.array-dimensions]** 関数の寸法一致条件に違反した場合は、一致しなかった寸法名の宣言位置でパニックする。関数本体を実行せず、診断には寸法名、最初の出現の長さ、一致しなかった長さを示す。呼び出し前の実引数の評価は巻き戻さない。
+
+### 13.9 並行実行
+
+**[rt.parallel-start]** `parallel` のワーカーのスレッド（[runtime.parallel](runtime.md)）を起動できない場合はパニックする。位置は、起動を始めた `parallel` のキーワードとする。`--parallel-prestart`（[tool.parallel](tool.md)）で `main` の前に起動する場合は、`main` 宣言の `fn` の位置を示し、`main` を実行しない。診断と終了コードは [rt.panic] に従う。
 
 ## 14. ログ
 
@@ -3571,7 +3625,7 @@ count = (count + 1) or return 1
 
 **[allow.block]** `allow [規則名: 理由] { ... }` は、ブロック内の文で出る、その規則の警告を抑える文である。ブロックは [block.statement] と同じくスコープを作る。
 
-**[allow.contains-block]** ブロックを含む文に末尾の `allow` を書くとコンパイルエラーである。対象は `if`・`while`・`loop`・`for`・`rev`・`match`・`defer`・`errdefer`・ブロック文と、式のどこかに `ifexpr`・`matchexpr`・`expr` を含む文である。式内の位置や丸括弧の有無は問わない。それらの文は [allow.block] で囲む。構造体リテラルの `{ }` はブロックではない。
+**[allow.contains-block]** ブロックを含む文に末尾の `allow` を書くとコンパイルエラーである。対象は `if`・`while`・`loop`・`for`・`rev`・`match`・`defer`・`errdefer`・`parallel`・`spawn`・ブロック文と、式のどこかに `ifexpr`・`matchexpr`・`expr` を含む文である。式内の位置や丸括弧の有無は問わない。それらの文は [allow.block] で囲む。構造体リテラルの `{ }` はブロックではない。
 
 **[allow.scope]** `allow` は、対象の文・ブロック内に字句上現れる箇所だけに効く。呼び出した関数の本体の警告は抑えない。
 
@@ -3763,8 +3817,10 @@ Statement        ::= ( VariableDeclaration | Assignment | TextAppend | ReturnSta
                    | IfStatement | MatchStatement | Block | AllowStatement | PanicStatement | FailStatement
                    | RecoverStatement | IgnoreStatement | "trusted" Block | "arena" Block | LetStatement
                    | BinaryLetStatement
-                   | "objection" OBJECTION_REASON Block | DeferStatement
+                   | "objection" OBJECTION_REASON Block | DeferStatement | ParallelStatement
 DeferStatement   ::= ( "defer" | "errdefer" ) Block
+ParallelStatement ::= "parallel" "{" NL* ( SpawnStatement NL+ )* SpawnStatement NL* "}"
+SpawnStatement   ::= "spawn" Block
 
 VariableDeclaration ::= ( "fix" | "var" ) IDENT TypeAnnotation?
                         "=" Expression

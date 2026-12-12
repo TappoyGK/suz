@@ -80,6 +80,13 @@ pub fn build_and_run_c(c_file: &Path, executable: &Path) -> Result<Output> {
                     .contains("#define SUZ_LOG_ARENA 1\n")
                     .then(|| runtime.join("suz_arena_report.c")),
             )
+            .args(
+                source
+                    .contains("#define SUZ_PARALLEL 1\n")
+                    .then(|| [runtime.join("suz_parallel.c"), "-lpthread".into()])
+                    .into_iter()
+                    .flatten(),
+            )
             .arg(runtime.join("suz_text.c"))
             .arg(runtime.join("suz_parse.c"))
             .args(

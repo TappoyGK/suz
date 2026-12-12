@@ -65,6 +65,7 @@ pub(super) fn emit(closure: &CheckedClosure, ty: Type, context: &mut ExpressionC
         )
         .collect();
     let saved_result = context.function_result.replace(function.result);
+    let saved_fallible = std::mem::replace(&mut context.fallible, function.fallible);
     let mut body = if function.fallible {
         "    *suz_error = 0;\n".into()
     } else {
@@ -137,6 +138,7 @@ pub(super) fn emit(closure: &CheckedClosure, ty: Type, context: &mut ExpressionC
     context.functions.push_str(&definition);
     context.report_function = saved_report_function;
     context.function_result = saved_result;
+    context.fallible = saved_fallible;
     context.recovery = saved_recovery;
     context.temporaries = saved_temporaries;
     context.closure_environments = saved_environments;

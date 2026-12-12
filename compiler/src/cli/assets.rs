@@ -24,6 +24,8 @@ bundled!(
     "runtime/suz_runtime.c",
     "runtime/suz_arena.c",
     "runtime/suz_arena_report.c",
+    "runtime/suz_parallel.h",
+    "runtime/suz_parallel.c",
     "runtime/suz_text.h",
     "runtime/suz_textbuf.h",
     "runtime/suz_parse.h",

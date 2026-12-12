@@ -143,6 +143,9 @@ impl Batch {
                 .arg(runtime.join("suz_runtime.c"))
                 .arg(runtime.join("suz_arena.c"))
                 .args(needs_arena_report.then(|| runtime.join("suz_arena_report.c")))
+                // parallelの子を含む事例があっても、ほかの事例は同じ実行ファイルで動く。
+                .arg(runtime.join("suz_parallel.c"))
+                .arg("-lpthread")
                 .arg(runtime.join("suz_text.c"))
                 .arg(runtime.join("suz_parse.c"))
                 .arg("-lm")

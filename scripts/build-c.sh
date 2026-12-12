@@ -94,6 +94,12 @@ report_sources=()
 if grep -q '^#define SUZ_LOG_ARENA 1$' "$source_file"; then
     report_sources+=("$runtime/suz_arena_report.c")
 fi
+# parallelを含む生成Cだけが、ワーカーのプールとPOSIXスレッドを使う。
+thread_args=()
+if grep -q '^#define SUZ_PARALLEL 1$' "$source_file"; then
+    report_sources+=("$runtime/suz_parallel.c")
+    thread_args=(-lpthread)
+fi
 # Clangの既定設定に依存せず、選択中の開発環境のSDKをコンパイルとリンクに使う。
 sdk_args=()
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -164,7 +170,7 @@ if [[ "$failed" == true ]]; then
     exit 4
 fi
 "${CC:-clang}" "${extra_flags[@]+"${extra_flags[@]}"}" "${sdk_args[@]+"${sdk_args[@]}"}" \
-    "$optimization" "${objects[@]}" "${link_args[@]+"${link_args[@]}"}" -lm -o "$output_file" || {
+    "$optimization" "${objects[@]}" "${link_args[@]+"${link_args[@]}"}" "${thread_args[@]+"${thread_args[@]}"}" -lm -o "$output_file" || {
     printf '%s\n' 'Clang linking failed [tool.c-compiler]' >&2
     exit 4
 }

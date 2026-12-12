@@ -130,6 +130,8 @@ mod numeric;
 mod panic;
 #[path = "spec_cases/panics.rs"]
 mod panics;
+#[path = "spec_cases/parallel.rs"]
+mod parallel;
 #[path = "spec_cases/proof_diagnostics.rs"]
 mod proof_diagnostics;
 #[path = "spec_cases/ranges.rs"]

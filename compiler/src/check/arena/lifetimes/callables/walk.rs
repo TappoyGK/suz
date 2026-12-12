@@ -699,6 +699,11 @@ impl Walk<'_> {
                 | CheckedStatement::Block(body)
                 | CheckedStatement::Objection(body)
                 | CheckedStatement::Defer { body, .. } => self.statements(body),
+                CheckedStatement::Parallel { spawns, .. } => {
+                    for spawn in spawns {
+                        self.statements(&mut spawn.statements);
+                    }
+                }
                 CheckedStatement::If {
                     branches,
                     otherwise,

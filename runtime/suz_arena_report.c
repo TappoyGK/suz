@@ -151,8 +151,7 @@ static void csv_row(const suz_arena_report_node *node, size_t id, uint64_t reser
 void suz_arena_tree_output(suz_arena_tree *tree, size_t peak, bool initial_block, suz_arena_report_format format) {
     assert(tree->active == NULL);
     tree->nodes[0].peak = peak;
-    size_t blocks = 0;
-    for (suz_arena_chunk *chunk = suz_arena.first; chunk; chunk = chunk->next) ++blocks;
+    size_t blocks = (size_t)suz_arena.blocks;
     size_t expansions = blocks - (initial_block ? 1 : 0);
     size_t site_width = 5, function_width = 8, amount_width = 4;
     for (size_t i = 0; i < tree->count; ++i) {
@@ -210,10 +209,9 @@ void suz_arena_tree_output(suz_arena_tree *tree, size_t peak, bool initial_block
 }
 
 /* ブロックはmain終了まで解放されないため、終了時の合計が確保容量の最大値。
-   再利用で数を増やさないよう、実際に残っているブロックを数える。 */
+   再利用では数を増やさず、子や回収済みの列にあるブロックも数える。 */
 void suz_arena_report_summary(size_t peak, bool initial_block) {
-    uint64_t blocks = 0;
-    for (suz_arena_chunk *chunk = suz_arena.first; chunk; chunk = chunk->next) ++blocks;
+    uint64_t blocks = suz_arena.blocks;
     suz_log_begin(SUZ_LOG_INFO, NULL, 0);
     suz_log_text("arena peak=", sizeof("arena peak=") - 1);
     suz_log_u64(peak);

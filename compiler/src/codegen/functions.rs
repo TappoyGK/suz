@@ -196,6 +196,7 @@ pub(super) fn emit(function: &CheckedFunction, context: &mut ExpressionContext) 
         }
     }
     context.function_result = Some(function.result);
+    context.fallible = function.fallible;
     context.temporaries.clear();
     context.closure_environments.clear();
     for ty in function.parameters.iter().chain([&function.result]) {

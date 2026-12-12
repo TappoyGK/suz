@@ -65,6 +65,11 @@ fn patch_statements(statements: &mut [Statement], ranges: &[RangeDeclaration]) {
             | Statement::Defer { body, .. } => {
                 patch_statements(body, ranges);
             }
+            Statement::Parallel { spawns, .. } => {
+                for spawn in spawns {
+                    patch_statements(&mut spawn.body, ranges);
+                }
+            }
             Statement::Let {
                 value,
                 body,

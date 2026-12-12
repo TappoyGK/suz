@@ -124,6 +124,23 @@ pub(crate) enum CheckedMatchPattern {
 }
 
 /// 失敗時returnの式は、検査中に作ったBoxをそのまま使う。
+/// `parallel` の子。本体は親の関数の局所変数の番号を使い、生成Cでは別の関数へ切り出す。
+#[derive(Clone)]
+pub(crate) struct CheckedSpawn {
+    pub statements: Vec<CheckedStatement>,
+    /// 本体が使う、`parallel` より外の局所変数（番号の昇順）。
+    pub captures: Vec<SpawnCapture>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SpawnCapture {
+    pub id: usize,
+    /// 親での型。
+    pub outer: crate::ast::Type,
+    /// 子の本体での型。書き換え可能な参照は読み取り専用になる（[parallel.share]）。
+    pub inner: crate::ast::Type,
+}
+
 #[derive(Clone)]
 pub(crate) enum CheckedStatement {
     Arena {
@@ -201,6 +218,11 @@ pub(crate) enum CheckedStatement {
     Defer {
         error: bool,
         body: Vec<CheckedStatement>,
+    },
+    /// 子を並行に実行し、すべての完了を待つ。失敗した子があれば記述順で最初のエラーで失敗する。
+    Parallel {
+        location: Location,
+        spawns: Vec<CheckedSpawn>,
     },
     Binding {
         location: Location,
