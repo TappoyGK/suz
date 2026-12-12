@@ -1140,3 +1140,288 @@ fn main() -> u8 {
     return 0
 }
 ```
+
+### method-061 void の失敗するメソッドと関数値の呼び出し文に or return を付ける
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[err.or-return]`・`[method.call]`・`[fn.value-call]`
+- 結果：正常終了
+
+`.` と `#` のメソッド、構造体のフィールドの関数値、丸括弧で囲んだ呼び出しも、関数の呼び出しと同じく式文全体に `or return` を付けられる。失敗した `#` メソッドがそれまでに書き換えた受け手は、巻き戻さない。
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+fn Valve.check(x: i32) -> void or Fault {
+    if x < 0 { fail Fault.Bad }
+}
+fn Valve#tune(x: i32) -> void or Fault {
+    self#n = x
+    if x > 5 { fail Fault.Bad }
+}
+fnshape Act(i32) -> void or Fault
+struct Hook { f: static fn Act }
+fn act(x: i32) -> void or Fault {
+    if x == 0 { fail Fault.Bad }
+}
+fn run(x: i32) -> i32 {
+    var v = Valve { n: 0 }
+    fix h = Hook { f: fn act }
+    v.check(x) or return 2
+    v#tune(x) or return 30 + v.n
+    (h.f(x)) or return 5
+    (v.check(x) or return 6)
+    return v.n
+}
+fn main() -> u8 {
+    log info "${run(1)} ${run(-1)} ${run(7)} ${run(0)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info method-061.suz:25: 1 2 37 5
+```
+
+### method-062 void の失敗するメソッドの呼び出し文に or fail を付ける
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[err.or-fail]`・`[defer.exit]`・`[defer.errdefer]`
+- 結果：正常終了
+
+裸の `or fail` は呼び出し先のエラーを、`or fail 式` は変換したエラーを返す。失敗したメソッドの中の後始末を先に実行し、呼び出し元の `or fail` は失敗の退出なので、呼び出し元の `errdefer` と `defer` を逆順に実行する。
+
+```suz
+error Fault { Bad }
+error Other { Lost }
+struct Valve { n: i32 }
+fn Valve#tune(x: i32) -> void or Fault {
+    defer { log info "tune defer ${x}" }
+    errdefer { log info "tune errdefer ${x}" }
+    self#n = x
+    if x > 5 { fail Fault.Bad }
+}
+fn pass(x: i32) -> void or Fault {
+    var v = Valve { n: 0 }
+    defer { log info "pass defer" }
+    errdefer { log info "pass errdefer" }
+    v#tune(x) or fail
+    log info "pass after ${v.n}"
+}
+fn convert(x: i32) -> void or Other {
+    var v = Valve { n: 0 }
+    v#tune(x) or fail Other.Lost
+}
+fn main() -> u8 {
+    pass(1) or ignore [checked]
+    pass(9) or error { Fault.Bad => { log info "bad" } }
+    convert(9) or error { Other.Lost => { log info "lost" } }
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info method-062.suz:5: tune defer 1
+info method-062.suz:15: pass after 1
+info method-062.suz:12: pass defer
+info method-062.suz:6: tune errdefer 9
+info method-062.suz:5: tune defer 9
+info method-062.suz:13: pass errdefer
+info method-062.suz:12: pass defer
+info method-062.suz:23: bad
+info method-062.suz:6: tune errdefer 9
+info method-062.suz:5: tune defer 9
+info method-062.suz:24: lost
+```
+
+### method-063 メソッドの呼び出し文の or error の腕で制御を移す
+- 主根拠：`[err.or-error]`
+- 補助根拠：`[expr.or-return-position]`
+- 結果：正常終了
+
+メソッドの呼び出しを式文全体に書けば、`or error` の腕で `continue`・`return` を使える。
+
+```suz
+error Fault { Bad, Worse }
+struct Valve { n: i32 }
+fn Valve.check(x: i32) -> void or Fault {
+    if x < 0 { fail Fault.Bad }
+    if x > 100 { fail Fault.Worse }
+}
+fn scan(x: i32) -> i32 {
+    fix v = Valve { n: 0 }
+    var skipped: i32 = 0
+    for i in 0..<3 {
+        v.check(x + i) or error {
+            Fault.Bad => {
+                skipped += 1
+                continue
+            }
+            Fault.Worse => { return 90 + skipped }
+        }
+        return skipped
+    }
+    return 80 + skipped
+}
+fn main() -> u8 {
+    log info "${scan(-1)} ${scan(-5)} ${scan(99)} ${scan(200)}"
+    return 0
+}
+```
+
+**標準エラー：**
+
+```text
+info method-063.suz:23: 1 83 0 90
+```
+
+### method-064 列挙型・値域制限型・汎用のメソッドの呼び出し文に or return を付ける
+- 主根拠：`[expr.or-return-position]`
+- 補助根拠：`[method.decl]`
+- 結果：正常終了
+
+```suz
+error Fault { Bad }
+enum Mode: u8 { Off, On }
+fn Mode.need(x: i32) -> void or Fault {
+    if x < 0 { fail Fault.Bad }
+}
+range Small: i32 = 0..<10
+fn Small.need(x: i32) -> void or Fault {
+    if x < 1 { fail Fault.Bad }
+}
+struct Box[T] { value: T }
+fn Box[T].need(x: i32) -> void or Fault {
+    if x < 2 { fail Fault.Bad }
+}
+fn kinds(x: i32) -> u8 {
+    fix m = Mode.On
+    m.need(x) or return 1
+    fix s: Small = 3
+    s.need(x) or return 2
+    fix b = Box[i32] { value: 1 }
+    b.need(x) or return 3
+    return 0
+}
+fn main() -> u8 {
+    if kinds(-1) != 1 || kinds(0) != 2 || kinds(1) != 3 || kinds(2) != 0 { return 1 }
+    return 0
+}
+```
+
+### method-065 値を返すメソッドの呼び出し文に or return を付けない
+- 主根拠：`[expr.or-return-position]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 8:14
+
+成功型が `void` でないメソッドの呼び出しを式文にして `or return` を付けた形は、関数の呼び出しと同じく拒否する。
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+fn Valve.get(x: i32) -> i32 or Fault {
+    if x < 0 { fail Fault.Bad }
+    return x
+}
+fn run(v: Valve) -> i32 {
+    v.get(1) or return 2
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### method-066 実引数の中のメソッドの呼び出しに or return を付けない
+- 主根拠：`[expr.or-return-position]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 8:44
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+fn Valve.get(x: i32) -> i32 or Fault {
+    if x < 0 { fail Fault.Bad }
+    return x
+}
+fn take(x: i32) -> i32 { return x }
+fn run(v: Valve) -> i32 { take(v.get(1) or return 2)
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### method-067 return に渡す式のメソッドの呼び出しに or return を付けない
+- 主根拠：`[expr.or-return-position]`
+- 結果：コンパイルエラー `[expr.or-return-position]` 8:24
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+fn Valve.get(x: i32) -> i32 or Fault {
+    if x < 0 { fail Fault.Bad }
+    return x
+}
+fn run(v: Valve) -> i32 {
+    return v.get(1) or return 2
+}
+fn main() -> u8 { return 0 }
+```
+
+### method-068 ifexpr の中のメソッドの呼び出し文から or return で抜けない
+- 主根拠：`[expr.jump-prohibited]`
+- 補助根拠：`[expr.or-return-position]`
+- 結果：コンパイルエラー `[expr.jump-prohibited]` 8:23
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+fn Valve.check(x: i32) -> void or Fault {
+    if x < 0 { fail Fault.Bad }
+}
+fn run(v: Valve, x: i32) -> i32 {
+    fix a = ifexpr x > 0 {
+        v.check(x) or return 1
+        1
+    } else { 2 }
+    return a
+}
+fn main() -> u8 { return 0 }
+```
+
+### method-069 後始末の本体のメソッドの呼び出し文から or return で抜けない
+- 主根拠：`[defer.escape]`
+- 補助根拠：`[expr.or-return-position]`
+- 結果：コンパイルエラー `[defer.escape]` 7:27
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+fn Valve.check(x: i32) -> void or Fault {
+    if x < 0 { fail Fault.Bad }
+}
+fn run(v: Valve, x: i32) -> i32 {
+    defer { v.check(x) or return 3 }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### method-070 メソッドの呼び出し文に or return を付けても @expects を証明する
+- 主根拠：`[contract.expects]`
+- 補助根拠：`[expr.or-return-position]`
+- 結果：コンパイルエラー `[contract.expects]` 8:5
+
+```suz
+error Fault { Bad }
+struct Valve { n: i32 }
+@expects(0 <= x <= 100)
+fn Valve.check(x: i32) -> void or Fault {
+    if x == 0 { fail Fault.Bad }
+}
+fn run(v: Valve, x: i32) -> i32 {
+    v.check(x) or return 1
+    if x < 0 || x > 100 { return 2 }
+    v.check(x) or return 3
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
