@@ -11,7 +11,7 @@ mod control;
 mod declarations;
 mod diagnostic_help;
 mod diagnostics;
-mod display;
+pub(super) mod display;
 mod errors;
 pub(crate) mod exact;
 mod expression;

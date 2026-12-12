@@ -380,6 +380,25 @@ pub(super) fn satisfy(
     location: Location,
 ) -> Result<(), Diagnostic> {
     let target = types[need.parameter];
+    if need.operation == RequiredOperation::Display {
+        // 表示可能性は、埋め込みと同じ表示可能型の判定で照合する。
+        return crate::check::display::satisfied(target, scope).map_err(|notes| {
+            let mut error = location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.needs-check",
+                    "type {} does not satisfy ${{}}",
+                    scope.type_name(target)
+                ),
+            );
+            error.related.push(need.location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!("generic.needs", "requirement declared here"),
+            ));
+            error.related.extend(notes);
+            error
+        });
+    }
     let parameters: Vec<_> = need
         .parameters
         .iter()
@@ -397,6 +416,7 @@ pub(super) fn satisfy(
                     RequiredOperation::Operator(op) => (*op).to_owned(),
                     RequiredOperation::Method { name, mutable } =>
                         format!("{}{name}", if *mutable { "#" } else { "." }),
+                    RequiredOperation::Display => "${}".to_owned(),
                 },
                 parameters
                     .iter()
@@ -498,6 +518,7 @@ pub(super) fn satisfy(
             return Ok(());
         }
         RequiredOperation::Operator(op) => operator(op, receiver.clone(), args.clone(), location)?,
+        RequiredOperation::Display => unreachable!("display requirements return early"),
     };
     let expr = Expression {
         kind,

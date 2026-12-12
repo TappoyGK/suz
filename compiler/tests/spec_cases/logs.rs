@@ -438,6 +438,34 @@ fn values_that_cannot_be_displayed_are_rejected_at_the_interpolation() {
 }
 
 #[test]
+fn display_requirements_are_checked_even_when_logs_are_filtered_out() {
+    // [generic.operations] 除外されるログ・呼び出さない関数・実行されない分岐でも、
+    // 表示可能性の要求を定義の時点で検査する。
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("filtered.suz");
+    fs::write(
+        &path,
+        "fn show[T](x: T) -> void {\n    if false { log debug \"x = ${x}\" }\n}\nfn main() -> u8 { return 0 }\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_suz"))
+        .args(["run", "--log-level", "off"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("filtered.suz:2:33: operation '${}' on type parameter T requires a matching @needs declaration [generic.operations]"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("filtered.suz:1:9: type parameter declared here"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn display_check_visits_each_nested_type_once() {
     // 同じ型のフィールドを3つずつ40段重ねる。型ごとに一度だけたどれば、すぐに終わる。
     let mut source = String::from("struct Sa0 { a: i32 }\n");
