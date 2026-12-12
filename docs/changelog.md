@@ -2,6 +2,35 @@
 
 利用者に関わる変更をバージョンごとに記載する。
 
+## v0.3.13
+
+- ブロックの出口で後始末を実行する`defer`・`errdefer`を追加した。`errdefer`はエラーで出るときだけ実行する。（[#123](https://github.com/TappoyGK/suz/issues/123)・[#363](https://github.com/TappoyGK/suz/pull/363)）
+- 静的ファイルをコンパイル時に埋め込む`embed_text "パス"`・`embed_bytes "パス"`を追加した。（[#138](https://github.com/TappoyGK/suz/issues/138)・[#370](https://github.com/TappoyGK/suz/pull/370)）
+- 整数リテラルに2進（`0b`）・8進（`0o`）・16進（`0x`）の表記と、数字の間の`_`を追加した。数値リテラルの直後に識別子の文字が続く綴りは、字句の誤りとした。（[#236](https://github.com/TappoyGK/suz/issues/236)・[#379](https://github.com/TappoyGK/suz/pull/379)）
+- バイト列とビット列を分解して束縛する`let [...]`を追加した。（[#122](https://github.com/TappoyGK/suz/issues/122)・[#381](https://github.com/TappoyGK/suz/pull/381)）
+- `trusted`の中で、非nilの配列参照の先頭ポインタをC関数の`*T`・`*const T`へコピーせずに渡せるようにした。Cの`void *`に当たる仮引数の型`*void`を追加し、`c_bytes`・`c_byte_len`を配列にも使えるようにした。`len_t`から`_size_t`への変換を常に成功する変換にした。（[#215](https://github.com/TappoyGK/suz/issues/215)・[#383](https://github.com/TappoyGK/suz/pull/383)）
+- 成功型が`void`の関数で、本体の末尾まで実行して戻る経路でも`@ensures`を証明するようにした。（[#369](https://github.com/TappoyGK/suz/issues/369)・[#384](https://github.com/TappoyGK/suz/pull/384)）
+- `_`と書いたループ変数の値を、生成Cで作らないようにした。（[#366](https://github.com/TappoyGK/suz/issues/366)・[#385](https://github.com/TappoyGK/suz/pull/385)）
+- 同じ構造体型を複数のフィールドに持つ構造体を入れ子にしたとき、検査とCの生成で型をたどり直さないようにし、入れ子の深さに対して指数で伸びていた時間を改善した。（[#365](https://github.com/TappoyGK/suz/issues/365)・[#386](https://github.com/TappoyGK/suz/pull/386)）
+- C固有整数型になる整数リテラルを、契約式と証明で、同じ型の束縛と同じに扱うようにした。（[#367](https://github.com/TappoyGK/suz/issues/367)・[#389](https://github.com/TappoyGK/suz/pull/389)）
+- 汎用の要求の形の誤りと、型引数の値への添字・`as`の診断で、出る規則IDを規則の文から決まるようにした。（[#368](https://github.com/TappoyGK/suz/issues/368)・[#390](https://github.com/TappoyGK/suz/pull/390)）
+- 定数の`text`の内容を、使うたびに生成Cへ書き出さず、内容ごとに1回だけ置くようにした。（[#382](https://github.com/TappoyGK/suz/issues/382)・[#391](https://github.com/TappoyGK/suz/pull/391)）
+- 構造化並行の`parallel { spawn { ... } }`を追加した。子は外の束縛を読み取り専用で共有し、自分だけが使う外の`var`に結果を書く。データ競合は型と書き込み先の検査でコンパイル時に拒否する。（[#137](https://github.com/TappoyGK/suz/issues/137)・[#395](https://github.com/TappoyGK/suz/pull/395)）
+- 配列を要素・行ごとに分けて並行に更新する`parallel for`と、2つの配列の格納範囲が重ならないかを調べる`disjoint(a, b)`を追加した。（[#250](https://github.com/TappoyGK/suz/issues/250)・[#396](https://github.com/TappoyGK/suz/pull/396)）
+- Cから非同期に呼ばれる`interrupt fn`を追加した。入口から到達する確保・出力・再帰などを静的に拒否し、Cへ関数ポインタとして渡せるようにした。入口では浮動小数点環境を保存・復元する。Cから受け取るデータポインタを`or`で参照と配列に変換でき、`extern`構造体のポインタのフィールドとnil許容のポインタ仮引数を使えるようにした。（[#173](https://github.com/TappoyGK/suz/issues/173)・[#398](https://github.com/TappoyGK/suz/pull/398)）
+- 待たずに値を受け渡す原子セル`atomic T`と、1つの書き手から1つの読み手へ最新の複合値をそろった形で受け渡すつまみ`knob T`を追加した。どちらも`interrupt fn`から使え、ロックを使わずに読み書きする。（[#251](https://github.com/TappoyGK/suz/issues/251)・[#409](https://github.com/TappoyGK/suz/pull/409)）
+- 配列型の添字の型の次元に型引数を書けるようにした（`.[E; K]`）。型引数には、列挙型か要素数が上限以内の値域制限型に限る要求`@needs K: index`を付ける。`match type`の配列のパターンで添字の型を束縛し、取り出した要素の型と添字の型の組を保つようにした。（[#364](https://github.com/TappoyGK/suz/issues/364)・[#420](https://github.com/TappoyGK/suz/pull/420)）
+- 構造体のフィールドの値についての条件（`b.v < len t`など）を、範囲の証明と契約の証明に使えるようにした。フィールドへの代入では、そのフィールドの条件だけを忘れる。成功型が`void`の呼び出しの`@ensures`も呼び出し元へ引き継ぎ、`ifexpr`・`matchexpr`・`or`の構造体の結果ではフィールドの条件を合流する。（[#387](https://github.com/TappoyGK/suz/issues/387)・[#423](https://github.com/TappoyGK/suz/pull/423)）
+- `if`・`elif`・`match`・`let ... else`の腕を`panic`文で抜けたとき、後ろの続行経路で条件の否定を証明に使うようにした。（[#417](https://github.com/TappoyGK/suz/issues/417)・[#430](https://github.com/TappoyGK/suz/pull/430)）
+- 成功型が`void`の失敗するメソッドの呼び出しと、フィールドの関数値の呼び出しの文にも、`or return`・`or fail`・制御を移す`or error`の腕を付けられるようにした。（[#415](https://github.com/TappoyGK/suz/issues/415)・[#428](https://github.com/TappoyGK/suz/pull/428)）
+- 配列でも`text`でもない値への添字・切り出しの診断を、読み取りと書き込みで`[array.index]`に揃え、位置を対象の式の先頭にした。（[#392](https://github.com/TappoyGK/suz/issues/392)・[#422](https://github.com/TappoyGK/suz/pull/422)）
+- 型付きCポインタを書けない位置の`*T`・`*T?`・`**T`の診断の位置を、`*const T`と同じく`*`にした。（[#402](https://github.com/TappoyGK/suz/issues/402)・[#424](https://github.com/TappoyGK/suz/pull/424)）
+- キーワードや組み込み型名をフィールド・列挙子・型引数・メソッドなどの名前に書いた違反を、宣言の種類によらず`[src.ident]`にした。（[#407](https://github.com/TappoyGK/suz/issues/407)・[#427](https://github.com/TappoyGK/suz/pull/427)）
+- 同じ比較式に比較できない値の比較と、書けない位置の`nil`の2つの違反があるとき、位置が先の違反を報告するようにした。（[#408](https://github.com/TappoyGK/suz/issues/408)・[#429](https://github.com/TappoyGK/suz/pull/429)）
+- 小さい仕事の`parallel`・`parallel for`を繰り返したとき、ワーカーへの受け渡しと起床の費用が並列度とともに膨らまないようにした。（[#399](https://github.com/TappoyGK/suz/issues/399)・[#425](https://github.com/TappoyGK/suz/pull/425)）
+- `parallel`の子が並行に`log`・`as symbol`を行ったとき、ロックの競合で並列度1より遅くならないようにした。（[#397](https://github.com/TappoyGK/suz/issues/397)・[#426](https://github.com/TappoyGK/suz/pull/426)）
+- `static fn`をフィールドへ入れる箇所と、読んで呼ぶ箇所がどちらも多いとき、検査の時間とメモリが2乗で伸びないようにした。（[#411](https://github.com/TappoyGK/suz/issues/411)・[#431](https://github.com/TappoyGK/suz/pull/431)）
+
 ## v0.3.12
 
 - `log`・`panic`・`or panic`に通常の式を埋め込めるようにし、本文に`text`式と`symbol`を使えるようにした。直接のテンプレートは本文全体を確保せずに書き出し、除外されるログは呼び出しや確保を生成しないようにした。（[#287](https://github.com/TappoyGK/suz/issues/287)・[#349](https://github.com/TappoyGK/suz/pull/349)）
