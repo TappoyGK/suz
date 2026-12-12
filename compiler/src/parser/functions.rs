@@ -818,6 +818,12 @@ impl Parser<'_, '_> {
                     (op, Some(if op == "==" { "==" } else { "!=" }))
                 }
                 _ => {
+                    // `as` は `as%`・`as|` と同じく変換の演算子なので、定義できない演算子として扱う。
+                    if self.token().kind != Kind::Keyword("as")
+                        && let Some(error) = self.reserved_name("method name")
+                    {
+                        return Err(error);
+                    }
                     return Err(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!(

@@ -2289,7 +2289,7 @@ fn main() -> u8 { return 0 }
 
 ### ffi-149 c_arrayはc_bytesと同じくフィールドの名前にできない
 - 主根拠：`[src.keywords]`
-- 結果：コンパイルエラー `[struct.field]` 1:13
+- 結果：コンパイルエラー `[src.ident]` 1:13
 
 ```suz
 struct Sa { c_array: i32 }

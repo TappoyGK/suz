@@ -43,6 +43,9 @@ impl Parser<'_, '_> {
     fn generic_parameter(&mut self) -> Result<TypeParameter, Diagnostic> {
         let location = self.location();
         let Kind::Ident(name) = self.token().kind else {
+            if let Some(error) = self.reserved_name("type parameter name") {
+                return Err(error);
+            }
             return Err(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("generic.parameters", "expected a type parameter name"),
@@ -422,6 +425,9 @@ impl Parser<'_, '_> {
                 let mutable = self.token().kind == Kind::Symbol("#");
                 self.cursor += 1;
                 let Kind::Ident(name) = self.token().kind else {
+                    if let Some(error) = self.reserved_name("method name") {
+                        return Err(error);
+                    }
                     return Err(self.error(
                         ErrorKind::InvalidSource,
                         crate::diagnostic!("generic.needs", "expected a method name"),

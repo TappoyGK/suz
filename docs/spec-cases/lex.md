@@ -1027,3 +1027,259 @@ fn main() -> u8 {
     }
 }
 ```
+
+### lex-070 構造体のフィールドにキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[struct.field]`
+- 結果：コンパイルエラー `[src.ident]` 1:13
+
+フィールドの名前の位置でも、キーワードは名前として読まない。宣言ごとの [struct.field] ではなく [src.ident] とし、主位置はその名前のトークンとする。
+
+```suz
+struct Sa { len: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-071 構造体のフィールドに組み込み型名を書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[struct.field]`
+- 結果：コンパイルエラー `[src.ident]` 1:21
+
+```suz
+struct Sa { v: i32, i32: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-072 列挙子にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[enum.variant]`
+- 結果：コンパイルエラー `[src.ident]` 1:17
+
+```suz
+enum Mode: u8 { fix, Other }
+fn main() -> u8 { return 0 }
+```
+
+### lex-073 エラー型のバリアントにキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[enum.variant]`・`[error.decl]`
+- 結果：コンパイルエラー `[src.ident]` 1:12
+
+```suz
+error Ea { fix }
+fn main() -> u8 { return 0 }
+```
+
+### lex-074 エラー型の名前にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[error.decl]`
+- 結果：コンパイルエラー `[src.ident]` 1:7
+
+診断の文はエラー型の名前を求める（列挙型の名前とは言わない）。
+
+```suz
+error fix { Broken }
+fn main() -> u8 { return 0 }
+```
+
+### lex-075 externの構造体のフィールドにキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[struct.field]`・`[ffi.name]`
+- 結果：コンパイルエラー `[src.ident]` 1:34
+
+[ffi.name] の例外はC側の名前だけに適用する。Suz側のフィールドの名前には適用しない。
+
+```suz
+extern "x.h" { struct sx as Sx { len: _int } }
+fn main() -> u8 { return 0 }
+```
+
+### lex-076 関数の型引数にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[generic.parameters]`
+- 結果：コンパイルエラー `[src.ident]` 1:6
+
+```suz
+fn f[fix](x: i32) -> i32 { return x }
+fn main() -> u8 { return 0 }
+```
+
+### lex-077 構造体の型引数に組み込み型名を書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[generic.parameters]`
+- 結果：コンパイルエラー `[src.ident]` 1:11
+
+```suz
+struct Bx[i32] { v: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-078 fnshapeの名前にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[fnshape.decl]`
+- 結果：コンパイルエラー `[src.ident]` 1:9
+
+```suz
+fnshape fix(i32) -> i32
+fn main() -> u8 { return 0 }
+```
+
+### lex-079 要求一覧の名前にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[generic.needs-group]`
+- 結果：コンパイルエラー `[src.ident]` 1:7
+
+```suz
+needs fix[T] {
+    T: +(T) -> T
+}
+fn main() -> u8 { return 0 }
+```
+
+### lex-080 要求に書くメソッドの名前にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[generic.needs]`
+- 結果：コンパイルエラー `[src.ident]` 1:12
+
+```suz
+@needs T: .fix() -> T
+fn f[T](x: T) -> T { return x }
+fn main() -> u8 { return 0 }
+```
+
+### lex-081 要求に書く書き換えメソッドの名前に組み込み型名を書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[generic.needs]`
+- 結果：コンパイルエラー `[src.ident]` 1:12
+
+```suz
+@needs T: #i32() -> void
+fn f[T](x: T) -> T { return x }
+fn main() -> u8 { return 0 }
+```
+
+### lex-082 メソッドの名前にキーワードを書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[operator.method]`
+- 結果：コンパイルエラー `[src.ident]` 2:7
+
+演算子としても使えないキーワードは、[operator.method] ではなく [src.ident] とする。
+
+```suz
+struct Sa { v: i32 }
+fn Sa.fix() -> i32 { return 0 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-083 書き換えメソッドの名前に組み込み型名を書く
+- 主根拠：`[src.ident]`
+- 補助根拠：`[operator.method]`
+- 結果：コンパイルエラー `[src.ident]` 2:7
+
+```suz
+struct Sa { v: i32 }
+fn Sa#i32() { }
+fn main() -> u8 { return 0 }
+```
+
+### lex-084 メソッドの名前のlenは演算子メソッドとして読む
+- 主根拠：`[operator.method]`
+- 補助根拠：`[src.ident]`
+- 結果：正常終了 3
+
+`len`・`not` はメソッドの名前の位置で演算子メソッドの定義になるので、[src.ident] の対象ではない。
+
+```suz
+struct Sa { v: i32 }
+fn Sa.len() -> len_t { return 3 }
+fn main() -> u8 {
+    fix s = Sa { v: 1 }
+    return len s as u8 or 0
+}
+```
+
+### lex-085 文脈上の語はフィールドの名前に使える
+- 主根拠：`[src.ident]`
+- 補助根拠：`[src.log-level-words]`・`[type.typeof]`・`[match.type]`
+- 結果：正常終了 6
+
+`debug`・`typeof`・`type` は予約語ではないので、フィールドの名前に書ける。
+
+```suz
+struct Sa { debug: i32, typeof: i32, type: i32 }
+fn main() -> u8 {
+    fix s = Sa { debug: 1, typeof: 2, type: 3 }
+    return (s.debug + s.typeof + s.type) as u8 or 0
+}
+```
+
+### lex-086 フィールドの名前の綴りの誤りは名前の規則のまま
+- 主根拠：`[name.value]`
+- 補助根拠：`[src.ident]`
+- 結果：コンパイルエラー `[name.value]` 1:13
+
+名前として読める綴りの誤りは、[src.ident] ではなく命名規則の違反とする。
+
+```suz
+struct Sa { Val: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-087 列挙子の重複は列挙子の規則のまま
+- 主根拠：`[enum.variant]`
+- 補助根拠：`[src.ident]`
+- 結果：コンパイルエラー `[enum.variant]` 1:16
+
+```suz
+enum Mode { A, A }
+fn main() -> u8 { return 0 }
+```
+
+### lex-088 フィールドの名前の位置の記号は構造体の規則のまま
+- 主根拠：`[struct.field]`
+- 補助根拠：`[src.ident]`
+- 結果：コンパイルエラー `[struct.field]` 1:13
+
+キーワードでも組み込み型名でもないトークンは、宣言ごとの規則で扱う。
+
+```suz
+struct Sa { 3: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-089 先にある宣言の違反よりキーワードの名前の構文の違反を選ぶ
+- 主根拠：`[diagnostic.stage]`
+- 補助根拠：`[src.ident]`・`[struct.field]`
+- 結果：コンパイルエラー `[src.ident]` 2:13
+
+[src.ident] は構文の段階の違反なので、位置が先の宣言の違反（フィールドの重複）より先に選ぶ。
+
+```suz
+struct Sa { v: i32, v: i32 }
+struct Sb { len: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-090 キーワードの名前が複数あれば位置が先のものを選ぶ
+- 主根拠：`[diagnostic.selection]`
+- 補助根拠：`[src.ident]`
+- 結果：コンパイルエラー `[src.ident]` 1:16
+
+```suz
+enum Mode { A, fix }
+struct Sa { v: i32, len: i32 }
+fn main() -> u8 { return 0 }
+```
+
+### lex-091 メソッドの名前のasは定義できない演算子のまま
+- 主根拠：`[operator.method]`
+- 補助根拠：`[src.ident]`
+- 結果：コンパイルエラー `[operator.method]` 2:7
+
+`as` は `as%`・`as|` と同じく変換の演算子なので、[src.ident] ではなく、定義できない演算子として扱う。
+
+```suz
+struct Sa { v: i32 }
+fn Sa.as() -> i32 { return 0 }
+fn main() -> u8 { return 0 }
+```

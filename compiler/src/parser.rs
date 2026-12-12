@@ -156,6 +156,21 @@ impl<'a, 's> Parser<'a, 's> {
         }
     }
 
+    /// [src.ident] キーワードと組み込み型名を、名前を書く位置に書いた違反。
+    /// 宣言の種類によらず、その名前のトークンを主位置とする構文の違反にする。
+    fn reserved_name(&self, what: &str) -> Option<Diagnostic> {
+        match self.token().kind {
+            Kind::Keyword(word) | Kind::TypeName(word) => Some(self.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "src.ident",
+                    "'{word}' is reserved and cannot be used as a {what}"
+                ),
+            )),
+            _ => None,
+        }
+    }
+
     fn token(&self) -> &'a Token<'s> {
         &self.tokens[self.cursor]
     }

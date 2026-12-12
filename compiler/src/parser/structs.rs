@@ -99,6 +99,9 @@ impl Parser<'_, '_> {
     fn field_declaration(&mut self) -> Result<StructField, Diagnostic> {
         let location = self.location();
         let Kind::Ident(name) = self.token().kind else {
+            if let Some(error) = self.reserved_name("field name") {
+                return Err(error);
+            }
             return Err(self.error(
                 ErrorKind::InvalidSource,
                 crate::diagnostic!("struct.field", "expected a field name"),
