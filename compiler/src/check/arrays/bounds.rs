@@ -425,6 +425,7 @@ pub(in crate::check) fn target_dim_info(
             .get(axis)
             .copied()
             .flatten()
+            .filter(|d| !d.is_parameter())
     {
         let count = dim_ty.count_i128();
         return (Some(count), Some(Affine::constant(count)));

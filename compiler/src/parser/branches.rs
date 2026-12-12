@@ -307,8 +307,15 @@ impl Parser<'_, '_> {
         match ty {
             Type::Parameter(index) => index >= first,
             Type::ArrayRef { id, .. } | Type::Array(id) => {
-                let element = self.applications.borrow().arrays.get(id).element;
-                self.binds_new(element, first)
+                let (element, dim) = {
+                    let table = self.applications.borrow();
+                    let array = table.arrays.get(id);
+                    let dim = array.dims.iter().flatten().any(|d| {
+                        matches!(d, crate::ast::arrays::ArrayIndexType::Parameter(index) if *index >= first)
+                    });
+                    (array.element, dim)
+                };
+                dim || self.binds_new(element, first)
             }
             Type::Application(id) | Type::Shape(id) | Type::StaticShape(id) => {
                 let arguments = self.applications.borrow().entries[id].arguments.clone();

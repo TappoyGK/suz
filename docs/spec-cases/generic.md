@@ -1445,6 +1445,408 @@ fn f[T](v: T) -> i32 { return g(v) }
 fn main() -> u8 { return 0 }
 ```
 
+### generic-075 添字の型の次元に型引数を書いた関数を列挙型と値域制限型で呼ぶ
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[array.enum-len]`、`[array.enum-iteration]`、`[array.enum-index]`、`[generic.inference]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+range Step: i32 = 3..=5
+
+@needs K: index
+fn weigh[K](xs: .[i32; K]) -> i32 {
+    var total: i32 = 0
+    for k, v in xs {
+        total = total + v * xs.[k]
+    }
+    return total
+}
+
+@needs K: index
+fn count[K](xs: .[i32; K]) -> len_t {
+    return len xs
+}
+
+fn main() -> u8 {
+    fix notes: #[i32; Note] = new #[2; Note]
+    fix steps: .[i32; Step] = .[1, 2, 3]
+    if weigh(notes) != 12 || weigh(steps) != 14 { return 1 }
+    if count(notes) != 3 || count(steps) != 3 { return 2 }
+    return 0
+}
+```
+
+### generic-076 index の要求のない型引数を次元に書かない
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[generic.check]`
+- 結果：コンパイルエラー `[generic.needs-index]` 1:24
+
+```suz
+fn first[K](xs: .[i32; K]) -> u8 {
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-077 負の下限と基底型の端の小さな区間で具体化する
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[array.enum-type]`、`[array.enum-iteration]`
+- 結果：正常終了
+
+```suz
+range Below: i32 = -3..=-1
+range Top: i64 = 9223372036854775805..=9223372036854775807
+
+@needs K: index
+fn first_key[K](xs: .[i64; K]) -> K {
+    for k, v in xs {
+        return k
+    }
+    return first_key(xs)
+}
+
+@needs K: index
+fn last_key[K](xs: .[i64; K]) -> K {
+    rev k, v in xs {
+        return k
+    }
+    return last_key(xs)
+}
+
+fn main() -> u8 {
+    fix below: #[i64; Below] = new #[0; Below]
+    fix top: #[i64; Top] = new #[0; Top]
+    if first_key(below) != -3 || last_key(below) != -1 { return 1 }
+    if first_key(top) != 9223372036854775805 { return 2 }
+    if last_key(top) != 9223372036854775807 { return 3 }
+    return 0
+}
+```
+
+### generic-078 長さ0の次元があっても要素数が上限を超える値域制限型では具体化しない
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[generic.needs-check]`、`[array.layout]`
+- 結果：コンパイルエラー `[generic.needs-check]` 10:13
+
+```suz
+range Huge: i64 = 0..=3000000000
+
+@needs K: index
+fn rows[K]() -> len_t {
+    fix grid: .[u8; K, _] = new .[0; K, 0]
+    return len grid
+}
+
+fn main() -> u8 {
+    fix n = rows[Huge]()
+    return 0
+}
+```
+
+### generic-079 添字の型でない型では index の要求を満たさない
+- 主根拠：`[generic.needs-check]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：コンパイルエラー `[generic.needs-check]` 6:13
+
+```suz
+@needs K: index
+fn count[K](xs: .[i32; K]) -> len_t {
+    return len xs
+}
+fn main() -> u8 {
+    fix n = count[i32](new .[0; 3])
+    return 0
+}
+```
+
+### generic-080 同じ型引数の次元に別々の添字の型を渡さない
+- 主根拠：`[generic.inference]`
+- 補助根拠：`[generic.needs-index]`、`[array.enum-type]`
+- 結果：コンパイルエラー `[generic.inference]` 12:21
+
+```suz
+range Left: i32 = 0..=2
+range Right: i32 = 0..=2
+
+@needs K: index
+fn pair[K](a: .[i32; K], b: .[i32; K]) -> len_t {
+    return len a + len b
+}
+
+fn main() -> u8 {
+    fix a: .[i32; Left] = .[1, 2, 3]
+    fix b: .[i32; Right] = .[1, 2, 3]
+    fix n = pair(a, b)
+    return 0
+}
+```
+
+### generic-081 長さの次元の配列からは添字の型を推論しない
+- 主根拠：`[generic.inference]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：コンパイルエラー `[generic.inference]` 7:13
+
+```suz
+@needs K: index
+fn count[K](xs: .[i32; K]) -> len_t {
+    return len xs
+}
+fn main() -> u8 {
+    fix xs: .[i32] = .[1, 2, 3]
+    fix n = count(xs)
+    return 0
+}
+```
+
+### generic-082 型引数の次元で生成・一括書き込み・リダクションを使う
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[array.enum-init]`、`[array.bulk-new]`、`[array.bulk-axes]`、`[array.reduction]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs K: index
+fn scaled[K](xs: .[i32; K]) -> #[i32; K] {
+    fix out: #[i32; K] = new #[1; K]
+    fix doubled: .[i32; K] = new .[k: K => xs.[k] * 2]
+    out#[] = doubled + out
+    return out
+}
+
+@needs K: index
+fn spread[K](xs: .[i32; K]) -> i32 {
+    return max[k => xs.[k]] - min[=> xs] + sum[k: K => xs.[k]]
+}
+
+@needs K: index
+fn shift[K](grid: #[i32; K, _], xs: .[i32; K]) -> void {
+    grid#[k, i] = grid.[k, i] + xs.[k]
+}
+
+fn main() -> u8 {
+    fix xs: #[i32; Note] = new #[3; Note]
+    xs#[Note.Re] = 4
+    fix ys = scaled(xs)
+    if ys.[Note.Re] != 9 || ys.[Note.Mi] != 7 { return 1 }
+    if spread(ys) != 25 { return 2 }
+    fix grid: #[i32; Note, _] = new #[1; Note, 2]
+    shift(grid, xs)
+    if grid.[Note.Re].[1] != 5 { return 3 }
+    return 0
+}
+```
+
+### generic-083 長さの次元を併せ持つ配列のminにはorが要る
+- 主根拠：`[array.reduction]`
+- 補助根拠：`[generic.needs-index]`、`[array.access-handler]`
+- 結果：コンパイルエラー `[array.access-handler]` 3:12
+
+```suz
+@needs K: index
+fn least[K](grid: .[i32; K, _]) -> i32 {
+    return min[k, i => grid.[k, i]]
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-084 型引数の次元に整数の添字を使わない
+- 主根拠：`[array.enum-index]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：コンパイルエラー `[array.enum-index]` 3:16
+
+```suz
+@needs K: index
+fn first[K](xs: .[i32; K]) -> i32 {
+    return xs.[0]
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-085 型引数の次元には位置列挙で初期化しない
+- 主根拠：`[array.enum-init]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：コンパイルエラー `[array.enum-init]` 3:26
+
+```suz
+@needs K: index
+fn make[K]() -> len_t {
+    fix xs: .[i32; K] = .[1, 2, 3]
+    return len xs
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-086 内側の match type で具体型になった腕では列挙子キーで初期化する
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[match.type-check]`、`[array.enum-init]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+range Step: i32 = 3..=5
+
+@needs K: index
+fn pick[K](xs: .[i32; K]) -> i32 {
+    match type K {
+        Note => {
+            fix weights: .[i32; K] = .[Note.Do: 1, Note.Re: 2, Note.Mi: 3]
+            return weights.[Note.Re] * xs.[Note.Mi]
+        }
+        _ => {}
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix notes: #[i32; Note] = new #[5; Note]
+    fix steps: #[i32; Step] = new #[5; Step]
+    if pick(notes) != 10 || pick(steps) != 0 { return 1 }
+    return 0
+}
+```
+
+### generic-087 index の要求は添字の値の算術を認めない
+- 主根拠：`[generic.operations]`
+- 補助根拠：`[generic.needs-index]`
+- 結果：コンパイルエラー `[generic.operations]` 4:19
+
+```suz
+@needs K: index
+fn next[K](xs: .[i32; K]) -> u8 {
+    for k, v in xs {
+        fix j = k + 1
+    }
+    return 0
+}
+fn main() -> u8 { return 0 }
+```
+
+### generic-088 in(...) の候補がすべて添字の型なら index の要求へ渡せる
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[generic.forward-needs]`、`[generic.needs-in]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+range Step: i32 = 3..=6
+
+@needs K: index
+fn size[K]() -> len_t {
+    fix xs: .[u8; K] = new .[0; K]
+    return len xs
+}
+
+@needs K: in(Note, Step)
+fn size_of[K](key: K) -> len_t {
+    return size[K]()
+}
+
+fn main() -> u8 {
+    if size_of(Note.Re) != 3 { return 1 }
+    fix step: Step = 4
+    if size_of(step) != 4 { return 2 }
+    return 0
+}
+```
+
+### generic-089 in(...) に添字の型でない候補があれば index の要求へ渡せない
+- 主根拠：`[generic.needs-check]`
+- 補助根拠：`[generic.needs-index]`、`[generic.forward-needs]`
+- 結果：コンパイルエラー `[generic.needs-check]` 11:12
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs K: index
+fn size[K]() -> len_t {
+    fix xs: .[u8; K] = new .[0; K]
+    return len xs
+}
+
+@needs K: in(Note, i32)
+fn size_of[K](key: K) -> len_t {
+    return size[K]()
+}
+
+fn main() -> u8 { return 0 }
+```
+
+### generic-090 構造体の型引数を次元に書き、メソッドへ要求を引き継ぐ
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[generic.needs-owner]`、`[generic.struct]`
+- 結果：正常終了
+
+```suz
+enum Band: u8 { Low, Mid, High }
+
+@needs K: index
+struct Mixer[K] {
+    gains: .[f32; K],
+}
+
+fn Mixer[K].total() -> f32 {
+    return sum[=> self.gains]
+}
+
+fn main() -> u8 {
+    fix mixer = Mixer[Band] { gains: new .[0.5; Band] }
+    return ifexpr mixer.total() == 1.5 { 0 } else { 1 }
+}
+```
+
+### generic-091 nil許容の参照は確認してからlenを使う
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[array.enum-len]`、`[len.targets]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs K: index
+fn size[K](xs: .[i32; K]?) -> len_t {
+    let ys = xs {
+        return len ys
+    }
+    return 0
+}
+
+fn main() -> u8 {
+    fix none: #[i32; Note]? = nil
+    fix some: #[i32; Note]? = new #[0; Note]
+    if size[Note](none) != 0 || size(some) != 3 { return 1 }
+    return 0
+}
+```
+
+### generic-092 lenの対象式は型から長さが決まっても評価する
+- 主根拠：`[generic.needs-index]`
+- 補助根拠：`[array.enum-len]`
+- 結果：正常終了
+
+```suz
+enum Note: u8 { Do, Re, Mi }
+
+@needs K: index
+fn count_after[K](xs: .[i32; K], calls: mut i32) -> len_t {
+    return len touch(xs, calls)
+}
+
+@needs K: index
+fn touch[K](xs: .[i32; K], calls: mut i32) -> .[i32; K] {
+    #calls = .calls + 1
+    return xs
+}
+
+fn main() -> u8 {
+    fix xs: #[i32; Note] = new #[0; Note]
+    fix calls: mut i32 = new 0
+    if count_after(xs, calls) != 3 || .calls != 1 { return 1 }
+    return 0
+}
+```
+
 ### generic-063 型の同一性で照合する
 - 主根拠：`[match.type-pattern]`
 - 結果：正常終了

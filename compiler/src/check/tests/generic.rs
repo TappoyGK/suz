@@ -114,3 +114,15 @@ fn unrelated_range_declaration_does_not_change_generic_check() {
         crate::analyze(with_range.as_bytes(), &crate::CompilationOptions::default()).unwrap();
     assert_eq!(w1.len(), w2.len());
 }
+
+#[test]
+fn index_type_parameters_share_one_instance_per_index_type() {
+    // [generic.needs-index]: 同じ添字の型の配列からの呼び出しは一つの具体化を共有し、
+    // 上下限が同じでも別の値域制限型は別の具体化にする。
+    let source = "enum Note: u8 { Do, Re }\nrange Left: i32 = 0..=1\nrange Right: i32 = 0..=1\n\
+        @needs K: index\nfn count[K](xs: .[i32; K]) -> len_t { return len xs }\n\
+        fn main() -> u8 {\n\
+        fix a: .[i32; Note] = new .[0; Note]\nfix b: .[i32; Left] = .[1, 2]\nfix c: .[i32; Right] = .[1, 2]\n\
+        fix n = count(a) + count(a) + count(b) + count(c)\nreturn 0\n}\n";
+    assert_eq!(function_count(source), 4);
+}

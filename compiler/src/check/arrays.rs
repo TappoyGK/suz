@@ -19,11 +19,71 @@ use crate::{
     ast::{Expression, ExpressionKind, FailureHandler, Location, Type, arrays::ArrayIndexType},
 };
 
+/// スコープの型引数の名前なら、その添字を返す。
+fn type_parameter(name: &str, scope: &Scope) -> Option<usize> {
+    if !crate::parser::names::is_type_parameter_spelling(name) {
+        return None;
+    }
+    scope
+        .named
+        .type_parameters
+        .iter()
+        .position(|p| p.name == name)
+}
+
+/// 寸法・軸の位置に書いた名前を添字の型として読むか（[array.enum-dimension]・[generic.needs-index]）。
+pub(super) fn index_type_spelling(name: &str, scope: &Scope) -> bool {
+    crate::parser::names::is_type_spelling(name) || type_parameter(name, scope).is_some()
+}
+
+/// 型ヒントのために、診断を作らずに添字の型を引く。
+pub(super) fn lookup_index_type(name: &str, scope: &Scope) -> Option<ArrayIndexType> {
+    if let Some(id) = type_parameter(name, scope) {
+        // 型引数の置き換えは位置に依存しない。診断は捨てるので、位置は仮に置く。
+        let location = Location { line: 1, column: 1 };
+        let ty = scope.resolve_type_at(Type::Parameter(id), location).ok()?;
+        return ArrayIndexType::from_type(ty);
+    }
+    if !crate::parser::names::is_type_spelling(name) {
+        return None;
+    }
+    scope
+        .enum_names
+        .get(name)
+        .map(|&id| &scope.enums[id])
+        .filter(|d| !d.ty.is_error)
+        .map(|d| ArrayIndexType::Enum(d.ty))
+        .or_else(|| {
+            scope
+                .range_names
+                .get(name)
+                .map(|&id| ArrayIndexType::Range(scope.ranges[id].ty))
+        })
+}
+
 pub(super) fn resolve_index_type(
     name: &str,
     location: Location,
     scope: &Scope,
 ) -> Result<ArrayIndexType, Diagnostic> {
+    // 型引数は、具体化では置き換えた具体型、定義時検査では `index` の要求か事実を持つ型引数とする。
+    if let Some(id) = type_parameter(name, scope) {
+        let ty = scope.resolve_type_at(Type::Parameter(id), location)?;
+        let valid = match ty {
+            Type::Parameter(parameter) => super::type_parameters::declares_index(parameter, scope),
+            _ => ArrayIndexType::from_type(ty).is_some_and(|d| d.count_len().is_some()),
+        };
+        return match ArrayIndexType::from_type(ty).filter(|_| valid) {
+            Some(dim) => Ok(dim),
+            None => Err(location.error(
+                ErrorKind::InvalidSource,
+                crate::diagnostic!(
+                    "generic.needs-index",
+                    "type parameter '{name}' in an array dimension requires @needs {name}: index"
+                ),
+            )),
+        };
+    }
     if let Some(&id) = scope.enum_names.get(name)
         && !scope.enums[id].ty.is_error
     {
@@ -75,6 +135,21 @@ pub(super) fn check_typed_index(
         ArrayIndexType::Range(range_ty) => {
             expression::coerced(index_expr, Some(Type::Range(range_ty)), scope)
         }
+        // 型引数の次元の添字は、同じ型引数の値に限る（[generic.needs-index]）。
+        ArrayIndexType::Parameter(id) => {
+            let value = expression::expression(index_expr, None, scope)?;
+            if value.ty != Type::Parameter(id) {
+                return Err(index_expr.location.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "array.enum-index",
+                        "array indexed by type parameter requires an index of type '{}'",
+                        scope.type_name(Type::Parameter(id))
+                    ),
+                ));
+            }
+            Ok(value)
+        }
     }
 }
 
@@ -108,7 +183,7 @@ pub(super) fn initializer(
     if *repeated {
         for length in lengths {
             if let ExpressionKind::Name(name) = &length.kind
-                && crate::parser::names::is_type_spelling(name)
+                && index_type_spelling(name, scope)
             {
                 let dim = resolve_index_type(name, length.location, scope)?;
                 dim_types.push(Some(dim));
@@ -116,7 +191,13 @@ pub(super) fn initializer(
                     proof: 0,
                     ty: Type::Integer(crate::ast::IntegerType::Len),
                     value: Value::Integer {
-                        value: dim.count_i128(),
+                        // 型引数の次元は定義時の検査だけに現れ、C生成へは渡さない。
+                        // 有効な添字の型の最小の要素数を置く（[generic.needs-index]）。
+                        value: if dim.is_parameter() {
+                            1
+                        } else {
+                            dim.count_i128()
+                        },
                         minus: None,
                     },
                 });
@@ -341,6 +422,12 @@ pub(super) fn initializer(
                     "array.enum-init",
                     "index-typed arrays require '; TypeName' in repeated initializers"
                 )
+            } else if array.has_parameter_dim() {
+                // 型引数の次元は要素数・列挙子が決まらない（[generic.needs-index]）。
+                crate::diagnostic!(
+                    "array.enum-init",
+                    "arrays indexed by a type parameter require '; K' or a bulk initializer"
+                )
             } else {
                 crate::diagnostic!(
                     "array.enum-init",
@@ -421,7 +508,10 @@ pub(super) fn initializer(
     let rank = checked_lengths.len();
     let dim_offsets = dim_types
         .iter()
-        .map(|d| d.map_or(0, ArrayIndexType::min_value))
+        .map(|d| {
+            d.filter(|d| !d.is_parameter())
+                .map_or(0, ArrayIndexType::min_value)
+        })
         .collect();
     let ty = scope
         .structs

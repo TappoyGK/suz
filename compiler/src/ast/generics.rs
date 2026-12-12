@@ -20,6 +20,8 @@ pub(crate) enum RequiredOperation {
     Display,
     /// `in(型, ...)`：型引数を列挙した型のいずれかに限ること。型は `Need::parameters` に置く。
     In,
+    /// `index`：配列の添字の型の次元にできる型（列挙型、または要素数が `len_t` に収まる値域制限型）であること。
+    Index,
 }
 
 /// 型引数が満たすべき操作の署名。対象の型引数は宣言内の添字で示す。
@@ -43,6 +45,7 @@ impl Need {
             RequiredOperation::Method { name, .. } => (true, name, &[]),
             RequiredOperation::Display => (false, "${}", &[]),
             RequiredOperation::In => (false, "in", &[]),
+            RequiredOperation::Index => (false, "index", &[]),
         }
     }
     /// 重複した要求をまとめるときに、操作の修飾・引数・結果・エラーを照合する。

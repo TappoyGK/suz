@@ -73,7 +73,7 @@ pub(super) fn prepare_axes<'a>(
             continue;
         };
         if let ExpressionKind::Name(type_name) = &len_expr.kind
-            && crate::parser::names::is_type_spelling(type_name)
+            && super::index_type_spelling(type_name, scope)
         {
             let dim = super::resolve_index_type(type_name, len_expr.location, scope)?;
             axis_dims[d] = Some(Some(dim));
@@ -268,7 +268,8 @@ pub(super) fn check(
     let minimum = super::minimum_size(element_value.ty, scope);
     for (d, axis) in checked_axes.iter().enumerate().rev() {
         let dim_const = if let Some(dim_ty) = resolved_dims[d] {
-            Some(dim_ty.count_i128())
+            // 型引数の次元の要素数は具体化まで決まらない。
+            (!dim_ty.is_parameter()).then(|| dim_ty.count_i128())
         } else if let Some((_, expr, _)) = &axis.explicit_length {
             constants::constant_integer(expr)?
         } else {

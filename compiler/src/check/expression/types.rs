@@ -54,22 +54,8 @@ fn operand_type_inner(expr: &Expression, bindings: &Scope) -> Option<Type> {
                 lengths
                     .iter()
                     .map(|length| match &length.kind {
-                        ExpressionKind::Name(name)
-                            if crate::parser::names::is_type_spelling(name) =>
-                        {
-                            bindings
-                                .enum_names
-                                .get(name.as_str())
-                                .map(|&id| &bindings.enums[id])
-                                .filter(|d| !d.ty.is_error)
-                                .map(|d| crate::ast::arrays::ArrayIndexType::Enum(d.ty))
-                                .or_else(|| {
-                                    bindings.range_names.get(name.as_str()).map(|&id| {
-                                        crate::ast::arrays::ArrayIndexType::Range(
-                                            bindings.ranges[id].ty,
-                                        )
-                                    })
-                                })
+                        ExpressionKind::Name(name) => {
+                            super::super::arrays::lookup_index_type(name, bindings)
                         }
                         _ => None,
                     })

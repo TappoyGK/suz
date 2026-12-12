@@ -46,6 +46,8 @@ fn parser<'a, 's>(
         atomic_type_allowed: false,
         c_data_allowed: false,
         type_pattern: false,
+        index_parameters: Vec::new(),
+        index_bindings: Vec::new(),
         allows: Vec::new(),
         tokens,
         fragments: &tokens.fragments,

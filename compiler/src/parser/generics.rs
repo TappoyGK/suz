@@ -255,7 +255,17 @@ impl Parser<'_, '_> {
             }
         }
         self.cursor = saved;
-        Ok(needs.into_vec())
+        let needs = needs.into_vec();
+        self.set_index_parameters(&needs);
+        Ok(needs)
+    }
+    /// `@needs K: index` を持つ型引数を記録する。配列の添字の型の次元に書けるかの判定に使う。
+    pub(super) fn set_index_parameters(&mut self, needs: &[crate::ast::generics::Need]) {
+        self.index_parameters = needs
+            .iter()
+            .filter(|n| n.operation == crate::ast::generics::RequiredOperation::Index)
+            .map(|n| n.parameter)
+            .collect();
     }
     /// 直接要求は一つの要素として追加し、受け渡し用の一時Vecを作らない。
     pub(super) fn need_item(
@@ -323,6 +333,28 @@ impl Parser<'_, '_> {
                 definition: location,
                 parameter,
                 operation: RequiredOperation::Display,
+                parameters: Vec::new(),
+                result: Type::Void,
+                errors: Vec::new(),
+                location,
+            }));
+        }
+        // `index` は配列の添字の型にできることの要求で、引数・結果型・エラー指定を書かない。
+        if self.token().kind == Kind::Ident("index") {
+            self.cursor += 1;
+            if self.cursor != end {
+                return Err(self.error(
+                    ErrorKind::InvalidSource,
+                    crate::diagnostic!(
+                        "generic.needs",
+                        "an index requirement takes no parameters, result type or error specification"
+                    ),
+                ));
+            }
+            return Ok(parameter.map(|parameter| Need {
+                definition: location,
+                parameter,
+                operation: RequiredOperation::Index,
                 parameters: Vec::new(),
                 result: Type::Void,
                 errors: Vec::new(),

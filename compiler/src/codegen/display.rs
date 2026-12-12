@@ -272,6 +272,9 @@ fn array(id: usize, context: &mut ExpressionContext) -> String {
                 let (lo, hi) = ty.bounds();
                 (hi - lo + 1).to_string()
             }
+            Some(ArrayIndexType::Parameter(_)) => {
+                unreachable!("type parameter dimensions are resolved before code generation")
+            }
         };
         writeln!(body, "    const size_t length_{axis} = {length};").unwrap();
     }

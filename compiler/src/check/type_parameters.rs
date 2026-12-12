@@ -13,7 +13,7 @@ use crate::{
     Diagnostic, ErrorKind,
     ast::{Expression, ExpressionKind, FailureHandler, Location, Program, Type},
 };
-pub(super) use requirements::{allowed_types, hint, operation, struct_equality};
+pub(super) use requirements::{allowed_types, declares_index, hint, operation, struct_equality};
 use std::rc::Rc;
 
 /// 具体化待ちの関数。依存経路は型引数が増え続ける再帰を検出するために保持する。
@@ -287,7 +287,9 @@ pub(super) fn check_instances(
             .map(|t| scope.type_name(*t))
             .collect::<Vec<_>>()
             .join(", ");
+        // 型引数の名前は、配列の寸法・軸の位置に書いた型引数（[generic.needs-index]）を引くために残す。
         scope.named = Rc::new(super::scope::NamedTypes {
+            type_parameters: Rc::new(function.type_parameters.clone()),
             type_arguments: Some(Rc::new(instance.arguments)),
             instantiation_path: instance.path,
             ..Default::default()

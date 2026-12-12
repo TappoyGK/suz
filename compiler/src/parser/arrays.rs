@@ -69,6 +69,24 @@ impl Parser<'_, '_> {
                         Kind::Wildcard => {
                             dims.push(None);
                         }
+                        Kind::Ident(name)
+                            if let Some(index) =
+                                parser.type_parameters.iter().position(|p| p.name == name) =>
+                        {
+                            // 型引数の次元には、添字の型である要求か事実が要る（[generic.needs-index]）。
+                            if !parser.index_parameters.contains(&index)
+                                && !parser.index_bindings.contains(&index)
+                            {
+                                parser.failures.record(parser.error(
+                                    ErrorKind::InvalidSource,
+                                    crate::diagnostic!(
+                                        "generic.needs-index",
+                                        "type parameter '{name}' in an array dimension requires @needs {name}: index"
+                                    ),
+                                ));
+                            }
+                            dims.push(Some(crate::ast::arrays::ArrayIndexType::Parameter(index)));
+                        }
                         Kind::Ident(name) if super::names::is_type_spelling(name) => {
                             if let Some(decl) = parser
                                 .enum_names
