@@ -400,7 +400,9 @@ fn main() -> u8 {
         b"fn main() -> u8 {\n    arena {\n        fix pa: mut #[i64] = new (new #[5, 6])\n        fix x = .pa.[0]\n    }\n    return 0\n}",
     )
     .unwrap_err();
-    assert_eq!(ptr_index.rule(), "type.expected", "{ptr_index}");
+    // 対象の型の誤りは [array.index] で、対象の式 pa の先頭を指す（#392）。
+    assert_eq!(ptr_index.rule(), "array.index", "{ptr_index}");
+    assert_eq!((ptr_index.line, ptr_index.column), (4, 18), "{ptr_index}");
     assert!(ptr_index.message().contains("(.p).[i]"), "{ptr_index}");
 
     // 配列も text も指さないポインタ (mut i64) には (.p).[i] を案内しない。
@@ -408,11 +410,7 @@ fn main() -> u8 {
         b"fn main() -> u8 {\n    arena {\n        fix mp: mut i64 = new 5\n        fix x = mp.[0]\n    }\n    return 0\n}",
     )
     .unwrap_err();
-    assert_eq!(
-        scalar_ptr_index.rule(),
-        "type.expected",
-        "{scalar_ptr_index}"
-    );
+    assert_eq!(scalar_ptr_index.rule(), "array.index", "{scalar_ptr_index}");
     assert!(
         !scalar_ptr_index.message().contains("(.p).[i]"),
         "{scalar_ptr_index}"

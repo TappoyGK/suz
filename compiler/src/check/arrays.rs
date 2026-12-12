@@ -633,11 +633,22 @@ fn access(
     let mut fallible = false;
     let mut proof = bounds::Proof::default();
     while position < steps.len() {
+        // 対象の型の誤りは、読み取り・書き込みとも対象の式の先頭を指す（[array.index]）。
         let id = target.ty.array_id().ok_or_else(|| {
-            expr.location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!("array.index", "array indexing requires an array reference"),
-            )
+            let message = if target
+                .ty
+                .pointee()
+                .is_some_and(|inner| inner.array_id().is_some() || inner.is_text())
+            {
+                crate::diagnostic!(
+                    "array.index",
+                    "array indexing requires an array reference, found {}; to index through a pointer, write (.p).[i] or (.p)#[i]",
+                    scope.type_name(target.ty)
+                )
+            } else {
+                crate::diagnostic!("array.index", "array indexing requires an array reference")
+            };
+            expr.start_location().error(ErrorKind::InvalidSource, message)
         })?;
         if target.ty.is_nilable() {
             return Err(expr.location.error(

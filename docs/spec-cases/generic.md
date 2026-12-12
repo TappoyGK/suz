@@ -2309,9 +2309,9 @@ fn main() -> u8 { return 0 }
 ```
 
 ### generic-069 型引数の値に添字を使えない
-- 主根拠：`[type.expected]`
+- 主根拠：`[array.index]`
 - 補助根拠：`[generic.operations]`
-- 結果：コンパイルエラー `[type.expected]` 2:13
+- 結果：コンパイルエラー `[array.index]` 2:13
 
 ```suz
 fn first[T](x: T) -> u8 {
