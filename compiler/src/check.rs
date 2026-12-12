@@ -36,6 +36,7 @@ mod parallel;
 mod proof_diagnostics;
 mod ranges;
 mod scope;
+mod sealed;
 mod statements;
 mod text;
 mod text_parse;

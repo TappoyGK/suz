@@ -413,7 +413,6 @@ fn store(
         );
     }
     super::writes::array(value, target)?;
-    let target = super::arrays::write_target(target, context.bindings)?;
     fn deref_pointer(value: &Value) -> Option<Type> {
         match value {
             Value::Deref(pointer) => Some(pointer.ty),
@@ -421,26 +420,43 @@ fn store(
             _ => None,
         }
     }
-    match deref_pointer(&target.value) {
-        None => {
-            return Err(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "arena.ptr-operations",
-                    "pointer assignment requires a dereferenced destination"
-                ),
-            ));
+    let pointer_error = |target: &CheckedExpression| match deref_pointer(&target.value) {
+        None => Some(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "arena.ptr-operations",
+                "pointer assignment requires a dereferenced destination"
+            ),
+        )),
+        Some(ty) if ty.is_readonly_pointer() => Some(location.error(
+            ErrorKind::InvalidSource,
+            crate::diagnostic!(
+                "arena.ptr-operations",
+                "cannot write through a readonly pointer"
+            ),
+        )),
+        Some(_) => None,
+    };
+    let target = match super::arrays::write_target_at(
+        target,
+        context.bindings,
+        Some(target.start_location()),
+    ) {
+        Ok(checked) => checked,
+        // 書き込めない参照を通した代入は、同じ位置の [sealed.hidden] より先に報告する
+        // （[diagnostic.priority]）。
+        Err(error) if error.rule() == "sealed.hidden" => {
+            if let Ok(unsealed) = super::arrays::write_target_unsealed(target, context.bindings)
+                && let Some(pointer) = pointer_error(&unsealed)
+            {
+                return Err(pointer);
+            }
+            return Err(error);
         }
-        Some(ty) if ty.is_readonly_pointer() => {
-            return Err(location.error(
-                ErrorKind::InvalidSource,
-                crate::diagnostic!(
-                    "arena.ptr-operations",
-                    "cannot write through a readonly pointer"
-                ),
-            ));
-        }
-        Some(_) => {}
+        Err(error) => return Err(error),
+    };
+    if let Some(error) = pointer_error(&target) {
+        return Err(error);
     }
     let id = *context.next_id;
     *context.next_id += 1;

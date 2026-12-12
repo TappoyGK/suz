@@ -347,6 +347,11 @@ pub(super) fn collect(
                     type_parameters,
                     needs: Vec::new(),
                     application: None,
+                    // 行の範囲は、ファイルの配置が分かってから入れる（[sealed.self-module]）。
+                    sealed: (external.is_none()
+                        && start > 0
+                        && p.tokens[start - 1].kind == Kind::Keyword("sealed"))
+                    .then(Default::default),
                     external,
                     name,
                     location,

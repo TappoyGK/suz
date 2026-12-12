@@ -186,7 +186,10 @@ fn declarations<'s>(tokens: &[Token<'s>]) -> Vec<(&'s str, usize)> {
             continue;
         }
         let mut cursor = index;
-        while matches!(tokens[cursor].kind, Kind::Keyword("impl" | "interrupt")) {
+        while matches!(
+            tokens[cursor].kind,
+            Kind::Keyword("impl" | "interrupt" | "sealed")
+        ) {
             cursor += 1;
         }
         let declared = match tokens[cursor].kind {

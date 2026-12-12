@@ -41,11 +41,29 @@ pub(crate) struct StructDeclaration {
     pub application: Option<generics::Application>,
     pub symbolic: bool,
     pub external: Option<ExternStruct>,
+    /// `sealed struct` の、宣言したモジュールのファイルの行の範囲（[sealed.self-module]）。
+    pub sealed: Option<Sealed>,
     pub name: String,
     pub location: Location,
     pub fields: Vec<StructField>,
     pub start: usize,
     pub end: usize,
+}
+
+/// `sealed struct` を宣言したモジュールのファイルの、通しの行の範囲（両端を含む）。
+/// この範囲の外では、構築とフィールドの参照を認めない（[sealed.hidden]）。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sealed(pub std::rc::Rc<[(usize, usize)]>);
+
+impl Sealed {
+    /// `location` が、宣言したモジュールの外にあるか。
+    /// 範囲は行の順に並び、重ならず、続いている範囲はまとめてある（`Layout::module_lines`）。
+    pub fn hides_from(&self, location: Location) -> bool {
+        let index = self.0.partition_point(|(first, _)| *first <= location.line);
+        !index
+            .checked_sub(1)
+            .is_some_and(|index| location.line <= self.0[index].1)
+    }
 }
 
 /// ヘッダーのstructタグとの照合に使うC側の名前。

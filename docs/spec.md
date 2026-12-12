@@ -191,6 +191,8 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | `module.qualified` | 修飾名の参照先が公開宣言でない違反は、修飾のない名前が見つからない場合と同じ段階とする。型の名前の位置は `type.name` と同じく宣言、値・関数の名前の位置は `decl.local-scope` と同じく本体。`.sif` に宣言していないメソッドの呼び出しは本体。修飾名の参照先のモジュールが読めない場合は、その `use` の [module.files]・[module.namespaces] として報告する。 |
 | `module.files`・`module.namespaces`・`module.use-cycle` | `use` のパスのファイルの解決と、`.sif` の `use` の循環は埋め込みと同じ段階。ただし `suz`・`std` 以外の接頭辞は構文。 |
 | `module.dir-filename`・`module.dir-empty` | `use` したモジュールの分割フォルダの検査は埋め込みと同じ段階。エントリの分割フォルダの検査は、字句より前に、ソースを読む段階で行う。ほかの `module.dir` の規則（[module.dir]・[module.dir-entry]・[module.dir-cycle]・[module.dir-scope]・[module.dir-file-local]・[module.dir-impl]）の違反は、報告に使う規則（[decl.duplicate]・[prog.main]・[module.impl-fn]・[module.use-cycle]・[module.use-unique]・[syntax.grammar] など）の段階に従う。 |
+| `sealed.decl` | 構文。`sealed` の次の `struct` の欠落、`sealed` の後の改行、`.suz` に書いた `sealed struct`。 |
+| `sealed.hidden`・`sealed.nested-cast` | 本体。 |
 | `atomic.type` | 型注釈の `atomic T` の `T` の制約と、`atomic` を書ける位置は宣言。`atomic 式` の値の型の違反は本体。 |
 | `knob.type` | 型注釈の `knob T` の `T` の制約と、`knob` を書ける位置は宣言。本体の中の型注釈（束縛の型など）に書いた構造体の `T` のフィールドの違反と、`knob 式` の値の型の違反は本体。 |
 | `operator.overload`・`operator.unary` | 定義の重複と署名の制約は宣言。式に適用する定義がない、または適用できない場合は本体。 |
@@ -216,6 +218,8 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 | 共有入力の型（`parallel.share`） | `parallel for` が読む配列の取り出し（`parallel.for-input`） |
 | `spawn` の書き込み（`parallel.write`） | 同じ名前の共有入力の型（`parallel.share`） |
 | セルの値の型（`atomic.type`・`knob.type`） | セルを作る式を書ける位置（`atomic.copy`） |
+| 代入できない束縛・書き込めない参照への代入（`var.fix-assign`・`fn.parameter`・`for.variable`・`const.decl`・`closure.capture-value`・`arena.ptr-operations`） | `sealed struct` の外からのフィールドへの代入（`sealed.hidden`）。`parallel`・`parallel for` の中の [parallel.write]・[parallel.for-write] との順は [parallel.selection] で決める |
+| `sealed struct` の外からの操作（`sealed.hidden`） | 宣言にないフィールドの参照・代入（`struct.access`）、構造体リテラルのフィールドの過不足（`struct.literal`）、`with` の宣言にないフィールド（`struct.with-fields`）、入れ子の `sealed struct` への変換（`sealed.nested-cast`） |
 
 前提の成立しない判定はこの表で競合させず、[diagnostic.dependent]で除外する。同じ規則IDの違反同士でも、重複と個数超過のように条件が異なればこの表を使う。
 
@@ -238,7 +242,7 @@ Suzが備える機能の代表例を以下に示す。構文全体は[付録A](#
 **[src.keywords]** 次の語はキーワードであり、識別子には使えない。
 
 ```text
-fix var fn fnshape needs self static struct enum range error extern trusted arena new soa textbuf ref mut nil let objection
+fix var fn fnshape needs self static struct sealed enum range error extern trusted arena new soa textbuf ref mut nil let objection
 defer errdefer parallel spawn disjoint interrupt atomic knob
 if ifexpr elif else while loop for rev in break continue return match matchexpr
 as or not len c_bytes c_byte_len c_array log panic fail ignore recover allow expr with
@@ -442,7 +446,7 @@ fn main() -> u8 {
 
 ### 4.3 モジュール
 
-**[module.files]** モジュールは、公開する宣言を書くヘッダーファイル（`.sif`）と、実装を書くソースファイル（`.suz`）からなる。同じディレクトリにある、拡張子だけが違う2つの項目（ファイル、または [module.dir] の分割フォルダ）が、1つのモジュールになる。接頭辞（[module.namespaces]）のない `use` のパスは、ビルドの起点のディレクトリ（`suz build`・`suz run`・`suz check`・`suz emit-c` に渡した `.suz` ファイルのあるディレクトリ。分割エントリでは [module.dir-entry]）からの相対パスから拡張子を除いたものとし、たとえば `audio/synth` は `audio/synth.sif`（または `audio/synth.sif/`）と `audio/synth.suz`（または `audio/synth.suz/`）からなる。パスの末尾をモジュール名とする。パスの各部分と拡張子は、実在するディレクトリの項目名とバイト単位（大文字・小文字の区別を含む）で一致しなければならず、大文字・小文字を区別しないファイルシステムでも、綴りの違うファイルをモジュールのファイルとしない（[tool.embed] と同じ）。`use` のパスに当たる `.sif`・`.suz` のファイルと分割フォルダのどれもないことはコンパイルエラーとし、主位置はパスの先頭とする。`.sif` と `.suz` は別のファイルであり、それぞれのファイルの中で宣言が閉じていなければならない（付録 A の `SifFile`・`Program` は、それぞれ `EOF` で終わる）。閉じていない括弧、続きを待つキーワード・記号、宣言の前に書く `@needs`・`@expects`・`@ensures` でファイルが終わることは、コンパイルエラーとし、主位置はそのファイルの最後のトークンの直後とする。規則は、`@needs` では [generic.needs]、`@expects`・`@ensures` では [contract.decl]、それ以外では [syntax.grammar] とする。
+**[module.files]** モジュールは、公開する宣言を書くヘッダーファイル（`.sif`）と、実装を書くソースファイル（`.suz`）からなる。同じディレクトリにある、拡張子だけが違う2つの項目（ファイル、または [module.dir] の分割フォルダ）が、1つのモジュールになる。接頭辞（[module.namespaces]）のない `use` のパスは、ビルドの起点のディレクトリ（`suz build`・`suz run`・`suz check`・`suz emit-c` に渡した `.suz` ファイルのあるディレクトリ。分割エントリでは [module.dir-entry]）からの相対パスから拡張子を除いたものとし、たとえば `audio/synth` は `audio/synth.sif`（または `audio/synth.sif/`）と `audio/synth.suz`（または `audio/synth.suz/`）からなる。パスの末尾をモジュール名とする。パスの各部分と拡張子は、実在するディレクトリの項目名とバイト単位（大文字・小文字の区別を含む）で一致しなければならず、大文字・小文字を区別しないファイルシステムでも、綴りの違うファイルをモジュールのファイルとしない（[tool.embed] と同じ）。`use` のパスに当たる `.sif`・`.suz` のファイルと分割フォルダのどれもないことはコンパイルエラーとし、主位置はパスの先頭とする。`.sif` と `.suz` は別のファイルであり、それぞれのファイルの中で宣言が閉じていなければならない（付録 A の `SifFile`・`Program` は、それぞれ `EOF` で終わる）。閉じていない括弧、続きを待つキーワード・記号、宣言の前に書く `@needs`・`@expects`・`@ensures` でファイルが終わることは、コンパイルエラーとし、主位置はそのファイルの最後のトークンの直後とする。規則は、`@needs` では [generic.needs]、`@expects`・`@ensures` では [contract.decl]、それ以外では [syntax.grammar] とする。ただし、閉じていない最後の宣言が [sealed.decl] に当たる場合（`sealed` の次が `struct` でない場合、`sealed` と `struct` の間に改行がある場合、`.suz` の `sealed struct`。`@needs` の後に書いた形を含む）は、[sealed.decl] の規則と主位置とする。
 
 **[module.namespaces]** `use` のパスの先頭に、探索先の接頭辞 `suz:` または `std:` を書ける。接頭辞を付けたパスは、コンパイラの持つモジュールだけを指し、プロジェクトのファイルからは探さない。接頭辞が違えば別のモジュールであり、`std:io` と、プロジェクトの `std/io` は同じモジュールではない。`suz:` のモジュールはコンパイラに同梱し、`.sif` だけからなる。`suz:` のモジュールの `.sif` に宣言した関数は `.suz` を持たず、コンパイラの実装と対応する。コンパイラの持つモジュールは、`suz:` のメソッドの宣言と、埋め込み（[embed.text]・[embed.bytes]）を含まない。これらは利用者のソースからは書けず、含む場合はコンパイラの不備であり、Suzの内部エラー（[tool.exit]）とする。`std:` のモジュールはコンパイラに付属する標準ライブラリで、通常の `.sif`・`.suz` で書き、利用者のモジュールと同じ規則を適用する。`std:` のモジュールから `suz:`・`std:` のモジュールを `use` するときも、接頭辞を書く。接頭辞を付けたパスが、コンパイラの持つ `suz:`・`std:` のモジュールを指さない場合と、`suz`・`std` 以外の接頭辞は、コンパイルエラーとし、主位置はパスの先頭とする。接頭辞の綴りが [module.name] のパスの部分の綴りに反する場合（`use Foo:x`）は、[module.name] を報告する。`suz`・`std` はキーワードではない。
 
@@ -450,7 +454,7 @@ fn main() -> u8 {
 
 **[module.entry]** コマンドに渡す `.suz` ファイルをエントリとする。エントリと同じディレクトリに、拡張子だけが違う `.sif` ファイルがあれば、エントリのモジュールの公開宣言とする。エントリは `.sif` を持たなくてもよい。`fn main` は、エントリのモジュールの `.suz` にだけ宣言できる。`.sif` や、エントリ以外のモジュールに宣言した `fn main` はコンパイルエラーとし、主位置は宣言した名前とする。
 
-**[module.sif-items]** `.sif` ファイルには、`use`、`fix`、構造体、列挙型、エラー型、値域制限型、`fnshape`、名前付きの要求一覧、本体のない関数とメソッドの宣言だけを書ける。関数とメソッドの宣言は、本体の `{ ... }` を書かず、仮引数リストと戻り値型までで終える。公開する関数とメソッドの `@needs`・`@expects`・`@ensures` は、`.sif` の宣言に書く。トップレベルの `var`、`extern` ブロック、`impl fn` を `.sif` に書くこと、関数の本体を `.sif` に書くことは、コンパイルエラーとする。主位置は、`var`・`extern`・`impl` のキーワード、または本体の `{` とする。`.sif` の `fix` の初期値は定数式（[const.expression]）とし、参照できる名前は、同じモジュールの `.sif` の宣言と、`use` したモジュールの公開宣言（修飾名）に限る。同じモジュールの `.suz` だけにある宣言を参照することはコンパイルエラーとし、主位置はその名前とする。`.sif` の関数とメソッドの宣言の戻り値型には、`typeof(式)` を書ける（[type.typeof]）。この式が参照できる名前は、その宣言の型引数・仮引数・`self` と、同じモジュールの `.sif` の宣言、`use` したモジュールの公開宣言（修飾名）に限る。同じモジュールの `.suz` だけにある関数・メソッド（`self.hidden()` など）とトップレベルの束縛を参照することはコンパイルエラーとし、主位置はその名前（演算子メソッドは演算子）とする。
+**[module.sif-items]** `.sif` ファイルには、`use`、`fix`、構造体（`sealed struct` を含む。[sealed.decl]）、列挙型、エラー型、値域制限型、`fnshape`、名前付きの要求一覧、本体のない関数とメソッドの宣言だけを書ける。関数とメソッドの宣言は、本体の `{ ... }` を書かず、仮引数リストと戻り値型までで終える。公開する関数とメソッドの `@needs`・`@expects`・`@ensures` は、`.sif` の宣言に書く。トップレベルの `var`、`extern` ブロック、`impl fn` を `.sif` に書くこと、関数の本体を `.sif` に書くことは、コンパイルエラーとする。主位置は、`var`・`extern`・`impl` のキーワード、または本体の `{` とする。`.sif` の `fix` の初期値は定数式（[const.expression]）とし、参照できる名前は、同じモジュールの `.sif` の宣言と、`use` したモジュールの公開宣言（修飾名）に限る。同じモジュールの `.suz` だけにある宣言を参照することはコンパイルエラーとし、主位置はその名前とする。`.sif` の関数とメソッドの宣言の戻り値型には、`typeof(式)` を書ける（[type.typeof]）。この式が参照できる名前は、その宣言の型引数・仮引数・`self` と、同じモジュールの `.sif` の宣言、`use` したモジュールの公開宣言（修飾名）に限る。同じモジュールの `.suz` だけにある関数・メソッド（`self.hidden()` など）とトップレベルの束縛を参照することはコンパイルエラーとし、主位置はその名前（演算子メソッドは演算子）とする。
 
 **[module.suz-items]** `.suz` ファイルには、[decl.top-level] の宣言に加えて、`use` と `impl fn` を書ける。`.suz` からは、同じモジュールの `.sif` の宣言を、修飾なしで参照できる。`.sif` に宣言した名前を `.suz` で宣言し直すことは、[decl.duplicate] のコンパイルエラーとする。`.sif` に宣言していない宣言は、そのモジュールの中だけで使う非公開の宣言とする。
 
@@ -536,6 +540,79 @@ main.suz
 **[module.dir-order-diagnostics]** 複数のファイルにまたがる違反の報告の順（[module.diagnostics]）では、同じモジュールの `.sif` または `.suz` の中で、構成ファイルを、ファイル名のバイト列の辞書順に並べる。`use` の別名、ファイルを見つけた順、シンボリックリンクの先のパスは使わない。複数のファイルにまたがる重複の宣言は、この順で後の宣言を主位置とし、先の宣言を関連位置とする。エラー、警告、実行時のパニック、`log` の位置には、リンク先のパスではなく、モジュールから読んだ構成ファイルのパス（`audio/synth.suz/voice.suz:12:5`）を表示する。エントリの分割フォルダの [module.dir-filename]・[module.dir-empty] の違反は、ソースを読む前に、行・列のない診断として、そのファイルまたはフォルダのパスを示して報告する。`use` したモジュールの分割フォルダの違反は、その `use` のパスの先頭を主位置とする。
 
 **[module.dir-codegen]** 分割フォルダは、[module.codegen] の1つのCの出力を変えない。
+
+### 4.5 sealed struct
+
+**[sealed.decl]** `.sif` の構造体の宣言の前に `sealed` を書くと（`sealed struct Voice { pitch: f32 }`）、ほかのモジュールからの構築とフィールドの参照を封じた構造体になる。`sealed` と `struct` は同じ行に続けて書く。構造体の名前、フィールド、循環の禁止、型引数（`sealed struct Box[T] { value: T }`）、`@needs` には、通常の構造体と同じ規則（[name.type]・[struct.field]・[struct.nonempty]・[struct.recursion]・[generic.struct]・[generic.needs]）を適用する。`@needs` は `sealed` の前に書く。`sealed struct` は `.sif`（分割フォルダの `.sif/` の構成ファイルを含む）にだけ書ける。`.suz` に書くことは、`.sif` を持たないプログラムでも、コンパイルエラーとし、主位置は `sealed` とする。同じモジュールの中ではフィールドを封じないので、`.suz` の構造体に `sealed` を付ける意味がない。`sealed` の次が `struct` でないこともコンパイルエラーとし、主位置は `sealed` の次のトークン（ファイルが `sealed` で終わる場合は `sealed` の直後）とする。`sealed` の後で改行する形は、次が `struct` かによらず（`sealed`⏎`struct`、`sealed`⏎`enum` など）この規則のコンパイルエラーとし、主位置は `sealed` の直後（`sealed` の後ろの空白・行コメントを含めない位置）とする。`.suz` でも、`sealed` の次の形（`struct` でないこと、改行）を先に調べ、`sealed struct` と続く場合に限って、`.sif` にしか書けない違反（主位置は `sealed`）とする。
+
+ファイル（エントリ以外のモジュールと、分割フォルダの構成ファイルを含む）が閉じていない宣言で終わる形のうち、次の場合は [module.files] の [syntax.grammar] ではなくこの規則とする（`@needs` の後に `sealed` を書いた形を含む）。
+
+- `sealed` の次が `struct` でない場合と、`sealed` と `struct` の間に改行がある場合（`.sif`・`.suz` のどちらでも。ファイルが `sealed` で終わる場合を含む）。主位置は上のとおりとする。
+- `.suz` の `sealed struct`。主位置は `sealed` とする。
+
+`.sif` の `sealed struct` の後で閉じていない形（`sealed struct V {` で終わる形）は、[module.files] の [syntax.grammar] とする。
+
+```suz
+// audio/synth.sif
+error VoiceError {
+    InvalidPitch,
+}
+
+sealed struct Voice {
+    pitch: f32,
+}
+
+fn voice_from_hz(pitch: f32) -> Voice or VoiceError
+fn Voice.hz() -> f32
+fn Voice#tune(pitch: f32) -> void or VoiceError
+```
+
+```suz
+// audio/synth.suz
+impl fn voice_from_hz(pitch: f32) -> Voice or VoiceError {
+    if 0.0 < pitch < inf {
+        return Voice { pitch: pitch }
+    }
+    fail VoiceError.InvalidPitch
+}
+
+impl fn Voice.hz() -> f32 {
+    return self.pitch
+}
+
+impl fn Voice#tune(pitch: f32) -> void or VoiceError {
+    if 0.0 < pitch < inf {
+        self#pitch = pitch
+        return
+    }
+    fail VoiceError.InvalidPitch
+}
+```
+
+値を作る専用の構文はない。構造体リテラルなどによる構築は、宣言したモジュールの中に限り、ほかのモジュールには、通常の公開の関数（`voice_from_hz`）や、`.sif` の公開の定数で値を渡す。作る関数は、いくつでも書け、通常の関数の規則（契約・失敗・型引数・関数値）がそのまま当てはまる。`sealed` は、フィールドを扱える場所を限る規則である。宣言したモジュールの関数が不変条件を保つことまでは、検査しない。
+
+**[sealed.self-module]** 権限の単位は、ファイルではなくモジュールとする。`sealed struct` を宣言したモジュールの `.sif` と `.suz` では、分割フォルダ（[module.dir]）のどの構成ファイルでも、通常の構造体と同じく、構造体リテラルによる構築、フィールドの参照と代入、`with` 式、SoA配列の列の取り出し、`symbol`・`text` からの `as` を書ける。権限は、操作を書いた位置で決まる。その操作を含む関数をどのモジュールから呼び出しても、型引数を持つ関数をどのモジュールで具体化しても、権限は変わらない。`.sif` の契約（`@expects`・`@ensures`）に書いたフィールドの参照は、どのモジュールの呼び出しを検査するときも、宣言したモジュールの操作とする。`use` の別名を付けても、`std:` のモジュールであっても、権限は変わらない。
+
+**[sealed.allowed]** `sealed struct` は、通常の構造体と同じく [value.copy-equivalent] に従う値の型である。ほかのモジュールでも、通常の構造体と同じ条件で、次の操作を書ける。`sealed` であることで、比較・表示・寿命の条件は緩まない。
+
+- 変数、仮引数、戻り値、構造体のフィールド、配列の要素、`fnshape` の型に使うこと。値の全体の代入と受け渡し、配列の要素の全体の読み書き。
+- `==`・`!=` による比較。すべてのフィールドを比較できる場合に限る（[expr.equality]）。
+- テンプレートへの埋め込み（`"${v}"`）と、`@needs T: ${}` を持つ型引数への適用。すべてのフィールドが表示可能型である場合に限る（[symbol.interpolation]）。表示は、フィールドの名前と値を出す。フィールドの宣言は `.sif` にあり、表示は値を作らないので、構築にあたる `symbol`・`text` からの `as` とは違い、封じない。
+- 公開の関数、メソッド、演算子メソッドの呼び出し。
+- すでにある値を、ほかの構造体のリテラルのフィールドの初期値に渡すこと（`Envelope { voice: v }`）。
+
+**[sealed.hidden]** `sealed struct` を宣言したモジュールの外に、その型についての次の操作を書くことは、コンパイルエラーとする。
+
+- 構造体リテラルによる構築（`synth.Voice { pitch: 440.0 }`）。フィールドの省略形（[struct.shorthand]）も含む。主位置は構造体リテラルの先頭とする。
+- フィールドの参照（`v.pitch`）。フィールドに格納した関数値の呼び出し（`h.callback()`）も含む。主位置はフィールド名とする。
+- フィールドへの代入と複合代入（`v#pitch = 880.0`）。主位置は代入先の式の先頭（`v#pitch` では `v`、`voices.[0]#pitch` では `voices`）とする。代入先が代入できない束縛（`fix` の束縛、仮引数、`for` の変数、トップレベルと `.sif` の `fix`、クロージャの値の捕捉）の場合は、同じ主位置の [var.fix-assign]・[fn.parameter]・[for.variable]・[const.decl]・[closure.capture-value] を先に報告する。読み取り専用のポインタ（`ref T`）を通した代入は、同じ主位置の [arena.ptr-operations] を先に報告する（[diagnostic.priority]）。読み取り専用の配列の要素を通した代入（`vs.[0]#pitch = 1`、`vs` は `.[synth.Voice]`）は、[array.readonly] の主位置（`.`）より代入先の先頭が前にあるので、この規則とする（[diagnostic.selection]）。`spawn`・`parallel for` の本体の中の代入では、この違反は本体の検査で見つかる。同じ `parallel`・`parallel for` の中のほかの違反との順は、[parallel.selection] の検査の順で決める（本体の外の束縛・配列の要素・参照を通した代入が [parallel.write]・[parallel.for-write] にも当たる場合は、それらを報告する）。
+- `with` 式（`v with { pitch: 880.0 }`）。主位置は `with` とする。
+- SoA配列の列の取り出し（[array.soa-column]）と、配列の要素を経由したフィールドの参照・代入（`voices.[0].pitch`、`voices.[0]#pitch = 1.0`）。配列の要素の全体の読み書きは、この操作に含めない。
+- `symbol`・`text` からの `as`（[symbol.cast-struct]）。入力の文字列から、不変条件を通さずに値を作れるためである。主位置は `as` とする。
+
+この検査は、式を書いた場所によらない。定数式、契約、クロージャの本体、[log.filter] で除外される `log` の本文でも行う。フィールドの参照・代入と `with` 式は、フィールドの名前が宣言にあるかによらずこの規則とし、同じ本体の段階の [struct.access]・[struct.with-fields]（`with` の宣言にないフィールド）より先に報告する。構文の段階の [struct.with-fields]（`with { }` のようにフィールドのない形）は、[diagnostic.stage] のとおり先に報告する。構造体リテラルによる構築は、フィールドの過不足（[struct.literal]）を調べる前にこの規則で報告する。
+
+**[sealed.nested-cast]** `symbol`・`text` からの `as` の変換先の構造体が、変換先そのものは [sealed.hidden] に当たらず、フィールドの型（入れ子の構造体のフィールドを含む）に `sealed struct` を含み、その `as` を、その `sealed struct` を宣言したモジュールの外に書くことは、コンパイルエラーとし、主位置は `as` とする。判定は、変換先の構造体を宣言したモジュールではなく、たどった `sealed struct` のそれぞれを宣言したモジュールと、`as` を書いた位置で行う。自分のモジュールで宣言した通常の構造体 `Envelope { voice: synth.Voice }` も、`synth` の外では `symbol`・`text` から変換できない。
 
 ## 5. 型
 
@@ -2686,7 +2763,7 @@ fn main() -> u8 {
 2. 子どうしの読み書きの衝突（[parallel.write]）。2 つ目以降の子をソースの順にたどり、前の子と衝突する使用のうち、その子の中で位置が前のもの。
 3. 子をソースの順にたどり、子ごとに次を判定する。
    1. 本体が使う外の束縛を、本体の中で最初に現れた位置の順にたどり、代入する `var` を読む形の [parallel.write] と、原子セル・つまみに届く束縛の [atomic.parallel] と、共有入力の [parallel.share]。子が代入する `var` は、[atomic.parallel] と [parallel.share] の対象にせず、その束縛を読む形の [parallel.write] だけを判定する（主位置は本体の中で最初にその名前を読んだ位置）。原子セル・つまみに届く `var` も、読めばこの [parallel.write] とする（[parallel.write] の到達の条件）。代入しない束縛では、[atomic.parallel] を [parallel.share] より先に判定する。
-   2. 本体の検査。型検査などの違反と、検査の途中で見つかる、ほかの脱出（本体の外のループへの `break`・`continue`、`recover`）の [parallel.escape] を含む。
+   2. 本体の検査。型検査などの違反（`sealed struct` のフィールドへの代入の [sealed.hidden] を含む）と、検査の途中で見つかる、ほかの脱出（本体の外のループへの `break`・`continue`、`recover`）の [parallel.escape] を含む。
 
 `parallel for` では、次の順に判定する。
 
@@ -2697,7 +2774,7 @@ fn main() -> u8 {
 4. 本体が使う外の `interrupt fn` 型の束縛（[interrupt.pass]）。本体の中で最初に現れた位置が前の束縛。
 5. 書き換えできる外の束縛（外で宣言した `var` と、参照キャプチャーした束縛）への代入（[parallel.for-write]）。本体の中のクロージャの参照キャプチャー（`var 名前`）は、[parallel.write] と同じく、その束縛の書き換えとして捕捉の位置で数える。主位置は、代入する名前によらず、本体の中で位置がいちばん前のその代入または参照キャプチャー。クロージャの中の名前は `parallel` の 1.2 と同じく扱い、値で捕捉した名前と、クロージャの仮引数・本体で宣言した名前は、外の束縛に含めない。それ以外の束縛への代入は、この段では判定せず、7 の本体の検査で、その束縛の規則（[fn.parameter]・[var.fix-assign]・[const.decl]・[for.variable]・[closure.capture-value] など）で報告する。
 6. 本体が読む外の束縛を、本体の中で最初に現れた位置の順にたどり、原子セル・つまみに届く束縛の [atomic.parallel]、共有入力の [parallel.share]、配列の取り出しの [parallel.for-input]。同じ束縛では、この順に判定する。
-7. 対象の式と本体の検査。型検査などの違反と、検査の途中で見つかる、ほかの脱出（`break`、本体の外のループへの `continue`、`recover`）の [parallel.for-escape] を含む。
+7. 対象の式と本体の検査。型検査などの違反（[sealed.hidden] を含む）と、検査の途中で見つかる、ほかの脱出（`break`、本体の外のループへの `continue`、`recover`）の [parallel.for-escape] を含む。
 8. 要素の型（[parallel.for-element]）。
 9. 書き込む配列と、入力の配列の重なり（[parallel.for-disjoint]）。
 
@@ -4200,7 +4277,7 @@ Declaration      ::= TopLevelBinding | NeedsDeclaration | EnumDeclaration | Rang
 SifFile          ::= NL* ( UseDeclaration NL+ )* ( SifDeclaration NL+ )* SifDeclaration? EOF
 SifDeclaration   ::= TopLevelBinding | NeedsDeclaration | EnumDeclaration | RangeDeclaration | ErrorDeclaration
                    | ( Needs | ContractClause )* "interrupt"? FunctionSignature
-                   | Needs* ( StructDeclaration | FnShapeDeclaration )
+                   | Needs* ( "sealed"? StructDeclaration | FnShapeDeclaration )   /* sealed は [sealed.decl] */
 FunctionSignature ::= /* FunctionDeclaration から末尾の Block を除いた形 */
 UseDeclaration   ::= "use" ( NamespacePrefix ":" )? PathPart ( "/" PathPart )* ( "as" IDENT )?
 NamespacePrefix  ::= PathPart        /* [module.namespaces] により suz・std に限る */

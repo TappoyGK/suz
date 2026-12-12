@@ -19,6 +19,7 @@ fn struct_property_queries_scale_linearly_with_nesting_depth() {
         symbolic: false,
         application: None,
         external: None,
+        sealed: None,
         start: 0,
         end: 0,
     });
@@ -43,6 +44,7 @@ fn struct_property_queries_scale_linearly_with_nesting_depth() {
             symbolic: false,
             application: None,
             external: None,
+            sealed: None,
             start: 0,
             end: 0,
         });

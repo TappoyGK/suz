@@ -46,6 +46,12 @@ pub(in crate::check) struct Structs {
     pub knob_value_cache: RefCell<BTreeMap<usize, bool>>,
     /// つまみの値の構造体の、生成Cでの大きさと整列（[runtime.knob]）。
     pub knob_layout_cache: RefCell<BTreeMap<usize, (u64, u64)>>,
+    /// プログラムに `sealed struct` があるか（[sealed.nested-cast]）。具体化した構造体は、
+    /// 宣言の `sealed` を引き継ぐので、宣言になければない。
+    pub any_sealed: bool,
+    /// 構造体から、フィールドの型（入れ子を含む）でたどれる構造体のうち `sealed struct` の
+    /// もの。たどった順に、重複なく並べる（[sealed.nested-cast]）。
+    pub sealed_reach_cache: RefCell<BTreeMap<usize, Rc<[usize]>>>,
     /// 型として書いたつまみの値の型。作成も操作もしないつまみの型も、生成Cで型名を使う
     /// （[runtime.knob]）。
     pub knob_types: RefCell<BTreeSet<crate::ast::KnobLeaf>>,
@@ -57,6 +63,7 @@ impl From<Vec<StructDeclaration>> for Structs {
         Self {
             names: declarations.iter().map(|d| d.name.clone()).collect(),
             original_count: declarations.len(),
+            any_sealed: declarations.iter().any(|d| d.sealed.is_some()),
             declarations: RefCell::new(declarations.into_iter().map(Rc::new).collect()),
             ..Self::default()
         }

@@ -362,6 +362,18 @@ fn parse_program(
         failures.clone(),
         layout,
     )?;
+    // 範囲はモジュールごとに1回だけ作り、同じモジュールの構造体で共有する。
+    let mut module_lines = std::collections::BTreeMap::new();
+    for declaration in &mut structs {
+        if declaration.sealed.is_some() {
+            let line = declaration.location.line;
+            let lines = module_lines
+                .entry(layout.module_key(line))
+                .or_insert_with(|| layout.module_lines(line))
+                .clone();
+            declaration.sealed = Some(crate::ast::Sealed(lines));
+        }
+    }
     let function_types = function_types::resolve(
         tokens,
         &enums,
@@ -470,7 +482,8 @@ fn parse_program(
         if !p.pending_needs.is_empty()
             && !matches!(
                 p.token().kind,
-                Kind::Symbol("@") | Kind::Keyword("fn" | "impl" | "arena" | "struct" | "fnshape")
+                Kind::Symbol("@")
+                    | Kind::Keyword("fn" | "impl" | "arena" | "struct" | "sealed" | "fnshape")
             )
         {
             return Err(p.error(
@@ -512,6 +525,46 @@ fn parse_program(
                     .binary_search_by_key(&p.cursor, |d| d.start)
                     .unwrap();
                 p.cursor = fnshapes[id].end;
+            }
+            Kind::Keyword("sealed") => {
+                // `sealed` は `.sif` の構造体の宣言だけに付く（[sealed.decl]）。
+                if p.peek_kind(1) != Some(Kind::Keyword("struct")) {
+                    // `sealed` の後で改行する形は、次が `struct` かによらず、`sealed` の直後を
+                    // 主位置にする。後ろの空白・行コメントは含めない。
+                    let sealed = p.location();
+                    p.cursor += 1;
+                    if p.location().line != sealed.line || p.token().kind.is_newline() {
+                        return Err(crate::ast::Location {
+                            line: sealed.line,
+                            column: sealed.column + "sealed".len(),
+                        }
+                        .error(
+                            ErrorKind::InvalidSource,
+                            crate::diagnostic!(
+                                "sealed.decl",
+                                "sealed must be followed by a struct declaration"
+                            ),
+                        ));
+                    }
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "sealed.decl",
+                            "sealed must be followed by a struct declaration"
+                        ),
+                    ));
+                }
+                if !p.in_sif() {
+                    return Err(p.error(
+                        ErrorKind::InvalidSource,
+                        crate::diagnostic!(
+                            "sealed.decl",
+                            "a sealed struct must be declared in a .sif file"
+                        ),
+                    ));
+                }
+                p.cursor += 1;
+                continue;
             }
             Kind::Keyword("struct") => {
                 // 構造体の要求は前方宣言の収集時に、その型引数のスコープで解析済み。
