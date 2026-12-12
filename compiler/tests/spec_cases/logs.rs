@@ -115,47 +115,98 @@ fn runtime_keeps_log_fragments_atomic_across_threads() {
 #include "suz_env.h"
 #include <assert.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* 1件の出力は、接頭辞・本文・改行をまとめた断片で渡される。容量を超える出力も、
+   ほかの出力と混ぜず、各断片をUTF-8の文字境界で分けて渡す（[runtime.log-fragments]）。 */
+enum { WRITERS = 5, RECORDS = 60, CAPACITY = 16384 };
 static _Thread_local int writer;
+static _Thread_local char expected[CAPACITY], actual[CAPACITY];
+static _Thread_local size_t expected_length, actual_length;
 static atomic_int owner;
 static atomic_int lines;
+static atomic_int calls;
 static const suz_log_level levels[] = { SUZ_LOG_DEBUG, SUZ_LOG_INFO, SUZ_LOG_WARN, SUZ_LOG_ERROR, SUZ_LOG_IGNORE };
-void suz_env_log(suz_log_level level, const char *text, size_t len) {
-    assert(level == levels[writer - 1]);
-    if ((len == 4 && (memcmp(text, "info", 4) == 0 || memcmp(text, "warn", 4) == 0)) ||
-        (len == 5 && (memcmp(text, "debug", 5) == 0 || memcmp(text, "error", 5) == 0)) ||
-        (len == 6 && memcmp(text, "ignore", 6) == 0)) {
-        assert(atomic_exchange(&owner, writer) == 0);
+static const char *names[] = { "debug", "info", "warn", "error", "ignore" };
+static void check_utf8(const unsigned char *text, size_t len) {
+    for (size_t i = 0; i < len;) {
+        size_t width = text[i] < 0x80 ? 1 : text[i] >= 0xf0 ? 4 : text[i] >= 0xe0 ? 3 : 2;
+        assert((text[i] & 0xc0) != 0x80 && i + width <= len);
+        for (size_t j = 1; j < width; ++j) assert((text[i + j] & 0xc0) == 0x80);
+        i += width;
     }
+}
+void suz_env_log(suz_log_level level, const char *text, size_t len) {
+    assert(level == levels[writer - 1] && len != 0);
+    check_utf8((const unsigned char *)text, len);
+    int free = 0;
+    if (actual_length == 0) assert(atomic_compare_exchange_strong(&owner, &free, writer));
     assert(atomic_load(&owner) == writer);
-    sched_yield();
-    if (len == 1 && text[0] == '\n') {
+    assert(actual_length + len <= CAPACITY);
+    memcpy(actual + actual_length, text, len);
+    actual_length += len;
+    atomic_fetch_add(&calls, 1);
+    if (text[len - 1] == '\n') {
+        assert(actual_length == expected_length && memcmp(actual, expected, actual_length) == 0);
+        actual_length = 0;
         atomic_fetch_add(&lines, 1);
         atomic_store(&owner, 0);
     }
 }
 _Noreturn void suz_env_panic(void) { abort(); }
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static void acquire(suz_shared_lock lock) { assert(lock == SUZ_SHARED_OUTPUT); pthread_mutex_lock(&mutex); }
+static void release(suz_shared_lock lock) { assert(lock == SUZ_SHARED_OUTPUT); pthread_mutex_unlock(&mutex); }
+static void append(const char *text, size_t len) {
+    memcpy(expected + expected_length, text, len);
+    expected_length += len;
+}
 static void *work(void *arg) {
     writer = *(int *)arg;
-    for (int i = 0; i < 100; ++i) {
+    /* 2・3・4バイトの文字を並べ、ASCIIの長さを変えて、容量の境界が文字のあらゆる位置に来るようにする。 */
+    static const char wide[] = "\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80";
+    for (int i = 0; i < RECORDS; ++i) {
+        size_t ascii = (size_t)(i * 37 + writer) % 64;
+        int repeat = i % 3 == 0 ? 1 : 700;
+        char number[32];
+        expected_length = 0;
+        append(names[writer - 1], strlen(names[writer - 1]));
+        append(" thread.suz:1: ", 15);
+        snprintf(number, sizeof(number), "-%d", i);
+        append(number, i == 0 ? 1 : strlen(number));
+        if (i == 0) expected[expected_length - 1] = '0';
+        append("true1.25-2.5", 12);
+        for (size_t j = 0; j < ascii; ++j) append("x", 1);
+        for (int j = 0; j < repeat; ++j) append(wide, sizeof(wide) - 1);
+        append("\n", 1);
         suz_log_begin(levels[writer - 1], "thread.suz", 1);
         suz_log_i64(-i);
         suz_log_bool(true);
         suz_log_f32(1.25f);
         suz_log_f64(-2.5);
+        for (size_t j = 0; j < ascii; ++j) suz_log_text("x", 1);
+        for (int j = 0; j < repeat; ++j) suz_log_text(wide, sizeof(wide) - 1);
         suz_log_end();
     }
     return NULL;
 }
-int main(void) {
-    pthread_t threads[5];
+int main(int argc, char **argv) {
+    (void)argv;
+    if (argc > 1) {
+        /* ワーカーの起動後の経路。組み立てはスレッドごとに行い、ロックは渡すときだけ取る。 */
+        suz_shared_acquire = acquire;
+        suz_shared_release = release;
+        atomic_store(&suz_threaded, true);
+    }
+    pthread_t threads[WRITERS];
     int writers[] = {1, 2, 3, 4, 5};
-    for (int i = 0; i < 5; ++i) assert(pthread_create(&threads[i], NULL, work, &writers[i]) == 0);
-    for (int i = 0; i < 5; ++i) assert(pthread_join(threads[i], NULL) == 0);
-    assert(atomic_load(&lines) == 500);
+    for (int i = 0; i < WRITERS; ++i) assert(pthread_create(&threads[i], NULL, work, &writers[i]) == 0);
+    for (int i = 0; i < WRITERS; ++i) assert(pthread_join(threads[i], NULL) == 0);
+    assert(atomic_load(&lines) == WRITERS * RECORDS);
+    /* 容量に収まる出力（3件に1件）は1回で渡し、収まらない出力だけを分ける。 */
+    assert(atomic_load(&calls) < WRITERS * RECORDS * 3);
     return 0;
 }
 "#,
@@ -181,13 +232,15 @@ int main(void) {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let output = Command::new(executable).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    for args in [vec![], vec!["threaded"]] {
+        let output = Command::new(&executable).args(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! 並列度の設定と生成Cへの埋め込み、入れ子・同時の集まりの進行。
 //! 主な対象規則: `[runtime.parallel]`、`[runtime.parallel-arena]`、`[runtime.parallel-shared]`、
 //! `[tool.parallel]`、`[tool.parallel-arena]`、`[tool.arena-parallel]`、`[parallel.order]`、`[runtime.parallel-for]`、
-//! `[runtime.parallel-schedule]`。
+//! `[runtime.parallel-schedule]`、`[runtime.log-fragments]`、`[runtime.panic-fragments]`。
 
 use crate::test_util::TemporaryDirectory;
 use std::{
@@ -114,39 +114,107 @@ fn prestarted_workers_give_the_same_result() {
     }
 }
 
-/// 子の `log` は、レコードを混ぜずに出力する（[parallel.order]）。
+/// 子の `log` は、レコードを混ぜずに出力する（[parallel.order]）。出力のバッファの容量を超える
+/// 長いレコードも、ほかのレコードを挟まずに出力する（[runtime.log-fragments]）。
 #[test]
 fn concurrent_logs_do_not_interleave_records() {
+    let directory = TemporaryDirectory::new();
+    // 2・3・4 バイトの文字を 1800 回並べ、4 KiB の容量を何度もまたぐ。
+    let wide = "é€😀".repeat(1800);
+    fs::write(
+        directory.0.join("main.suz"),
+        format!(
+            r#"fn talk(tag: i32) -> void {{
+    for i in 0..<300 {{
+        log info "record-${{tag}}-${{i}}-abcdefghijklmnopqrstuvwxyz"
+        if i % 50 == 0 {{ log warn "long-${{tag}}-${{i}}-{wide}" }}
+    }}
+}}
+fn main() -> u8 {{
+    parallel {{
+        spawn {{ talk(1) }}
+        spawn {{ talk(2) }}
+        spawn {{ talk(3) }}
+        spawn {{ talk(4) }}
+    }}
+    return 0
+}}
+"#
+        ),
+    )
+    .unwrap();
+    for degree in ["1", "2", "4", "auto"] {
+        let run = suz(&directory.0, &["run", "--parallel", degree, "main.suz"]);
+        assert!(run.status.success(), "{degree}: {run:?}");
+        let stderr = String::from_utf8(run.stderr).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut long = 0;
+        for line in stderr.lines() {
+            if let Some(rest) = line.strip_prefix("warn main.suz:4: long-") {
+                let record = rest
+                    .strip_suffix(&format!("-{wide}"))
+                    .unwrap_or_else(|| panic!("{degree}: mixed long record: {line:?}"));
+                assert!(seen.insert(format!("long-{record}")), "{record}");
+                long += 1;
+                continue;
+            }
+            let record = line
+                .strip_prefix("info main.suz:3: record-")
+                .and_then(|rest| rest.strip_suffix("-abcdefghijklmnopqrstuvwxyz"))
+                .unwrap_or_else(|| panic!("{degree}: mixed record: {line:?}"));
+            assert!(seen.insert(record.to_owned()), "{record}");
+        }
+        assert_eq!((seen.len(), long), (1224, 24), "{degree}");
+    }
+}
+
+/// 子の `panic` の診断は、ほかの子のレコードと混ざらず、その後にレコードは出力されない
+/// （[runtime.panic-fragments]）。
+#[test]
+fn concurrent_panic_is_the_last_whole_record() {
     let directory = TemporaryDirectory::new();
     fs::write(
         directory.0.join("main.suz"),
         r#"fn talk(tag: i32) -> void {
-    for i in 0..<300 { log info "record-${tag}-${i}-abcdefghijklmnopqrstuvwxyz" }
+    for i in 0..<2000 { log info "record-${tag}-${i}-abcdefghijklmnopqrstuvwxyz" }
+}
+fn stop() -> void {
+    for i in 0..<500 {
+        log info "record-9-${i}-abcdefghijklmnopqrstuvwxyz"
+        if i == 400 { panic "stop-${i}-abcdefghijklmnopqrstuvwxyz" }
+    }
 }
 fn main() -> u8 {
     parallel {
         spawn { talk(1) }
         spawn { talk(2) }
+        spawn { stop() }
         spawn { talk(3) }
-        spawn { talk(4) }
     }
     return 0
 }
 "#,
     )
     .unwrap();
-    let run = suz(&directory.0, &["run", "--parallel", "4", "main.suz"]);
-    assert!(run.status.success(), "{run:?}");
-    let stderr = String::from_utf8(run.stderr).unwrap();
-    let mut seen = std::collections::BTreeSet::new();
-    for line in stderr.lines() {
-        let record = line
-            .strip_prefix("info main.suz:2: record-")
-            .and_then(|rest| rest.strip_suffix("-abcdefghijklmnopqrstuvwxyz"))
-            .unwrap_or_else(|| panic!("mixed record: {line:?}"));
-        assert!(seen.insert(record.to_owned()), "{record}");
+    for degree in ["1", "4"] {
+        let run = suz(&directory.0, &["run", "--parallel", degree, "main.suz"]);
+        assert_eq!(run.status.code(), Some(101), "{degree}: {run:?}");
+        let stderr = String::from_utf8(run.stderr).unwrap();
+        let lines: Vec<&str> = stderr.lines().collect();
+        let (last, records) = lines.split_last().unwrap();
+        assert_eq!(
+            *last, "panic main.suz:7:23: stop-400-abcdefghijklmnopqrstuvwxyz",
+            "{degree}"
+        );
+        for line in records {
+            assert!(
+                line.strip_prefix("info main.suz:")
+                    .and_then(|rest| rest.split_once(": record-"))
+                    .is_some_and(|(_, rest)| rest.ends_with("-abcdefghijklmnopqrstuvwxyz")),
+                "{degree}: mixed record: {line:?}"
+            );
+        }
     }
-    assert_eq!(seen.len(), 1200);
 }
 
 /// 複数の子が同時に `symbol` を作っても、同じ内容は同じ値になり、結果は並列度によらない

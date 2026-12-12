@@ -149,6 +149,12 @@ void suz_log_f32(float value);
 void suz_log_f64(double value);
 void suz_log_end(void);
 
+/* ワーカーの起動後に使う、眠って待つ排他（[runtime.parallel-shared]）。suz_parallel.cが
+   ワーカーを起動する前に設定する。ランタイム本体はpthreadに依存しない。 */
+typedef enum { SUZ_SHARED_OUTPUT, SUZ_SHARED_SYMBOL } suz_shared_lock;
+extern void (*suz_shared_acquire)(suz_shared_lock lock);
+extern void (*suz_shared_release)(suz_shared_lock lock);
+
 /* parallelのワーカーを起動した後はtrue（[runtime.parallel-shared]）。falseの間は、
    共有の表（記号のプールなど）をロックなしで更新する。ワーカーの起動より前に主スレッドが立てる。 */
 extern atomic_bool suz_threaded;
