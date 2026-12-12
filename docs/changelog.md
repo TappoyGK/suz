@@ -19,6 +19,7 @@
 - 配列を要素・行ごとに分けて並行に更新する`parallel for`と、2つの配列の格納範囲が重ならないかを調べる`disjoint(a, b)`を追加した。（[#250](https://github.com/TappoyGK/suz/issues/250)・[#396](https://github.com/TappoyGK/suz/pull/396)）
 - Cから非同期に呼ばれる`interrupt fn`を追加した。入口から到達する確保・出力・再帰などを静的に拒否し、Cへ関数ポインタとして渡せるようにした。入口では浮動小数点環境を保存・復元する。Cから受け取るデータポインタを`or`で参照と配列に変換でき、`extern`構造体のポインタのフィールドとnil許容のポインタ仮引数を使えるようにした。（[#173](https://github.com/TappoyGK/suz/issues/173)・[#398](https://github.com/TappoyGK/suz/pull/398)）
 - 待たずに値を受け渡す原子セル`atomic T`と、1つの書き手から1つの読み手へ最新の複合値をそろった形で受け渡すつまみ`knob T`を追加した。どちらも`interrupt fn`から使え、ロックを使わずに読み書きする。（[#251](https://github.com/TappoyGK/suz/issues/251)・[#409](https://github.com/TappoyGK/suz/pull/409)）
+- 配列型の添字の型の次元に型引数を書けるようにした（`.[E; K]`）。型引数には、列挙型か要素数が上限以内の値域制限型に限る要求`@needs K: index`を付ける。`match type`の配列のパターンで添字の型を束縛し、取り出した要素の型と添字の型の組を保つようにした。（[#364](https://github.com/TappoyGK/suz/issues/364)・[#420](https://github.com/TappoyGK/suz/pull/420)）
 
 ## v0.3.12
 
