@@ -145,6 +145,10 @@ pub(super) struct Counts {
     pub requeued: usize,
     /// 候補の集合ごとの呼び出し（[`Program::dispatcher`]）を作った回数。
     pub dispatchers: usize,
+    /// 診断の由来の関数を展開して検査し直した回数。
+    pub reruns: usize,
+    /// すべての呼び出しを展開する元の形で検査し直した回数。
+    pub fallbacks: usize,
 }
 #[cfg(test)]
 thread_local! {
@@ -181,8 +185,9 @@ fn merge(into: &mut Values, from: Values) -> bool {
                     continue;
                 }
                 let before = set.len();
-                // 入れる候補がすでにすべてあれば、共有中の集合を写さない。
-                if values.len() <= SMALL_SET && values.keys().all(|key| set.contains_key(key)) {
+                // 元の合流と同じく、同じ候補は入れる側の値（関数値を作った位置）で上書きする。
+                // 入れる候補がすでに同じ値ですべてあれば、共有中の集合を写さない。
+                if values.len() <= SMALL_SET && contains(set, &values) {
                     continue;
                 }
                 if values.len() <= SMALL_SET {
@@ -191,10 +196,8 @@ fn merge(into: &mut Values, from: Values) -> bool {
                     }
                     let target = Rc::make_mut(set);
                     for (key, value) in values.iter() {
-                        if !target.contains_key(key) {
-                            target.insert(key.clone(), value.clone());
-                            count(|c| c.copied += 1);
-                        }
+                        target.insert(key.clone(), value.clone());
+                        count(|c| c.copied += 1);
                     }
                 } else {
                     *set = shared_union(set, &values);
@@ -206,6 +209,15 @@ fn merge(into: &mut Values, from: Values) -> bool {
     changed
 }
 
+/// `values` の候補が、どれも同じ値で `set` にあるかどうか。捕捉を持つ候補は値を比べず、ないものとする。
+fn contains(set: &Set, values: &Set) -> bool {
+    values.iter().all(|(key, value)| {
+        set.get(key).is_some_and(|known| {
+            known.site == value.site && known.captures.is_empty() && value.captures.is_empty()
+        })
+    })
+}
+
 /// 共有した2つの集合の和を、同じ組について1回だけ作る。
 fn shared_union(left: &Rc<Set>, right: &Rc<Set>) -> Rc<Set> {
     let key = (identity(left), identity(right));
@@ -214,17 +226,23 @@ fn shared_union(left: &Rc<Set>, right: &Rc<Set>) -> Rc<Set> {
     {
         return result;
     }
-    let (large, small) = if left.len() >= right.len() {
-        (left, right)
+    // 同じ候補は右（入れる側）の値を使う。
+    let result = if contains(left, right) {
+        left.clone()
+    } else if left.keys().all(|key| right.contains_key(key)) {
+        right.clone()
+    } else if left.len() >= right.len() {
+        let mut result = (**left).clone();
+        count(|c| c.copied += left.len());
+        for (key, value) in right.iter() {
+            result.insert(key.clone(), value.clone());
+            count(|c| c.copied += 1);
+        }
+        Rc::new(result)
     } else {
-        (right, left)
-    };
-    let result = if small.keys().all(|key| large.contains_key(key)) {
-        large.clone()
-    } else {
-        let mut result = (**large).clone();
-        count(|c| c.copied += large.len());
-        for (key, value) in small.iter() {
+        let mut result = (**right).clone();
+        count(|c| c.copied += right.len());
+        for (key, value) in left.iter() {
             if !result.contains_key(key) {
                 result.insert(key.clone(), value.clone());
                 count(|c| c.copied += 1);
@@ -332,10 +350,18 @@ struct Program {
     dispatchers: BTreeMap<(Identity, Type, Type), Dispatcher>,
     /// 検査用の関数が呼ぶ候補。本体の中では [`DISPATCH_LOCAL`] の局所変数として読む。
     dispatch_sets: BTreeMap<usize, Values>,
+    /// 候補の集合ごとの呼び出しを使わず、箇所ごとに候補へ展開する関数。
+    /// 診断がその関数の呼び出しの候補に由来したとき、元の形の注記を作るために加える。
+    expanded: BTreeSet<usize>,
 }
 /// 候補の集合を呼ぶ検査用の関数の中で、呼ぶ候補を置く局所変数の番号。
 /// 捕捉の番号（`usize::MAX` から下へ数える）と、ソースの局所変数の番号のどちらとも重ならない。
 const DISPATCH_LOCAL: usize = usize::MAX / 2;
+/// 候補の集合ごとの呼び出しの注記に付ける印。後ろに呼び出し元の関数の番号を続ける。
+/// 原文の名前や文に現れない文字で始める。
+const DISPATCH_MARK: &str = "\u{0}dispatch:";
+/// 検査用の関数の中で候補を呼ぶ箇所の注記に付ける印。
+const DISPATCH_INNER: &str = "\u{0}dispatch-inner";
 impl Program {
     fn enqueue(&mut self, id: usize) {
         if self.queued.insert(id) {
@@ -547,9 +573,13 @@ thread_local! {
     pub(super) static FORCE_AGGREGATE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// 寿命の検査。まず候補の集合ごとの呼び出しで検査し、違反も警告もなければその結果を使う。
-/// 違反か警告があれば、呼び出しの箇所ごとに候補へ展開する元の形で検査し直し、その結果を使う。
-/// 違反と警告の位置・注記（どの候補が原因か）は、元の形の検査だけが決める。
+/// 寿命の検査。候補の集合ごとの呼び出しで検査し、違反と警告の由来は必要なときだけ元の形で作る。
+///
+/// 候補の集合ごとの呼び出しを通った効果は、注記に印を持つ。選んだ違反と警告のどれにも印が
+/// なければ、その診断は候補の集合ごとの呼び出しに由来せず、元の形の検査と同じになる。
+/// 印があれば、印の示す関数の呼び出しだけを箇所ごとの展開に戻して検査し直す。
+/// 診断を作るたびに、その由来の箇所だけを展開するので、違反を含むプログラムでも
+/// 展開は診断に関わる関数に限られる。
 pub(in crate::check) fn check_program(
     functions: &mut [CheckedFunction],
     external: std::ops::Range<usize>,
@@ -558,19 +588,94 @@ pub(in crate::check) fn check_program(
 ) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
     #[cfg(test)]
     if let Some(aggregate) = FORCE_AGGREGATE.with(|force| force.get()) {
-        return run(functions, external, externs, warn_allocations, aggregate);
+        let expanded = BTreeSet::new();
+        return run(
+            functions,
+            external,
+            externs,
+            warn_allocations,
+            aggregate,
+            &expanded,
+        );
     }
     let saved: Vec<_> = functions
         .iter()
         .map(|function| function.lifetime.clone())
         .collect();
-    match run(functions, external.clone(), externs, warn_allocations, true) {
-        Ok(warnings) if warnings.is_empty() => Ok(warnings),
-        _ => {
-            for (function, lifetime) in functions.iter_mut().zip(saved) {
-                function.lifetime = lifetime;
+    let restore = |functions: &mut [CheckedFunction]| {
+        for (function, lifetime) in functions.iter_mut().zip(&saved) {
+            function.lifetime = lifetime.clone();
+        }
+    };
+    let mut expanded = BTreeSet::new();
+    loop {
+        let result = run(
+            functions,
+            external.clone(),
+            externs,
+            warn_allocations,
+            true,
+            &expanded,
+        );
+        let mut marks = Marks::default();
+        match &result {
+            Ok(warnings) => {
+                for warning in warnings {
+                    marks.find(&warning.message);
+                    for related in &warning.related {
+                        marks.diagnostic(related);
+                    }
+                }
             }
-            run(functions, external, externs, warn_allocations, false)
+            Err(error) => marks.diagnostic(error),
+        }
+        if !marks.found {
+            return result;
+        }
+        restore(functions);
+        let before = expanded.len();
+        expanded.extend(marks.functions);
+        if expanded.len() == before {
+            // 印が検査用の関数の中の呼び出しだけを示す（呼び出し元を通らずにその関数の中で
+            // 作った診断）か、展開しても印が残るときは、元の形で検査する。
+            count(|c| c.fallbacks += 1);
+            return run(
+                functions,
+                external,
+                externs,
+                warn_allocations,
+                false,
+                &BTreeSet::new(),
+            );
+        }
+        count(|c| c.reruns += 1);
+    }
+}
+
+/// 診断に残った由来の印。
+#[derive(Default)]
+struct Marks {
+    found: bool,
+    functions: BTreeSet<usize>,
+}
+impl Marks {
+    fn diagnostic(&mut self, diagnostic: &Diagnostic) {
+        self.find(diagnostic.message());
+        for related in &diagnostic.related {
+            self.diagnostic(related);
+        }
+    }
+    fn find(&mut self, text: &str) {
+        self.found |= text.contains(DISPATCH_INNER);
+        for (at, _) in text.match_indices(DISPATCH_MARK) {
+            self.found = true;
+            let digits: String = text[at + DISPATCH_MARK.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if let Ok(function) = digits.parse() {
+                self.functions.insert(function);
+            }
         }
     }
 }
@@ -581,6 +686,7 @@ fn run(
     externs: &[crate::ast::ExternFunction],
     warn_allocations: bool,
     aggregate: bool,
+    expanded: &BTreeSet<usize>,
 ) -> Result<Vec<crate::check::ir::ArenaWarning>, Diagnostic> {
     if functions.iter().all(|function| function.lifetime.is_none()) {
         return Ok(Vec::new());
@@ -597,6 +703,7 @@ fn run(
     let mut program = Program {
         warn_allocations,
         aggregate,
+        expanded: expanded.clone(),
         next: functions.iter().map(|f| f.id).max().unwrap_or(0) + 1,
         ..Program::default()
     };

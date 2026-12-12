@@ -291,3 +291,142 @@ fn diagnostics_and_warnings_match_the_expanded_form() {
         );
     }
 }
+
+/// 違反を置く場所。
+#[derive(Clone, Copy)]
+enum Violation {
+    /// 候補と関係のない関数。
+    Isolated,
+    /// 読んで呼ぶ関数の1つが、作業領域の中で確保した値を候補へ渡す。
+    Reader,
+    /// main が、作業領域の中で確保した値を読んで呼ぶ関数の1つへ渡す。
+    Main,
+}
+
+/// 候補 c0 は2つ目の引数を1つ目のフィールドへ保存する。違反は c0 の保存で起きる。
+/// c0 は main の初期化と w0 の2か所で入れるので、診断はどちらの位置を示すかも比べる。
+fn violating(writers: usize, readers: usize, at: Violation) -> String {
+    let mut out = String::from(
+        "struct Node { v: i32, next: mut? Node }\nfnshape Act(mut Node, mut Node) -> void\nstruct Holder { k: static fn Act }\nfn c0(a: mut Node, b: mut Node) -> void { a#next = b }\n",
+    );
+    for i in 1..writers {
+        out.push_str(&format!(
+            "fn c{i}(a: mut Node, b: mut Node) -> void {{ a#v = {i} }}\n"
+        ));
+    }
+    for i in 0..writers {
+        out.push_str(&format!(
+            "fn w{i}(h: mut Holder) -> void {{ h#k = fn c{i} }}\n"
+        ));
+    }
+    let middle = readers / 2;
+    for i in 0..readers {
+        if matches!(at, Violation::Reader) && i == middle {
+            out.push_str(&format!("fn r{i}(h: mut Holder, n: mut Node) -> void {{\n    arena {{ fix t = new Node {{ v: 1, next: nil }}\n        h.k(n, t) }}\n}}\n"));
+        } else {
+            out.push_str(&format!(
+                "fn r{i}(h: mut Holder, n: mut Node, m: mut Node) -> void {{ h.k(n, m) }}\n"
+            ));
+        }
+    }
+    if matches!(at, Violation::Isolated) {
+        out.push_str("fn bad() -> mut Node {\n    arena { fix p = new Node { v: 1, next: nil }\n        return p }\n}\n");
+    }
+    out.push_str("fn main() -> u8 {\n    fix n = new Node { v: 1, next: nil }\n    fix h = new Holder { k: fn c0 }\n");
+    for i in 0..writers {
+        out.push_str(&format!("    w{i}(h)\n"));
+    }
+    for i in 0..readers {
+        out.push_str(&match at {
+            Violation::Reader if i == middle => format!("    r{i}(h, n)\n"),
+            Violation::Main if i == middle => format!(
+                "    arena {{ fix t = new Node {{ v: 2, next: nil }}\n        r{i}(h, n, t) }}\n"
+            ),
+            _ => format!("    r{i}(h, n, n)\n"),
+        });
+    }
+    out.push_str("    return 0\n}\n");
+    out
+}
+
+/// 候補が確保し、`loops` 個の読んで呼ぶ関数がループの中で呼ぶ。反復内確保の警告を出す。
+fn warning(writers: usize, readers: usize, loops: usize) -> String {
+    let mut out = String::from(
+        "struct Node { v: i32, next: mut? Node }\nfnshape Act(mut Node) -> void\nstruct Holder { k: static fn Act }\n",
+    );
+    for i in 0..writers {
+        out.push_str(&format!("fn c{i}(a: mut Node) -> void {{ fix t = new Node {{ v: {i}, next: nil }}\n    a#v = t.v }}\n"));
+    }
+    for i in 0..writers {
+        out.push_str(&format!(
+            "fn w{i}(h: mut Holder) -> void {{ h#k = fn c{i} }}\n"
+        ));
+    }
+    for i in 0..readers {
+        if i < loops {
+            out.push_str(&format!("fn r{i}(h: mut Holder, n: mut Node) -> void {{\n    var j = 0\n    while j < 3 {{ h.k(n)\n        j = j + 1 }}\n}}\n"));
+        } else {
+            out.push_str(&format!(
+                "fn r{i}(h: mut Holder, n: mut Node) -> void {{ h.k(n) }}\n"
+            ));
+        }
+    }
+    out.push_str("fn main() -> u8 {\n    fix n = new Node { v: 1, next: nil }\n    fix h = new Holder { k: fn c0 }\n");
+    for i in 0..writers {
+        out.push_str(&format!("    w{i}(h)\n"));
+    }
+    for i in 0..readers {
+        out.push_str(&format!("    r{i}(h, n)\n"));
+    }
+    out.push_str("    return 0\n}\n");
+    out
+}
+
+fn rejected_counts(source: &str) -> Counts {
+    COUNTS.with(|counts| counts.set(Counts::default()));
+    crate::compile(source.as_bytes()).expect_err(source);
+    COUNTS.with(|counts| counts.get())
+}
+
+/// 違反を含むプログラムでも、診断の由来に関わる関数だけを展開し、K × M の展開をしない。
+#[test]
+fn rejected_programs_expand_only_the_diagnosed_calls() {
+    for at in [Violation::Isolated, Violation::Reader, Violation::Main] {
+        for (writers, readers) in [(40, 40), (40, 160), (160, 40)] {
+            let small = rejected_counts(&violating(writers, readers, at));
+            let large = rejected_counts(&violating(writers * 2, readers * 2, at));
+            // 由来の関数を展開して検査し直す分だけ、受理するプログラムより多い。
+            let bound = 10 * (writers + readers);
+            for (name, small, large) in [
+                ("copied", small.copied, large.copied),
+                ("expanded", small.expanded, large.expanded),
+                ("requeued", small.requeued, large.requeued),
+            ] {
+                assert!(
+                    small <= bound && large <= 2 * bound && large <= 3 * small.max(1),
+                    "{name}: {small} -> {large} (writers {writers}, readers {readers})"
+                );
+            }
+            assert_eq!(large.fallbacks, 0, "{large:?}");
+        }
+    }
+}
+
+/// 候補の多い集合（共有の表を通る大きさ）でも、診断と警告は元の形の検査と同じ。
+/// 同じ候補を2か所で入れたとき、元の形と同じく後から合流した位置を示す。
+#[test]
+fn diagnostics_with_many_candidates_match_the_expanded_form() {
+    let mut sources = Vec::new();
+    for at in [Violation::Isolated, Violation::Reader, Violation::Main] {
+        sources.push(violating(20, 20, at));
+    }
+    sources.push(warning(20, 20, 1));
+    sources.push(warning(20, 20, 20));
+    for source in sources {
+        assert_eq!(
+            outcome(&source, None),
+            outcome(&source, Some(false)),
+            "{source}"
+        );
+    }
+}

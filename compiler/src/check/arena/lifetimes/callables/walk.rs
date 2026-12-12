@@ -126,7 +126,10 @@ impl Walk<'_> {
         arguments: &[CheckedExpression],
         location: Location,
     ) -> Option<usize> {
-        if !self.program.aggregate || self.program.dispatch_sets.contains_key(&self.function) {
+        if !self.program.aggregate
+            || self.program.dispatch_sets.contains_key(&self.function)
+            || self.program.expanded.contains(&self.function)
+        {
             return None;
         }
         let (Type::StaticFunction(shape) | Type::Function(shape)) = target else {
@@ -401,10 +404,16 @@ impl Walk<'_> {
                     // 間接呼び出しとして扱い、確保先の合流と同じ呼び出しの共有を元の形に揃える。
                     let mut args = arguments.clone();
                     let id = self.call(dispatcher, &mut args, &values);
+                    // 由来の印。この呼び出しを通った効果の注記に残り、診断がこの箇所の
+                    // 候補に由来するかを検査の後で調べる。印のある診断は表示しない。
                     self.analysis
                         .candidate_notes
                         .entry((id, *location))
-                        .or_default();
+                        .or_default()
+                        .insert(summaries::CallNote {
+                            location: *location,
+                            message: format!("{DISPATCH_MARK}{}", self.function),
+                        });
                     expr.value = Value::Call {
                         id,
                         arguments: args,
@@ -434,6 +443,17 @@ impl Walk<'_> {
                         }
                         let id = self.call(bound.function, &mut args, &vals);
                         count(|c| c.expanded += 1);
+                        if self.program.dispatch_sets.contains_key(&self.function) {
+                            // 検査用の関数の中の呼び出し。この関数の中で作った診断を見分ける。
+                            self.analysis
+                                .candidate_notes
+                                .entry((id, *location))
+                                .or_default()
+                                .insert(summaries::CallNote {
+                                    location: *location,
+                                    message: DISPATCH_INNER.into(),
+                                });
+                        }
                         if let Some(input) = self.program.templates.get(&bound.function) {
                             self.analysis
                                 .candidate_notes
