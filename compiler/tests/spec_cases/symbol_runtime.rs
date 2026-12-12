@@ -173,6 +173,131 @@ fn optimized_symbol_pool_preserves_identity_accounting_and_failures() {
     run(true, "overflow", "0", 101);
 }
 
+/// ワーカーの起動後、複数のスレッドが同時に登録・検索しても、同じ内容は1つの実体にまとまり、
+/// 索引の作り直しの間も登録済みの実体を見失わない。古い索引は保持して使用量に数える
+/// （[runtime.symbol-intern]・[runtime.symbol-accounting]・[runtime.parallel-shared]）。
+#[test]
+fn concurrent_interning_shares_entries_and_retains_tables() {
+    let directory = TemporaryDirectory::new();
+    let path = directory.0.join("concurrent.c");
+    fs::write(
+        &path,
+        r#"#include "suz_text.c"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+enum { THREADS = 8, SHARED = 256, OWN = 128, ROUNDS = 4 };
+static const suz_text_location location = {"pool.suz", 1, 1};
+static atomic_ullong live;
+static atomic_int frees;
+void *suz_env_alloc(size_t size) {
+    atomic_fetch_add(&live, size);
+    return malloc(size);
+}
+void suz_env_free(void *ptr) {
+    if (ptr != NULL) atomic_fetch_add(&frees, 1);
+    free(ptr);
+}
+void suz_env_log(suz_log_level level, const char *text, size_t len) {
+    (void)level;
+    fwrite(text, 1, len, stderr);
+}
+_Noreturn void suz_env_panic(void) { abort(); }
+static pthread_mutex_t locks[2] = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER};
+static void acquire(suz_shared_lock lock) { pthread_mutex_lock(&locks[lock]); }
+static void release(suz_shared_lock lock) { pthread_mutex_unlock(&locks[lock]); }
+static suz_text shared[THREADS][SHARED];
+static suz_text own[THREADS][OWN];
+static suz_text intern(const char *text) {
+    return suz_text_intern(text, strlen(text), false, location);
+}
+static void *work(void *arg) {
+    int id = *(int *)arg;
+    char text[32];
+    for (int round = 0; round < ROUNDS; ++round) {
+        /* スレッドごとに順番をずらし、同じ内容の同時の登録と、作り直し中の検索を起こす。 */
+        for (int k = 0; k < SHARED; ++k) {
+            int i = (k * 7 + id * 31) % SHARED;
+            snprintf(text, sizeof(text), "shared-%d", i);
+            suz_text value = intern(text);
+            if (round == 0) shared[id][i] = value;
+            assert(shared[id][i] == value);
+            if (k < OWN) {
+                snprintf(text, sizeof(text), "own-%d-%d", id, k);
+                value = intern(text);
+                if (round == 0) own[id][k] = value;
+                assert(own[id][k] == value);
+            }
+        }
+    }
+    return NULL;
+}
+int main(void) {
+    suz_symbol_pool_init(0);
+    suz_shared_acquire = acquire;
+    suz_shared_release = release;
+    atomic_store(&suz_threaded, true);
+    pthread_t threads[THREADS];
+    int ids[THREADS];
+    for (int i = 0; i < THREADS; ++i) {
+        ids[i] = i;
+        assert(pthread_create(&threads[i], NULL, work, &ids[i]) == 0);
+    }
+    for (int i = 0; i < THREADS; ++i) assert(pthread_join(threads[i], NULL) == 0);
+    for (int i = 0; i < SHARED; ++i) {
+        for (int t = 1; t < THREADS; ++t) assert(shared[t][i] == shared[0][i]);
+    }
+    for (int t = 0; t < THREADS; ++t) {
+        for (int k = 0; k < OWN; ++k) assert(own[t][k] != shared[0][k] && own[t][k] != own[(t + 1) % THREADS][k]);
+    }
+    assert(pool.count == SHARED + THREADS * OWN);
+    /* 古い索引は解放せず、すべての確保がプール使用量に数えられている。 */
+    assert(atomic_load(&frees) == 0 && pool.used == atomic_load(&live));
+    uint64_t tables = 0;
+    for (suz_symbol_table *table = atomic_load(&pool.table); table != NULL; table = table->retired) ++tables;
+    assert(tables >= 2);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let runtime = root.join("../runtime");
+    for optimized in [false, true] {
+        let executable = directory.0.join(if optimized {
+            "concurrent-O2"
+        } else {
+            "concurrent-O0"
+        });
+        let result = Command::new(std::env::var_os("CC").unwrap_or_else(|| "clang".into()))
+            .args(["-std=c23", "-Wall", "-Wextra", "-Werror", "-pthread"])
+            .arg(if optimized { "-O2" } else { "-O0" })
+            .arg("-I")
+            .arg(&runtime)
+            .arg(&path)
+            .arg(runtime.join("suz_parse.c"))
+            .arg(runtime.join("suz_parse_float.c"))
+            .arg(runtime.join("suz_runtime.c"))
+            .args(["-lm", "-o"])
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        for _ in 0..4 {
+            let output = Command::new(&executable).output().unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
 fn generated_with_environment(source: &str, driver: &str) -> std::process::Output {
     let (_directory, executable) = build_with_environment(source, driver);
     Command::new(executable).output().unwrap()

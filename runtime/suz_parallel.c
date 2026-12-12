@@ -66,6 +66,62 @@ static uint64_t now(void) {
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 }
 
+/* ログの出力とシンボルプールの登録の排他（[runtime.parallel-shared]）。保持する時間は1回の受け渡しか
+   1回の登録なので、空くまで少しの回数だけ読み取りで待ち、それでも空かなければ条件変数で眠って待つ。
+   解放のたびに眠っているスレッドを起こすと、短い保持のたびに眠りと起床が起き、並列度1より遅くなる。
+   そこで、起こしたスレッドがまだ取得を試していない間は、次の解放では起こさない。獲得の順は保証しない。 */
+/* 眠る前に読み取りで待つ回数。 */
+#define SPIN 128
+typedef struct {
+    atomic_bool held;
+    /* 起こしたが、まだ取得を試していないスレッドがある。 */
+    atomic_bool waking;
+    atomic_size_t sleepers;
+    pthread_mutex_t mutex;
+    pthread_cond_t wake;
+} shared_lock;
+static shared_lock shared[2] = {
+    {false, false, 0, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER},
+    {false, false, 0, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER},
+};
+
+static void acquire_shared(suz_shared_lock which) {
+    shared_lock *lock = &shared[which];
+    for (int i = 0; i < SPIN; ++i) {
+        if (!atomic_load_explicit(&lock->held, memory_order_relaxed) &&
+            !atomic_exchange_explicit(&lock->held, true, memory_order_acquire)) return;
+        relax();
+    }
+    /* 眠る数は、このミューテックスを保持して増減する。数に入ったスレッドは、ミューテックスを
+       保持しているか、条件変数で眠っているかのどちらかなので、解放する側がミューテックスを取って
+       起こせば、必ず眠っているスレッドに届く。 */
+    pthread_mutex_lock(&lock->mutex);
+    atomic_fetch_add_explicit(&lock->sleepers, 1, memory_order_seq_cst);
+    while (atomic_exchange_explicit(&lock->held, true, memory_order_seq_cst)) {
+        pthread_cond_wait(&lock->wake, &lock->mutex);
+        /* 起こされたスレッドは、取得を試す前に知らせを戻す。失敗すれば、次の解放で再び起こされる。 */
+        atomic_store_explicit(&lock->waking, false, memory_order_seq_cst);
+    }
+    atomic_fetch_sub_explicit(&lock->sleepers, 1, memory_order_relaxed);
+    pthread_mutex_unlock(&lock->mutex);
+}
+
+static void release_shared(suz_shared_lock which) {
+    shared_lock *lock = &shared[which];
+    atomic_store_explicit(&lock->held, false, memory_order_seq_cst);
+    /* 起こしたスレッドがまだ取得を試していない間は、起こさない。そのスレッドが取得に失敗すれば、
+       その時点の保持者の解放で起こす。 */
+    if (atomic_load_explicit(&lock->sleepers, memory_order_seq_cst) == 0 ||
+        atomic_load_explicit(&lock->waking, memory_order_seq_cst)) return;
+    pthread_mutex_lock(&lock->mutex);
+    if (atomic_load_explicit(&lock->sleepers, memory_order_relaxed) != 0 &&
+        !atomic_load_explicit(&lock->waking, memory_order_relaxed)) {
+        atomic_store_explicit(&lock->waking, true, memory_order_relaxed);
+        pthread_cond_signal(&lock->wake);
+    }
+    pthread_mutex_unlock(&lock->mutex);
+}
+
 /* 子の本体は通常のC関数として再帰や外部関数を呼ぶため、主スレッドに近い大きさのスタックを使う。 */
 #define STACK_SIZE ((size_t)8 * 1024 * 1024)
 
@@ -149,7 +205,9 @@ static void *worker(void *unused) {
 static void start(const char *source, uint32_t line, uint32_t column) {
     if (started) return;
     started = true;
-    /* ワーカーより前に立て、ワーカーの作成で後続のスレッドへ見えるようにする。 */
+    /* 排他の関数とsuz_threadedはワーカーより前に設定し、ワーカーの作成で後続のスレッドへ見えるようにする。 */
+    suz_shared_acquire = acquire_shared;
+    suz_shared_release = release_shared;
     atomic_store_explicit(&suz_threaded, true, memory_order_relaxed);
     pthread_attr_t attributes;
     if (pthread_attr_init(&attributes) != 0) suz_panic(source, line, column, "cannot start parallel workers [rt.parallel-start]");

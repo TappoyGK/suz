@@ -8,9 +8,19 @@
 #include <string.h>
 #include <stdlib.h>
 
-static struct {
-    suz_text *slots;
+/* 開番地法の索引（[runtime.symbol-intern]）。容量とスロットを一緒に公開し、別の世代の組を読ませない。
+   スロットには、内容を書き終えた実体をreleaseで公開し、検索はacquireで読む。 */
+typedef struct suz_symbol_table suz_symbol_table;
+struct suz_symbol_table {
     uint64_t capacity;
+    /* 作り直す前の索引。検索中のスレッドが読んでいるかもしれないので解放しない（[runtime.symbol-accounting]）。 */
+    suz_symbol_table *retired;
+    _Atomic(suz_text) slots[];
+};
+
+/* tableは登録のロックなしで読む。それ以外は、ワーカーの起動後は登録のロックを保持して読み書きする。 */
+static struct {
+    _Atomic(suz_symbol_table *) table;
     uint64_t count;
     uint64_t used;
     uint64_t limit;
@@ -49,7 +59,8 @@ static size_t allocation_size(uint64_t size, suz_text_location location) {
 
 static void *allocate(uint64_t size, bool retained, suz_text_location location) {
     size_t request = allocation_size(size, location);
-    uint64_t total = retained ? add(pool.used, size, location) : pool.used;
+    /* 一時領域の確保では、登録のロックの外からプール使用量を読まない。 */
+    uint64_t total = retained ? add(pool.used, size, location) : 0;
     if (retained && pool.limit != 0 && total > pool.limit) {
         /* 固定領域で、三つのu64値とこれらの文字列に足りる。
            メモリ不足の報告で、アロケーターへ追加のメモリを要求してはならない。 */
@@ -100,47 +111,55 @@ static uint32_t hash_bytes(const char *bytes, uint64_t length, uint64_t *scalars
     return hash;
 }
 
-static uint64_t slot_for(suz_text *slots, uint64_t capacity, uint32_t hash,
-                         const char *bytes, uint64_t length) {
-    uint64_t index = hash & (capacity - 1);
-    while (slots[index] != NULL) {
-        suz_text entry = slots[index];
+/* 同じ内容の実体か、なければ空きスロットの位置を返す。ロックなしでも、作り直し中の古い索引でも読める。 */
+static uint64_t slot_for(suz_symbol_table *table, uint32_t hash, const char *bytes, uint64_t length) {
+    uint64_t mask = table->capacity - 1;
+    uint64_t index = hash & mask;
+    for (;;) {
+        suz_text entry = atomic_load_explicit(&table->slots[index], memory_order_acquire);
+        if (entry == NULL) return index;
         if (entry->hash == hash && entry->length == length &&
-            (length == 0 || memcmp(entry->bytes, bytes, (size_t)length) == 0)) break;
-        index = (index + 1) & (capacity - 1);
+            (length == 0 || memcmp(entry->bytes, bytes, (size_t)length) == 0)) return index;
+        index = (index + 1) & mask;
     }
-    return index;
 }
 
-static void grow(suz_text_location location) {
-    uint64_t capacity = pool.capacity == 0 ? 16 : add(pool.capacity, pool.capacity, location);
-    if (capacity > UINT64_MAX / sizeof(suz_text)) length_failure(location);
-    uint64_t size = capacity * sizeof(suz_text);
-    suz_text *slots = allocate(size, true, location);
-    /* NULLの表現を全ビット0と仮定せず、NULLを代入する。 */
-    for (uint64_t i = 0; i < capacity; ++i) slots[i] = NULL;
-    for (uint64_t i = 0; i < pool.capacity; ++i) {
-        suz_text entry = pool.slots[i];
+static suz_text find(suz_symbol_table *table, uint32_t hash, const char *bytes, uint64_t length) {
+    if (table == NULL) return NULL;
+    return atomic_load_explicit(&table->slots[slot_for(table, hash, bytes, length)], memory_order_acquire);
+}
+
+/* 登録のロックを保持して呼ぶ。新しい索引を作って公開する。古い索引は保持し、使用量から差し引かない。 */
+static suz_symbol_table *grow(suz_symbol_table *old, suz_text_location location) {
+    uint64_t old_capacity = old == NULL ? 0 : old->capacity;
+    uint64_t capacity = old_capacity == 0 ? 16 : add(old_capacity, old_capacity, location);
+    if (capacity > (UINT64_MAX - sizeof(suz_symbol_table)) / sizeof(_Atomic(suz_text))) length_failure(location);
+    uint64_t size = sizeof(suz_symbol_table) + capacity * sizeof(_Atomic(suz_text));
+    suz_symbol_table *table = allocate(size, true, location);
+    table->capacity = capacity;
+    table->retired = old;
+    /* NULLの表現を全ビット0と仮定せず、NULLで初期化する。公開前なので、ほかのスレッドは読まない。 */
+    for (uint64_t i = 0; i < capacity; ++i) atomic_init(&table->slots[i], NULL);
+    for (uint64_t i = 0; i < old_capacity; ++i) {
+        suz_text entry = atomic_load_explicit(&old->slots[i], memory_order_relaxed);
         if (entry != NULL) {
-            slots[slot_for(slots, capacity, entry->hash, entry->bytes, entry->length)] = entry;
+            uint64_t index = slot_for(table, entry->hash, entry->bytes, entry->length);
+            atomic_store_explicit(&table->slots[index], entry, memory_order_relaxed);
         }
     }
-    suz_env_free(pool.slots);
-    pool.used -= pool.capacity * sizeof(suz_text);
-    pool.slots = slots;
-    pool.capacity = capacity;
+    atomic_store_explicit(&pool.table, table, memory_order_release);
+    return table;
 }
 
-static suz_text intern_unlocked(const char *bytes, uint64_t length, bool constant,
-                                suz_text_location location) {
-    allocation_size(length, location);
-    uint64_t scalars;
-    uint32_t hash = hash_bytes(bytes, length, &scalars, location);
-    if (pool.capacity != 0) {
-        uint64_t index = slot_for(pool.slots, pool.capacity, hash, bytes, length);
-        if (pool.slots[index] != NULL) return pool.slots[index];
-    }
-    if (pool.count >= pool.capacity / 2) grow(location);
+/* 登録のロックを保持して呼ぶ。最新の索引でもう一度探し、なければ登録する。 */
+static suz_text insert(const char *bytes, uint64_t length, uint64_t scalars, uint32_t hash,
+                       bool constant, suz_text_location location) {
+    suz_symbol_table *table = atomic_load_explicit(&pool.table, memory_order_relaxed);
+    /* 古い索引で見つからなかった場合も、ほかのスレッドが先に登録していれば、その実体を返す。
+       上限に達していても、登録済みの実体は返す（[symbol.template-evaluation]）。 */
+    suz_text existing = find(table, hash, bytes, length);
+    if (existing != NULL) return existing;
+    if (table == NULL || pool.count >= table->capacity / 2) table = grow(table, location);
     uint64_t size = constant ? sizeof(struct suz_text_entry)
                             : add(sizeof(struct suz_text_entry), length, location);
     struct suz_text_entry *entry = allocate(size, true, location);
@@ -154,23 +173,27 @@ static suz_text intern_unlocked(const char *bytes, uint64_t length, bool constan
         if (length != 0) memcpy(body, bytes, (size_t)length);
         entry->bytes = body;
     }
-    pool.slots[slot_for(pool.slots, pool.capacity, hash, bytes, length)] = entry;
+    /* 内容を書き終えてから公開する。 */
+    atomic_store_explicit(&table->slots[slot_for(table, hash, bytes, length)], entry, memory_order_release);
     ++pool.count;
     return entry;
 }
 
-/* parallelの子が同時に登録しても、プールを壊さず同じ内容に同じ値を返す。
-   ワーカーを起動していない間は、ほかのスレッドがないのでロックを取らない。 */
-static atomic_bool intern_lock;
-
+/* 登録済みの内容は、登録のロックを取らずに探す。見つからなければ、ワーカーの起動後は登録のロックを
+   取ってから登録する（[runtime.parallel-shared]）。ハッシュとスカラー値の個数は1回だけ求める。 */
 suz_text suz_text_intern(const char *bytes, uint64_t length, bool constant,
                          suz_text_location location) {
+    allocation_size(length, location);
+    uint64_t scalars;
+    uint32_t hash = hash_bytes(bytes, length, &scalars, location);
+    suz_text found = find(atomic_load_explicit(&pool.table, memory_order_acquire), hash, bytes, length);
+    if (found != NULL) return found;
     if (!atomic_load_explicit(&suz_threaded, memory_order_relaxed)) {
-        return intern_unlocked(bytes, length, constant, location);
+        return insert(bytes, length, scalars, hash, constant, location);
     }
-    suz_lock_acquire(&intern_lock);
-    suz_text result = intern_unlocked(bytes, length, constant, location);
-    suz_lock_release(&intern_lock);
+    suz_shared_acquire(SUZ_SHARED_SYMBOL);
+    suz_text result = insert(bytes, length, scalars, hash, constant, location);
+    suz_shared_release(SUZ_SHARED_SYMBOL);
     return result;
 }
 
