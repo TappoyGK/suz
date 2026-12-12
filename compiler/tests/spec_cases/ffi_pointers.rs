@@ -194,6 +194,64 @@ fn typed_c_pointers_are_limited_to_supported_extern_parameters() {
 }
 
 #[test]
+fn typed_c_pointer_diagnostics_point_at_the_star_in_every_type_position() {
+    // `@` の位置に型を置き、その `*` の行・列を主位置とする（[ffi.pointer-type]）。
+    let positions = [
+        "fn read(data: @) -> void { }\nfn main() -> u8 { return 0 }",
+        "fn read() -> @ { }\nfn main() -> u8 { return 0 }",
+        "fn main() -> u8 {\n    fix p: @ = 0\n    return 0\n}",
+        "fn main() -> u8 {\n    var p: @ = 0\n    return 0\n}",
+        "fix P: @ = 0\nfn main() -> u8 { return 0 }",
+        "struct Holder { data: @ }\nfn main() -> u8 { return 0 }",
+        "struct Item { n: i32 }\nfn Item.get(p: @) -> void { }\nfn main() -> u8 { return 0 }",
+        "struct Item { n: i32 }\nfn Item.get() -> @ { }\nfn main() -> u8 { return 0 }",
+        "fnshape Get() -> @\nfn main() -> u8 { return 0 }",
+        "fn main() -> u8 {\n    fix f = fn [](p: @) -> u8 { return 0 }\n    return 0\n}",
+        "fn read(data: .[@]) -> void { }\nfn main() -> u8 { return 0 }",
+        "fn read(data: ref @) -> void { }\nfn main() -> u8 { return 0 }",
+        "fn read(data: ref\n   @) -> void { }\nfn main() -> u8 { return 0 }",
+        "fn main() -> u8 {\n    fix q = 1 as @ or return 1\n    return 0\n}",
+    ];
+    for position in positions {
+        for form in ["*u8", "*u8?", "*const u8", "*const u8?", "**u8", "*mut u8"] {
+            let source = position.replace('@', form);
+            let offset = source
+                .find('@')
+                .unwrap_or_else(|| position.find('@').unwrap());
+            let line = position[..offset].matches('\n').count() + 1;
+            let column = offset - position[..offset].rfind('\n').map_or(0, |n| n + 1) + 1;
+            let error = suz::compile(source.as_bytes()).unwrap_err();
+            assert_eq!(
+                (error.rule(), error.line, error.column),
+                ("ffi.pointer-type", line, column),
+                "{source}: {error:?}"
+            );
+        }
+    }
+    // 書ける位置の型付きCポインタは、今までどおり受理する。
+    for source in [
+        "fn pass(p: *const void) -> *const void { return p }\nfn main() -> u8 { return 0 }",
+        "struct Holder { data: *const void }\nfn main() -> u8 { return 0 }",
+        "fnshape Take(*u8?) -> void\nfn main() -> u8 { return 0 }",
+        "fnshape Take(*const i32) -> void\nfn main() -> u8 { return 0 }",
+        "extern \"f.h\" { fn take(p: *const i32) -> void }\nfn main() -> u8 { return 0 }",
+    ] {
+        if let Err(error) = suz::compile(source.as_bytes()) {
+            assert_ne!(error.rule(), "ffi.pointer-type", "{source}: {error:?}");
+        }
+    }
+    // extern の仮引数の指す先が通常の構造体である違反は、別の経路で仮引数名を指す。
+    let error = suz::compile(
+        b"struct Value { n: i32 }\nextern \"example.h\" { fn read(p: *const Value) -> void }\nfn main() -> u8 { return 0 }",
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.rule(), error.line, error.column),
+        ("ffi.pointer-type", 2, 30)
+    );
+}
+
+#[test]
 fn keep_allows_registration_until_release_inside_an_explicit_arena() {
     let directory = TemporaryDirectory::new();
     fs::write(

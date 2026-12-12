@@ -480,7 +480,8 @@ impl Parser<'_, '_> {
             self.cursor += 1;
             let readonly = self.token().kind == Kind::Ident("const");
             if !readonly && self.token().kind != Kind::Keyword("mut") {
-                return Err(self.error(
+                // 主位置は、進んだ先の型名ではなく、禁止された表記の `*` とする（[ffi.pointer-type]）。
+                return Err(location.error(
                     ErrorKind::InvalidSource,
                     crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters, extern struct fields, and interrupt fn and fnshape parameters; use mut T for Suz pointers"),
                 ));
@@ -492,6 +493,10 @@ impl Parser<'_, '_> {
                     crate::diagnostic!("ffi.pointer-type", "typed C pointers are only allowed on extern parameters, extern struct fields, and interrupt fn and fnshape parameters; use mut T for Suz pointers"),
                 ));
                 self.parse_type()?;
+                // nil 許容の形（`*const T?`）の `?` も、同じ表記の一部として読み飛ばす。
+                if self.token().kind == Kind::Symbol("?") {
+                    self.cursor += 1;
+                }
                 return Ok(Type::Unresolved);
             }
             self.cursor += 1;
